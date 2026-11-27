@@ -194,7 +194,13 @@ test('literal reporter displays the guide for a failed run and keeps its attempt
     assert.match(body, /Runtime publication confirmed for this PR head. \[Publication run summary\]\(https:\/\/github.com\/example\/core\/actions\/runs\/123\/attempts\/1\)/u);
     assert.match(body, /Consumer integration details are unavailable/u);
     assert.match(body, /Report retrieval error/u);
-    assert.equal(body.split('\n').filter(line => line.startsWith('npm install ')).length, 4);
+    const specifier = `github:${repository}#${artifact}`;
+    const packages = ['llama-cpp-browser-core', 'stable-diffusion-cpp-browser-core', 'speech-cpp-browser-core'].map(name => `${name}@${specifier}`);
+    assert.deepEqual(body.split('\n').filter(line => line.startsWith('npm install ')), [
+      `npm install ${specifier}`,
+      ...packages.map(value => `npm install ${value}`),
+      `npm install ${packages.join(' ')}`,
+    ]);
     const calls = await recorded({ root: temporary.root, name: 'calls.jsonl' });
     assert.deepEqual(requestedArchiveIds({ calls }), [91, 92]);
   }

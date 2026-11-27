@@ -58,11 +58,13 @@ test('freeze validates source once and reuses the same report after immutable Gi
   await runProcess({ command: 'zip', args: ['-q', guideArchive, 'report.json', 'consumer-update.md', 'frozen.json'], cwd: guide });
   const guideReader = { path: guideArchive, repository, run };
   const guideMarkdown = await readConsumerReport({ ...guideReader, kind: 'guide' });
+  const artifact = `github:${repository}#${commit}`;
+  const packages = ['llama-cpp-browser-core', 'stable-diffusion-cpp-browser-core', 'speech-cpp-browser-core'].map(name => `${name}@${artifact}`);
+  const combinedInstall = `npm install ${packages.join(' ')}`;
   assert.deepEqual(guideMarkdown.split('\n').filter(line => line.startsWith('npm install ')), [
-    `npm install github:${repository}#${commit}`,
-    `npm install llama-cpp-browser-core@github:${repository}#${commit}`,
-    `npm install stable-diffusion-cpp-browser-core@github:${repository}#${commit}`,
-    `npm install speech-cpp-browser-core@github:${repository}#${commit}`,
+    `npm install ${artifact}`,
+    ...packages.map(specifier => `npm install ${specifier}`),
+    combinedInstall,
   ]);
   assert.ok(guideMarkdown.includes(fixtureSource));
   await assert.rejects(readConsumerReport(guideReader), /archive member/u);
@@ -121,6 +123,10 @@ npm install stable-diffusion-cpp-browser-core@github:fixture/browser-inference-c
 
 \`\`\`sh
 npm install speech-cpp-browser-core@github:fixture/browser-inference-core#${commit}
+\`\`\`
+
+\`\`\`sh
+${combinedInstall}
 \`\`\`
 `;
   await writeFile(summary, initialGuide);

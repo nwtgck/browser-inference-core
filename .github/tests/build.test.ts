@@ -879,16 +879,19 @@ process.stdout.write('feat: runtime <one> & "two"\\n');
   const guide = namedStep({ job: 'publish', name: 'Record the published installation guide' });
   assert.ok(jobSteps({ name: 'publish' }).every(entry => entry.name !== 'Resolve the published npm dependency (online)' && entry.name !== 'Generate consumer integration metadata from the publication guide'));
   const environment = { HOME: join(root, 'home'), GITHUB_WORKSPACE: root, GITHUB_STEP_SUMMARY: summary, GITHUB_REPOSITORY: 'owner/repo', ARTIFACT_COMMIT: 'a'.repeat(40), LCB_SOURCE_COMMIT: 'b'.repeat(40), GITHUB_RUN_ID: '1234', GITHUB_RUN_ATTEMPT: '7', GITHUB_OUTPUT: join(root, 'output') };
+  const artifact = `github:${environment.GITHUB_REPOSITORY}#${environment.ARTIFACT_COMMIT}`;
+  const packages = ['llama-cpp-browser-core', 'stable-diffusion-cpp-browser-core', 'speech-cpp-browser-core'].map(name => `${name}@${artifact}`);
   for (const failsTitle of ['false', 'true']) {
     await writeFile(summary, previousSummary);
     await executeShell({ root, script: text({ value: step.run }), environment: { ...environment, FAIL_TITLE: failsTitle } });
     await assert.rejects(executeShell({ root, script: offlineScript({ step: guide }), environment }));
     const displayed = await readFile(summary, 'utf8');
     assert.ok(displayed.startsWith(previousSummary));
-    assert.ok(displayed.includes(`npm install github:owner/repo#${environment.ARTIFACT_COMMIT}`));
-    assert.ok(displayed.includes(`npm install llama-cpp-browser-core@github:owner/repo#${environment.ARTIFACT_COMMIT}`));
-    assert.ok(displayed.includes(`npm install stable-diffusion-cpp-browser-core@github:owner/repo#${environment.ARTIFACT_COMMIT}`));
-    assert.ok(displayed.includes(`npm install speech-cpp-browser-core@github:owner/repo#${environment.ARTIFACT_COMMIT}`));
+    assert.deepEqual(displayed.split('\n').filter(line => line.startsWith('npm install ')), [
+      `npm install ${artifact}`,
+      ...packages.map(specifier => `npm install ${specifier}`),
+      `npm install ${packages.join(' ')}`,
+    ]);
     assert.ok(displayed.includes(`**Source commit:** \`${environment.LCB_SOURCE_COMMIT}\``));
     assert.equal(displayed.includes('**Source commit title:**'), failsTitle === 'false');
     if (failsTitle === 'false') {
