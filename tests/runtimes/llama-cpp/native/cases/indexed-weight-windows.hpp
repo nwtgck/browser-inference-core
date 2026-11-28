@@ -165,6 +165,8 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     const auto & shader = *main.pipeline.Get();
     BICORE_CHECK(shader.name.find(shape.extra_bindings == 2 ? "_split_weights3" : "_split_weights") !=
                  std::string::npos);
+    const bool iq2 = shape.type == GGML_TYPE_IQ2_XXS || shape.type == GGML_TYPE_IQ2_XS || shape.type == GGML_TYPE_IQ2_S;
+    BICORE_CHECK((shader.name.find("_row_vectors") != std::string::npos) == (iq2 && tokens == 128));
     if (tokens == 1) {
         BICORE_CHECK((shader.name.find("_independent_sg32") != std::string::npos) == subgroups);
         const uint32_t rows_per_group = subgroups ? 16 : 4;
@@ -198,9 +200,11 @@ static void all() {
         const Shape two_windows{type, 2304, 2304, 128, 8, 1, 64, 1};
         check_encoded(two_windows, 1);
         check_encoded(two_windows, 14);
+        check_encoded(two_windows, 128);
         const Shape three_windows{type, 2304, 2304, 128, 8, 1, 43, 2};
         check_encoded(three_windows, 1, true, false, 32768, 80 * 1024 * 1024);
         check_encoded(three_windows, 14, true, true, 32768, 80 * 1024 * 1024);
+        check_encoded(three_windows, 128, true, true, 32768, 80 * 1024 * 1024);
     }
 }
 

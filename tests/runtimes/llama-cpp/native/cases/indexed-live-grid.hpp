@@ -171,6 +171,9 @@ static void check_activation(const Matrix & matrix, std::string_view vendor = {}
     const auto & pipeline = fixture.gpu.context->bind_group_cache.slots[1].pipeline;
     BICORE_CHECK((pipeline.Get()->name.find("_k_vec4") != std::string::npos) == k_vec4);
     BICORE_CHECK((pipeline.Get()->name.find("_stream_columns") != std::string::npos) == stream_columns);
+    const bool iq2 =
+        matrix.type == GGML_TYPE_IQ2_XXS || matrix.type == GGML_TYPE_IQ2_XS || matrix.type == GGML_TYPE_IQ2_S;
+    BICORE_CHECK((pipeline.Get()->name.find("_row_vectors") != std::string::npos) == (k_vec4 && iq2));
     BICORE_CHECK(capped == direct && spontaneous_scopes.size() == 3 && pushes == prior_pushes + 3);
     deliver_scope();
     BICORE_CHECK(fixture.run(Grid::direct) == direct && spontaneous_scopes.size() == 2);
@@ -211,13 +214,14 @@ static void check_wider_quantized_prefill() {
     for (const auto type : {GGML_TYPE_IQ1_S, GGML_TYPE_IQ1_M, GGML_TYPE_IQ2_XXS, GGML_TYPE_IQ2_XS, GGML_TYPE_IQ2_S,
                             GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ3_S}) {
         const Matrix full{type, 2304, 2304, 128, 8, 1, 128, 156, GGML_PREC_UNDEFINED};
-        const bool k_vec4 = type == GGML_TYPE_IQ3_XXS || type == GGML_TYPE_IQ3_S;
-        check_activation(full, "apple", 10496, k_vec4);
+        const bool iq3 = type == GGML_TYPE_IQ3_XXS || type == GGML_TYPE_IQ3_S;
+        const bool iq2 = type == GGML_TYPE_IQ2_XXS || type == GGML_TYPE_IQ2_XS || type == GGML_TYPE_IQ2_S;
+        check_activation(full, "apple", 10496, iq2 || iq3);
         auto tail = full;
         tail.tokens = 19;
         tail.max_tiles = 128;
-        check_activation(tail, "nvidia", 16384, k_vec4, k_vec4);
-        if (k_vec4) {
+        check_activation(tail, "nvidia", 16384, iq3, iq3);
+        if (iq2 || iq3) {
             auto smaller = full;
             smaller.row_tile = 64;
             check_activation(smaller, "apple", 10495);
@@ -235,6 +239,15 @@ static void check_wider_quantized_prefill() {
     Graph direct_nv(short_nv);
     direct_nv.run(Grid::direct);
     BICORE_CHECK(spontaneous_scopes.empty());
+}
+
+static void check_iq2_row_vectors() {
+    const Matrix before_minimum{GGML_TYPE_IQ2_S, 2304, 2304, 128, 8, 1, 128, 139, GGML_PREC_UNDEFINED, 63};
+    check_activation(before_minimum, "nvidia");
+    auto at_minimum = before_minimum;
+    at_minimum.tokens = 64;
+    at_minimum.max_tiles = 140;
+    check_activation(at_minimum, "nvidia", 10496, true);
 }
 
 static void check_iq3_stream_columns() {
@@ -320,6 +333,7 @@ static void all() {
     BICORE_CHECK(spontaneous_scopes.empty());
     check_partial_iq4();
     check_wider_quantized_prefill();
+    check_iq2_row_vectors();
     check_iq3_stream_columns();
     check_rejection();
     check_teardown();

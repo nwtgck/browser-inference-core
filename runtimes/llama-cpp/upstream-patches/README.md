@@ -2510,3 +2510,17 @@ transpose with equivalent precision and dispatch behavior.
 - **Validation and removal** Check shape and storage boundaries in the provider
   tests. Compare outputs and timing against the scalar kernel with the emitted
   WGSL. Remove when upstream selects an equivalent tile for these shapes.
+
+## Output-row vectors for IQ2 expert prefills
+
+- **Patch** `ggml-webgpu-iq2-prefill-row-vectors.patch` against llama.cpp
+  `07ba74babd`. Applies to normal and profile WebGPU builds.
+- **Scope** Use row vectors for IQ2_XXS, IQ2_XS and IQ2_S when the existing
+  128-row K32 expert tile is available and the prefill batch has 64–128 tokens.
+- **Contract** Each vector lane accumulates one output row in ascending K order.
+  Reuse the same workgroup storage, activation and weight bindings, dispatch
+  geometry, bit decoding and F16 rounding. Keep separate cached pipelines for
+  the scalar and vector accumulators.
+- **Validation and removal** Check token and storage thresholds, dispatch and
+  split bindings with the native provider, and replay the emitted WGSL against
+  independent dequantization. Remove when upstream has equivalent IQ2 tiles.
