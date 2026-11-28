@@ -117,6 +117,8 @@ static void indexed_wide_m(const std::filesystem::path & output) {
             const auto vector_rows = select(10496, 128);
             BICORE_CHECK(vector_rows.name.ends_with("_tm16") &&
                          vector_rows.name.find("_activation_vec4") != std::string::npos);
+            BICORE_CHECK((vector_rows.name.find("_k_vec4") != std::string::npos) == (type == GGML_TYPE_IQ4_NL));
+            BICORE_CHECK(double_rows.name.find("_k_vec4") == std::string::npos);
             BICORE_CHECK(vector_rows.pipeline.Get() != double_rows.pipeline.Get());
             BICORE_CHECK(select(10495, 64).pipeline.Get() == chosen.pipeline.Get());
             context.indexed_src1_vec4_aligned = false;

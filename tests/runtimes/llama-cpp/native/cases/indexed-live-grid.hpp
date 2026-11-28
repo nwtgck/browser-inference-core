@@ -185,7 +185,7 @@ static void check_partial_iq4() {
     tail.tokens = 19;
     tail.max_tiles = 128;
     tail.row_tile = 128;
-    check_activation(tail, "apple", 16384);
+    check_activation(tail, "apple", 16384, true);
     tail.row_tile = 80;
     check_activation(tail, "nvidia", 16384);
     tail.row_tile = 64;
@@ -197,7 +197,7 @@ static void check_partial_iq4() {
     short_down.tokens = 2;
     short_down.max_tiles = 16;
     short_down.row_tile = 128;
-    check_activation(short_down, "nvidia", 16384);
+    check_activation(short_down, "nvidia", 16384, true);
 
     Matrix larger = iq4_per_slot;
     larger.tokens = 129;
@@ -276,7 +276,7 @@ static void all() {
     for (const auto & matrix : {iq4_broadcast, iq4_per_slot, nvfp4_broadcast, nvfp4_per_slot}) {
         auto double_rows = matrix;
         double_rows.row_tile = 128;
-        check_activation(double_rows, "apple");
+        check_activation(double_rows, "apple", 32768, matrix.type == GGML_TYPE_IQ4_NL);
         check_activation(double_rows, "nvidia", 20736);
         auto limited_rows = matrix;
         limited_rows.row_tile = 96;

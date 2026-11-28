@@ -2377,3 +2377,15 @@ transpose with equivalent precision and dispatch behavior.
 - **Validation and removal** Check the actual provider at the shared
   memory boundary and compare the emitted kernels against scalar staging.
   Remove when upstream supplies an equivalent workgroup layout.
+
+## Packed shared loads in indexed IQ4_NL prefill
+
+- **Patch** `ggml-webgpu-indexed-iq4-k-vec4.patch` against llama.cpp
+  `07ba74babd`, after the indexed IQ3 packed shared loads.
+- **Scope** Extend packing across K to the existing paired-half IQ4_NL K32,
+  128-row kernel when complete tiles permit aligned vector activation loads.
+- **Contract** Reuse the IQ3 workgroup layout and ordered half accumulator.
+  Preserve scale conversion, the existing weight windows and zero padding.
+- **Validation and removal** Check the aligned and scalar paths in the
+  native provider and compare the emitted split-binding kernels. Remove
+  when upstream provides the same workgroup layout.
