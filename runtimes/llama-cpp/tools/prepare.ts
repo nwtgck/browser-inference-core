@@ -78,7 +78,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
     'ggml-webgpu-ssm-conv-gate-shaders.hpp': edited({ names: ['ssm_conv_gate.wgsl'] }),
     'ggml-webgpu-short-conv-residual-shaders.hpp': edited({ names: ['short_conv_residual.wgsl', 'short_conv_concat_state.wgsl'] }),
     'ggml-webgpu-short-conv-dynamic-shaders.hpp': edited({ names: ['short_conv_dynamic.wgsl'] }),
-    'ggml-webgpu-depth-mix-shaders.hpp': edited({ names: ['depth_normalize.wgsl', 'depth_scores.wgsl', 'depth_blend.wgsl'] }),
+    'ggml-webgpu-depth-mix-shaders.hpp': edited({ names: ['depth_normalize.wgsl', 'depth_scores.wgsl', 'depth_blend.wgsl', 'depth_blend_staged.wgsl'] }),
     'ggml-webgpu-l2-clip-shaders.hpp': edited({ names: ['l2_clip.wgsl'] }),
     'ggml-webgpu-router-tail-shaders.hpp': edited({ names: ['router_tail.wgsl', 'router_tail_merged.wgsl'] }),
     'ggml-webgpu-situ-shaders.hpp': edited({ names: ['situ_packed.wgsl'] }),

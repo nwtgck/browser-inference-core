@@ -1352,6 +1352,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-depth-blend-staged.patch',
+    target: 'llama-webgpu',
+    reason: 'Read the normalized depth stack directly in the single-token residual blend.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-depth-mix.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/depth_blend_staged.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

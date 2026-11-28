@@ -1616,6 +1616,21 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 
 ## Single-token depth residual mixing
 
+The newer normalized-stack graph also uses
+`ggml-webgpu-depth-blend-staged.patch` against llama.cpp `07ba74babd`.
+It fuses an adjacent transpose copy and its sole matrix consumer. The
+original stack and softmax remain available to their other readers. The
+fusion covers F32 width 2304, depth 2–5, and 1, 3, or 4 queries in one
+token with the default matrix precision. Direct access to the stack
+removes the transpose copy. Use the original F16 workgroup staging and
+F32 accumulation in depth order. One 128-lane workgroup owns 128 output
+columns. No additional GPU buffer is allocated. Shared or observed copies,
+overlapping bindings, subgroup matrix support, and insufficient limits use the original
+dispatches. Compare the emitted shader with the two original dispatches
+at real allocation offsets and check reader, alias, and limit fallbacks
+through both providers. Remove the overlay when upstream avoids this
+transpose with equivalent precision and dispatch behavior.
+
 - **Patches:** `ggml-webgpu-depth-mix.patch` and
   `ggml-webgpu-depth-mix-view-sources.patch`, with the normal and profiling
   `ggml-webgpu-fusion-view-sources-*-encode.patch` adapters, against llama.cpp

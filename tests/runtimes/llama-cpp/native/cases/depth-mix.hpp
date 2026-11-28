@@ -161,6 +161,79 @@ static void view_reader(bool of_intermediate) {
     run(layout, mix_dispatches + 1);
 }
 
+enum class StagedBlendGuard { none, overlap, exported_copy, raw_view, storage_limit, subgroup_matrix };
+
+static void staged_blend(int depth, int query_count, StagedBlendGuard guard) {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    auto & caps = gpu.context->global_ctx->capabilities;
+    caps.limits.maxComputeWorkgroupStorageSize = guard == StagedBlendGuard::storage_limit ? 1327 : 1328;
+    if (guard == StagedBlendGuard::subgroup_matrix) {
+        caps.limits.maxComputeWorkgroupStorageSize = 32768;
+        caps.supports_subgroups = true;
+        caps.min_subgroup_size = caps.max_subgroup_size = 32;
+        caps.supports_subgroup_matrix = true;
+        caps.sg_mat_m = caps.sg_mat_n = caps.sg_mat_k = 8;
+    }
+    const auto memory = transfer_cases::Memory(ggml_init({1024 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(memory);
+    auto * ctx = memory.get();
+    auto * layout = ggml_new_graph_custom(ctx, 128, false);
+    auto normalized = [&] { return ggml_rms_norm(ctx, ggml_reshape_2d(ctx, input(ctx, 1), 2304, 1), 1e-6f); };
+    auto * states = normalized();
+    for (int d = 1; d < depth; ++d) {
+        states = ggml_concat(ctx, normalized(), states, 1);
+    }
+    auto * scores = ggml_mul_mat(ctx, states, input(ctx, query_count));
+    auto * probabilities = ggml_soft_max_ext(ctx, scores, nullptr, 1.0f / std::sqrt(2304.0f), 0.0f);
+    auto * copy = ggml_cont(ctx, ggml_transpose(ctx, states));
+    auto * output = ggml_mul_mat(ctx, probabilities, copy);
+    ggml_set_output(output);
+    if (guard == StagedBlendGuard::exported_copy) {
+        ggml_set_output(copy);
+    }
+    ggml_build_forward_expand(layout, output);
+    if (guard == StagedBlendGuard::raw_view) {
+        auto * observer = ggml_dup(ctx, ggml_view_tensor(ctx, copy));
+        ggml_set_output(observer);
+        ggml_build_forward_expand(layout, observer);
+    }
+    int first = 0;
+    while (first < layout->n_nodes && layout->nodes[first] != copy) {
+        ++first;
+    }
+    BICORE_CHECK(first + 1 < layout->n_nodes && layout->nodes[first + 1] == output);
+    const auto allocator =
+        std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)>(ggml_gallocr_new(&gpu.type), ggml_gallocr_free);
+    BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator.get(), layout));
+    if (guard == StagedBlendGuard::overlap) {
+        // The original graph reads the copy, allowing this reuse of its input
+        // allocation. The fused shader cannot share those input/output bytes.
+        BICORE_CHECK(output->buffer == states->buffer);
+        output->data = states->data;
+    }
+    auto tail = ggml_graph_view(layout, first, first + 2);
+    const auto run = [&] {
+        commands = {};
+        BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, &tail) == GGML_STATUS_SUCCESS);
+        ggml_backend_synchronize(&gpu.backend);
+        BICORE_CHECK(commands.dispatches.size() == commands.executed);
+    };
+    run();
+    const bool fused = guard == StagedBlendGuard::none;
+    BICORE_CHECK(commands.executed == (fused ? 1 : 2));
+    const auto & pipeline = gpu.context->depth_blend_staged_pipeline;
+    BICORE_CHECK(bool(pipeline.pipeline) == fused);
+    BICORE_CHECK(!gpu.context->depth_mix_values && !gpu.context->depth_mix_probabilities);
+    if (fused) {
+        check_grid(commands.dispatches.front(), pipeline, 18, 1);
+        const auto groups = resources.groups_created;
+        const auto pipelines = ::created;
+        run();
+        check_grid(commands.dispatches.front(), pipeline, 18, 1);
+        BICORE_CHECK(resources.groups_created == groups && ::created == pipelines);
+    }
+}
+
 static void all() {
     graph(0, Guard::ordinary);
     graph(16, Guard::ordinary);
@@ -174,6 +247,13 @@ static void all() {
     storage_limit(0, 3, 4096);
     storage_limit(16, 2, 2096);
     storage_limit(32, 5, 5184);
+    staged_blend(2, 1, StagedBlendGuard::none);
+    staged_blend(4, 4, StagedBlendGuard::none);
+    staged_blend(2, 1, StagedBlendGuard::overlap);
+    staged_blend(2, 1, StagedBlendGuard::exported_copy);
+    staged_blend(2, 1, StagedBlendGuard::raw_view);
+    staged_blend(2, 1, StagedBlendGuard::storage_limit);
+    staged_blend(2, 1, StagedBlendGuard::subgroup_matrix);
 }
 
 } // namespace depth_mix_cases
