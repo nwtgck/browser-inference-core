@@ -1614,18 +1614,19 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   its scope is withdrawn. Recheck the per-tile reduction, mask indexing and
   workgroup storage budget when either upstream shader or factory changes.
 
-## Single-token depth residual mixing
+## Depth residual mixing
 
 The newer normalized-stack graph also uses
 `ggml-webgpu-depth-blend-staged.patch` against llama.cpp `07ba74babd`.
 It fuses an adjacent transpose copy and its sole matrix consumer. The
 original stack and softmax remain available to their other readers. The
-fusion covers F32 width 2304, depth 2–5, and 1, 3, or 4 queries in one
-token with the default matrix precision. Direct access to the stack
+fusion covers F32 width 2304, depth 2–5, 1, 3, or 4 queries, and 1–128
+tokens with the default matrix precision. Direct access to the stack
 removes the transpose copy. Use the original F16 workgroup staging and
 F32 accumulation in depth order. One 128-lane workgroup owns 128 output
-columns. When the result is exactly one depth row, bind the row and its
-input as one storage range so each lane overwrites its own column. Other
+columns. The Y dimension selects independent token slices. For a single
+token whose result is exactly one depth row, bind the row and its input as
+one storage range so each lane overwrites its own column. Other
 overlapping results can use the dead CONT allocation for a disjoint scratch
 range, provided both dispatches fit and the result fits that allocation.
 Copy the result back in a second dispatch. No additional GPU buffer is

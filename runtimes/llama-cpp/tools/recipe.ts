@@ -1355,7 +1355,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-depth-blend-staged.patch',
     target: 'llama-webgpu',
-    reason: 'Read the normalized depth stack directly in the single-token residual blend.',
+    reason: 'Read the normalized depth stack directly in prefill and decode residual blends.',
     files: [
       'ggml/src/ggml-webgpu/ggml-webgpu-depth-mix.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',

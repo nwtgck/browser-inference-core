@@ -173,10 +173,14 @@ enum class StagedBlendGuard {
 };
 enum class StagedBlendPath { stock, direct, in_place, copy_back };
 
-static void staged_blend(int depth, int query_count, StagedBlendGuard guard, StagedBlendPath expected) {
+static void staged_blend(int depth, int query_count, StagedBlendGuard guard, StagedBlendPath expected, int tokens = 1) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     auto & caps = gpu.context->global_ctx->capabilities;
     caps.limits.maxComputeWorkgroupStorageSize = guard == StagedBlendGuard::storage_limit ? 1327 : 1328;
+    if (tokens > 1) {
+        caps.limits.maxBufferSize = caps.limits.maxStorageBufferBindingSize = 128 * 1024 * 1024;
+        gpu.type.iface.get_max_size = [](ggml_backend_buffer_type_t) -> size_t { return 64 * 1024 * 1024; };
+    }
     if (guard == StagedBlendGuard::copy_grid) {
         caps.limits.maxComputeWorkgroupsPerDimension = 48;
     }
@@ -191,12 +195,18 @@ static void staged_blend(int depth, int query_count, StagedBlendGuard guard, Sta
     BICORE_CHECK(memory);
     auto * ctx = memory.get();
     auto * layout = ggml_new_graph_custom(ctx, 128, false);
-    auto normalized = [&] { return ggml_rms_norm(ctx, ggml_reshape_2d(ctx, input(ctx, 1), 2304, 1), 1e-6f); };
+    auto normalized = [&] {
+        return ggml_rms_norm(ctx, ggml_reshape_3d(ctx, input(ctx, tokens), 2304, 1, tokens), 1e-6f);
+    };
     auto * states = normalized();
     for (int d = 1; d < depth; ++d) {
         states = ggml_concat(ctx, normalized(), states, 1);
     }
-    auto * scores = ggml_mul_mat(ctx, states, input(ctx, query_count));
+    auto * query = input(ctx, query_count);
+    if (tokens > 1) {
+        query = ggml_repeat(ctx, query, ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 2304, query_count, tokens));
+    }
+    auto * scores = ggml_mul_mat(ctx, states, query);
     auto * probabilities = ggml_soft_max_ext(ctx, scores, nullptr, 1.0f / std::sqrt(2304.0f), 0.0f);
     auto * copy = ggml_cont(ctx, ggml_transpose(ctx, states));
     auto * output = ggml_mul_mat(ctx, probabilities, copy);
@@ -236,18 +246,21 @@ static void staged_blend(int depth, int query_count, StagedBlendGuard guard, Sta
     const bool direct = expected == StagedBlendPath::direct;
     const bool in_place = expected == StagedBlendPath::in_place;
     const bool copy_back = expected == StagedBlendPath::copy_back;
+    const bool batched = tokens > 1 && (direct || copy_back);
     BICORE_CHECK(commands.executed == (direct || in_place ? 1 : 2));
     const auto & regular = gpu.context->depth_blend_staged_pipeline;
     const auto & aliased = gpu.context->depth_blend_in_place_pipeline;
     const auto & final_copy = gpu.context->depth_blend_copy_pipeline;
-    BICORE_CHECK(bool(regular.pipeline) == (direct || copy_back));
+    const auto & batch = gpu.context->depth_blend_batched_pipeline;
+    BICORE_CHECK(bool(regular.pipeline) == (!batched && (direct || copy_back)));
+    BICORE_CHECK(bool(batch.pipeline) == batched);
     BICORE_CHECK(bool(aliased.pipeline) == in_place && bool(final_copy.pipeline) == copy_back);
     BICORE_CHECK(!gpu.context->depth_mix_values && !gpu.context->depth_mix_probabilities);
     if (expected != StagedBlendPath::stock) {
         const auto check_dispatches = [&] {
-            check_grid(commands.dispatches.front(), in_place ? aliased : regular, 18, 1);
+            check_grid(commands.dispatches.front(), batched ? batch : (in_place ? aliased : regular), 18, tokens);
             if (copy_back) {
-                check_grid(commands.dispatches.back(), final_copy, 18 * query_count, 1);
+                check_grid(commands.dispatches.back(), final_copy, 18 * query_count * tokens, 1);
             }
         };
         check_dispatches();
@@ -285,6 +298,11 @@ static void all() {
     staged_blend(3, 3, StagedBlendGuard::raw_view, StagedBlendPath::stock);
     staged_blend(2, 1, StagedBlendGuard::storage_limit, StagedBlendPath::stock);
     staged_blend(2, 1, StagedBlendGuard::subgroup_matrix, StagedBlendPath::stock);
+    staged_blend(2, 1, StagedBlendGuard::none, StagedBlendPath::direct, 19);
+    staged_blend(4, 1, StagedBlendGuard::none, StagedBlendPath::direct, 128);
+    staged_blend(3, 3, StagedBlendGuard::none, StagedBlendPath::copy_back, 19);
+    staged_blend(5, 4, StagedBlendGuard::none, StagedBlendPath::copy_back, 128);
+    staged_blend(2, 1, StagedBlendGuard::none, StagedBlendPath::stock, 129);
 }
 
 } // namespace depth_mix_cases
