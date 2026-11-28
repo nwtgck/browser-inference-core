@@ -1360,6 +1360,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
       'ggml/src/ggml-webgpu/ggml-webgpu-depth-mix.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
       'ggml/src/ggml-webgpu/wgsl-shaders/depth_blend_staged.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/depth_blend_copy.wgsl',
     ],
     modes: ['normal', 'profile'],
   },

@@ -1624,9 +1624,14 @@ fusion covers F32 width 2304, depth 2–5, and 1, 3, or 4 queries in one
 token with the default matrix precision. Direct access to the stack
 removes the transpose copy. Use the original F16 workgroup staging and
 F32 accumulation in depth order. One 128-lane workgroup owns 128 output
-columns. No additional GPU buffer is allocated. Shared or observed copies,
-overlapping bindings, subgroup matrix support, and insufficient limits use the original
-dispatches. Compare the emitted shader with the two original dispatches
+columns. When the result is exactly one depth row, bind the row and its
+input as one storage range so each lane overwrites its own column. Other
+overlapping results can use the dead CONT allocation for a disjoint scratch
+range, provided both dispatches fit and the result fits that allocation.
+Copy the result back in a second dispatch. No additional GPU buffer is
+allocated. Shared or observed copies, overlap without a compatible route,
+subgroup matrix support, and insufficient limits use the original dispatches.
+Compare the emitted shaders with the two original dispatches
 at real allocation offsets and check reader, alias, and limit fallbacks
 through both providers. Remove the overlay when upstream avoids this
 transpose with equivalent precision and dispatch behavior.

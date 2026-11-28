@@ -161,12 +161,25 @@ static void view_reader(bool of_intermediate) {
     run(layout, mix_dispatches + 1);
 }
 
-enum class StagedBlendGuard { none, overlap, exported_copy, raw_view, storage_limit, subgroup_matrix };
+enum class StagedBlendGuard {
+    none,
+    last_row,
+    partial_row,
+    copy_grid,
+    exported_copy,
+    raw_view,
+    storage_limit,
+    subgroup_matrix
+};
+enum class StagedBlendPath { stock, direct, in_place, copy_back };
 
-static void staged_blend(int depth, int query_count, StagedBlendGuard guard) {
+static void staged_blend(int depth, int query_count, StagedBlendGuard guard, StagedBlendPath expected) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     auto & caps = gpu.context->global_ctx->capabilities;
     caps.limits.maxComputeWorkgroupStorageSize = guard == StagedBlendGuard::storage_limit ? 1327 : 1328;
+    if (guard == StagedBlendGuard::copy_grid) {
+        caps.limits.maxComputeWorkgroupsPerDimension = 48;
+    }
     if (guard == StagedBlendGuard::subgroup_matrix) {
         caps.limits.maxComputeWorkgroupStorageSize = 32768;
         caps.supports_subgroups = true;
@@ -205,11 +218,12 @@ static void staged_blend(int depth, int query_count, StagedBlendGuard guard) {
     const auto allocator =
         std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)>(ggml_gallocr_new(&gpu.type), ggml_gallocr_free);
     BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator.get(), layout));
-    if (guard == StagedBlendGuard::overlap) {
-        // The original graph reads the copy, allowing this reuse of its input
-        // allocation. The fused shader cannot share those input/output bytes.
+    if (guard == StagedBlendGuard::last_row || guard == StagedBlendGuard::partial_row) {
+        // The last row is read and written at the same index by each lane.
+        // A one-element shift instead introduces a cross-workgroup dependency.
         BICORE_CHECK(output->buffer == states->buffer);
-        output->data = states->data;
+        const size_t offset = guard == StagedBlendGuard::last_row ? (depth - 1) * states->nb[1] : sizeof(float);
+        output->data = reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(states->data) + offset);
     }
     auto tail = ggml_graph_view(layout, first, first + 2);
     const auto run = [&] {
@@ -219,18 +233,30 @@ static void staged_blend(int depth, int query_count, StagedBlendGuard guard) {
         BICORE_CHECK(commands.dispatches.size() == commands.executed);
     };
     run();
-    const bool fused = guard == StagedBlendGuard::none;
-    BICORE_CHECK(commands.executed == (fused ? 1 : 2));
-    const auto & pipeline = gpu.context->depth_blend_staged_pipeline;
-    BICORE_CHECK(bool(pipeline.pipeline) == fused);
+    const bool direct = expected == StagedBlendPath::direct;
+    const bool in_place = expected == StagedBlendPath::in_place;
+    const bool copy_back = expected == StagedBlendPath::copy_back;
+    BICORE_CHECK(commands.executed == (direct || in_place ? 1 : 2));
+    const auto & regular = gpu.context->depth_blend_staged_pipeline;
+    const auto & aliased = gpu.context->depth_blend_in_place_pipeline;
+    const auto & final_copy = gpu.context->depth_blend_copy_pipeline;
+    BICORE_CHECK(bool(regular.pipeline) == (direct || copy_back));
+    BICORE_CHECK(bool(aliased.pipeline) == in_place && bool(final_copy.pipeline) == copy_back);
     BICORE_CHECK(!gpu.context->depth_mix_values && !gpu.context->depth_mix_probabilities);
-    if (fused) {
-        check_grid(commands.dispatches.front(), pipeline, 18, 1);
+    if (expected != StagedBlendPath::stock) {
+        const auto check_dispatches = [&] {
+            check_grid(commands.dispatches.front(), in_place ? aliased : regular, 18, 1);
+            if (copy_back) {
+                check_grid(commands.dispatches.back(), final_copy, 18 * query_count, 1);
+            }
+        };
+        check_dispatches();
         const auto groups = resources.groups_created;
         const auto pipelines = ::created;
         run();
-        check_grid(commands.dispatches.front(), pipeline, 18, 1);
+        check_dispatches();
         BICORE_CHECK(resources.groups_created == groups && ::created == pipelines);
+        BICORE_CHECK(commands.buffers_created == 0);
     }
 }
 
@@ -247,13 +273,18 @@ static void all() {
     storage_limit(0, 3, 4096);
     storage_limit(16, 2, 2096);
     storage_limit(32, 5, 5184);
-    staged_blend(2, 1, StagedBlendGuard::none);
-    staged_blend(4, 4, StagedBlendGuard::none);
-    staged_blend(2, 1, StagedBlendGuard::overlap);
-    staged_blend(2, 1, StagedBlendGuard::exported_copy);
-    staged_blend(2, 1, StagedBlendGuard::raw_view);
-    staged_blend(2, 1, StagedBlendGuard::storage_limit);
-    staged_blend(2, 1, StagedBlendGuard::subgroup_matrix);
+    staged_blend(2, 1, StagedBlendGuard::none, StagedBlendPath::direct);
+    staged_blend(4, 4, StagedBlendGuard::none, StagedBlendPath::direct);
+    staged_blend(3, 1, StagedBlendGuard::none, StagedBlendPath::in_place);
+    staged_blend(2, 1, StagedBlendGuard::last_row, StagedBlendPath::in_place);
+    staged_blend(2, 1, StagedBlendGuard::partial_row, StagedBlendPath::copy_back);
+    staged_blend(3, 3, StagedBlendGuard::none, StagedBlendPath::copy_back);
+    staged_blend(5, 4, StagedBlendGuard::none, StagedBlendPath::copy_back);
+    staged_blend(3, 3, StagedBlendGuard::copy_grid, StagedBlendPath::stock);
+    staged_blend(3, 1, StagedBlendGuard::exported_copy, StagedBlendPath::stock);
+    staged_blend(3, 3, StagedBlendGuard::raw_view, StagedBlendPath::stock);
+    staged_blend(2, 1, StagedBlendGuard::storage_limit, StagedBlendPath::stock);
+    staged_blend(2, 1, StagedBlendGuard::subgroup_matrix, StagedBlendPath::stock);
 }
 
 } // namespace depth_mix_cases
