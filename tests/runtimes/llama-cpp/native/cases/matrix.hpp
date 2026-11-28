@@ -640,6 +640,11 @@ static void all(const std::filesystem::path & output) {
     cases.push_back(bf16_half(2560, 128, 64, 8192, true));
     cases.push_back(bf16_half(2560, 48, 64, 8192, true));
     cases.push_back(bf16_half(2560, 512, 128, 8192, true));
+    cases.push_back(bf16_half(2304, 384, 64, 8192, true));
+    cases.push_back(bf16_half(2304, 384, 128, 8191, false));
+    cases.push_back(bf16_half(2304, 384, 128, 8192, true));
+    cases.push_back(bf16_half(2304, 384, 127, 8192, false));
+    cases.push_back(bf16_half(2304, 32, 128, 8192, false));
     const auto short_dense = [&](ggml_type type, int64_t k, int64_t m, int64_t n, uint32_t shared, bool packed) {
         auto test = f32(k, m, n, shared, packed);
         test.left = type;

@@ -2496,3 +2496,17 @@ transpose with equivalent precision and dispatch behavior.
   the existing shaders and independent CPU dequantization. Check the
   storage limit, cache entries and both direct and indirect dispatch.
   Remove when upstream implements equivalent sparse expert tiles.
+
+## Packed K64 tiles for full BF16 projection batches
+
+- **Patch** `ggml-webgpu-bf16-wide-prefill.patch` against llama.cpp
+  `07ba74babd`. Applies to normal and profile WebGPU builds.
+- **Scope** Reuse the existing packed half tile for BF16 weights with K2304,
+  M384 and 64 or 128 input columns. The two-column short prefill retains its
+  existing selection.
+- **Contract** Keep the alignment, non-overlap, single-batch, F32 activation
+  and output, and 8 KiB workgroup storage requirements. Buffer ownership,
+  dispatch geometry, and BF16 conversion are unchanged.
+- **Validation and removal** Check shape and storage boundaries in the provider
+  tests. Compare outputs and timing against the scalar kernel with the emitted
+  WGSL. Remove when upstream selects an equivalent tile for these shapes.
