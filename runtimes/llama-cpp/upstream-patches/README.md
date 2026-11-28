@@ -1276,6 +1276,8 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Contract** Decode two BF16 weights from each aligned 32-bit word and
   combine two independent F32 accumulators per lane. The accumulation order
   can change. The 320/10240 shape uses 128 lanes and 2 KiB of shared memory.
+  Aligned K2304 projections use 128 lanes for M24/M32 and 64 lanes for M384.
+  Their misaligned bindings use the ordinary matvec.
   The weight format, output tiling, dispatch count, and storage bindings stay
   the same.
 - **Validation and removal** Check shader cache separation and actual dispatch

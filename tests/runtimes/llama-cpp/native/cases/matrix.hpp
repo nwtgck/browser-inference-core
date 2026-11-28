@@ -296,26 +296,31 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
     };
     for (uint32_t subgroup : {16u, 32u, 0u}) {
         auto ctx = recording_context();
-        const auto check = [&](q4_current::Fixture & fixture, bool overlap, bool packed, bool dispatch) {
+        const auto check = [&](q4_current::Fixture & fixture, bool overlap, bool compact, bool dispatch,
+                               uint32_t projection_wg = 0) {
             auto input = fixture.context<ggml_webgpu_shader_lib_context>();
             const auto pipeline = ctx->shader_lib->get_mul_mat_vec_pipeline(input, overlap, false);
-            BICORE_CHECK(pipeline.name.ends_with("_compact") == packed);
+            BICORE_CHECK(pipeline.name.ends_with("_compact") == compact);
             const auto & decisions =
                 *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(pipeline.context.get());
             BICORE_CHECK(decisions.wg_size == 256 && decisions.outputs_per_wg == 4 && decisions.vec_size == 1);
             BICORE_CHECK(ctx->shader_lib->get_mul_mat_vec_pipeline(input, overlap, false).pipeline.Get() ==
                          pipeline.pipeline.Get());
             const auto aligned = ctx->shader_lib->get_mul_mat_vec_pipeline(input, overlap, true);
-            BICORE_CHECK(aligned.name.ends_with("_compact_paired") == packed);
-            BICORE_CHECK((pipeline.pipeline.Get() != aligned.pipeline.Get()) == packed);
+            const bool paired = compact || projection_wg != 0;
+            BICORE_CHECK(aligned.name.ends_with("_compact_paired") == paired);
+            BICORE_CHECK((pipeline.pipeline.Get() != aligned.pipeline.Get()) == paired);
             const auto & aligned_decisions =
                 *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(aligned.context.get());
-            BICORE_CHECK(aligned_decisions.wg_size == (packed && fixture.a.ne[0] == 320 ? 128u : 256u));
+            const uint32_t expected_wg = projection_wg                       ? projection_wg
+                                         : compact && fixture.a.ne[0] == 320 ? 128u
+                                                                             : 256u;
+            BICORE_CHECK(aligned_decisions.wg_size == expected_wg);
             BICORE_CHECK(aligned_decisions.outputs_per_wg == 4 && aligned_decisions.vec_size == 1);
             if (dispatch) {
                 const std::array<uint32_t, 2> groups{uint32_t((fixture.dst.ne[0] + 3) / 4), 1};
                 BICORE_CHECK(production_dispatch(input, 65535, overlap, true) == groups);
-                if (packed) {
+                if (paired) {
                     BICORE_CHECK(production_dispatch(input, 65535, false, true, 2) == groups);
                 }
             }
@@ -323,7 +328,7 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
                 std::ofstream shader(output / (pipeline.name + ".wgsl"));
                 shader << pipeline.pipeline.Get()->code;
                 BICORE_CHECK(bool(shader));
-                if (packed) {
+                if (paired) {
                     std::ofstream paired_shader(output / (aligned.name + ".wgsl"));
                     paired_shader << aligned.pipeline.Get()->code;
                     BICORE_CHECK(bool(paired_shader));
@@ -333,6 +338,16 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
         for (auto [k, m] : {std::pair{320, 10240}, {10240, 4}, {10240, 320}, {2560, 48}, {2560, 128}, {2560, 512}}) {
             auto fixture = make_fixture(k, m, subgroup);
             check(fixture, false, subgroup != 0, true);
+        }
+        for (auto [m, aligned_wg] : {std::pair{24, 128u}, {32, 128u}, {384, 64u}, {23, 0u}, {388, 0u}}) {
+            auto projection = make_fixture(2304, m, subgroup);
+            check(projection, false, false, true, subgroup ? aligned_wg : 0);
+        }
+        if (subgroup) {
+            auto projection = make_fixture(2304, 384, subgroup);
+            check(projection, true, false, true);
+            projection.min_sg = 8;
+            check(projection, false, false, true);
         }
         auto regular = make_fixture(324, 10240, subgroup);
         check(regular, false, false, true);

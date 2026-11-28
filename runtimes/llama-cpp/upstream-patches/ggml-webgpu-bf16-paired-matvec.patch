@@ -9,20 +9,25 @@
      };
      subgroup_mode_kind subgroup_mode = subgroup_mode_kind::legacy;
      uint32_t requested_subgroup_size = 0;
-@@ -3379,6 +3379,12 @@
+@@ -3379,6 +3379,16 @@
                  (k == 2560 && (m == 48 || m == 128 || m == 512));
-             if (compact_shape && ggml_is_contiguous(context.src0)) {
+-            if (compact_shape && ggml_is_contiguous(context.src0)) {
++            const bool projection_2304 = k == 2304 && (m == 24 || m == 32 || m == 384);
++            if ((compact_shape || (projection_2304 && vec4_aligned)) && ggml_is_contiguous(context.src0)) {
                  key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::compact_bf16;
 +                if (vec4_aligned) {
 +                    key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16;
-+                    if (k == 320) {
++                    if (projection_2304) {
++                        // Retain more lanes per workgroup when the dispatch has only six or eight groups.
++                        key.workgroup_size = m == 384 ? 64 : 128;
++                    } else if (k == 320) {
 +                        key.workgroup_size = 128;
 +                    }
 +                }
              }
          }
  
-@@ -3597,9 +3603,14 @@
+@@ -3597,9 +3607,14 @@
              defines.push_back("Q4_0_SINGLE_BLOCK_PER_LANE");
              variant += "_single_block";
          }
