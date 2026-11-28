@@ -1426,6 +1426,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-dense-short-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Use a packed K64 tile with two output columns per lane for short dense projections.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

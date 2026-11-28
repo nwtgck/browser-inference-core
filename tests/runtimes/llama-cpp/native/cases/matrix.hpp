@@ -11,6 +11,8 @@ struct Case {
     std::optional<unsigned> expected_small_m = std::nullopt;
     uint32_t shared_bytes = 0;
     bool packed_half = false;
+    bool packed_short_n = false;
+    uint32_t source_byte_offset = 0;
 };
 static unsigned mode(const Case & c) {
     if (c.expected_mode)
@@ -55,8 +57,9 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         c.supports_subgroup_matrix = input.subgroup;
         c.min_subgroup_size = c.max_subgroup_size = 16;
         c.sg_mat_m = c.sg_mat_n = c.sg_mat_k = 8;
-        const auto pipeline = ctx->shader_lib->get_mul_mat_fast_pipeline(c, input.overlap, true);
-        BICORE_CHECK(ctx->shader_lib->get_mul_mat_fast_pipeline(c, input.overlap, true).pipeline.Get() ==
+        const bool aligned = input.source_byte_offset == 0;
+        const auto pipeline = ctx->shader_lib->get_mul_mat_fast_pipeline(c, input.overlap, aligned);
+        BICORE_CHECK(ctx->shader_lib->get_mul_mat_fast_pipeline(c, input.overlap, aligned).pipeline.Get() ==
                      pipeline.pipeline.Get());
         const auto & d = *static_cast<const ggml_webgpu_mul_mat_shader_decisions *>(pipeline.context.get());
         const auto selected = mode(input);
@@ -64,10 +67,16 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         BICORE_CHECK((pipeline.name.find("_half_pairs_m8") != std::string::npos) == (selected == 2));
         BICORE_CHECK(d.use_subgroup_matrix == input.subgroup);
         BICORE_CHECK(pipeline.name.ends_with("_packed_k64") == input.packed_half);
+        BICORE_CHECK(pipeline.name.ends_with("_n16_packed_k64") == input.packed_short_n);
         if (input.packed_half) {
             const bool one_column = input.expected_small_m == 4;
-            BICORE_CHECK(d.tile_m == 4 && d.tile_n == (one_column ? 1u : 4u) && d.tile_k == 64 &&
+            const uint32_t columns = one_column ? 1u : input.packed_short_n ? 2u : 4u;
+            BICORE_CHECK(d.tile_m == 4 && d.tile_n == columns && d.tile_k == 64 &&
                          d.wg_size == (one_column ? 32u : 64u));
+            if (input.packed_short_n) {
+                BICORE_CHECK(pipeline.pipeline.Get()->code.find("var acc1: vec4<f32>") != std::string::npos);
+                BICORE_CHECK(pipeline.pipeline.Get()->code.find("var acc2: vec4<f32>") == std::string::npos);
+            }
         }
         if (selected) {
             BICORE_CHECK(d.tile_m == (selected == 2 ? 8u : 4u) && d.tile_n == 4 && d.tile_k == 32 && d.wg_size == 64);
@@ -86,7 +95,7 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
                 BICORE_CHECK((production_dispatch(c, 65535, input.overlap, true) == std::array<uint32_t, 2>{1, 1}));
             }
         }
-        const bool vectorized = input.packed_half || (input.k % 4 == 0 && input.m % 4 == 0 &&
+        const bool vectorized = input.packed_half || (aligned && input.k % 4 == 0 && input.m % 4 == 0 &&
                                                       (input.left == GGML_TYPE_F32 || input.left == GGML_TYPE_F16));
         const auto key = std::tuple{input.left, input.right, vectorized, input.subgroup, input.overlap,
                                     selected,   d.tile_m,    d.tile_n,   d.tile_k,       d.wg_size};
@@ -101,7 +110,7 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
             const bool verify_pipeline =
                 input.expected_small_m.has_value() || input.expected_mode.has_value() || input.shared_bytes != 0;
             const auto expected_matvec = verify_pipeline ? std::optional{false} : std::nullopt;
-            BICORE_CHECK((production_dispatch(c, 65535, input.overlap, expected_matvec) ==
+            BICORE_CHECK((production_dispatch(c, 65535, input.overlap, expected_matvec, input.source_byte_offset) ==
                           std::array<uint32_t, 2>{input.expected_grid_x, 1}));
         } else if (valid_layout && !input.subgroup && input.m < 1000 && input.n < 1000 && input.batch2 < 100 &&
                    input.batch3 < 100) {
@@ -555,10 +564,8 @@ static void all(const std::filesystem::path & output) {
     };
     cases.push_back(f32(4608, 64, 19, 8191, false));
     cases.push_back(f32(4608, 64, 19, 8192, true));
-    cases.push_back(f32(4608, 64, 16, 8192, true));
     cases.push_back(f32(4608, 64, 33, 8192, true));
     cases.push_back(f32(4608, 64, 128, 8192, true));
-    cases.push_back(f32(4608, 64, 15, 8192, false));
     cases.push_back(f32(4608, 64, 129, 8192, false));
     cases.push_back(f32(4604, 64, 64, 8192, false));
     cases.push_back(f32(4608, 68, 64, 8192, false));
@@ -593,6 +600,33 @@ static void all(const std::filesystem::path & output) {
     cases.push_back(bf16_half(2560, 128, 64, 8192, true));
     cases.push_back(bf16_half(2560, 48, 64, 8192, true));
     cases.push_back(bf16_half(2560, 512, 128, 8192, true));
+    const auto short_dense = [&](ggml_type type, int64_t k, int64_t m, int64_t n, uint32_t shared, bool packed) {
+        auto test = f32(k, m, n, shared, packed);
+        test.left = type;
+        test.packed_short_n = packed;
+        return test;
+    };
+    cases.push_back(short_dense(GGML_TYPE_F32, 4608, 64, 5, 6144, true));
+    auto decode_dense = short_dense(GGML_TYPE_F32, 4608, 64, 4, 6144, false);
+    decode_dense.expected_grid_x = 0;
+    cases.push_back(decode_dense);
+    cases.push_back(short_dense(GGML_TYPE_F32, 4608, 64, 15, 6144, true));
+    cases.push_back(short_dense(GGML_TYPE_F32, 4608, 64, 16, 8192, true));
+    cases.push_back(short_dense(GGML_TYPE_F32, 4608, 64, 14, 6143, false));
+    cases.push_back(short_dense(GGML_TYPE_F32, 2304, 128, 14, 6144, true));
+    cases.push_back(short_dense(GGML_TYPE_BF16, 2304, 24, 14, 6144, true));
+    cases.push_back(short_dense(GGML_TYPE_BF16, 2304, 32, 9, 6144, true));
+    cases.push_back(short_dense(GGML_TYPE_BF16, 2304, 384, 16, 6144, true));
+    cases.push_back(short_dense(GGML_TYPE_BF16, 2304, 384, 17, 8192, false));
+    cases.push_back(short_dense(GGML_TYPE_BF16, 2304, 384, 14, 6143, false));
+    cases.push_back(short_dense(GGML_TYPE_BF16, 2304, 28, 14, 6144, false));
+    cases.push_back(short_dense(GGML_TYPE_BF16, 2368, 24, 14, 6144, false));
+    auto unaligned_dense = short_dense(GGML_TYPE_BF16, 2304, 24, 14, 8192, false);
+    unaligned_dense.source_byte_offset = 4;
+    cases.push_back(unaligned_dense);
+    auto overlapping_dense = short_dense(GGML_TYPE_F32, 4608, 64, 14, 8192, false);
+    overlapping_dense.overlap = true;
+    cases.push_back(overlapping_dense);
     auto packed_fallback = f32(4608, 64, 64, 8192, false);
     packed_fallback.overlap = true;
     cases.push_back(packed_fallback);

@@ -2432,3 +2432,19 @@ transpose with equivalent precision and dispatch behavior.
 - **Validation and removal** Compare the full masks on real vocabularies in
   host and Wasm runs, including partial UTF-8, EOG and lazy grammar states.
   Remove when upstream provides equivalent staging and filtering.
+
+## Packed short dense prefill
+
+- **Patch** `ggml-webgpu-dense-short-prefill.patch` against llama.cpp
+  `07ba74babd`. Applies to normal and profile WebGPU builds.
+- **Scope** Use two columns per lane for short, aligned F32 and BF16
+  projections with the covered K/M shapes. Use 6 KiB of workgroup storage
+  and the existing K64 loop.
+- **Contract** Preserve FP16 staging, F32 accumulation order and storage
+  bindings. Check full K tiles, vec4 row and buffer alignment, separate
+  input bindings and single-batch layout before selecting the tile. Pad
+  partial workgroup rows and columns with zeros before reading a binding.
+- **Validation and removal** Exercise both kernel geometries in the same
+  pipeline cache. Check partial row and column tiles, device storage limits,
+  alignment fallback and small inputs. Remove when upstream supplies an
+  equivalent short-input path.
