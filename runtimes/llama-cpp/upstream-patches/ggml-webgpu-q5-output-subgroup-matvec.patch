@@ -1,6 +1,6 @@
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -640,6 +640,28 @@
+@@ -640,6 +640,29 @@
      return sg;
  }
  
@@ -15,7 +15,8 @@
 +        !context.supports_subgroups || sg != context.max_subgroup_size || (sg != 16 && sg != 32) ||
 +        context.max_wg_size < 128 || context.matvec_epilogue != ggml_webgpu_shader_lib_context::matvec_post_op::none ||
 +        x->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 ||
-+        a->ne[0] != 6656 || a->ne[1] != 202048 || x->ne[0] != 6656 || dst->ne[0] != 202048 ||
++        !((a->ne[0] == 6656 && a->ne[1] == 202048) || (a->ne[0] == 2304 && a->ne[1] == 201024)) ||
++        x->ne[0] != a->ne[0] || dst->ne[0] != a->ne[1] ||
 +        x->ne[1] != 1 || dst->ne[1] != 1) {
 +        return 0;
 +    }
@@ -29,7 +30,7 @@
  
  // Keep tensor-shape admission independent of fixed or requested width policy.
  inline bool ggml_webgpu_q6_matvec_subgroup_eligible(const ggml_webgpu_shader_lib_context & context,
-@@ -3338,6 +3360,9 @@
+@@ -3338,6 +3361,9 @@
          }
          if (!key.subgroup_size) {
              key.subgroup_size = ggml_webgpu_q2_matvec_subgroup_size(context, key.use_mmvq, src_overlap);

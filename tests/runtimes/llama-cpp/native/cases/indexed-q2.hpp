@@ -33,6 +33,54 @@ static void check_weight_windows() {
     BICORE_CHECK(!ggml_webgpu_indexed_weight_windows(large, limits));
 }
 
+static void check_loader_placement() {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    transfer_cases::Memory memory(ggml_init({128 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(memory);
+    const auto get = reinterpret_cast<ggml_webgpu_get_expert_storage_v1_t>(
+        ggml_backend_reg_get_proc_address(&gpu.registry, GGML_WEBGPU_EXPERT_STORAGE_V1));
+    BICORE_CHECK(get);
+    const auto * optional = get();
+    auto & limits = gpu.context->global_ctx->capabilities.limits;
+    limits.maxBufferSize = 256 * 1024 * 1024;
+    limits.maxStorageBufferBindingSize = 128 * 1024 * 1024;
+
+    constexpr int64_t loader_tokens = 512;
+    auto * weight = ggml_new_tensor_3d(memory.get(), GGML_TYPE_Q2_0, down.width, down.rows, down.experts);
+    auto * input = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, down.width, down.selected, loader_tokens);
+    auto * ids = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, down.selected, loader_tokens);
+    auto * result = ggml_mul_mat_id(memory.get(), weight, input, ids);
+    auto probe = transfer_cases::Buffer(ggml_backend_buft_alloc_buffer(&gpu.type, 0), ggml_backend_buffer_free);
+    BICORE_CHECK(probe);
+    BICORE_CHECK(!optional->supports(&gpu.device, result));
+    weight->buffer = probe.get();
+    BICORE_CHECK(optional->supports(&gpu.device, result));
+    BICORE_CHECK(!ggml_backend_dev_supports_op(&gpu.device, result));
+    BICORE_CHECK(!weight->data && weight->buffer == probe.get());
+
+    const uint64_t bank_bytes = ggml_nbytes(weight);
+    limits.maxStorageBufferBindingSize = bank_bytes / 2;
+    BICORE_CHECK(optional->supports(&gpu.device, result));
+    limits.maxStorageBufferBindingSize -= 4;
+    BICORE_CHECK(!optional->supports(&gpu.device, result));
+    limits.maxStorageBufferBindingSize = bank_bytes;
+    limits.maxBufferSize = bank_bytes - 4;
+    BICORE_CHECK(!optional->supports(&gpu.device, result));
+    limits.maxBufferSize = 256 * 1024 * 1024;
+
+    auto * other_bank = ggml_new_tensor_3d(memory.get(), GGML_TYPE_Q2_0, down.width, down.rows, down.experts / 2);
+    other_bank->buffer = probe.get();
+    auto * other_result = ggml_mul_mat_id(memory.get(), other_bank, input, ids);
+    BICORE_CHECK(!optional->supports(&gpu.device, other_result));
+    transfer_cases::Backend foreign(transfer_cases::BackendKind::webgpu);
+    auto foreign_probe =
+        transfer_cases::Buffer(ggml_backend_buft_alloc_buffer(&foreign.type, 0), ggml_backend_buffer_free);
+    weight->buffer = foreign_probe.get();
+    BICORE_CHECK(!optional->supports(&gpu.device, result));
+    weight->buffer = nullptr;
+    other_bank->buffer = nullptr;
+}
+
 static void check_encoded(const Shape & shape, int64_t tokens, bool split, uint32_t subgroup_min, uint32_t subgroup_max,
                           uint32_t vector_width, uint32_t vector_rows) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
@@ -137,6 +185,7 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool split, uint3
 static void all() {
     check_registry();
     check_weight_windows();
+    check_loader_placement();
     check_encoded(small, 1, false, 16, 16, 64, 4);
     check_encoded(small, 1, true, 16, 16, 64, 4);
     check_encoded(small, 5, false, 16, 16, 0, 0);

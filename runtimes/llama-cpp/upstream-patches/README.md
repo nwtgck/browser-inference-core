@@ -1065,7 +1065,9 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   Decode and prefill use the same planner and source allocation. Loader
   metadata can select WebGPU on compatible devices. A packed tensor
   explicitly placed on a host buffer stays on that backend. Q2_0 keeps its
-  checked two-range limit and explicit placement policy.
+  checked two-range limit. The eligible shape for automatic file-load
+  placement is described in Checked allocation for automatically placed
+  expert weights below.
 - **Integration** Include the window count in the shader cache key and pass
   the word boundaries in the existing uniform. Read the original packed
   words without a copy or a new weight allocation. Each paired Q4_0 load
@@ -1082,9 +1084,11 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   for the WebGPU provider, against llama.cpp `07ba74babd`.
   Apply after indexed weight windows and the optional file-backed rows overlay.
 - **Scope** Only file and shard loads may automatically choose extra WebGPU
-  expert storage. Resolve the real model buffer allocations before mapping
-  or reading weights. Retry once with ordinary placement on a live device
-  when the allocation reports only out-of-memory.
+  expert storage. Alongside oversized expert banks, admit indexed Q2_0 banks
+  with K1152/M2304, 128 stored experts and eight selected experts after the
+  same binding, buffer, grid and scratch checks. Resolve the real model buffer
+  allocations before mapping or reading weights. Retry once with ordinary
+  placement on a live device when the allocation reports only out-of-memory.
 - **Contract** Successful allocations are reused directly. Scope status
   takes precedence over Dawn's buffer handle. Release provisional buffers
   before reopening files. Keep resident split encoding, explicit placement,
@@ -1726,11 +1730,12 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 ## Indexed Q2_0 GPU-resident weights
 
 - **Purpose:** execute indexed Q2_0 expert operations on WebGPU when model
-  loading has explicitly placed the weights there. A contiguous tensor can be
+  loading has placed the weights there. A contiguous tensor can be
   larger than a storage binding even when it fits in a single device buffer.
 - **Scope:** admit resident Q2_0 weights for the checked vector and matrix
-  paths. The loader's metadata probe continues to select its existing buffer
-  types. An explicit tensor-buffer override uses the existing model parameters.
+  paths. The optional expert allocator admits the checked K1152/M2304 banks
+  during file loading. An explicit tensor-buffer override uses the existing
+  model parameters.
 - **Contract:** bind one range when it fits, otherwise split it into two aligned,
   disjoint ranges on the same buffer. Route aligned word loads by the split
   offset. Validate limits, sizes, backing device, overlap, and matrix scratch.
@@ -1747,7 +1752,8 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   real encoder ranges, including foreign allocations. Software WebGPU compares
   decode and prefill output with CPU references. Total GPU memory availability
   and browser model throughput require measurement on the target device.
-- **No-patch alternative:** keep indexed Q2_0 on the CPU through default loading.
+- **No-patch alternative:** keep indexed Q2_0 on the CPU and omit optional
+  placement for this shape.
 - **Removal:** retire the stages when upstream can admit and bind these weights
   with equivalent layout and device checks. Review Q2_0 packing, matrix scratch,
   view ownership and indexed cache keys when updating upstream.
@@ -2274,7 +2280,7 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Patch** `ggml-webgpu-q5-output-subgroup-matvec.patch` against llama.cpp
   `07ba74babd`.
 - **Scope** Contiguous Q5_K × F32 → F32 single-token projection with
-  K6656/M202048 and a fixed 16- or 32-lane subgroup. Reuse the existing
+  K6656/M202048 or K2304/M201024 and a fixed 16- or 32-lane subgroup. Reuse the existing
   independent subgroup shader family and exclude source overlap, integer
   activation quantization, epilogues and batched operands.
 - **Contract** Preserve the weight format, bindings and allocation. The

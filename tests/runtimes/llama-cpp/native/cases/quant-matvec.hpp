@@ -656,8 +656,7 @@ static void check_dense_q2_matvecs(ggml_webgpu_shader_lib & library, const std::
     }
 }
 
-static void check_q5_output_matvec(ggml_webgpu_shader_lib & library) {
-    constexpr int64_t k = 6656, m = 202048;
+static void check_q5_output_matvec(ggml_webgpu_shader_lib & library, int64_t k, int64_t m) {
     for (const uint32_t sg : {16u, 32u}) {
         q4_current::Fixture f(GGML_TYPE_Q5_K, k, m);
         for (auto * tensor : {&f.a, &f.x, &f.dst}) {
@@ -725,7 +724,8 @@ static int run_quant_matvec_cases(int argc, char ** argv) {
         q6_current::packed_vec4(argv[1]);
         check_long_k_matvecs(library, argv[1]);
         check_dense_q2_matvecs(library, argv[1]);
-        check_q5_output_matvec(library);
+        check_q5_output_matvec(library, 6656, 202048);
+        check_q5_output_matvec(library, 2304, 201024);
         BICORE_CHECK(q4_checks + q6_checks > 9000 && created > 100);
         std::cout << "{\"status\":\"passed\",\"checks\":" << q4_checks + q6_checks << ",\"pipelines\":" << created
                   << "}\n";

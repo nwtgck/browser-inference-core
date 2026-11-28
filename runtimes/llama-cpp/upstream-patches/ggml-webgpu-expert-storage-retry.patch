@@ -46,7 +46,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  #include "ggml-webgpu-short-conv-residual.hpp"
  #include "ggml-webgpu-short-conv-dynamic.hpp"
  #include "ggml-webgpu-short-conv-state.hpp"
-@@ -7504,6 +7507,24 @@
+@@ -7504,6 +7507,27 @@
      return true;
  }
  
@@ -58,20 +58,23 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +static bool ggml_webgpu_expert_storage_supports(ggml_backend_dev_t dev, const ggml_tensor * op) {
 +    const auto * weight = op->src[0];
 +    const auto * allocation = weight ? weight->buffer : nullptr;
-+    // Only the file loader may choose to move an unallocated oversized bank.
++    // Only the file loader may choose optional placement for an unallocated bank.
 +    if (op->op != GGML_OP_MUL_MAT_ID || !weight || weight->data || !allocation ||
 +        !ggml_webgpu_empty_backend_probe(allocation) || allocation->buft != ggml_backend_dev_buffer_type(dev)) {
 +        return false;
 +    }
 +    const auto * ctx = static_cast<ggml_backend_webgpu_device_context *>(dev->context);
-+    return ggml_webgpu_indexed_weight_needs_windows(weight, ctx->webgpu_global_ctx->capabilities.limits) &&
-+           ggml_webgpu_indexed_weight_windows_supported(dev, op, ctx->webgpu_global_ctx);
++    const auto & global = ctx->webgpu_global_ctx;
++    const bool q2_down = weight->type == GGML_TYPE_Q2_0 && weight->ne[0] == 1152 &&
++                         weight->ne[1] == 2304 && weight->ne[2] == 128 && op->ne[1] == 8;
++    return (q2_down || ggml_webgpu_indexed_weight_needs_windows(weight, global->capabilities.limits)) &&
++           ggml_webgpu_indexed_weight_windows_supported(dev, op, global);
 +}
 +
  static bool ggml_backend_webgpu_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
      ggml_backend_webgpu_device_context * ctx = static_cast<ggml_backend_webgpu_device_context *>(dev->context);
  
-@@ -7523,20 +7544,10 @@
+@@ -7523,20 +7547,10 @@
      if (op->op == GGML_OP_MUL_MAT_ID && src0) {
          const auto & limits = ctx->webgpu_global_ctx->capabilities.limits;
          const bool q2 = src0->type == GGML_TYPE_Q2_0;
@@ -95,7 +98,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
                  return false;
              }
              return ggml_webgpu_indexed_weight_windows_supported(dev, op, ctx->webgpu_global_ctx);
-@@ -8056,8 +8067,87 @@
+@@ -8056,8 +8070,87 @@
      return 1;
  }
  
