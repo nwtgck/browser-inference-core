@@ -13,6 +13,8 @@ struct Case {
     bool packed_half = false;
     bool packed_short_n = false;
     uint32_t source_byte_offset = 0;
+    uint32_t max_wg_size = 256;
+    bool explicit_acc = false;
 };
 static unsigned mode(const Case & c) {
     if (c.expected_mode)
@@ -48,11 +50,15 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         a.ne[2] = a.ne[3] = 1;
         b.ne[2] = dst.ne[2] = input.batch2;
         b.ne[3] = dst.ne[3] = input.batch3;
+        if (input.explicit_acc) {
+            dst.op = GGML_OP_MUL_MAT;
+            BICORE_CHECK(ggml_prec_set_acc(&dst, GGML_PREC_F32));
+        }
         ggml_webgpu_shader_lib_context c{};
         c.src0 = &a;
         c.src1 = &b;
         c.dst = &dst;
-        c.max_wg_size = 256;
+        c.max_wg_size = input.max_wg_size;
         c.wg_mem_limit_bytes = input.shared_bytes;
         c.supports_subgroup_matrix = input.subgroup;
         c.min_subgroup_size = c.max_subgroup_size = 16;
@@ -64,7 +70,8 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         const auto & d = *static_cast<const ggml_webgpu_mul_mat_shader_decisions *>(pipeline.context.get());
         const auto selected = mode(input);
         BICORE_CHECK((pipeline.name.find("_half_pairs") != std::string::npos) == (selected != 0));
-        BICORE_CHECK((pipeline.name.find("_half_pairs_m8") != std::string::npos) == (selected == 2));
+        BICORE_CHECK((pipeline.name.find("_half_pairs_m8") != std::string::npos) == (selected >= 2));
+        BICORE_CHECK(pipeline.name.ends_with("_half_pairs_m8_partial_n") == (selected == 3));
         BICORE_CHECK(d.use_subgroup_matrix == input.subgroup);
         BICORE_CHECK(pipeline.name.ends_with("_packed_k64") == input.packed_half);
         BICORE_CHECK(pipeline.name.ends_with("_n16_packed_k64") == input.packed_short_n);
@@ -79,7 +86,7 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
             }
         }
         if (selected) {
-            BICORE_CHECK(d.tile_m == (selected == 2 ? 8u : 4u) && d.tile_n == 4 && d.tile_k == 32 && d.wg_size == 64);
+            BICORE_CHECK(d.tile_m == (selected >= 2 ? 8u : 4u) && d.tile_n == 4 && d.tile_k == 32 && d.wg_size == 64);
             BICORE_CHECK(pipeline.pipeline.Get()->code.find(
                              "array<vec2<f16>, (TILE_SRC0_SHMEM + TILE_SRC1_SHMEM) / 2u>") != std::string::npos);
         }
@@ -104,16 +111,16 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         for (const auto & item : cache)
             BICORE_CHECK(item.first == key || item.second != pipeline.pipeline.Get()->id);
         const bool valid_layout = input.k > 0 && input.k % ggml_blck_size(input.left) == 0 && input.m > 0 &&
-                                  input.n >= 5 && input.batch2 > 0 && input.batch3 > 0;
+                                  input.n > 0 && input.batch2 > 0 && input.batch3 > 0;
         if (input.expected_grid_x) {
             BICORE_CHECK(valid_layout && !input.subgroup);
             const bool verify_pipeline =
                 input.expected_small_m.has_value() || input.expected_mode.has_value() || input.shared_bytes != 0;
-            const auto expected_matvec = verify_pipeline ? std::optional{false} : std::nullopt;
+            const auto expected_matvec = verify_pipeline ? std::optional{input.n < 5} : std::nullopt;
             BICORE_CHECK((production_dispatch(c, 65535, input.overlap, expected_matvec, input.source_byte_offset) ==
                           std::array<uint32_t, 2>{input.expected_grid_x, 1}));
-        } else if (valid_layout && !input.subgroup && input.m < 1000 && input.n < 1000 && input.batch2 < 100 &&
-                   input.batch3 < 100) {
+        } else if (valid_layout && input.n >= 5 && !input.subgroup && input.m < 1000 && input.n < 1000 &&
+                   input.batch2 < 100 && input.batch3 < 100) {
             const uint64_t groups = ((input.m + d.tile_m * d.wg_size_m - 1) / (d.tile_m * d.wg_size_m)) *
                                     ((input.n + d.tile_n * d.wg_size_n - 1) / (d.tile_n * d.wg_size_n)) * input.batch2 *
                                     input.batch3;
@@ -403,6 +410,39 @@ static void all(const std::filesystem::path & output) {
         cases.push_back({GGML_TYPE_Q6_K, GGML_TYPE_F32, GGML_TYPE_F32, 256, m, 32});
     for (int64_t n : {4, 31, 32, 224, 225, 256, 257})
         cases.push_back({GGML_TYPE_Q6_K, GGML_TYPE_F32, GGML_TYPE_F32, 256, 64, n});
+    const auto q6_short = [](int64_t k, int64_t m, int64_t n, unsigned mode, uint32_t grid, uint32_t shared = 6144) {
+        Case test{GGML_TYPE_Q6_K, GGML_TYPE_F32, GGML_TYPE_F32, k, m, n, 1, 1, false, false, mode, grid};
+        test.shared_bytes = shared;
+        return test;
+    };
+    cases.push_back(q6_short(1024, 512, 4, 0, 128));
+    auto minimum_tile = q6_short(1024, 512, 5, 3, 8);
+    minimum_tile.max_wg_size = 64;
+    cases.push_back(minimum_tile);
+    cases.push_back(q6_short(1024, 512, 31, 3, 8));
+    cases.push_back(q6_short(1024, 512, 32, 2, 8));
+    cases.push_back(q6_short(1024, 512, 33, 2, 16));
+    cases.push_back(q6_short(2304, 3072, 14, 3, 48));
+    cases.push_back(q6_short(3072, 2304, 14, 3, 36));
+    cases.push_back(q6_short(768, 512, 14, 0, 16));
+    cases.push_back(q6_short(1024, 448, 14, 0, 14));
+    cases.push_back(q6_short(1024, 511, 14, 0, 16));
+    cases.push_back(q6_short(1024, 512, 14, 0, 16, 6143));
+    auto too_few_invocations = q6_short(1024, 512, 14, 0, 16);
+    too_few_invocations.max_wg_size = 63;
+    cases.push_back(too_few_invocations);
+    auto explicit_precision = q6_short(1024, 512, 14, 0, 16);
+    explicit_precision.explicit_acc = true;
+    cases.push_back(explicit_precision);
+    auto batched_short = q6_short(1024, 512, 14, 0, 32);
+    batched_short.batch2 = 2;
+    cases.push_back(batched_short);
+    auto overlapping_short = q6_short(1024, 512, 14, 0, 16);
+    overlapping_short.overlap = true;
+    cases.push_back(overlapping_short);
+    auto subgroup_short = q6_short(1024, 512, 14, 0, 0);
+    subgroup_short.subgroup = true;
+    cases.push_back(subgroup_short);
     for (const auto [batch2, batch3] : {std::pair{1, 1},
                                         {1, 7},
                                         {1, 8},

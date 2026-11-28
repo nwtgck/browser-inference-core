@@ -2448,3 +2448,19 @@ transpose with equivalent precision and dispatch behavior.
   pipeline cache. Check partial row and column tiles, device storage limits,
   alignment fallback and small inputs. Remove when upstream supplies an
   equivalent short-input path.
+
+## Short Q6_K prefill with paired shared loads
+
+- **Patch** `ggml-webgpu-q6-short-prefill.patch` against llama.cpp
+  `07ba74babd`. Applies to normal and profile WebGPU builds.
+- **Scope** For 5–31 input columns, permit the existing paired 64-row tile
+  on single-batch Q6_K projections with K at least 1024, complete Q6_K
+  blocks, and at least eight complete row groups.
+- **Contract** Keep F32 inputs and output, half staging and F32 accumulation
+  in K order. Require separated input bindings, default precision, 64
+  invocations and 6 KiB of workgroup storage. Reuse the partial-column
+  loader to zero invalid columns before accessing input.
+- **Validation and removal** Check the boundary of the short tile and its
+  cache entry in both builds. Compare generated kernels for short prompts
+  against an independent Q6_K decode and dot product. Remove when upstream
+  supplies equivalent short-input selection.
