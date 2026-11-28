@@ -688,6 +688,22 @@ not establish target-device speed.
   fused variant for this graph. Remove the patch when upstream provides an
   equivalent fusion with the same numerical behavior.
 
+## Softmax for single-workgroup depth scores
+
+- **Patch** `ggml-webgpu-depth-score-softmax.patch` against llama.cpp
+  `07ba74babd`.
+- **Scope** Fuse a private K2304 F32 matvec with a scaled, unmasked softmax
+  at depth 2–4 and 1, 3, or 4 query rows. Require one batch item,
+  default matvec precision and disjoint storage binding ranges.
+- **Contract** Preserve the vec4 accumulation and its workgroup or subgroup
+  reduction. Store the intermediate scores in workgroup memory and apply
+  the final two levels of the stock softmax reduction tree. Keep the
+  graph allocation and avoid extra GPU buffers.
+- **Validation and removal** Check production dispatch, physical ranges,
+  visible intermediate and device-limit fallbacks. Compare the emitted
+  outputs with the separate operators and an independent dot and softmax.
+  Remove when upstream has an equivalent fused epilogue.
+
 ## Paired-row concatenation before RMS normalization
 
 - **Patch** `ggml-webgpu-concat-rms.patch` against llama.cpp `07ba74babd`.

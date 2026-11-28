@@ -69,7 +69,9 @@ static void graph(uint32_t subgroup, Guard guard) {
         BICORE_CHECK(commands.dispatches.size() == commands.executed);
     };
     run();
-    const unsigned expected = guard == Guard::ordinary ? 6u : 12u + unsigned(guard == Guard::external_consumer);
+    // An observed normalized stack blocks whole-mix fusion. The second
+    // mix's score is still private and can use the score-softmax epilogue.
+    const unsigned expected = guard == Guard::ordinary ? 6u : 11u + unsigned(guard == Guard::external_consumer);
     BICORE_CHECK(commands.executed == expected);
     const auto & first_pipelines = gpu.context->depth_mix_pipelines[0];
     const auto & second_pipelines = gpu.context->depth_mix_pipelines[2];
@@ -156,7 +158,9 @@ static void view_reader(bool of_intermediate) {
     };
     // A scheduler slice can end before the reader and still shares the parent visit set.
     auto slice = ggml_graph_view(layout, 0, mix_end);
-    const unsigned mix_dispatches = of_intermediate ? 7 : 3;
+    // The observer reads the probabilities. The score that produces them
+    // stays private, so only the narrower score-softmax fusion can run.
+    const unsigned mix_dispatches = of_intermediate ? 6 : 3;
     run(&slice, mix_dispatches);
     run(layout, mix_dispatches + 1);
 }
@@ -273,7 +277,76 @@ static void staged_blend(int depth, int query_count, StagedBlendGuard guard, Sta
     }
 }
 
+static void staged_score() {
+    enum class Guard { none, observed, extra_bias, storage_limit };
+    struct Case {
+        int depth;
+        int queries;
+        bool subgroups;
+        bool fused;
+        Guard guard;
+    };
+    for (const auto & test : {
+             Case{2, 1, true, true, Guard::none},
+             Case{3, 3, false, true, Guard::none},
+             Case{4, 4, true, true, Guard::none},
+             Case{5, 1, true, false, Guard::none},
+             Case{2, 1, true, false, Guard::observed},
+             Case{2, 4, true, false, Guard::extra_bias},
+             Case{4, 3, true, false, Guard::storage_limit},
+         }) {
+        transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+        auto & capabilities = gpu.context->global_ctx->capabilities;
+        capabilities.supports_subgroups = test.subgroups;
+        capabilities.min_subgroup_size = capabilities.max_subgroup_size = test.subgroups ? 32 : 0;
+        auto & limits = capabilities.limits;
+        limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 1024;
+        if (test.guard == Guard::storage_limit) {
+            limits.maxComputeWorkgroupStorageSize = 4096;
+        }
+        const transfer_cases::Memory memory(ggml_init({128 * 1024, nullptr, true}), ggml_free);
+        auto * ctx = memory.get();
+        auto * state = input(ctx, test.depth);
+        auto * query = input(ctx, test.queries);
+        auto * score = ggml_mul_mat(ctx, state, query);
+        BICORE_CHECK(score);
+        constexpr float scale = 1.0f / 48.0f;
+        auto * probabilities =
+            ggml_soft_max_ext(ctx, score, nullptr, scale, test.guard == Guard::extra_bias ? -0.1f : 0.0f);
+        ggml_set_output(probabilities);
+        auto * graph = ggml_new_graph_custom(ctx, 16, false);
+        ggml_build_forward_expand(graph, probabilities);
+        if (test.guard == Guard::observed) {
+            auto * observer = ggml_dup(ctx, ggml_view_tensor(ctx, score));
+            ggml_set_output(observer);
+            ggml_build_forward_expand(graph, observer);
+        }
+        const auto allocator =
+            std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)>(ggml_gallocr_new(&gpu.type), ggml_gallocr_free);
+        BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator.get(), graph));
+        commands = {};
+        BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
+        ggml_backend_synchronize(&gpu.backend);
+        const auto & slots = gpu.context->bind_group_cache.slots;
+        BICORE_CHECK(slots[0].pipeline.Get()->name.ends_with("_depth_softmax") == test.fused);
+        BICORE_CHECK(commands.executed == (test.fused ? 1u : 2u + unsigned(test.guard == Guard::observed)));
+        if (test.fused) {
+            BICORE_CHECK(slots.size() == 1 && slots[0].bindings.size() == 4);
+            const auto & write = slots[0].bindings[2];
+            BICORE_CHECK(write.buffer.Get() == ggml_webgpu_tensor_buf(probabilities).Get() &&
+                         write.size >= ggml_nbytes(probabilities));
+            const auto & ubo = slots[0].bindings.back();
+            std::array<uint32_t, 17> words;
+            std::memcpy(words.data(), ubo.buffer.Get()->bytes.data() + ubo.offset, sizeof(words));
+            BICORE_CHECK(words[3] == test.depth && words[4] == test.queries &&
+                         words[16] == std::bit_cast<uint32_t>(scale));
+            BICORE_CHECK(commands.dispatches.front().x == 1 && commands.dispatches.front().y == 1);
+        }
+    }
+}
+
 static void all() {
+    staged_score();
     graph(0, Guard::ordinary);
     graph(16, Guard::ordinary);
     graph(32, Guard::ordinary);
