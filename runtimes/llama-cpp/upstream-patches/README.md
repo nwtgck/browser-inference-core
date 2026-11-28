@@ -2417,3 +2417,18 @@ transpose with equivalent precision and dispatch behavior.
   formats, including vocabulary fallback for IQ4_XS. Compare emitted results
   to GGML CPU dequantization and a double-precision dot product. Remove when
   upstream supplies equivalent selection.
+
+## Grammar candidate UTF-8 staging
+
+- **Patch** `llama-grammar-candidate-staging.patch` against llama.cpp
+  `07ba74babd`. Applies during source preparation for CPU and WebGPU runtimes.
+- **Scope** Append candidate codepoints to one temporary vector. Resolve
+  candidate pointers after the final append. Reject ASCII starts that miss
+  every active character rule before decoding the rest of those pieces.
+- **Contract** Preserve candidate order, logit masks and grammar state.
+  Keep the complete matching path for partial UTF-8 and stacks with token
+  rules. The temporary buffers belong to one apply call. EOG and lazy trigger
+  handling follow the existing paths.
+- **Validation and removal** Compare the full masks on real vocabularies in
+  host and Wasm runs, including partial UTF-8, EOG and lazy grammar states.
+  Remove when upstream provides equivalent staging and filtering.

@@ -1433,6 +1433,12 @@ export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
 }
 
 export const modelPatches = {
+  grammarCandidateStaging: {
+    file: 'llama-grammar-candidate-staging.patch',
+    target: 'llama',
+    reason: 'Stage grammar candidate codepoints together and reject impossible ASCII starts before decoding.',
+    files: ['src/llama-grammar.cpp'],
+  },
   gemma4SingleOutputRow: {
     file: 'gemma4-single-output-row.patch',
     target: 'llama',
