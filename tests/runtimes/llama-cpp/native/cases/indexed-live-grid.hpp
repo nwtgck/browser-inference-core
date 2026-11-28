@@ -173,7 +173,9 @@ static void check_activation(const Matrix & matrix, std::string_view vendor = {}
     BICORE_CHECK((pipeline.Get()->name.find("_stream_columns") != std::string::npos) == stream_columns);
     const bool iq2 =
         matrix.type == GGML_TYPE_IQ2_XXS || matrix.type == GGML_TYPE_IQ2_XS || matrix.type == GGML_TYPE_IQ2_S;
-    BICORE_CHECK((pipeline.Get()->name.find("_row_vectors") != std::string::npos) == (k_vec4 && iq2));
+    const bool iq3 = matrix.type == GGML_TYPE_IQ3_XXS || matrix.type == GGML_TYPE_IQ3_S;
+    const bool row_vectors = k_vec4 && (iq2 || (iq3 && matrix.tokens == 128));
+    BICORE_CHECK((pipeline.Get()->name.find("_row_vectors") != std::string::npos) == row_vectors);
     BICORE_CHECK(capped == direct && spontaneous_scopes.size() == 3 && pushes == prior_pushes + 3);
     deliver_scope();
     BICORE_CHECK(fixture.run(Grid::direct) == direct && spontaneous_scopes.size() == 2);
@@ -225,6 +227,12 @@ static void check_wider_quantized_prefill() {
             auto smaller = full;
             smaller.row_tile = 64;
             check_activation(smaller, "apple", 10495);
+        }
+        if (iq3) {
+            auto partial = full;
+            partial.tokens = 127;
+            partial.max_tiles = 155;
+            check_activation(partial, "apple", 10496, true);
         }
     }
     Matrix short_nv = nvfp4_broadcast;

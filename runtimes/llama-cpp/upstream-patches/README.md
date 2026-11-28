@@ -2538,3 +2538,17 @@ transpose with equivalent precision and dispatch behavior.
   binding limits. Replay both decode kernels and direct and staged prefill
   across every boundary with independent dequantization. Remove when upstream
   supports equivalent binding windows for these banks.
+
+## Output-row vectors for full IQ3 expert prefill batches
+
+- **Patch** `ggml-webgpu-iq3-prefill-row-vectors.patch` against llama.cpp
+  `07ba74babd`. Applies to normal and profile WebGPU builds.
+- **Scope** Reuse the existing four-row IQ2 accumulation layout for IQ3_XXS
+  and IQ3_S when the K32, 128-row tile is available for a 128-token batch.
+- **Contract** Reuse the same buffers, shared storage, decoding, and dispatch
+  geometry. Retain ascending K order in each F16 accumulator. IQ3_S keeps
+  one active column per lane in sparse expert tiles.
+- **Validation and removal** Check the 127/128-token transition, short-prefill
+  selection, and split bindings. Compare the emitted shaders using mixed
+  expert column counts and independent dequantization. Remove when upstream
+  has equivalent IQ3 tiles.

@@ -1,0 +1,164 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1894,7 +1894,7 @@
+     bool      iq4_paired_half;
+     bool      activation_vec4;
+     bool      iq3_stream_columns;
+-    bool      iq2_row_vectors;
++    bool      prefill_row_vectors;
+ 
+     bool operator==(const ggml_webgpu_mul_mat_id_pipeline_key & other) const {
+         return src0_type == other.src0_type && src1_type == other.src1_type && n_experts == other.n_experts &&
+@@ -1903,7 +1903,7 @@
+                f32_accumulator == other.f32_accumulator && tile_k == other.tile_k && tile_m == other.tile_m &&
+                extra_weight_bindings == other.extra_weight_bindings && iq4_paired_half == other.iq4_paired_half &&
+                activation_vec4 == other.activation_vec4 && iq3_stream_columns == other.iq3_stream_columns &&
+-               iq2_row_vectors == other.iq2_row_vectors;
++               prefill_row_vectors == other.prefill_row_vectors;
+     }
+ };
+ 
+@@ -1924,7 +1924,7 @@
+         ggml_webgpu_hash_combine(seed, key.iq4_paired_half);
+         ggml_webgpu_hash_combine(seed, key.activation_vec4);
+         ggml_webgpu_hash_combine(seed, key.iq3_stream_columns);
+-        ggml_webgpu_hash_combine(seed, key.iq2_row_vectors);
++        ggml_webgpu_hash_combine(seed, key.prefill_row_vectors);
+         return seed;
+     }
+ };
+@@ -4288,10 +4288,10 @@
+         key.iq3_stream_columns = iq3_type && key.src1_type == GGML_TYPE_F32 && !key.vectorized &&
+             key.tile_k == 32 && key.tile_m == double_row_tile_m && k > 0 && k % 256 == 0 &&
+             tokens >= 2 && tokens <= 32 && context.wg_mem_limit_bytes >= stream_shared_bytes;
+-        const bool iq2_type = key.src0_type == GGML_TYPE_IQ2_XXS || key.src0_type == GGML_TYPE_IQ2_XS ||
+-                              key.src0_type == GGML_TYPE_IQ2_S;
+-        // Pack consecutive output rows when the large-tile IQ2 path has a long input.
+-        key.iq2_row_vectors = iq2_type && key.src1_type == GGML_TYPE_F32 && !key.vectorized &&
++        const bool row_vector_type = (iq3_type && tokens == 128) || key.src0_type == GGML_TYPE_IQ2_XXS ||
++                                     key.src0_type == GGML_TYPE_IQ2_XS || key.src0_type == GGML_TYPE_IQ2_S;
++        // Pack consecutive output rows for long-input expert tiles.
++        key.prefill_row_vectors = row_vector_type && key.src1_type == GGML_TYPE_F32 && !key.vectorized &&
+             key.tile_k == 32 && key.tile_m == double_row_tile_m && k > 0 && k % 256 == 0 &&
+             tokens >= 64 && tokens <= 128;
+ 
+@@ -4418,12 +4418,15 @@
+         }
+         // The wide IQ3 path uses full K2304 tiles. IQ4 checks both dimensions and activation alignment.
+         const bool iq4_aligned = key.iq4_paired_half && key.activation_vec4;
+-        if (tile_k == 32 && key.tile_m == double_row_tile_m && (iq3_type || iq4_aligned || key.iq2_row_vectors)) {
++        if (tile_k == 32 && key.tile_m == double_row_tile_m && (iq3_type || iq4_aligned || key.prefill_row_vectors)) {
+             defines.push_back("BICORE_INDEXED_K_VEC4");
+             variant += "_k_vec4";
+         }
+-        if (key.iq2_row_vectors) {
+-            defines.push_back("BICORE_IQ2_ROW_VECTORS");
++        if (key.prefill_row_vectors) {
++            defines.push_back("BICORE_INDEXED_ROW_VECTORS");
++            if (iq3_type) {
++                defines.push_back("BICORE_IQ3_ROW_VECTORS");
++            }
+             variant += "_row_vectors";
+         }
+         if (key.iq3_stream_columns) {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+@@ -11,7 +11,7 @@
+ #define MUL_MAT_ID_ACC_TYPE f16
+ #endif
+ 
+-#ifdef BICORE_IQ2_ROW_VECTORS
++#ifdef BICORE_INDEXED_ROW_VECTORS
+ fn store_val(acc: array<array<vec4<f16>, TILE_M / 4u>, TILE_N>, tn: u32, tm: u32) -> f32 {
+     return f32(acc[tn][tm / 4u][tm % 4u]);
+ }
+@@ -104,6 +104,34 @@
+ var<workgroup> gathered_src1_offset: array<u32, TILE_N * WORKGROUP_SIZE_N>;
+ 
+ #ifdef INIT_SRC1_SHMEM_FLOAT
++#ifdef BICORE_IQ3_ROW_VECTORS
++struct PackedWeightRows {
++    x: vec4<f16>,
++    y: vec4<f16>,
++    z: vec4<f16>,
++    w: vec4<f16>,
++}
++
++fn read_weight_rows(base: u32) -> PackedWeightRows {
++    let a = weight_vectors[base];
++    let b = weight_vectors[base + K_PACKETS];
++    let c = weight_vectors[base + 2u * K_PACKETS];
++    let d = weight_vectors[base + 3u * K_PACKETS];
++    return PackedWeightRows(vec4<f16>(a.x, b.x, c.x, d.x), vec4<f16>(a.y, b.y, c.y, d.y),
++                            vec4<f16>(a.z, b.z, c.z, d.z), vec4<f16>(a.w, b.w, c.w, d.w));
++}
++
++fn accumulate_output_rows(weight: PackedWeightRows, activation: vec4<f16>, acc: vec4<f16>) -> vec4<f16> {
++    // Each lane keeps the original ascending-K accumulation order.
++    var sum = acc;
++    sum += weight.x * activation.x;
++    sum += weight.y * activation.y;
++    sum += weight.z * activation.z;
++    sum += weight.w * activation.w;
++    return sum;
++}
++#endif
++
+ fn init_shmem_id_src1(thread_id: u32, rest_token_n: u32, k_outer: u32) {
+     // The last active invocation can consume up to TILE_N columns. Keep its
+     // zero padding, and do not initialize columns no invocation can read.
+@@ -284,7 +312,7 @@
+     let output_row_base = offset_wg_m + local_m * TILE_M;
+     let output_col_base = local_n * TILE_N;
+ 
+-#ifdef BICORE_IQ2_ROW_VECTORS
++#ifdef BICORE_INDEXED_ROW_VECTORS
+     var acc: array<array<vec4<f16>, TILE_M / 4u>, TILE_N>;
+ #else
+     var acc: array<array<MUL_MAT_ID_ACC_TYPE, TILE_M>, TILE_N>;
+@@ -304,10 +332,18 @@
+ #ifdef BICORE_INDEXED_K_VEC4
+             for (var packet = 0u; packet < K_PACKETS; packet++) {
+                 let x = activation_vectors[local_n * K_PACKETS + packet];
++#ifdef BICORE_IQ3_ROW_VECTORS
++                for (var tm = 0u; tm < TILE_M / 4u; tm++) {
++                    let row = local_m * TILE_M + tm * 4u;
++                    let weight = read_weight_rows(row * K_PACKETS + packet);
++                    acc[0][tm] = accumulate_output_rows(weight, x, acc[0][tm]);
++                }
++#else
+                 for (var tm = 0u; tm < TILE_M; tm++) {
+                     let w = weight_vectors[(local_m * TILE_M + tm) * K_PACKETS + packet];
+                     acc[0][tm] = accumulate_k_packet(w, x, acc[0][tm]);
+                 }
++#endif
+             }
+ #else
+ #if defined(BICORE_IQ4_PAIRED_HALF) || defined(BICORE_INDEXED_ACTIVATION_VEC4)
+@@ -339,9 +375,15 @@
+                 for (var tn = 0u; tn < TILE_N; tn++) {
+                     activations[tn] = activation_vectors[(output_col_base + tn) * K_PACKETS + packet];
+                 }
+-#ifdef BICORE_IQ2_ROW_VECTORS
++#ifdef BICORE_INDEXED_ROW_VECTORS
+                 for (var tm = 0u; tm < TILE_M / 4u; tm++) {
+                     let row = local_m * TILE_M + tm * 4u;
++#ifdef BICORE_IQ3_ROW_VECTORS
++                    let weight = read_weight_rows(row * K_PACKETS + packet);
++                    for (var tn = 0u; tn < TILE_N; tn++) {
++                        acc[tn][tm] = accumulate_output_rows(weight, activations[tn], acc[tn][tm]);
++                    }
++#else
+                     let base = row * K_PACKETS + packet;
+                     let a = weight_vectors[base];
+                     let b = weight_vectors[base + K_PACKETS];
+@@ -361,6 +403,7 @@
+                         sums += ww * x.w;
+                         acc[tn][tm] = sums;
+                     }
++#endif
+                 }
+ #else
+                 for (var tm = 0u; tm < TILE_M; tm++) {
