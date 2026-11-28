@@ -2403,3 +2403,17 @@ transpose with equivalent precision and dispatch behavior.
 - **Validation and removal** Verify actual dispatch, cache and fallback
   selection and compare emitted shaders with an independent scalar reference.
   Remove when upstream supplies equivalent selection.
+
+## Ordinary IQ4_XS single-token projections
+
+- **Patch** `ggml-webgpu-iq4-xs-ordinary-decode.patch` against llama.cpp
+  `07ba74babd`, after the ordinary Q5_K decode patch.
+- **Scope** Share fixed 16-/32-lane subgroup selection for the same three
+  ordinary shapes with IQ4_XS. Keep large vocabulary selection specific to Q5_K.
+- **Contract** Use the same IQ4_XS decoder and bindings with no extra GPU
+  buffers. Reassociation can change F32 rounding. Preserve existing fallback
+  for other layouts, subgroup sizes and activation-quantized kernels.
+- **Validation and removal** Check cache and dispatch selection for both
+  formats, including vocabulary fallback for IQ4_XS. Compare emitted results
+  to GGML CPU dequantization and a double-precision dot product. Remove when
+  upstream supplies equivalent selection.

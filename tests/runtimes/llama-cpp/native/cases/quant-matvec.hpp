@@ -656,9 +656,10 @@ static void check_dense_q2_matvecs(ggml_webgpu_shader_lib & library, const std::
     }
 }
 
-static void check_q5_matvec(ggml_webgpu_shader_lib & library, int64_t k, int64_t m) {
+static void check_quantized_projection(ggml_webgpu_shader_lib & library, ggml_type type, int64_t k, int64_t m,
+                                       bool independent = true) {
     for (const uint32_t sg : {16u, 32u}) {
-        q4_current::Fixture f(GGML_TYPE_Q5_K, k, m);
+        q4_current::Fixture f(type, k, m);
         for (auto * tensor : {&f.a, &f.x, &f.dst}) {
             tensor->nb[0] = ggml_type_size(tensor->type);
             tensor->nb[1] = ggml_row_size(tensor->type, tensor->ne[0]);
@@ -674,13 +675,19 @@ static void check_q5_matvec(ggml_webgpu_shader_lib & library, int64_t k, int64_t
         const auto c = f.context<ggml_webgpu_shader_lib_context>();
         const auto candidate = library.get_mul_mat_vec_pipeline(c, false, false);
         const auto & shape = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(candidate.context.get());
+        if (!independent) {
+            const auto fallback = key();
+            BICORE_CHECK(!fallback.subgroup_size && !fallback.requested_subgroup_size &&
+                         fallback.workgroup_size == 256 && !shape.logical_subgroup_size);
+            continue;
+        }
         const uint32_t rows = (128 / sg) * 4;
         BICORE_CHECK(shape.logical_subgroup_size == sg && shape.wg_size == 128 && shape.outputs_per_wg == rows);
         BICORE_CHECK((production_dispatch(c, 65535, false) == std::array<uint32_t, 2>{uint32_t(m) / rows, 1}));
         BICORE_CHECK(library.get_mul_mat_vec_pipeline(c, false, false).pipeline.Get() == candidate.pipeline.Get());
 
         BICORE_CHECK(key(true).subgroup_size == 0);
-        BICORE_CHECK(ggml_webgpu_q5_matvec_subgroup_size(c, true, false) == 0);
+        BICORE_CHECK(ggml_webgpu_quantized_projection_subgroup_size(c, true, false) == 0);
         f.max_wg = 127;
         BICORE_CHECK(key().subgroup_size == 0);
         f.max_wg = 256;
@@ -727,11 +734,15 @@ static int run_quant_matvec_cases(int argc, char ** argv) {
         q6_current::packed_vec4(argv[1]);
         check_long_k_matvecs(library, argv[1]);
         check_dense_q2_matvecs(library, argv[1]);
-        check_q5_matvec(library, 6656, 202048);
-        check_q5_matvec(library, 2304, 201024);
-        check_q5_matvec(library, 2304, 1024);
-        check_q5_matvec(library, 2304, 3072);
-        check_q5_matvec(library, 3072, 2304);
+        check_quantized_projection(library, GGML_TYPE_Q5_K, 6656, 202048);
+        check_quantized_projection(library, GGML_TYPE_Q5_K, 2304, 201024);
+        for (const auto type : {GGML_TYPE_Q5_K, GGML_TYPE_IQ4_XS}) {
+            check_quantized_projection(library, type, 2304, 1024);
+            check_quantized_projection(library, type, 2304, 3072);
+            check_quantized_projection(library, type, 3072, 2304);
+        }
+        check_quantized_projection(library, GGML_TYPE_IQ4_XS, 6656, 202048, false);
+        check_quantized_projection(library, GGML_TYPE_IQ4_XS, 2304, 201024, false);
         BICORE_CHECK(q4_checks + q6_checks > 9000 && created > 100);
         std::cout << "{\"status\":\"passed\",\"checks\":" << q4_checks + q6_checks << ",\"pipelines\":" << created
                   << "}\n";
