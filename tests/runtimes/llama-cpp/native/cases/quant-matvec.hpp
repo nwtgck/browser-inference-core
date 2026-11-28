@@ -656,7 +656,7 @@ static void check_dense_q2_matvecs(ggml_webgpu_shader_lib & library, const std::
     }
 }
 
-static void check_q5_output_matvec(ggml_webgpu_shader_lib & library, int64_t k, int64_t m) {
+static void check_q5_matvec(ggml_webgpu_shader_lib & library, int64_t k, int64_t m) {
     for (const uint32_t sg : {16u, 32u}) {
         q4_current::Fixture f(GGML_TYPE_Q5_K, k, m);
         for (auto * tensor : {&f.a, &f.x, &f.dst}) {
@@ -680,7 +680,7 @@ static void check_q5_output_matvec(ggml_webgpu_shader_lib & library, int64_t k, 
         BICORE_CHECK(library.get_mul_mat_vec_pipeline(c, false, false).pipeline.Get() == candidate.pipeline.Get());
 
         BICORE_CHECK(key(true).subgroup_size == 0);
-        BICORE_CHECK(ggml_webgpu_q5_output_subgroup_size(c, true, false) == 0);
+        BICORE_CHECK(ggml_webgpu_q5_matvec_subgroup_size(c, true, false) == 0);
         f.max_wg = 127;
         BICORE_CHECK(key().subgroup_size == 0);
         f.max_wg = 256;
@@ -696,6 +696,9 @@ static void check_q5_output_matvec(ggml_webgpu_shader_lib & library, int64_t k, 
         f.x.ne[2] = f.dst.ne[2] = 2;
         BICORE_CHECK(key().subgroup_size == 0);
         f.x.ne[2] = f.dst.ne[2] = 1;
+        f.x.ne[1] = f.dst.ne[1] = 2;
+        BICORE_CHECK(key().subgroup_size == 0);
+        f.x.ne[1] = f.dst.ne[1] = 1;
         f.a.ne[1] = f.dst.ne[0] = m - 1;
         BICORE_CHECK(key().subgroup_size == 0);
         f.a.ne[1] = f.dst.ne[0] = m;
@@ -724,8 +727,11 @@ static int run_quant_matvec_cases(int argc, char ** argv) {
         q6_current::packed_vec4(argv[1]);
         check_long_k_matvecs(library, argv[1]);
         check_dense_q2_matvecs(library, argv[1]);
-        check_q5_output_matvec(library, 6656, 202048);
-        check_q5_output_matvec(library, 2304, 201024);
+        check_q5_matvec(library, 6656, 202048);
+        check_q5_matvec(library, 2304, 201024);
+        check_q5_matvec(library, 2304, 1024);
+        check_q5_matvec(library, 2304, 3072);
+        check_q5_matvec(library, 3072, 2304);
         BICORE_CHECK(q4_checks + q6_checks > 9000 && created > 100);
         std::cout << "{\"status\":\"passed\",\"checks\":" << q4_checks + q6_checks << ",\"pipelines\":" << created
                   << "}\n";

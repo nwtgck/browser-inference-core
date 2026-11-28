@@ -2389,3 +2389,17 @@ transpose with equivalent precision and dispatch behavior.
 - **Validation and removal** Check the aligned and scalar paths in the
   native provider and compare the emitted split-binding kernels. Remove
   when upstream provides the same workgroup layout.
+
+## Ordinary Q5_K single-token projections
+
+- **Patch** `ggml-webgpu-q5-ordinary-decode.patch` against llama.cpp
+  `07ba74babd`, after the Q5_K vocabulary projection patch.
+- **Scope** Apply the same independent fixed 16-/32-lane subgroup kernel
+  to K2304/M1024, K2304/M3072 and K3072/M2304.
+- **Contract** Keep the Q5_K decoder, tensor layout, bindings and buffer
+  allocations. The order of F32 additions can change. Batched, overlapping,
+  activation-quantized and incompatible subgroup configurations retain their
+  existing paths.
+- **Validation and removal** Verify actual dispatch, cache and fallback
+  selection and compare emitted shaders with an independent scalar reference.
+  Remove when upstream supplies equivalent selection.
