@@ -46,6 +46,10 @@ static void check_bounds(ggml_webgpu_shader_lib_context candidate) {
     BICORE_CHECK(accepted(invalid));
     invalid.max_storage_binding_bytes--;
     BICORE_CHECK(!accepted(invalid));
+    if (copied.type == GGML_TYPE_IQ1_S || copied.type == GGML_TYPE_IQ1_M) {
+        invalid.max_storage_binding_bytes = 128u * 1024 * 1024;
+        BICORE_CHECK(accepted(invalid) == (copied.type == GGML_TYPE_IQ1_S));
+    }
 }
 
 static void check_provider(ggml_type quant, int64_t k, int64_t input_rows, uint32_t sg_min, uint32_t sg_max,
@@ -143,6 +147,12 @@ static void all() {
         check_provider(quant, 2560, 1, 16, 16, true, 640, 10);
         check_provider(quant, 2560, 1, 32, 32, true, 640, 10);
         check_provider(quant, 2560, 1, 16, 32, true, 640, 10);
+    }
+    for (const auto quant : {GGML_TYPE_IQ1_S, GGML_TYPE_IQ1_M}) {
+        check_provider(quant, 2304, 1, 16, 16, true);
+        check_provider(quant, 2304, 1, 32, 32, true);
+        check_provider(quant, 2304, 1, 8, 32, false);
+        check_provider(quant, 2304, 8, 32, 32, false);
     }
     check_provider(GGML_TYPE_MXFP4, 2880, 1, 8, 16, true, 2880, 4);
     check_provider(GGML_TYPE_MXFP4, 2880, 4, 32, 32, true, 2880, 4);

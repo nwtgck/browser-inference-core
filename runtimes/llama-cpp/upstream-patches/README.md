@@ -1001,6 +1001,22 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   indexed subgroup execution. Recheck each format's template and the
   subgroup mapping after upstream updates.
 
+## Independent subgroups for indexed IQ1 decode
+
+- **Patch** `ggml-webgpu-indexed-iq1-subgroups.patch` against llama.cpp
+  `07ba74babd`.
+- **Scope** Use the existing independent indexed matvec for IQ1_S and IQ1_M
+  at K2304/M2304, eight selected experts, one token, and a shared F32
+  activation. Require a fixed subgroup width of 16 or 32 and use the
+  existing checks for physical binding ranges and dispatch limits.
+- **Contract** Each subgroup owns four output rows. Use the existing packed
+  decoders, parameters, and buffer bindings without a weight copy or scratch
+  buffer. F32 reduction order can differ from cooperative execution.
+- **Validation and removal** Compare actual dispatch and binding ranges,
+  then compare both emitted kernels with GGML's CPU dequantizers including
+  repeated and skipped expert IDs. Remove the patch when upstream provides
+  equivalent indexed subgroup selection.
+
 ## Portable subgroup widths for indexed decode
 
 - **Patch** `ggml-webgpu-indexed-portable-subgroups.patch` against llama.cpp
