@@ -96,6 +96,10 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     limits.maxBufferSize = plan->total() - 1;
     BICORE_CHECK(!storage_policy.supports(&gpu.device, load_op));
     limits.maxBufferSize = old_max;
+    if (plan->third) {
+        limits.maxStorageBufferBindingSize = (plan->total() - 1) / 3;
+        BICORE_CHECK(!storage_policy.supports(&gpu.device, load_op));
+    }
     limits.maxStorageBufferBindingSize = plan->total();
     BICORE_CHECK(!storage_policy.supports(&gpu.device, load_op));
     limits.maxStorageBufferBindingSize = binding_cap;
@@ -163,9 +167,12 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
         BICORE_CHECK(boundaries[1] == (plan->first + plan->second) / 4);
     }
     const auto & shader = *main.pipeline.Get();
-    BICORE_CHECK(shader.name.find(shape.extra_bindings == 2 ? "_split_weights3" : "_split_weights") !=
-                 std::string::npos);
+    BICORE_CHECK(shader.name.find("_split_weights") != std::string::npos);
+    BICORE_CHECK((shader.name.find("_split_weights3") != std::string::npos) == (shape.extra_bindings == 2));
     const bool iq2 = shape.type == GGML_TYPE_IQ2_XXS || shape.type == GGML_TYPE_IQ2_XS || shape.type == GGML_TYPE_IQ2_S;
+    const bool iq3 = shape.type == GGML_TYPE_IQ3_XXS || shape.type == GGML_TYPE_IQ3_S;
+    const bool stream_columns = iq3 && tokens > 1 && tokens <= 32 && workgroup_storage >= 10512;
+    BICORE_CHECK((shader.name.find("_stream_columns") != std::string::npos) == stream_columns);
     BICORE_CHECK((shader.name.find("_row_vectors") != std::string::npos) == (iq2 && tokens == 128));
     if (tokens == 1) {
         BICORE_CHECK((shader.name.find("_independent_sg32") != std::string::npos) == subgroups);
@@ -206,6 +213,18 @@ static void all() {
         check_encoded(three_windows, 14, true, true, 32768, 80 * 1024 * 1024);
         check_encoded(three_windows, 128, true, true, 32768, 80 * 1024 * 1024);
     }
+    constexpr Shape iq3_xxs_two{GGML_TYPE_IQ3_XXS, 2304, 2304, 128, 8, 1, 64, 1};
+    constexpr Shape iq3_xxs_three{GGML_TYPE_IQ3_XXS, 2304, 2304, 128, 8, 1, 43, 2};
+    constexpr Shape iq3_s_three{GGML_TYPE_IQ3_S, 2304, 2304, 128, 8, 1, 43, 2};
+    check_encoded(iq3_xxs_two, 1);
+    check_encoded(iq3_xxs_two, 14, true, true);
+    check_encoded(iq3_xxs_two, 14, true, true, 10496);
+    check_encoded(iq3_xxs_three, 128, true, true, 32768, 96 * 1024 * 1024);
+    check_encoded(iq3_s_three, 1);
+    check_encoded(iq3_s_three, 1, false);
+    check_encoded(iq3_s_three, 14);
+    check_encoded(iq3_s_three, 14, true, true, 10496);
+    check_encoded(iq3_s_three, 128, true, true);
 }
 
 } // namespace indexed_weight_window_cases

@@ -2524,3 +2524,17 @@ transpose with equivalent precision and dispatch behavior.
 - **Validation and removal** Check token and storage thresholds, dispatch and
   split bindings with the native provider, and replay the emitted WGSL against
   independent dequantization. Remove when upstream has equivalent IQ2 tiles.
+
+## Split bindings for IQ3 expert banks
+
+- **Patch** `ggml-webgpu-indexed-iq3-weight-windows.patch` against llama.cpp
+  `07ba74babd`. Applies to normal and profile WebGPU builds.
+- **Scope** Admit K2304 × M2304 × E128 IQ3_XXS and IQ3_S weights to the
+  existing indexed loader and encoder for two or three storage bindings.
+- **Contract** Bind contiguous ranges of one GPUBuffer at aligned expert
+  boundaries. Retain allocation, ownership and operator checks, the
+  device's whole-buffer limit, and the current single-binding route.
+- **Validation and removal** Check placement and both dispatch routes across
+  binding limits. Replay both decode kernels and direct and staged prefill
+  across every boundary with independent dequantization. Remove when upstream
+  supports equivalent binding windows for these banks.
