@@ -2464,3 +2464,18 @@ transpose with equivalent precision and dispatch behavior.
   cache entry in both builds. Compare generated kernels for short prompts
   against an independent Q6_K decode and dot product. Remove when upstream
   supplies equivalent short-input selection.
+
+## Storage binding windows for IQ2 expert banks
+
+- **Patch** `ggml-webgpu-indexed-iq2-weight-windows.patch` against llama.cpp
+  `07ba74babd`. Applies to normal and profile WebGPU builds.
+- **Scope** Reuse weight windows for K2304 × M2304 × E128 banks in IQ2_XXS,
+  IQ2_XS and IQ2_S when a single storage binding cannot address the bank.
+- **Contract** Bind aligned, disjoint expert ranges of the same buffer.
+  Preserve precision and the checked loader, allocation, buffer and binding
+  limits. Use the existing placement recovery when the bank cannot be kept
+  on the GPU.
+- **Validation and removal** Check loader probes, ownership, size limits,
+  and encoded decode and prefill bindings. Replay each format across the
+  split boundaries with independent dequantization. Remove when upstream
+  supports equivalent binding windows for these banks.

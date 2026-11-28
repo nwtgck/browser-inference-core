@@ -21,7 +21,7 @@ constexpr uint64_t alignment = 256;
 constexpr uint64_t storage_cap = 128 * 1024 * 1024;
 
 static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = true, bool indirect = false,
-                          uint32_t workgroup_storage = 32768) {
+                          uint32_t workgroup_storage = 32768, uint64_t binding_cap = storage_cap) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     gpu.type.iface.get_name = ggml_backend_webgpu_buffer_type_get_name;
     transfer_cases::Memory memory(ggml_init({128 * 1024, nullptr, true}), ggml_free);
@@ -30,7 +30,7 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     auto & caps = global.capabilities;
     auto & limits = caps.limits;
     limits.maxBufferSize = 512 * 1024 * 1024;
-    limits.maxStorageBufferBindingSize = storage_cap;
+    limits.maxStorageBufferBindingSize = binding_cap;
     limits.maxComputeWorkgroupStorageSize = workgroup_storage;
     caps.supports_subgroups = subgroups;
     caps.min_subgroup_size = 8;
@@ -96,6 +96,9 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     limits.maxBufferSize = plan->total() - 1;
     BICORE_CHECK(!storage_policy.supports(&gpu.device, load_op));
     limits.maxBufferSize = old_max;
+    limits.maxStorageBufferBindingSize = plan->total();
+    BICORE_CHECK(!storage_policy.supports(&gpu.device, load_op));
+    limits.maxStorageBufferBindingSize = binding_cap;
     weights->buffer = nullptr;
 
     std::vector<transfer_cases::Buffer> storage;
@@ -191,6 +194,14 @@ static void all() {
     check_encoded(nvfp4_gate, 128, true, true);
     check_encoded(iq4_gate, 19, true, true, 16384);
     check_encoded(nvfp4_gate, 128, true, true, 16384);
+    for (const auto type : {GGML_TYPE_IQ2_XXS, GGML_TYPE_IQ2_XS, GGML_TYPE_IQ2_S}) {
+        const Shape two_windows{type, 2304, 2304, 128, 8, 1, 64, 1};
+        check_encoded(two_windows, 1);
+        check_encoded(two_windows, 14);
+        const Shape three_windows{type, 2304, 2304, 128, 8, 1, 43, 2};
+        check_encoded(three_windows, 1, true, false, 32768, 80 * 1024 * 1024);
+        check_encoded(three_windows, 14, true, true, 32768, 80 * 1024 * 1024);
+    }
 }
 
 } // namespace indexed_weight_window_cases
