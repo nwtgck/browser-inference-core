@@ -1,0 +1,165 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -4754,6 +4754,54 @@
+     return true;
+ }
+ 
++static std::optional<webgpu_encoded_op> ggml_webgpu_rms_pair(
++        webgpu_context & ctx, const ggml_tensor * left, const ggml_tensor * right, const ggml_tensor * out,
++        int pair_stride_axis, float left_eps, float right_eps) {
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    if (limits.maxComputeInvocationsPerWorkgroup < 128u || limits.maxComputeWorkgroupSizeX < 128u ||
++        limits.maxComputeWorkgroupStorageSize < 128u * 2u * sizeof(float) ||
++        limits.maxStorageBuffersPerShaderStage < 3u || limits.maxBindingsPerBindGroup < 4u ||
++        !limits.maxUniformBuffersPerShaderStage || limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES) {
++        return std::nullopt;
++    }
++
++    const std::array tensors = {left, right, out};
++    std::array<webgpu_rms_scale_binding, tensors.size()> bindings;
++    const uint32_t rows = uint32_t(left->ne[pair_stride_axis]);
++    for (size_t i = 0; i < tensors.size(); ++i) {
++        uint64_t bytes;
++        uint32_t elements, checked_rows;
++        if (!rms_scale_layout(tensors[i], i == 2, bytes, elements, checked_rows) ||
++            tensors[i]->nb[pair_stride_axis] % (4 * sizeof(float)) ||
++            !ggml_webgpu_rms_scale_binding(ctx, tensors[i], bytes, bindings[i]) ||
++            bindings[i].element_offset % 4u) {
++            return std::nullopt;
++        }
++        for (size_t j = 0; j < i; ++j) {
++            if (bindings[i].buffer.Get() == bindings[j].buffer.Get() &&
++                !rms_scale_disjoint(bindings[i].offset, bindings[i].size, bindings[j].offset, bindings[j].size)) {
++                return std::nullopt;
++            }
++        }
++    }
++    uint32_t x, y;
++    if (!rms_scale_grid(2u * uint64_t(rows), limits.maxComputeWorkgroupsPerDimension, x, y)) {
++        return std::nullopt;
++    }
++    const std::array<uint32_t, 10> params = {
++        bindings[0].element_offset / 4u, bindings[1].element_offset / 4u, bindings[2].element_offset / 4u,
++        uint32_t(left->nb[pair_stride_axis] / (4 * sizeof(float))), uint32_t(right->nb[pair_stride_axis] / (4 * sizeof(float))),
++        uint32_t(out->nb[pair_stride_axis] / (4 * sizeof(float))), uint32_t(left->ne[0]), rows,
++        ggml_webgpu_u32_from_f32(left_eps), ggml_webgpu_u32_from_f32(right_eps),
++    };
++    std::array<wgpu::BindGroupEntry, tensors.size()> entries;
++    for (uint32_t i = 0; i < bindings.size(); ++i) {
++        const auto & binding = bindings[i];
++        entries[i] = ggml_webgpu_make_bind_group_entry(i, binding.buffer, binding.offset, binding.size);
++    }
++    return ggml_backend_webgpu_build(ctx, ctx->shader_lib->get_rms_concat_pipeline(), params, entries, x, y);
++}
++
+ static std::optional<webgpu_encoded_op> ggml_webgpu_rms_concat(
+         webgpu_context & ctx, const ggml_cgraph & graph, int first,
+         webgpu_fusion_view_sources & views, int & num_encoded_ops) {
+@@ -4790,51 +4838,50 @@
+         return std::nullopt;
+     }
+ 
+-    const auto & limits = ctx->global_ctx->capabilities.limits;
+-    if (limits.maxComputeInvocationsPerWorkgroup < 128u || limits.maxComputeWorkgroupSizeX < 128u ||
+-        limits.maxComputeWorkgroupStorageSize < 128u * 2u * sizeof(float) ||
+-        limits.maxStorageBuffersPerShaderStage < 3u || limits.maxBindingsPerBindGroup < 4u ||
+-        !limits.maxUniformBuffersPerShaderStage || limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES) {
+-        return std::nullopt;
+-    }
+-
+-    const std::array tensors = {left, right, static_cast<const ggml_tensor *>(out)};
+-    std::array<webgpu_rms_scale_binding, tensors.size()> bindings;
+-    uint32_t rows = 0;
+-    for (size_t i = 0; i < tensors.size(); ++i) {
+-        uint64_t bytes;
+-        uint32_t elements;
+-        if (!rms_scale_layout(tensors[i], i == 2, bytes, elements, rows) ||
+-            tensors[i]->nb[1] % (4 * sizeof(float)) ||
+-            !ggml_webgpu_rms_scale_binding(ctx, tensors[i], bytes, bindings[i]) ||
+-            bindings[i].element_offset % 4u) {
+-            return std::nullopt;
+-        }
+-        for (size_t j = 0; j < i; ++j) {
+-            if (bindings[i].buffer.Get() == bindings[j].buffer.Get() &&
+-                !rms_scale_disjoint(bindings[i].offset, bindings[i].size, bindings[j].offset, bindings[j].size)) {
+-                return std::nullopt;
+-            }
+-        }
+-    }
+-    uint32_t x, y;
+-    if (!rms_scale_grid(2u * uint64_t(rows), limits.maxComputeWorkgroupsPerDimension, x, y)) {
+-        return std::nullopt;
+-    }
+-    std::vector<uint32_t> params = {
+-        bindings[0].element_offset / 4u, bindings[1].element_offset / 4u, bindings[2].element_offset / 4u,
+-        uint32_t(left->nb[1] / (4 * sizeof(float))), uint32_t(right->nb[1] / (4 * sizeof(float))),
+-        uint32_t(out->nb[1] / (4 * sizeof(float))), uint32_t(left->ne[0]), rows,
+-        ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(a, 0)), ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(b, 0)),
+-    };
+-    std::vector<wgpu::BindGroupEntry> entries;
+-    entries.reserve(bindings.size());
+-    for (uint32_t i = 0; i < bindings.size(); ++i) {
+-        const auto & binding = bindings[i];
+-        entries.push_back(ggml_webgpu_make_bind_group_entry(i, binding.buffer, binding.offset, binding.size));
+-    }
+-    num_encoded_ops = last - first + 1;
+-    return ggml_backend_webgpu_build(ctx, ctx->shader_lib->get_rms_concat_pipeline(), params, entries, x, y);
++    auto encoded = ggml_webgpu_rms_pair(ctx, left, right, out, 1, ggml_get_op_params_f32(a, 0),
++                                           ggml_get_op_params_f32(b, 0));
++    if (encoded) {
++        num_encoded_ops = last - first + 1;
++    }
++    return encoded;
++}
++
++static std::optional<webgpu_encoded_op> ggml_webgpu_concat_rms(
++        webgpu_context & ctx, const ggml_cgraph & graph, int first,
++        webgpu_fusion_view_sources & views, int & num_encoded_ops) {
++    const int last = first + 1;
++    // The flattening view identifies the paired-row input pattern and
++    // leaves other consumers to the RMS epilogue fusions.
++    if (last >= graph.n_nodes - 1 || graph.nodes[last]->op != GGML_OP_RMS_NORM ||
++        graph.nodes[last + 1]->op != GGML_OP_RESHAPE || graph.nodes[last + 1]->src[0] != graph.nodes[last]) {
++        return {};
++    }
++    const auto * concat = graph.nodes[first];
++    const auto * out = graph.nodes[last];
++    const auto * left = concat->src[0];
++    const auto * right = concat->src[1];
++    if (!left || !right || out->src[0] != concat || out->view_src || concat->view_src ||
++        concat->type != GGML_TYPE_F32 || !ggml_is_contiguous(concat) ||
++        !(out->flags & GGML_TENSOR_FLAG_COMPUTE) || !ggml_are_same_shape(left, right) ||
++        left->ne[1] != 1 || left->ne[3] != 1 || left->ne[0] % 4 ||
++        out->ne[0] != left->ne[0] || out->ne[1] != 2 || out->ne[2] != left->ne[2] || out->ne[3] != 1 ||
++        !ggml_are_same_shape(out, concat)) {
++        return {};
++    }
++    constexpr ggml_op ops[] = {GGML_OP_CONCAT, GGML_OP_RMS_NORM};
++    const int indices[] = {first, last};
++    if (!ggml_can_fuse_subgraph_ext(&graph, indices, 2, ops, &last, 1) || views.contains(concat)) {
++        return {};
++    }
++
++    // The two output rows per token occupy the same contiguous span as
++    // the two halves of a flattened row in RMS_CONCAT.
++    const float epsilon = ggml_get_op_params_f32(out, 0);
++    auto encoded = ggml_webgpu_rms_pair(ctx, left, right, out, 2, epsilon, epsilon);
++    if (encoded) {
++        num_encoded_ops = 2;
++    }
++    return encoded;
+ }
+ 
+ static std::optional<webgpu_encoded_op> ggml_webgpu_row_norm_scale(webgpu_context & ctx,
+@@ -6026,6 +6073,11 @@
+             return ggml_webgpu_add_id(ctx, src0, src1, src2, node);
+         case GGML_OP_CONCAT:
+             if (auto fused = ggml_webgpu_short_conv_state(ctx, cgraph, node_idx, num_encoded_ops)) { return fused; }
++            if (ggml_get_op_params_i32(node, 0) == 1 && node->ne[1] == 2) {
++                if (auto fused = ggml_webgpu_concat_rms(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) {
++                    return fused;
++                }
++            }
+             if (node->ne[0] == depth_mix::width && node->ne[1] == 2) {
+                 if (auto fused = ggml_webgpu_depth_mix(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+             }

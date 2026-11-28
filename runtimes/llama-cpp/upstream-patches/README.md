@@ -688,6 +688,23 @@ not establish target-device speed.
   fused variant for this graph. Remove the patch when upstream provides an
   equivalent fusion with the same numerical behavior.
 
+## Paired-row concatenation before RMS normalization
+
+- **Patch** `ggml-webgpu-concat-rms.patch` against llama.cpp `07ba74babd`.
+  It reuses the earlier paired RMS kernel and its range checks.
+- **Scope** Normalize the rows of an axis-1 F32 concat of two equal
+  single-row tensors per batch item. The concat is private, the next
+  consumer reshapes the result, and vector offsets and strides must fit the
+  device's physical binding ranges without overlap.
+- **Contract** Each workgroup reads one original row and writes the
+  matching output row with the existing RMS reduction order. Preserve
+  graph allocation and leave the existing RMS epilogues available for
+  other consumers. The fusion needs no extra GPU buffers.
+- **Validation and removal** Verify actual dispatch with packed and
+  strided inputs and compare the emitted kernels to the two stock
+  operations. Retain the individual operators for unsupported layouts.
+  Remove when upstream provides equivalent paired-row normalization.
+
 ## Shared packed words in subgroup and indexed Q8_0 matvecs
 
 - **Patch** `ggml-webgpu-q8-decode-paired-words.patch` against llama.cpp
