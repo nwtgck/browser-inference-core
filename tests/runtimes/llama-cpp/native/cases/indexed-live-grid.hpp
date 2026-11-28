@@ -158,7 +158,7 @@ static void deliver_scope() {
 }
 
 static void check_activation(const Matrix & matrix, std::string_view vendor = {}, uint32_t shared_bytes = 32768,
-                             bool k_vec4 = false) {
+                             bool k_vec4 = false, bool stream_columns = false) {
     Graph fixture(matrix, vendor);
     auto & limits = fixture.gpu.context->global_ctx->capabilities.limits;
     limits.maxComputeWorkgroupStorageSize = shared_bytes;
@@ -170,6 +170,7 @@ static void check_activation(const Matrix & matrix, std::string_view vendor = {}
     const auto direct = fixture.run(Grid::direct);
     const auto & pipeline = fixture.gpu.context->bind_group_cache.slots[1].pipeline;
     BICORE_CHECK((pipeline.Get()->name.find("_k_vec4") != std::string::npos) == k_vec4);
+    BICORE_CHECK((pipeline.Get()->name.find("_stream_columns") != std::string::npos) == stream_columns);
     BICORE_CHECK(capped == direct && spontaneous_scopes.size() == 3 && pushes == prior_pushes + 3);
     deliver_scope();
     BICORE_CHECK(fixture.run(Grid::direct) == direct && spontaneous_scopes.size() == 2);
@@ -215,7 +216,7 @@ static void check_wider_quantized_prefill() {
         auto tail = full;
         tail.tokens = 19;
         tail.max_tiles = 128;
-        check_activation(tail, "nvidia", 16384, k_vec4);
+        check_activation(tail, "nvidia", 16384, k_vec4, k_vec4);
         if (k_vec4) {
             auto smaller = full;
             smaller.row_tile = 64;
@@ -234,6 +235,28 @@ static void check_wider_quantized_prefill() {
     Graph direct_nv(short_nv);
     direct_nv.run(Grid::direct);
     BICORE_CHECK(spontaneous_scopes.empty());
+}
+
+static void check_iq3_stream_columns() {
+    const Matrix short_xxs{GGML_TYPE_IQ3_XXS, 2304, 2304, 128, 8, 1, 128, 112, GGML_PREC_UNDEFINED, 14};
+    check_activation(short_xxs, "apple", 10512, true, true);
+    check_activation(short_xxs, "apple", 10511, true);
+    auto longer = short_xxs;
+    longer.tokens = 33;
+    longer.max_tiles = 132;
+    check_activation(longer, "apple", 32768, true);
+
+    Graph fixture(short_xxs, "apple");
+    auto & global = *fixture.gpu.context->global_ctx;
+    global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
+    auto & shared_bytes = global.capabilities.limits.maxComputeWorkgroupStorageSize;
+    shared_bytes = 10512;
+    const auto sparse = fixture.run(Grid::direct);
+    shared_bytes = 10511;
+    const auto staged = fixture.run(Grid::direct);
+    BICORE_CHECK(sparse != staged);
+    shared_bytes = 10512;
+    BICORE_CHECK(fixture.run(Grid::direct) == sparse);
 }
 
 static void check_rejection() {
@@ -297,6 +320,7 @@ static void all() {
     BICORE_CHECK(spontaneous_scopes.empty());
     check_partial_iq4();
     check_wider_quantized_prefill();
+    check_iq3_stream_columns();
     check_rejection();
     check_teardown();
 }

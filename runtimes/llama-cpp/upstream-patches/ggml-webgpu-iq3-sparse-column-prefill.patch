@@ -1,0 +1,358 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1892,6 +1892,7 @@
+     uint32_t  extra_weight_bindings;
+     bool      iq4_paired_half;
+     bool      activation_vec4;
++    bool      iq3_stream_columns;
+ 
+     bool operator==(const ggml_webgpu_mul_mat_id_pipeline_key & other) const {
+         return src0_type == other.src0_type && src1_type == other.src1_type && n_experts == other.n_experts &&
+@@ -1899,7 +1900,7 @@
+                subgroup_size == other.subgroup_size && vectorized == other.vectorized &&
+                f32_accumulator == other.f32_accumulator && tile_k == other.tile_k && tile_m == other.tile_m &&
+                extra_weight_bindings == other.extra_weight_bindings && iq4_paired_half == other.iq4_paired_half &&
+-               activation_vec4 == other.activation_vec4;
++               activation_vec4 == other.activation_vec4 && iq3_stream_columns == other.iq3_stream_columns;
+     }
+ };
+ 
+@@ -1919,6 +1920,7 @@
+         ggml_webgpu_hash_combine(seed, key.extra_weight_bindings);
+         ggml_webgpu_hash_combine(seed, key.iq4_paired_half);
+         ggml_webgpu_hash_combine(seed, key.activation_vec4);
++        ggml_webgpu_hash_combine(seed, key.iq3_stream_columns);
+         return seed;
+     }
+ };
+@@ -4274,6 +4276,13 @@
+                               context.indexed_src1_vec4_aligned && key.tile_m == double_row_tile_m &&
+                               key.tile_k % 4u == 0 && k % key.tile_k == 0 && m % output_rows == 0;
+ 
++        const bool iq3_type = key.src0_type == GGML_TYPE_IQ3_XXS || key.src0_type == GGML_TYPE_IQ3_S;
++        // WebGPU counts a separate workgroup u32 as a 16-byte allocation.
++        constexpr uint32_t stream_shared_bytes = sizeof(ggml_fp16_t) * 32u * (2u * wide_rows + cols) +
++                                                 2u * sizeof(uint32_t) * cols + 16u;
++        key.iq3_stream_columns = iq3_type && key.src1_type == GGML_TYPE_F32 && !key.vectorized &&
++            key.tile_k == 32 && key.tile_m == double_row_tile_m && k > 0 && k % 256 == 0 &&
++            tokens >= 2 && tokens <= 32 && context.wg_mem_limit_bytes >= stream_shared_bytes;
+         auto it = mul_mat_id_pipelines.find(key);
+         if (it != mul_mat_id_pipelines.end()) {
+             return it->second;
+@@ -4396,11 +4405,14 @@
+             defines.push_back("BICORE_NVFP4_STAGE_HALF_VEC");
+         }
+         // The wide IQ3 path uses full K2304 tiles. IQ4 checks both dimensions and activation alignment.
+-        const bool iq3_type = key.src0_type == GGML_TYPE_IQ3_XXS || key.src0_type == GGML_TYPE_IQ3_S;
+         const bool iq4_aligned = key.iq4_paired_half && key.activation_vec4;
+         if (tile_k == 32 && key.tile_m == double_row_tile_m && (iq3_type || iq4_aligned)) {
+             defines.push_back("BICORE_INDEXED_K_VEC4");
+             variant += "_k_vec4";
++        }
++        if (key.iq3_stream_columns) {
++            defines.push_back("BICORE_IQ3_STREAM_COLUMNS");
++            variant += "_stream_columns";
+         }
+         if (key.activation_vec4) {
+             defines.push_back("BICORE_INDEXED_ACTIVATION_VEC4");
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+@@ -157,6 +157,52 @@
+ }
+ #endif // INIT_SRC1_SHMEM_FLOAT
+ 
++#ifdef BICORE_IQ3_STREAM_COLUMNS
++var<workgroup> stream_column_count: u32;
++
++fn load_stream_activation(pos: u32) -> vec4<f16> {
++    return vec4<f16>(f16(src1[pos]), f16(src1[pos + 1u]), f16(src1[pos + 2u]), f16(src1[pos + 3u]));
++}
++
++fn stream_single_row(row: u32, bank: u32, column: u32) -> f32 {
++    var sum = f16(0.0);
++    for (var start = 0u; start < params.k; start += 16u) {
++        let block = bank + row * params.stride_01 + start / 256u;
++        let weights = load_iq3_16(block, start % 256u);
++        let pos = column + start;
++        sum = accumulate_k_packet(weights[0], load_stream_activation(pos), sum);
++        sum = accumulate_k_packet(weights[1], load_stream_activation(pos + 4u), sum);
++        sum = accumulate_k_packet(weights[2], load_stream_activation(pos + 8u), sum);
++        sum = accumulate_k_packet(weights[3], load_stream_activation(pos + 12u), sum);
++    }
++    return f32(sum);
++}
++
++fn accumulate_column_pair(w: vec4<f16>, a: vec4<f16>, b: vec4<f16>, sum: vec2<f16>) -> vec2<f16> {
++    var result = sum;
++    result += w.x * vec2<f16>(a.x, b.x);
++    result += w.y * vec2<f16>(a.y, b.y);
++    result += w.z * vec2<f16>(a.z, b.z);
++    result += w.w * vec2<f16>(a.w, b.w);
++    return result;
++}
++
++fn stream_paired_row(row: u32, bank: u32, left: u32, right: u32) -> vec2<f32> {
++    var sums = vec2<f16>(0.0h);
++    for (var start = 0u; start < params.k; start += 16u) {
++        let block = bank + row * params.stride_01 + start / 256u;
++        let weights = load_iq3_16(block, start % 256u);
++        let a = left + start;
++        let b = right + start;
++        sums = accumulate_column_pair(weights[0], load_stream_activation(a), load_stream_activation(b), sums);
++        sums = accumulate_column_pair(weights[1], load_stream_activation(a + 4u), load_stream_activation(b + 4u), sums);
++        sums = accumulate_column_pair(weights[2], load_stream_activation(a + 8u), load_stream_activation(b + 8u), sums);
++        sums = accumulate_column_pair(weights[3], load_stream_activation(a + 12u), load_stream_activation(b + 12u), sums);
++    }
++    return vec2<f32>(sums);
++}
++#endif
++
+ @compute @workgroup_size(TOTAL_WORKGROUP_SIZE)
+ fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
+         @builtin(local_invocation_id) local_id: vec3<u32>,
+@@ -196,7 +242,42 @@
+         src0_batch_offset = params.offset_src0 + expert_idx * params.stride_02;
+     }
+ 
++#ifdef BICORE_IQ3_STREAM_COLUMNS
++    // Share the storage-derived count and synchronize the gathered offsets.
++    // The uniform value lets every invocation take the same early return.
++    if (thread_id == 0u) {
++        stream_column_count = rest_token_n;
++    }
++    let columns = workgroupUniformLoad(&stream_column_count);
++    if (columns == 1u) {
++        let input_offset = gathered_src1_offset[0];
++        let output_offset = gathered_dst_offset[0];
++        for (var local_row = thread_id; local_row < WORKGROUP_SIZE_M * TILE_M; local_row += TOTAL_WORKGROUP_SIZE) {
++            let row = offset_wg_m + local_row;
++            if (row < params.m) {
++                dst[output_offset + row] = stream_single_row(row, src0_batch_offset, input_offset);
++            }
++        }
++        return;
++    }
++    if (columns == 2u) {
++        let left = gathered_src1_offset[0];
++        let right = gathered_src1_offset[1];
++        let output0 = gathered_dst_offset[0];
++        let output1 = gathered_dst_offset[1];
++        for (var local_row = thread_id; local_row < WORKGROUP_SIZE_M * TILE_M; local_row += TOTAL_WORKGROUP_SIZE) {
++            let row = offset_wg_m + local_row;
++            if (row < params.m) {
++                let sums = stream_paired_row(row, src0_batch_offset, left, right);
++                dst[output0 + row] = sums.x;
++                dst[output1 + row] = sums.y;
++            }
++        }
++        return;
++    }
++#else
+     workgroupBarrier();
++#endif
+ 
+     let output_row_base = offset_wg_m + local_m * TILE_M;
+     let output_col_base = local_n * TILE_N;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
+@@ -948,6 +948,99 @@
+ }
+ #endif
+ 
++#if defined(INIT_SRC0_SHMEM_IQ3_XXS)
++fn load_iq3_16(src0_idx: u32, k_in_block: u32) -> array<vec4<f16>, 4> {
++    let block_byte_base = src0_idx * 98u; // BLOCK_SIZE_BYTES = 98u;
++    let d_byte_base     = block_byte_base +  0u;
++    let qs_byte_base    = block_byte_base +  2u;
++
++    let d = load_f16_as_f32_at_src0(d_byte_base);
++
++    let sub_block = k_in_block / 32u;
++    let phase     = (k_in_block / NQ) % 2u;
++
++    let qs_u32   = load_u32_at_src0(qs_byte_base + 8u * sub_block + 4u * phase);
++    let sign_u32 = load_u32_at_src0(qs_byte_base + 64u + 4u * sub_block);
++    let db       = d * (0.5 + f32(sign_u32 >> 28u)) * 0.5;
++
++    let ig_0_3   = get_byte(qs_u32, 0);
++    let ig_4_7   = get_byte(qs_u32, 1);
++    let ig_8_11  = get_byte(qs_u32, 2);
++    let ig_12_15 = get_byte(qs_u32, 3);
++
++    let gp0_is = (sign_u32 >> (14u * phase + 0u)) & 0x7Fu;
++    let gp1_is = (sign_u32 >> (14u * phase + 7u)) & 0x7Fu;
++
++    let gp0_signs = get_byte(ksigns_iq2xs[gp0_is / 4u], gp0_is % 4u);
++    let gp1_signs = get_byte(ksigns_iq2xs[gp1_is / 4u], gp1_is % 4u);
++
++    let m_0_3_val4   = create_iq2_m4(gp0_signs, 0);
++    let m_4_7_val4   = create_iq2_m4(gp0_signs, 1);
++    let m_8_11_val4  = create_iq2_m4(gp1_signs, 0);
++    let m_12_15_val4 = create_iq2_m4(gp1_signs, 1);
++
++    let gw_0_3_val4   = create_iq_gw4(ig_0_3);
++    let gw_4_7_val4   = create_iq_gw4(ig_4_7);
++    let gw_8_11_val4  = create_iq_gw4(ig_8_11);
++    let gw_12_15_val4 = create_iq_gw4(ig_12_15);
++
++    return array<vec4<f16>, 4>(
++        vec4<f16>(db * m_0_3_val4 * gw_0_3_val4),
++        vec4<f16>(db * m_4_7_val4 * gw_4_7_val4),
++        vec4<f16>(db * m_8_11_val4 * gw_8_11_val4),
++        vec4<f16>(db * m_12_15_val4 * gw_12_15_val4),
++    );
++}
++#endif
++
++#if defined(INIT_SRC0_SHMEM_IQ3_S)
++fn load_iq3_16(src0_idx: u32, k_in_block: u32) -> array<vec4<f16>, 4> {
++    let block_byte_base  = src0_idx * 110u; // BLOCK_SIZE_BYTES = 110u;
++    let d_byte_base      = block_byte_base +   0u;
++    let qs_byte_base     = block_byte_base +   2u;
++    let qh_byte_base     = block_byte_base +  66u;
++    let signs_byte_base  = block_byte_base +  74u;
++    let scales_byte_base = block_byte_base + 106u;
++
++    let d = load_f16_as_f32_at_src0(d_byte_base);
++
++    let sub_block = k_in_block / 32u;
++    let phase     = (k_in_block / NQ) % 2u;
++
++    let scale = (load_byte_at_src0_aligned(scales_byte_base + 1u * (sub_block / 2u)) >> (4u * (sub_block % 2u))) & 0xFu;
++    let db    = d * (1.0 + 2.0 * f32(scale));
++
++    let qs_u32    = load_u32_at_src0(qs_byte_base + 8u * sub_block + 4u * phase);
++    let qh_u4     = (load_byte_at_src0_aligned(qh_byte_base + 1u * sub_block) >> (4u * phase)) & 0xFu;
++    let signs_u16 = (load_u32_at_src0(signs_byte_base + 4u * sub_block + 2u * phase)) & 0xFFFFu;
++
++    let ig_0_3   = ((qs_u32 >>  0u) & 0xFFu) | ((qh_u4 & 0x1u) << 8u);
++    let ig_4_7   = ((qs_u32 >>  8u) & 0xFFu) | ((qh_u4 & 0x2u) << 7u);
++    let ig_8_11  = ((qs_u32 >> 16u) & 0xFFu) | ((qh_u4 & 0x4u) << 6u);
++    let ig_12_15 = ((qs_u32 >> 24u) & 0xFFu) | ((qh_u4 & 0x8u) << 5u);
++
++    let gp0_signs = get_byte(signs_u16, 0);
++    let gp1_signs = get_byte(signs_u16, 1);
++
++    let m_0_3_val4   = create_iq2_m4(gp0_signs, 0);
++    let m_4_7_val4   = create_iq2_m4(gp0_signs, 1);
++    let m_8_11_val4  = create_iq2_m4(gp1_signs, 0);
++    let m_12_15_val4 = create_iq2_m4(gp1_signs, 1);
++
++    let gw_0_3_val4   = create_iq_gw4(ig_0_3);
++    let gw_4_7_val4   = create_iq_gw4(ig_4_7);
++    let gw_8_11_val4  = create_iq_gw4(ig_8_11);
++    let gw_12_15_val4 = create_iq_gw4(ig_12_15);
++
++    return array<vec4<f16>, 4>(
++        vec4<f16>(db * m_0_3_val4 * gw_0_3_val4),
++        vec4<f16>(db * m_4_7_val4 * gw_4_7_val4),
++        vec4<f16>(db * m_8_11_val4 * gw_8_11_val4),
++        vec4<f16>(db * m_12_15_val4 * gw_12_15_val4),
++    );
++}
++#endif
++
+ fn init_shmem_src0(thread_id: u32, batch_offset: u32, offset_m: u32, k_outer: u32) {
+     for (var elem_idx = thread_id * NQ; elem_idx < TILE_SRC0_SHMEM; elem_idx += NQ * TOTAL_WORKGROUP_SIZE) {
+         let tile_m = elem_idx / TILE_K;
+@@ -1193,90 +1286,13 @@
+         store_shmem_iquants(vec4<f16>(db * m_12_15_val4 * gw_12_15_val4), elem_idx + 12u);
+ #endif // INIT_SRC0_SHMEM_IQ2_S
+ 
+-#if defined(INIT_SRC0_SHMEM_IQ3_XXS)
+-        let block_byte_base = src0_idx * 98u; // BLOCK_SIZE_BYTES = 98u;
+-        let d_byte_base     = block_byte_base +  0u;
+-        let qs_byte_base    = block_byte_base +  2u;
+-
+-        let d = load_f16_as_f32_at_src0(d_byte_base);
+-
+-        let sub_block = k_in_block / 32u;
+-        let phase     = (k_in_block / NQ) % 2u;
+-
+-        let qs_u32   = load_u32_at_src0(qs_byte_base + 8u * sub_block + 4u * phase);
+-        let sign_u32 = load_u32_at_src0(qs_byte_base + 64u + 4u * sub_block);
+-        let db       = d * (0.5 + f32(sign_u32 >> 28u)) * 0.5;
+-
+-        let ig_0_3   = get_byte(qs_u32, 0);
+-        let ig_4_7   = get_byte(qs_u32, 1);
+-        let ig_8_11  = get_byte(qs_u32, 2);
+-        let ig_12_15 = get_byte(qs_u32, 3);
+-
+-        let gp0_is = (sign_u32 >> (14u * phase + 0u)) & 0x7Fu;
+-        let gp1_is = (sign_u32 >> (14u * phase + 7u)) & 0x7Fu;
+-
+-        let gp0_signs = get_byte(ksigns_iq2xs[gp0_is / 4u], gp0_is % 4u);
+-        let gp1_signs = get_byte(ksigns_iq2xs[gp1_is / 4u], gp1_is % 4u);
+-
+-        let m_0_3_val4   = create_iq2_m4(gp0_signs, 0);
+-        let m_4_7_val4   = create_iq2_m4(gp0_signs, 1);
+-        let m_8_11_val4  = create_iq2_m4(gp1_signs, 0);
+-        let m_12_15_val4 = create_iq2_m4(gp1_signs, 1);
+-
+-        let gw_0_3_val4   = create_iq_gw4(ig_0_3);
+-        let gw_4_7_val4   = create_iq_gw4(ig_4_7);
+-        let gw_8_11_val4  = create_iq_gw4(ig_8_11);
+-        let gw_12_15_val4 = create_iq_gw4(ig_12_15);
+-
+-        store_shmem_iquants(vec4<f16>(db * m_0_3_val4 * gw_0_3_val4),     elem_idx +  0u);
+-        store_shmem_iquants(vec4<f16>(db * m_4_7_val4 * gw_4_7_val4),     elem_idx +  4u);
+-        store_shmem_iquants(vec4<f16>(db * m_8_11_val4 * gw_8_11_val4),   elem_idx +  8u);
+-        store_shmem_iquants(vec4<f16>(db * m_12_15_val4 * gw_12_15_val4), elem_idx + 12u);
+-#endif // INIT_SRC0_SHMEM_IQ3_XXS
+-
+-#if defined(INIT_SRC0_SHMEM_IQ3_S)
+-        let block_byte_base  = src0_idx * 110u; // BLOCK_SIZE_BYTES = 110u;
+-        let d_byte_base      = block_byte_base +   0u;
+-        let qs_byte_base     = block_byte_base +   2u;
+-        let qh_byte_base     = block_byte_base +  66u;
+-        let signs_byte_base  = block_byte_base +  74u;
+-        let scales_byte_base = block_byte_base + 106u;
+-
+-        let d = load_f16_as_f32_at_src0(d_byte_base);
+-
+-        let sub_block = k_in_block / 32u;
+-        let phase     = (k_in_block / NQ) % 2u;
+-
+-        let scale = (load_byte_at_src0_aligned(scales_byte_base + 1u * (sub_block / 2u)) >> (4u * (sub_block % 2u))) & 0xFu;
+-        let db    = d * (1.0 + 2.0 * f32(scale));
+-
+-        let qs_u32    = load_u32_at_src0(qs_byte_base + 8u * sub_block + 4u * phase);
+-        let qh_u4     = (load_byte_at_src0_aligned(qh_byte_base + 1u * sub_block) >> (4u * phase)) & 0xFu;
+-        let signs_u16 = (load_u32_at_src0(signs_byte_base + 4u * sub_block + 2u * phase)) & 0xFFFFu;
+-
+-        let ig_0_3   = ((qs_u32 >>  0u) & 0xFFu) | ((qh_u4 & 0x1u) << 8u);
+-        let ig_4_7   = ((qs_u32 >>  8u) & 0xFFu) | ((qh_u4 & 0x2u) << 7u);
+-        let ig_8_11  = ((qs_u32 >> 16u) & 0xFFu) | ((qh_u4 & 0x4u) << 6u);
+-        let ig_12_15 = ((qs_u32 >> 24u) & 0xFFu) | ((qh_u4 & 0x8u) << 5u);
+-
+-        let gp0_signs = get_byte(signs_u16, 0);
+-        let gp1_signs = get_byte(signs_u16, 1);
+-
+-        let m_0_3_val4   = create_iq2_m4(gp0_signs, 0);
+-        let m_4_7_val4   = create_iq2_m4(gp0_signs, 1);
+-        let m_8_11_val4  = create_iq2_m4(gp1_signs, 0);
+-        let m_12_15_val4 = create_iq2_m4(gp1_signs, 1);
+-
+-        let gw_0_3_val4   = create_iq_gw4(ig_0_3);
+-        let gw_4_7_val4   = create_iq_gw4(ig_4_7);
+-        let gw_8_11_val4  = create_iq_gw4(ig_8_11);
+-        let gw_12_15_val4 = create_iq_gw4(ig_12_15);
+-
+-        store_shmem_iquants(vec4<f16>(db * m_0_3_val4 * gw_0_3_val4),     elem_idx +  0u);
+-        store_shmem_iquants(vec4<f16>(db * m_4_7_val4 * gw_4_7_val4),     elem_idx +  4u);
+-        store_shmem_iquants(vec4<f16>(db * m_8_11_val4 * gw_8_11_val4),   elem_idx +  8u);
+-        store_shmem_iquants(vec4<f16>(db * m_12_15_val4 * gw_12_15_val4), elem_idx + 12u);
+-#endif // INIT_SRC0_SHMEM_IQ3_S
++#if defined(INIT_SRC0_SHMEM_IQ3_XXS) || defined(INIT_SRC0_SHMEM_IQ3_S)
++        let weights = load_iq3_16(src0_idx, k_in_block);
++        store_shmem_iquants(weights[0], elem_idx);
++        store_shmem_iquants(weights[1], elem_idx + 4u);
++        store_shmem_iquants(weights[2], elem_idx + 8u);
++        store_shmem_iquants(weights[3], elem_idx + 12u);
++#endif
+     }
+ }
+ #endif // i-quants (super block size: 256)

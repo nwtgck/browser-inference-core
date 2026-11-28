@@ -2479,3 +2479,20 @@ transpose with equivalent precision and dispatch behavior.
   and encoded decode and prefill bindings. Replay each format across the
   split boundaries with independent dequantization. Remove when upstream
   supports equivalent binding windows for these banks.
+
+## Direct row decoding for one or two IQ3 expert columns
+
+- **Patch** `ggml-webgpu-iq3-sparse-column-prefill.patch` against llama.cpp
+  `07ba74babd`. Applies to normal and profile WebGPU builds.
+- **Scope** For 2–32 input tokens using the existing K32, 128-row IQ3_S
+  or IQ3_XXS tile, use a row-local dot product for one or two active
+  expert columns. Decode each row once for the pair. Use the existing
+  staged tile for other counts.
+- **Contract** Share the decoder between both paths, preserving F16
+  rounding and K accumulation order. Load the column count uniformly
+  before returning from the workgroup and account for its 16-byte shared
+  allocation. Keep the existing buffers, gather and dispatch.
+- **Validation and removal** Compare mixed column counts in one dispatch against
+  the existing shaders and independent CPU dequantization. Check the
+  storage limit, cache entries and both direct and indirect dispatch.
+  Remove when upstream implements equivalent sparse expert tiles.
