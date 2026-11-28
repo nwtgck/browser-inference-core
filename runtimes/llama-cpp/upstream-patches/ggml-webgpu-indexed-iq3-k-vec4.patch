@@ -1,0 +1,151 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4363,6 +4363,12 @@
+         if (key.src0_type == GGML_TYPE_NVFP4 && key.src1_type == GGML_TYPE_F32 && key.f32_accumulator) {
+             defines.push_back("BICORE_NVFP4_STAGE_HALF_VEC");
+         }
++        // The 128-row IQ3 path already requires a complete K2304 tile layout.
++        if (tile_k == 32 && key.tile_m == double_row_tile_m &&
++            (key.src0_type == GGML_TYPE_IQ3_XXS || key.src0_type == GGML_TYPE_IQ3_S)) {
++            defines.push_back("BICORE_INDEXED_K_VEC4");
++            variant += "_k_vec4";
++        }
+         if (key.activation_vec4) {
+             defines.push_back("BICORE_INDEXED_ACTIVATION_VEC4");
+             variant += "_activation_vec4";
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+@@ -81,7 +81,23 @@
+ const TILE_SRC0_SHMEM = TILE_K * WORKGROUP_SIZE_M * TILE_M;
+ const TILE_SRC1_SHMEM = TILE_K * WORKGROUP_SIZE_N * TILE_N;
+ 
++#ifdef BICORE_INDEXED_K_VEC4
++const K_PACKETS = TILE_K / 4u;
++var<workgroup> weight_vectors: array<vec4<f16>, TILE_SRC0_SHMEM / 4u>;
++var<workgroup> activation_vectors: array<vec4<f16>, TILE_SRC1_SHMEM / 4u>;
++
++fn accumulate_k_packet(weight: vec4<f16>, activation: vec4<f16>, acc: f16) -> f16 {
++    // Keep the scalar K order and the original half accumulator.
++    var result = acc;
++    result += weight.x * activation.x;
++    result += weight.y * activation.y;
++    result += weight.z * activation.z;
++    result += weight.w * activation.w;
++    return result;
++}
++#else
+ var<workgroup> shmem: array<f16, TILE_SRC0_SHMEM + TILE_SRC1_SHMEM>;
++#endif
+ var<workgroup> gathered_dst_offset: array<u32, TILE_N * WORKGROUP_SIZE_N>;
+ var<workgroup> gathered_src1_offset: array<u32, TILE_N * WORKGROUP_SIZE_N>;
+ 
+@@ -90,7 +106,19 @@
+     // The last active invocation can consume up to TILE_N columns. Keep its
+     // zero padding, and do not initialize columns no invocation can read.
+     let columns = ((rest_token_n + TILE_N - 1u) / TILE_N) * TILE_N;
+-#ifdef BICORE_INDEXED_ACTIVATION_VEC4
++#ifdef BICORE_INDEXED_K_VEC4
++    for (var elem = thread_id; elem < columns * K_PACKETS; elem += TOTAL_WORKGROUP_SIZE) {
++        let column = elem / K_PACKETS;
++        let k = k_outer + (elem % K_PACKETS) * 4u;
++        var x = vec4<f16>(0.0h);
++        if (column < rest_token_n) {
++            let idx = gathered_src1_offset[column] + k;
++            x = vec4<f16>(f16(src1[idx]), f16(src1[idx + 1u]),
++                          f16(src1[idx + 2u]), f16(src1[idx + 3u]));
++        }
++        activation_vectors[elem] = x;
++    }
++#elif defined(BICORE_INDEXED_ACTIVATION_VEC4)
+     let vectors_per_column = TILE_K / 4u;
+     for (var elem = thread_id; elem < columns * vectors_per_column; elem += TOTAL_WORKGROUP_SIZE) {
+         let column = elem / vectors_per_column;
+@@ -182,6 +210,15 @@
+ 
+ #ifdef BICORE_SPARSE_EXPERT_COLUMNS
+         if (is_valid && rest_token_n <= WORKGROUP_SIZE_N && local_n < rest_token_n) {
++#ifdef BICORE_INDEXED_K_VEC4
++            for (var packet = 0u; packet < K_PACKETS; packet++) {
++                let x = activation_vectors[local_n * K_PACKETS + packet];
++                for (var tm = 0u; tm < TILE_M; tm++) {
++                    let w = weight_vectors[(local_m * TILE_M + tm) * K_PACKETS + packet];
++                    acc[0][tm] = accumulate_k_packet(w, x, acc[0][tm]);
++                }
++            }
++#else
+ #if defined(BICORE_IQ4_PAIRED_HALF) || defined(BICORE_INDEXED_ACTIVATION_VEC4)
+             let k_end = TILE_K;
+ #else
+@@ -200,10 +237,25 @@
+                     acc[0][tm] += src0_tile[tm] * src1_val;
+                 }
+             }
++#endif
+         } else if (is_valid && rest_token_n > WORKGROUP_SIZE_N && output_col_base < rest_token_n) {
+ #else
+         if (is_valid && output_col_base < rest_token_n) {
+ #endif
++#ifdef BICORE_INDEXED_K_VEC4
++            for (var packet = 0u; packet < K_PACKETS; packet++) {
++                var activations: array<vec4<f16>, TILE_N>;
++                for (var tn = 0u; tn < TILE_N; tn++) {
++                    activations[tn] = activation_vectors[(output_col_base + tn) * K_PACKETS + packet];
++                }
++                for (var tm = 0u; tm < TILE_M; tm++) {
++                    let w = weight_vectors[(local_m * TILE_M + tm) * K_PACKETS + packet];
++                    for (var tn = 0u; tn < TILE_N; tn++) {
++                        acc[tn][tm] = accumulate_k_packet(w, activations[tn], acc[tn][tm]);
++                    }
++                }
++            }
++#else
+ #if defined(BICORE_IQ4_PAIRED_HALF) || defined(BICORE_INDEXED_ACTIVATION_VEC4)
+             let k_end = TILE_K;
+ #else
+@@ -230,6 +282,7 @@
+                     }
+                 }
+             }
++#endif
+         }
+ 
+         workgroupBarrier();
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
+@@ -27,14 +27,18 @@
+ #define SRC0_TYPE SRC0_INNER_TYPE
+ #define SRC1_TYPE SRC1_INNER_TYPE
+ 
++#ifndef BICORE_INDEXED_K_VEC4
+ fn store_shmem(val: f16, idx: u32) {
+     shmem[idx] = val;
+ }
++#endif // BICORE_INDEXED_K_VEC4
+ #endif // SCALAR
+ 
+ #define QUANT_SHMEM shmem
+ #define QUANT_OUT_TYPE f16
++#ifndef BICORE_INDEXED_K_VEC4
+ #include "quant_inner_loops.tmpl"
++#endif
+ 
+ #ifdef INIT_SRC0_SHMEM_FLOAT
+ fn init_shmem_src0(thread_id: u32, batch_offset: u32, offset_m: u32, k_outer: u32) {
+@@ -837,10 +841,14 @@
+ const NQ = 16u;
+ 
+ fn store_shmem_iquants(val: vec4<f16>, idx: u32) {
++#ifdef BICORE_INDEXED_K_VEC4
++    weight_vectors[idx / 4u] = val;
++#else
+     shmem[idx] = val.x;
+     shmem[idx + 1] = val.y;
+     shmem[idx + 2] = val.z;
+     shmem[idx + 3] = val.w;
++#endif
+ }
+ 
+ fn load_byte_at_src0_aligned(byte_offset: u32) -> u32 {

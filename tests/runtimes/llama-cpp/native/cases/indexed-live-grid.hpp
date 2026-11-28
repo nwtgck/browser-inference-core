@@ -157,7 +157,8 @@ static void deliver_scope() {
     callback.mapped().complete();
 }
 
-static void check_activation(const Matrix & matrix, std::string_view vendor = {}, uint32_t shared_bytes = 32768) {
+static void check_activation(const Matrix & matrix, std::string_view vendor = {}, uint32_t shared_bytes = 32768,
+                             bool k_vec4 = false) {
     Graph fixture(matrix, vendor);
     auto & limits = fixture.gpu.context->global_ctx->capabilities.limits;
     limits.maxComputeWorkgroupStorageSize = shared_bytes;
@@ -167,6 +168,8 @@ static void check_activation(const Matrix & matrix, std::string_view vendor = {}
     BICORE_CHECK(pushes == prior_pushes && spontaneous_scopes.empty());
     limits.maxComputeWorkgroupsPerDimension = fixture.full_grid;
     const auto direct = fixture.run(Grid::direct);
+    const auto & pipeline = fixture.gpu.context->bind_group_cache.slots[1].pipeline;
+    BICORE_CHECK((pipeline.Get()->name.find("_k_vec4") != std::string::npos) == k_vec4);
     BICORE_CHECK(capped == direct && spontaneous_scopes.size() == 3 && pushes == prior_pushes + 3);
     deliver_scope();
     BICORE_CHECK(fixture.run(Grid::direct) == direct && spontaneous_scopes.size() == 2);
@@ -207,11 +210,17 @@ static void check_wider_quantized_prefill() {
     for (const auto type : {GGML_TYPE_IQ1_S, GGML_TYPE_IQ1_M, GGML_TYPE_IQ2_XXS, GGML_TYPE_IQ2_XS, GGML_TYPE_IQ2_S,
                             GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ3_S}) {
         const Matrix full{type, 2304, 2304, 128, 8, 1, 128, 156, GGML_PREC_UNDEFINED};
-        check_activation(full, "apple", 10496);
+        const bool k_vec4 = type == GGML_TYPE_IQ3_XXS || type == GGML_TYPE_IQ3_S;
+        check_activation(full, "apple", 10496, k_vec4);
         auto tail = full;
         tail.tokens = 19;
         tail.max_tiles = 128;
-        check_activation(tail, "nvidia", 16384);
+        check_activation(tail, "nvidia", 16384, k_vec4);
+        if (k_vec4) {
+            auto smaller = full;
+            smaller.row_tile = 64;
+            check_activation(smaller, "apple", 10495);
+        }
     }
     Matrix short_nv = nvfp4_broadcast;
     short_nv.tokens = 58;

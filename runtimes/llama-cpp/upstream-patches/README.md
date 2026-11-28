@@ -2363,3 +2363,17 @@ transpose with equivalent precision and dispatch behavior.
   boundaries in the native provider. Compare numerical error and time
   against the ordinary workgroup kernel. Remove when upstream provides an
   equivalent selection.
+
+## Packed shared loads in indexed IQ3 prefill
+
+- **Patch** `ggml-webgpu-indexed-iq3-k-vec4.patch` against llama.cpp
+  `07ba74babd`.
+- **Scope** Use four consecutive half values per workgroup load in the
+  existing K32, 128-row indexed IQ3_XXS and IQ3_S kernels.
+- **Contract** Preserve packed weights, the half accumulator and its K
+  order, activation conversion, routing, and the shared storage budget.
+  Activate the same kernel for direct and indirect dispatch. Keep the
+  scalar path for the other tile layouts.
+- **Validation and removal** Check the actual provider at the shared
+  memory boundary and compare the emitted kernels against scalar staging.
+  Remove when upstream supplies an equivalent workgroup layout.
