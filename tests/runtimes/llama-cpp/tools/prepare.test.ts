@@ -37,7 +37,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     options: { target: 'native', webgpu: true, gpuProfile: false, fileRows: false, qsa: false, mtmdMode: 'cpu' },
     python: 'python3',
   });
-  for (const name of ['argsort.wgsl', 'mul_mat_fwht_1024.wgsl', 'flash_attn_tile.wgsl', 'flash_attn_decls.tmpl',
+  for (const name of ['argsort.wgsl', 'mul_mat_fwht_1024.wgsl', 'flash_attn_tile.wgsl', 'flash_attn_vec_split.wgsl', 'flash_attn_decls.tmpl',
     'row_norm.wgsl', 'mul_mat_reg_tile.wgsl', 'mul_mat_decls.tmpl', 'mul_mat_vec.wgsl']) {
     const shader = `ggml/src/ggml-webgpu/wgsl-shaders/${name}`;
     const prepared = receipt.outputs[shader];
@@ -47,12 +47,16 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
   }
   for (const [name, header] of [
     ['add_cast_f16.wgsl', 'ggml-webgpu-add-cast-f16-shaders.hpp'],
+    ['ssm_conv_gate.wgsl', 'ggml-webgpu-ssm-conv-gate-shaders.hpp'],
+    ['short_conv_concat_state.wgsl', 'ggml-webgpu-short-conv-residual-shaders.hpp'],
     ['indexed_vec_mask.wgsl', 'ggml-webgpu-indexed-vec-mask-shaders.hpp'],
     ['indexed_vec_mask_block.wgsl', 'ggml-webgpu-indexed-vec-mask-shaders.hpp'],
     ['mul_mat_vec_acc.tmpl', 'ggml-webgpu-q8-subgroup-shaders.hpp'],
     ['q8_subgroup_matvec.wgsl', 'ggml-webgpu-q8-subgroup-shaders.hpp'],
     ['mul_mat_id_vec.wgsl', 'ggml-webgpu-aligned-word-load-shaders.hpp'],
     ['iq3s_id_subgroup.wgsl', 'ggml-webgpu-iq3s-id-subgroup-shaders.hpp'],
+    ['mul_mat_id_group.wgsl', 'ggml-webgpu-mul-mat-id-group-shaders.hpp'],
+    ['mul_mat_id_group_decls.tmpl', 'ggml-webgpu-mul-mat-id-group-shaders.hpp'],
   ] as const) {
     const prepared = receipt.outputs[`ggml/src/ggml-webgpu/wgsl-shaders/${name}`];
     assert.ok(prepared);
@@ -83,6 +87,7 @@ test('coherent source preparation preserves previous output and unchanged mtimes
   await cp(join(sourceRoot, runtimePath, 'native'), join(runtime, 'native'), { recursive: true });
   await cp(join(sourceRoot, runtimePath, patchDirectory), join(runtime, patchDirectory), { recursive: true });
   const upstream = join(temporary, 'upstream');
+  await cp(join(sourceRoot, upstreamPath, 'include'), join(upstream, 'include'), { recursive: true });
   await cp(join(sourceRoot, upstreamPath, 'src'), join(upstream, 'src'), { recursive: true });
   await cp(join(sourceRoot, upstreamPath, 'tools/mtmd'), join(upstream, 'tools/mtmd'), { recursive: true });
   await cp(join(sourceRoot, upstreamPath, 'common/chat.cpp'), join(upstream, 'common/chat.cpp'), { recursive: true });
@@ -91,6 +96,9 @@ test('coherent source preparation preserves previous output and unchanged mtimes
   const args = { inputs: { compileRoot: ownedSource, upstreamRoots: { llama: upstream } }, output: join(temporary, 'prepared'), options: { target: 'native' as const, webgpu: false, gpuProfile: false, fileRows: true, qsa: true, mtmdMode: 'cpu' as const }, python: 'python3' };
   const first = await prepareSources(args);
   await verifyPreparedSources({ prepared: first });
+  assert.deepEqual(first.receipt.patches.filter(entry => entry.file.startsWith('qwen4exp-')).map(entry => entry.file), [
+    'qwen4exp-file-backed-rows.patch', 'qwen4exp-all-pools-selection.patch', 'qwen4exp-host-all-pools-mask.patch',
+  ]);
   const modelIdentity = first.receipt.outputs['src/models/qwen4exp.cpp'];
   assert.ok(modelIdentity);
   await verifyPreparedSources({ prepared: { ...first, receipt: { ...first.receipt, outputs: { ...first.receipt.outputs, 'src/models/qwen4exp.cpp': { ...modelIdentity, note: 'unrelated future metadata' } } } } });

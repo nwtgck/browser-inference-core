@@ -10,6 +10,7 @@ struct Matrix {
     int64_t k, m, experts, used, input_rows;
     uint32_t row_tile, max_tiles;
     ggml_prec accumulator;
+    int64_t tokens = 128;
 };
 
 constexpr Matrix split_q2{GGML_TYPE_Q2_0, 640, 2560, 512, 10, 10, 32, 536, GGML_PREC_UNDEFINED};
@@ -36,13 +37,12 @@ struct Graph {
         global.vendor = vendor;
         global.command_submit_batch_size = 32;
         auto & limits = global.capabilities.limits;
-        const bool large_binding = matrix.type == GGML_TYPE_IQ4_NL || matrix.type == GGML_TYPE_NVFP4;
-        limits.maxBufferSize = (large_binding ? 512 : 256) * 1024 * 1024;
-        limits.maxStorageBufferBindingSize = (large_binding ? 512 : 128) * 1024 * 1024;
+        limits.maxBufferSize = (split ? 256 : 512) * 1024 * 1024;
+        limits.maxStorageBufferBindingSize = (split ? 128 : 512) * 1024 * 1024;
         auto * weights = ggml_new_tensor_3d(memory.get(), matrix.type, matrix.k, matrix.m, matrix.experts);
-        auto * inputs = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, matrix.k, matrix.input_rows, 128);
-        auto * ids_a = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, matrix.used, 128);
-        auto * ids_b = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, matrix.used, 128);
+        auto * inputs = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, matrix.k, matrix.input_rows, matrix.tokens);
+        auto * ids_a = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, matrix.used, matrix.tokens);
+        auto * ids_b = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, matrix.used, matrix.tokens);
         auto * out_a = ggml_mul_mat_id(memory.get(), weights, inputs, ids_a);
         auto * out_b = ggml_mul_mat_id(memory.get(), weights, inputs, ids_b);
         if (matrix.accumulator != GGML_PREC_UNDEFINED) {
@@ -157,7 +157,8 @@ static void deliver_scope() {
     callback.mapped().complete();
 }
 
-static void check_activation(const Matrix & matrix, std::string_view vendor = {}, uint32_t shared_bytes = 32768) {
+static void check_activation(const Matrix & matrix, std::string_view vendor = {}, uint32_t shared_bytes = 32768,
+                             bool k_vec4 = false, bool stream_columns = false) {
     Graph fixture(matrix, vendor);
     auto & limits = fixture.gpu.context->global_ctx->capabilities.limits;
     limits.maxComputeWorkgroupStorageSize = shared_bytes;
@@ -167,6 +168,14 @@ static void check_activation(const Matrix & matrix, std::string_view vendor = {}
     BICORE_CHECK(pushes == prior_pushes && spontaneous_scopes.empty());
     limits.maxComputeWorkgroupsPerDimension = fixture.full_grid;
     const auto direct = fixture.run(Grid::direct);
+    const auto & pipeline = fixture.gpu.context->bind_group_cache.slots[1].pipeline;
+    BICORE_CHECK((pipeline.Get()->name.find("_k_vec4") != std::string::npos) == k_vec4);
+    BICORE_CHECK((pipeline.Get()->name.find("_stream_columns") != std::string::npos) == stream_columns);
+    const bool iq2 =
+        matrix.type == GGML_TYPE_IQ2_XXS || matrix.type == GGML_TYPE_IQ2_XS || matrix.type == GGML_TYPE_IQ2_S;
+    const bool iq3 = matrix.type == GGML_TYPE_IQ3_XXS || matrix.type == GGML_TYPE_IQ3_S;
+    const bool row_vectors = k_vec4 && (iq2 || (iq3 && matrix.tokens == 128));
+    BICORE_CHECK((pipeline.Get()->name.find("_row_vectors") != std::string::npos) == row_vectors);
     BICORE_CHECK(capped == direct && spontaneous_scopes.size() == 3 && pushes == prior_pushes + 3);
     deliver_scope();
     BICORE_CHECK(fixture.run(Grid::direct) == direct && spontaneous_scopes.size() == 2);
@@ -175,6 +184,100 @@ static void check_activation(const Matrix & matrix, std::string_view vendor = {}
     BICORE_CHECK(fixture.run(Grid::indirect) == direct);
     limits.maxComputeWorkgroupsPerDimension = fixture.full_grid - 1;
     BICORE_CHECK(fixture.run(Grid::capped) == direct && pushes == prior_pushes + 3 && spontaneous_scopes.empty());
+}
+
+static void check_partial_iq4() {
+    Matrix tail = iq4_broadcast;
+    tail.tokens = 19;
+    tail.max_tiles = 128;
+    tail.row_tile = 128;
+    check_activation(tail, "apple", 16384, true);
+    tail.row_tile = 80;
+    check_activation(tail, "nvidia", 16384);
+    tail.row_tile = 64;
+    check_activation(tail, "nvidia", 8192);
+    tail.row_tile = 32;
+    check_activation(tail, "nvidia", 6144);
+
+    Matrix short_down = iq4_per_slot;
+    short_down.tokens = 2;
+    short_down.max_tiles = 16;
+    short_down.row_tile = 128;
+    check_activation(short_down, "nvidia", 16384, true);
+
+    Matrix larger = iq4_per_slot;
+    larger.tokens = 129;
+    larger.row_tile = 32;
+    Graph direct_larger(larger);
+    direct_larger.run(Grid::direct);
+}
+
+static void check_wider_quantized_prefill() {
+    for (const auto type : {GGML_TYPE_IQ1_S, GGML_TYPE_IQ1_M, GGML_TYPE_IQ2_XXS, GGML_TYPE_IQ2_XS, GGML_TYPE_IQ2_S,
+                            GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ3_S}) {
+        const Matrix full{type, 2304, 2304, 128, 8, 1, 128, 156, GGML_PREC_UNDEFINED};
+        const bool iq3 = type == GGML_TYPE_IQ3_XXS || type == GGML_TYPE_IQ3_S;
+        const bool iq2 = type == GGML_TYPE_IQ2_XXS || type == GGML_TYPE_IQ2_XS || type == GGML_TYPE_IQ2_S;
+        check_activation(full, "apple", 10496, iq2 || iq3);
+        auto tail = full;
+        tail.tokens = 19;
+        tail.max_tiles = 128;
+        check_activation(tail, "nvidia", 16384, iq3, iq3);
+        if (iq2 || iq3) {
+            auto smaller = full;
+            smaller.row_tile = 64;
+            check_activation(smaller, "apple", 10495);
+        }
+        if (iq3) {
+            auto partial = full;
+            partial.tokens = 127;
+            partial.max_tiles = 155;
+            check_activation(partial, "apple", 10496, true);
+        }
+    }
+    Matrix short_nv = nvfp4_broadcast;
+    short_nv.tokens = 58;
+    short_nv.max_tiles = 138;
+    short_nv.row_tile = 128;
+    check_activation(short_nv, "apple", 16384);
+    short_nv.row_tile = 80;
+    check_activation(short_nv, "nvidia", 16384);
+    short_nv.row_tile = 32;
+    short_nv.accumulator = GGML_PREC_F16;
+    Graph direct_nv(short_nv);
+    direct_nv.run(Grid::direct);
+    BICORE_CHECK(spontaneous_scopes.empty());
+}
+
+static void check_iq2_row_vectors() {
+    const Matrix before_minimum{GGML_TYPE_IQ2_S, 2304, 2304, 128, 8, 1, 128, 139, GGML_PREC_UNDEFINED, 63};
+    check_activation(before_minimum, "nvidia");
+    auto at_minimum = before_minimum;
+    at_minimum.tokens = 64;
+    at_minimum.max_tiles = 140;
+    check_activation(at_minimum, "nvidia", 10496, true);
+}
+
+static void check_iq3_stream_columns() {
+    const Matrix short_xxs{GGML_TYPE_IQ3_XXS, 2304, 2304, 128, 8, 1, 128, 112, GGML_PREC_UNDEFINED, 14};
+    check_activation(short_xxs, "apple", 10512, true, true);
+    check_activation(short_xxs, "apple", 10511, true);
+    auto longer = short_xxs;
+    longer.tokens = 33;
+    longer.max_tiles = 132;
+    check_activation(longer, "apple", 32768, true);
+
+    Graph fixture(short_xxs, "apple");
+    auto & global = *fixture.gpu.context->global_ctx;
+    global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
+    auto & shared_bytes = global.capabilities.limits.maxComputeWorkgroupStorageSize;
+    shared_bytes = 10512;
+    const auto sparse = fixture.run(Grid::direct);
+    shared_bytes = 10511;
+    const auto staged = fixture.run(Grid::direct);
+    BICORE_CHECK(sparse != staged);
+    shared_bytes = 10512;
+    BICORE_CHECK(fixture.run(Grid::direct) == sparse);
 }
 
 static void check_rejection() {
@@ -217,7 +320,7 @@ static void all() {
     for (const auto & matrix : {iq4_broadcast, iq4_per_slot, nvfp4_broadcast, nvfp4_per_slot}) {
         auto double_rows = matrix;
         double_rows.row_tile = 128;
-        check_activation(double_rows, "apple");
+        check_activation(double_rows, "apple", 32768, matrix.type == GGML_TYPE_IQ4_NL);
         check_activation(double_rows, "nvidia", 20736);
         auto limited_rows = matrix;
         limited_rows.row_tile = 96;
@@ -236,6 +339,10 @@ static void all() {
     Graph unchanged(half);
     unchanged.run(Grid::direct);
     BICORE_CHECK(spontaneous_scopes.empty());
+    check_partial_iq4();
+    check_wider_quantized_prefill();
+    check_iq2_row_vectors();
+    check_iq3_stream_columns();
     check_rejection();
     check_teardown();
 }

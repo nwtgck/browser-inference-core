@@ -1,0 +1,81 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -3813,23 +3813,28 @@
+         // Keep scalar global loads and the existing host routing/parameter ABI.
+         using shared_mode = ggml_webgpu_mul_mat_pipeline_key::quant_shared_mode;
+         const int64_t k = context.src0->ne[0];
++        const int64_t m = context.dst->ne[0];
++        const int64_t n = context.dst->ne[1];
+         const bool q4_blocks = (key.src0_type == GGML_TYPE_Q4_0 && k > 0 && k % 32 == 0) ||
+                                (key.src0_type == GGML_TYPE_Q4_K && k > 0 && k % 256 == 0);
++        // A single short column tile still needs enough row groups to benefit from C8.
++        const bool q6_short_c8 = key.src0_type == GGML_TYPE_Q6_K && k >= 1024 && m >= 512 &&
++            n > GGML_WEBGPU_MUL_MAT_VEC_MAX_ROWS && n < 32 && context.dst->ne[2] == 1 && context.dst->ne[3] == 1 &&
++            context.max_wg_size >= 64 && context.wg_mem_limit_bytes >= 6 * 1024 &&
++            ggml_prec_get_acc(context.dst) == GGML_PREC_UNDEFINED &&
++            ggml_prec_get_src(context.dst, 1) == GGML_PREC_UNDEFINED;
+         uint64_t q6_c8_groups = 0;
+         if (key.src0_type == GGML_TYPE_Q6_K && k > 0 && k % 256 == 0 &&
+-            context.dst->ne[0] >= 64 && context.dst->ne[0] % 64 == 0 && context.dst->ne[1] >= 32 &&
++            m >= 64 && m % 64 == 0 && (n >= 32 || q6_short_c8) &&
+             context.dst->ne[2] > 0 && context.dst->ne[3] > 0) {
+             // Count C8 output workgroups, including batches, only up to the
+             // minimum parallel grid. Avoid overflow for large tensor extents.
+             q6_c8_groups = 1;
+-            for (const int64_t factor : {context.dst->ne[0] / 64,
+-                                        context.dst->ne[1] / 32 + (context.dst->ne[1] % 32 != 0),
++            for (const int64_t factor : {m / 64, n / 32 + (n % 32 != 0),
+                                         context.dst->ne[2], context.dst->ne[3]}) {
+                 q6_c8_groups = std::min<uint64_t>(8, q6_c8_groups * std::min<uint64_t>(8, factor));
+             }
+         }
+-        const int64_t m = context.dst->ne[0];
+-        const int64_t n = context.dst->ne[1];
+         constexpr uint32_t packed_tile_k = 64;
+         const bool packed_small_shape = key.small_m_tile == 4 && k == 10240;
+         const bool packed_standard_shape = (k == 4608 && m == 64) || (k == 2304 && m == 128) ||
+@@ -3899,14 +3904,14 @@
+             !key.vectorized && !key.small_m_tile && WEBGPU_MUL_MAT_TILE_M == 4 &&
+             WEBGPU_MUL_MAT_TILE_N == 4 && WEBGPU_MUL_MAT_WG_SIZE_M == 8 &&
+             WEBGPU_MUL_MAT_WG_SIZE_N == 8 && WEBGPU_MUL_MAT_REG_TILE_K_QUANT == 32) {
+-            // Keep small column counts and partial row tiles on the existing geometry.
++            // Short Q6 uses C8 only with the partial column load below.
+             const bool q8_keep_tile_width = q8_c4 || (q8_extra_pairs &&
+                 (q8_extra_narrow || context.wg_mem_limit_bytes < 6 * 1024));
+-            key.shared_mode = !q8_keep_tile_width && context.dst->ne[0] >= 64 && context.dst->ne[0] % 64 == 0 &&
+-                              context.dst->ne[1] >= 32 ? shared_mode::half_pairs_m8 : shared_mode::half_pairs;
+-        }
+-
+-        if (q2_c8 && key.shared_mode == shared_mode::half_pairs_m8 &&
++            key.shared_mode = !q8_keep_tile_width && m >= 64 && m % 64 == 0 && (n >= 32 || q6_short_c8) ?
++                              shared_mode::half_pairs_m8 : shared_mode::half_pairs;
++        }
++
++        if ((q2_c8 || q6_short_c8) && key.shared_mode == shared_mode::half_pairs_m8 &&
+             n % (WEBGPU_MUL_MAT_WG_SIZE_N * WEBGPU_MUL_MAT_TILE_N) != 0) {
+             key.shared_mode = shared_mode::half_pairs_m8_partial_n;
+         }
+@@ -4080,7 +4085,7 @@
+             variant += wide_m ? "_half_pairs_m8" : "_half_pairs";
+         }
+         if (key.shared_mode == shared_mode::half_pairs_m8_partial_n) {
+-            defines.push_back("Q2_PARTIAL_N_TILE");
++            defines.push_back("PAIRED_PARTIAL_N_TILE");
+             variant += "_partial_n";
+         }
+ 
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
+@@ -66,8 +66,8 @@
+         let global_n = offset_n + tile_n;
+         let global_k = k_outer + tile_k;
+         let src1_idx = batch_offset + global_n * params.stride_11 + global_k;
+-#ifdef Q2_PARTIAL_N_TILE
+-        // The paired Q2_0 path only uses complete K tiles. Skip reads from the final partial N tile.
++#ifdef PAIRED_PARTIAL_N_TILE
++        // K tiles are complete. Zero the unused columns without accessing the activation binding.
+         var values = vec2<f16>(0.0);
+         if (global_n < params.n) {
+             values = vec2<f16>(f16(src1[src1_idx]), f16(src1[src1_idx + 1u]));

@@ -107,12 +107,58 @@ static void factory(Fixture & f, bool selected, bool overlap, const std::filesys
     }
 }
 
+static void short_workgroups(const std::filesystem::path & output) {
+    using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
+    for (const auto [k, m, width] :
+         {std::tuple{256, 1536, 32u}, {256, 1537, 32u}, {256, 2560, 32u}, {512, 1536, 64u}, {1024, 1536, 128u}}) {
+        Fixture f(GGML_TYPE_Q4_0, k, m);
+        const auto context = f.context<ggml_webgpu_shader_lib_context>();
+        const auto pipeline = new_library->get_mul_mat_vec_pipeline(context, false, false);
+        const auto decisions = std::static_pointer_cast<ggml_webgpu_mul_mat_vec_shader_decisions>(pipeline.context);
+        require(decisions->wg_size == width && decisions->outputs_per_wg == 4, "Short Q4_0 uses fewer lanes");
+        auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(context, false, false);
+        require(key.subgroup_mode == mode::single_block_q4_0, "Short cooperative Q4_0 skips the block loop");
+        require(pipeline.name.ends_with("_single_block"), "Short Q4_0 profile label identifies the specialization");
+        key.subgroup_mode = mode::legacy;
+        const auto legacy = new_library->prepare_mul_mat_vec_pipeline(context, key);
+        require(legacy.pipeline.Get()->id != pipeline.pipeline.Get()->id,
+                "Single-block Q4_0 and the generic loop have distinct keys at the same width");
+        factory(f, false, false, {});
+        if (!output.empty()) {
+            std::ofstream(output / ("q4_0-short-wg" + std::to_string(width) + ".wgsl"))
+                << pipeline.pipeline.Get()->code;
+        }
+    }
+    Fixture f(GGML_TYPE_Q4_0, 256, 1536);
+    const auto eligible = f.context<ggml_webgpu_shader_lib_context>();
+    if (!output.empty()) {
+        // Compile the previous workgroup geometry from the same source and bindings.
+        auto baseline = ggml_webgpu_shader_lib::make_mul_mat_vec_key(eligible, false, false);
+        baseline.subgroup_mode = mode::legacy;
+        baseline.workgroup_size = WEBGPU_MUL_MAT_VEC_WG_SIZE;
+        std::ofstream(output / "q4_0-short-wg256.wgsl")
+            << new_library->prepare_mul_mat_vec_pipeline(eligible, baseline).pipeline.Get()->code;
+    }
+    require(ggml_webgpu_q4_0_short_workgroup(eligible, true, false) == 256, "Short Q4_0 excludes MMVQ");
+    require(ggml_webgpu_q4_0_short_workgroup(eligible, false, true) == 256, "Short Q4_0 excludes overlap");
+    const auto overlap = ggml_webgpu_shader_lib::make_mul_mat_vec_key(eligible, true, false);
+    require(overlap.subgroup_mode == mode::legacy, "Overlapping Q4_0 uses the generic block loop");
+    f.max_sg = 64;
+    f.x.ne[2] = f.dst.ne[2] = 2;
+    require(ggml_webgpu_q4_0_short_workgroup(f.context<ggml_webgpu_shader_lib_context>(), false, false) == 64,
+            "Short Q4_0 keeps full subgroups and supports valid broadcast");
+    f.dst.ne[2] = 3;
+    require(ggml_webgpu_q4_0_short_workgroup(f.context<ggml_webgpu_shader_lib_context>(), false, false) == 256,
+            "Short Q4_0 excludes incompatible broadcast");
+}
+
 size_t run(ggml_webgpu_shader_lib & library, ggml_webgpu_shader_lib & scalar, const std::filesystem::path & output) {
     new_library = &library;
     scalar_library = &scalar;
     if (!output.empty()) {
         std::filesystem::create_directories(output);
     }
+    short_workgroups(output);
     for (const auto type : {GGML_TYPE_Q4_0, GGML_TYPE_Q4_K}) {
         for (const uint32_t sg : {16u, 32u}) {
             for (const int64_t k : {1024, 1536, 2048, 2560, 4096}) {
@@ -610,6 +656,68 @@ static void check_dense_q2_matvecs(ggml_webgpu_shader_lib & library, const std::
     }
 }
 
+static void check_quantized_projection(ggml_webgpu_shader_lib & library, ggml_type type, int64_t k, int64_t m,
+                                       bool independent = true) {
+    for (const uint32_t sg : {16u, 32u}) {
+        q4_current::Fixture f(type, k, m);
+        for (auto * tensor : {&f.a, &f.x, &f.dst}) {
+            tensor->nb[0] = ggml_type_size(tensor->type);
+            tensor->nb[1] = ggml_row_size(tensor->type, tensor->ne[0]);
+            tensor->nb[2] = tensor->nb[1] * tensor->ne[1];
+            tensor->nb[3] = tensor->nb[2];
+        }
+        f.min_sg = f.max_sg = sg;
+        const auto key = [&](bool overlap = false) {
+            auto c = f.context<ggml_webgpu_shader_lib_context>();
+            c.subgroup_size_control_enabled = true;
+            return library.make_mul_mat_vec_key(c, overlap, false);
+        };
+        const auto c = f.context<ggml_webgpu_shader_lib_context>();
+        const auto candidate = library.get_mul_mat_vec_pipeline(c, false, false);
+        const auto & shape = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(candidate.context.get());
+        if (!independent) {
+            const auto fallback = key();
+            BICORE_CHECK(!fallback.subgroup_size && !fallback.requested_subgroup_size &&
+                         fallback.workgroup_size == 256 && !shape.logical_subgroup_size);
+            continue;
+        }
+        const uint32_t rows = (128 / sg) * 4;
+        BICORE_CHECK(shape.logical_subgroup_size == sg && shape.wg_size == 128 && shape.outputs_per_wg == rows);
+        BICORE_CHECK((production_dispatch(c, 65535, false) == std::array<uint32_t, 2>{uint32_t(m) / rows, 1}));
+        BICORE_CHECK(library.get_mul_mat_vec_pipeline(c, false, false).pipeline.Get() == candidate.pipeline.Get());
+
+        BICORE_CHECK(key(true).subgroup_size == 0);
+        BICORE_CHECK(ggml_webgpu_quantized_projection_subgroup_size(c, true, false) == 0);
+        f.max_wg = 127;
+        BICORE_CHECK(key().subgroup_size == 0);
+        f.max_wg = 256;
+        f.indexed = true;
+        BICORE_CHECK(key().subgroup_size == 0);
+        f.indexed = false;
+        f.subgroups = false;
+        BICORE_CHECK(key().subgroup_size == 0);
+        f.subgroups = true;
+        ++f.a.nb[1];
+        BICORE_CHECK(key().subgroup_size == 0);
+        --f.a.nb[1];
+        f.x.ne[2] = f.dst.ne[2] = 2;
+        BICORE_CHECK(key().subgroup_size == 0);
+        f.x.ne[2] = f.dst.ne[2] = 1;
+        f.x.ne[1] = f.dst.ne[1] = 2;
+        BICORE_CHECK(key().subgroup_size == 0);
+        f.x.ne[1] = f.dst.ne[1] = 1;
+        f.a.ne[1] = f.dst.ne[0] = m - 1;
+        BICORE_CHECK(key().subgroup_size == 0);
+        f.a.ne[1] = f.dst.ne[0] = m;
+        f.min_sg = 16;
+        f.max_sg = 32;
+        const auto fallback = key();
+        BICORE_CHECK(!fallback.subgroup_size && !fallback.requested_subgroup_size && fallback.workgroup_size == 256);
+        BICORE_CHECK(library.get_mul_mat_vec_pipeline(f.context<ggml_webgpu_shader_lib_context>(), false, false)
+                         .pipeline.Get() != candidate.pipeline.Get());
+    }
+}
+
 static int run_quant_matvec_cases(int argc, char ** argv) {
     try {
         if (argc != 2)
@@ -626,6 +734,15 @@ static int run_quant_matvec_cases(int argc, char ** argv) {
         q6_current::packed_vec4(argv[1]);
         check_long_k_matvecs(library, argv[1]);
         check_dense_q2_matvecs(library, argv[1]);
+        check_quantized_projection(library, GGML_TYPE_Q5_K, 6656, 202048);
+        check_quantized_projection(library, GGML_TYPE_Q5_K, 2304, 201024);
+        for (const auto type : {GGML_TYPE_Q5_K, GGML_TYPE_IQ4_XS}) {
+            check_quantized_projection(library, type, 2304, 1024);
+            check_quantized_projection(library, type, 2304, 3072);
+            check_quantized_projection(library, type, 3072, 2304);
+        }
+        check_quantized_projection(library, GGML_TYPE_IQ4_XS, 6656, 202048, false);
+        check_quantized_projection(library, GGML_TYPE_IQ4_XS, 2304, 201024, false);
         BICORE_CHECK(q4_checks + q6_checks > 9000 && created > 100);
         std::cout << "{\"status\":\"passed\",\"checks\":" << q4_checks + q6_checks << ",\"pipelines\":" << created
                   << "}\n";

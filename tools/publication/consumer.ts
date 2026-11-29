@@ -32,15 +32,17 @@ export function renderInstallGuide({ repository, commit, sourceCommit }: { repos
   repositoryName({ value: repository });
   gitObjectId({ value: commit });
   gitObjectId({ value: sourceCommit });
+  const artifact = `github:${repository}#${commit}`;
+  const packages = runtimeNames.map(runtime => `${runtime}-browser-core@${artifact}`);
   const lines = [
     '# Browser inference runtime artifact', '',
     `Artifact commit: \`${commit}\``, '',
     `Source commit: \`${sourceCommit}\``, '',
-    '```sh', `npm install github:${repository}#${commit}`, '```', '',
+    '```sh', `npm install ${artifact}`, '```', '',
     '**Install with explicit package names:**', '',
-    '```sh', `npm install llama-cpp-browser-core@github:${repository}#${commit}`, '```', '',
-    '```sh', `npm install stable-diffusion-cpp-browser-core@github:${repository}#${commit}`, '```', '',
-    '```sh', `npm install speech-cpp-browser-core@github:${repository}#${commit}`, '```', '',
+    ...packages.flatMap(specifier => ['```sh', `npm install ${specifier}`, '```', '']),
+    '**Install all three packages together**', '',
+    '```sh', `npm install ${packages.join(' ')}`, '```', '',
   ];
   return lines.join('\n') + '\n';
 }

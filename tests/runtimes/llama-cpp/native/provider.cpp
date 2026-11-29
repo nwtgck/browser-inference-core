@@ -1,10 +1,10 @@
 #include "support/webgpu-recorder.hpp"
 #include "ggml-webgpu.cpp"
 #include "support/provider-context.hpp"
-#include "cases/q8-short.hpp"
 
 static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_context & input, uint32_t dimension,
-                                                   bool overlap, std::optional<bool> expected_matvec = std::nullopt) {
+                                                   bool overlap, std::optional<bool> expected_matvec = std::nullopt,
+                                                   uint32_t source_byte_offset = 0) {
     auto ctx = recording_context();
     auto & capabilities = ctx->global_ctx->capabilities;
     capabilities.limits.maxComputeInvocationsPerWorkgroup = input.max_wg_size;
@@ -31,12 +31,13 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
         tensor.nb[1] = ggml_row_size(tensor.type, tensor.ne[0]);
         tensor.nb[2] = tensor.nb[1] * tensor.ne[1];
         tensor.nb[3] = tensor.nb[2] * tensor.ne[2];
-        tensor.data = webgpu_ptr_base;
+        const uint32_t offset = i == 0 ? source_byte_offset : 0;
+        tensor.data = reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(webgpu_ptr_base) + offset);
         tensor.view_src = nullptr;
         tensor.view_offs = 0;
         backing.emplace_back(wgpu::Buffer::Acquire(new WGPUBufferImpl), "metadata-only binding", ctx->global_ctx);
         buffers[i].context = &backing.back();
-        buffers[i].size = ggml_nbytes(&tensor);
+        buffers[i].size = offset + ggml_nbytes(&tensor);
         tensor.buffer = &buffers[i];
     }
     if (overlap)
@@ -49,8 +50,9 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
     BICORE_CHECK(encoded.num_kernels == commands.dispatches.size() && !commands.dispatches.empty());
     const auto dispatch = commands.dispatches.back();
     if (expected_matvec) {
-        const auto expected = *expected_matvec ? ctx->shader_lib->get_mul_mat_vec_pipeline(input, overlap, true)
-                                               : ctx->shader_lib->get_mul_mat_fast_pipeline(input, overlap, true);
+        const bool aligned = source_byte_offset == 0;
+        const auto expected = *expected_matvec ? ctx->shader_lib->get_mul_mat_vec_pipeline(input, overlap, aligned)
+                                               : ctx->shader_lib->get_mul_mat_fast_pipeline(input, overlap, aligned);
         BICORE_CHECK(dispatch.pipeline == expected.pipeline.Get()->id);
     }
 #ifndef GGML_WEBGPU_GPU_PROFILE
@@ -59,7 +61,40 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
     return {dispatch.x, dispatch.y};
 }
 
+#include "cases/q8-short.hpp"
 #include "cases/quant-matvec.hpp"
+
+static void fixed_f32_projection() {
+    auto backend = recording_context();
+    std::unique_ptr<ggml_context, decltype(&ggml_free)> memory(ggml_init({32 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(memory);
+    ggml_webgpu_shader_lib_context input{};
+    input.src0 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, 2304, 128);
+    input.src1 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, 2304, 1);
+    input.dst = ggml_mul_mat(memory.get(), input.src0, input.src1);
+    input.max_wg_size = 256;
+    input.supports_subgroups = true;
+    input.min_subgroup_size = 16;
+    input.max_subgroup_size = 32;
+
+    const auto candidate = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
+    BICORE_CHECK(candidate.name.ends_with("_k2304"));
+    const auto & decisions = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(candidate.context.get());
+    BICORE_CHECK(decisions.wg_size == 256 && decisions.outputs_per_wg == 4);
+    BICORE_CHECK((production_dispatch(input, 7, false, true) == std::array<uint32_t, 2>{7, 5}));
+
+    const auto unaligned = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, false);
+    const auto overlap = backend->shader_lib->get_mul_mat_vec_pipeline(input, true, true);
+    BICORE_CHECK(!unaligned.name.ends_with("_k2304") && !overlap.name.ends_with("_k2304"));
+    auto other = input;
+    other.src0 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, 4608, 64);
+    other.src1 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, 4608, 1);
+    other.dst = ggml_mul_mat(memory.get(), other.src0, other.src1);
+    const auto general = backend->shader_lib->get_mul_mat_vec_pipeline(other, false, true);
+    BICORE_CHECK(!general.name.ends_with("_k2304") && candidate.pipeline.Get() != general.pipeline.Get());
+    BICORE_CHECK(backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true).pipeline.Get() ==
+                 candidate.pipeline.Get());
+}
 
 static void geometry_and_offsets() {
     for (uint32_t limit : {1u, 2u, 7u, 32u, 65535u}) {
@@ -268,10 +303,25 @@ static void encoding_and_upload() {
 #include "cases/expert.hpp"
 #include "cases/attention.hpp"
 
+static void export_q4_geglu_shaders(const std::filesystem::path & output) {
+    const auto backend = recording_context();
+    for (const uint32_t width : {16, 32}) {
+        bool created = false;
+        const auto pipeline = backend->shader_lib->get_q4_geglu_pipeline({width, false}, created);
+        BICORE_CHECK(created && pipeline.pipeline);
+        std::ofstream shader(output / ("q4-geglu-sg" + std::to_string(width) + ".wgsl"));
+        shader << pipeline.pipeline.Get()->code;
+        shader.close();
+        BICORE_CHECK(shader.good());
+    }
+}
+
 int main(int argc, char ** argv) {
     BICORE_CHECK(argc == 2);
     BICORE_CHECK(run_q8_short_cases(argc, argv) == 0);
     BICORE_CHECK(run_quant_matvec_cases(argc, argv) == 0);
+    export_q4_geglu_shaders(argv[1]);
+    fixed_f32_projection();
     geometry_and_offsets();
     cache_identity_and_lifetime();
     encoding_and_upload();

@@ -2010,16 +2010,25 @@ jobs:
         shell: bash
         run: |
           test -n "$ARTIFACT_COMMIT"
+          artifact_ref="github:$GITHUB_REPOSITORY#$ARTIFACT_COMMIT"
+          runtime_packages=(
+            "llama-cpp-browser-core@$artifact_ref"
+            "stable-diffusion-cpp-browser-core@$artifact_ref"
+            "speech-cpp-browser-core@$artifact_ref"
+          )
           {
             printf '## Runtime artifact commit\n\n`%s`\n\n**Source commit:** `%s`\n\n' "$ARTIFACT_COMMIT" "$LCB_SOURCE_COMMIT"
             if source_title="$(git -C "$GITHUB_WORKSPACE" show -s --format=%s "$LCB_SOURCE_COMMIT" | jq -Rr @html)"; then
               printf '**Source commit title:** <code>%s</code>\n\n' "$source_title"
             fi
-            printf '```sh\nnpm install github:%s#%s\n```\n\n' "$GITHUB_REPOSITORY" "$ARTIFACT_COMMIT"
+            printf '```sh\nnpm install %s\n```\n\n' "$artifact_ref"
             printf '**Install with explicit package names:**\n\n'
-            printf '```sh\nnpm install llama-cpp-browser-core@github:%s#%s\n```\n\n' "$GITHUB_REPOSITORY" "$ARTIFACT_COMMIT"
-            printf '```sh\nnpm install stable-diffusion-cpp-browser-core@github:%s#%s\n```\n\n' "$GITHUB_REPOSITORY" "$ARTIFACT_COMMIT"
-            printf '```sh\nnpm install speech-cpp-browser-core@github:%s#%s\n```\n\n' "$GITHUB_REPOSITORY" "$ARTIFACT_COMMIT"
+            for package in "${runtime_packages[@]}"; do
+              printf '```sh\nnpm install %s\n```\n\n' "$package"
+            done
+            printf '**Install all three packages together**\n\n```sh\nnpm install'
+            printf ' %s' "${runtime_packages[@]}"
+            printf '\n```\n\n'
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Record the published installation guide
         id: publication-guide

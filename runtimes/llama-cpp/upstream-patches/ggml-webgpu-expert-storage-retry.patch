@@ -1,0 +1,188 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-optional-pipeline.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-optional-pipeline.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-optional-pipeline.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-optional-pipeline.hpp
+@@ -15,6 +15,7 @@
+ namespace ggml_webgpu_optional {
+ 
+ enum class Outcome { ready, rejected, terminal, pending };
++enum class WaitBudget { whole_attempt, after_issue };
+ enum class Fatal {
+     none,
+     device_lost,
+@@ -138,10 +139,11 @@
+ template<class Ops>
+ Attempt<typename Ops::Pipeline> create_optional(Ops& ops, DeviceState& device,
+                                                 std::uint64_t timeout_ns,
+-                                                bool defer = false) {
++                                                bool defer = false,
++                                                WaitBudget budget = WaitBudget::whole_attempt) {
+     using Result = Attempt<typename Ops::Pipeline>;
+     Result result;
+-    const auto started_ns = ops.now_ns();
++    auto started_ns = budget == WaitBudget::whole_attempt ? ops.now_ns() : 0;
+     const auto unusable_reason = [&] {
+         return device.lost.load(std::memory_order_acquire) ? Fatal::device_lost : Fatal::device_terminal;
+     };
+@@ -231,6 +233,9 @@
+         return result;
+     }
+ 
++    if (budget == WaitBudget::after_issue) {
++        started_ns = ops.now_ns();
++    }
+     // WaitAny Success need only complete one future. Each count-1 wait and each
+     // callback's done bit are checked independently; array Success is not enough.
+     try {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -18,6 +18,9 @@
+ #include "ggml-webgpu-situ.hpp"
+ 
+ #include "ggml-backend-impl.h"
++#include "ggml-alloc.h"
++#include "ggml-cpp.h"
++#include "ggml-webgpu-expert-storage.h"
+ #include "ggml-webgpu-short-conv-residual.hpp"
+ #include "ggml-webgpu-short-conv-dynamic.hpp"
+ #include "ggml-webgpu-short-conv-state.hpp"
+@@ -7504,6 +7507,27 @@
+     return true;
+ }
+ 
++static bool ggml_webgpu_indexed_weight_needs_windows(const ggml_tensor * weight, const wgpu::Limits & limits) {
++    return ggml_webgpu_indexed_window_type(weight) &&
++           ggml_nbytes(weight) > (limits.maxStorageBufferBindingSize & ~UINT64_C(3));
++}
++
++static bool ggml_webgpu_expert_storage_supports(ggml_backend_dev_t dev, const ggml_tensor * op) {
++    const auto * weight = op->src[0];
++    const auto * allocation = weight ? weight->buffer : nullptr;
++    // Only the file loader may choose optional placement for an unallocated bank.
++    if (op->op != GGML_OP_MUL_MAT_ID || !weight || weight->data || !allocation ||
++        !ggml_webgpu_empty_backend_probe(allocation) || allocation->buft != ggml_backend_dev_buffer_type(dev)) {
++        return false;
++    }
++    const auto * ctx = static_cast<ggml_backend_webgpu_device_context *>(dev->context);
++    const auto & global = ctx->webgpu_global_ctx;
++    const bool q2_down = weight->type == GGML_TYPE_Q2_0 && weight->ne[0] == 1152 &&
++                         weight->ne[1] == 2304 && weight->ne[2] == 128 && op->ne[1] == 8;
++    return (q2_down || ggml_webgpu_indexed_weight_needs_windows(weight, global->capabilities.limits)) &&
++           ggml_webgpu_indexed_weight_windows_supported(dev, op, global);
++}
++
+ static bool ggml_backend_webgpu_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
+     ggml_backend_webgpu_device_context * ctx = static_cast<ggml_backend_webgpu_device_context *>(dev->context);
+ 
+@@ -7523,20 +7547,10 @@
+     if (op->op == GGML_OP_MUL_MAT_ID && src0) {
+         const auto & limits = ctx->webgpu_global_ctx->capabilities.limits;
+         const bool q2 = src0->type == GGML_TYPE_Q2_0;
+-        const bool split = ggml_webgpu_indexed_window_type(src0) &&
+-                           ggml_nbytes(src0) > (limits.maxStorageBufferBindingSize & ~UINT64_C(3));
++        const bool split = ggml_webgpu_indexed_weight_needs_windows(src0, limits);
+         if (q2 || split) {
+-            // Q2_0 remains opt-in. For other packed types, admit the loader's
+-            // empty WebGPU allocation, but do not transfer CPU-resident weights
+-            // into oversized storage allocations while scheduling a graph.
+-            const bool resident = src0->buffer &&
+-                                  src0->buffer->iface.get_base == ggml_backend_webgpu_buffer_get_base;
+-            if ((q2 && !src0->data) || ((src0->data || q2) && !resident)) {
+-                return false;
+-            }
+-            if (const auto * allocation = src0->buffer; allocation && !resident &&
+-                (!ggml_webgpu_empty_backend_probe(allocation) || !allocation->buft ||
+-                 allocation->buft->device != dev || !ggml_backend_webgpu_device_supports_buft(dev, allocation->buft))) {
++            if (!src0->data || !src0->buffer ||
++                src0->buffer->iface.get_base != ggml_backend_webgpu_buffer_get_base) {
+                 return false;
+             }
+             return ggml_webgpu_indexed_weight_windows_supported(dev, op, ctx->webgpu_global_ctx);
+@@ -8056,8 +8070,87 @@
+     return 1;
+ }
+ 
++static ggml_webgpu_expert_storage_v1::allocation ggml_webgpu_allocate_expert_storage(
++        ggml_backend_buffer_type_t buft, ggml_context * context) {
++    auto * ctx = static_cast<ggml_backend_webgpu_device_context *>(buft->device->context);
++    auto & global = *ctx->webgpu_global_ctx;
++    // Buffer creation is synchronous inside the issue interval. Resolve every
++    // scope before the loader can upload to a non-null Dawn error buffer.
++    struct ops {
++        using Pipeline = ggml_backend_buffer_ptr;
++        ggml_backend_buffer_type_t buft;
++        ggml_context * context;
++        wgpu::Device & device;
++        wgpu::Instance & instance;
++        std::exception_ptr allocation_exception{};
++
++        uint64_t now_ns() const noexcept {
++            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                std::chrono::steady_clock::now().time_since_epoch()).count());
++        }
++        void push(wgpu::ErrorFilter filter) { device.PushErrorScope(filter); }
++        Pipeline create() {
++            // Close the scopes even if host allocation fails inside GGML.
++            try {
++                return Pipeline(ggml_backend_alloc_ctx_tensors_from_buft(context, buft));
++            } catch (...) {
++                allocation_exception = std::current_exception();
++                return {};
++            }
++        }
++        wgpu::Future pop(wgpu::CallbackMode mode,
++                        void (*callback)(wgpu::PopErrorScopeStatus, wgpu::ErrorType, wgpu::StringView,
++                                         ggml_webgpu_optional::Ticket *) noexcept,
++                        ggml_webgpu_optional::Ticket * ticket) {
++            return device.PopErrorScope(mode, callback, ticket);
++        }
++        wgpu::WaitStatus wait(wgpu::Future future, uint64_t timeout) { return instance.WaitAny(future, timeout); }
++        // A null GGML allocation can have an ordinary host-side cause. Pass it
++        // through the loader's normal failure path if the scopes are clean.
++        bool valid(const Pipeline &) { return true; }
++    } api{buft, context, global.device, global.instance};
++
++    using namespace ggml_webgpu_optional;
++    auto result = create_optional(api, global.optional_device->control, WEBGPU_RUNTIME_WAIT_TIMEOUT_NS,
++                                  false, WaitBudget::after_issue);
++    if (api.allocation_exception) {
++        std::rethrow_exception(api.allocation_exception);
++    }
++    if (result.outcome == Outcome::ready) {
++        return {result.pipeline.release(), false};
++    }
++    if (result.host_exception) {
++        std::rethrow_exception(result.host_exception);
++    }
++    if (result.outcome == Outcome::rejected) {
++        const auto & validation = result.scopes[0];
++        const auto & internal = result.scopes[1];
++        const auto & memory = result.scopes[2];
++        if (validation->error == wgpu::ErrorType::NoError && internal->error == wgpu::ErrorType::NoError &&
++            memory->error == wgpu::ErrorType::OutOfMemory) {
++            return {nullptr, true};
++        }
++        const auto & failure = validation->error != wgpu::ErrorType::NoError ? validation : internal;
++        GGML_LOG_ERROR("ggml_webgpu: model buffer creation rejected: %s\n", failure->message.data());
++    } else {
++        GGML_LOG_ERROR("ggml_webgpu: model buffer creation failed (reason %d)\n", int(result.fatal));
++    }
++    return {nullptr, false};
++}
++
++static const ggml_webgpu_expert_storage_v1 * ggml_webgpu_expert_storage() {
++    static const ggml_webgpu_expert_storage_v1 functions{
++        ggml_webgpu_expert_storage_supports, ggml_webgpu_allocate_expert_storage,
++    };
++    return &functions;
++}
++
+ static void * ggml_backend_webgpu_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
+     GGML_UNUSED(reg);
++    if (name && strcmp(name, GGML_WEBGPU_EXPERT_STORAGE_V1) == 0) {
++        ggml_webgpu_get_expert_storage_v1_t get = ggml_webgpu_expert_storage;
++        return reinterpret_cast<void *>(get);
++    }
+     if (name && strcmp(name, "ggml_backend_webgpu_indexed_q2_placement_v1") == 0) {
+         return reinterpret_cast<void *>(ggml_backend_webgpu_indexed_q2_placement_v1);
+     }

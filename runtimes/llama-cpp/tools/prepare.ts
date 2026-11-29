@@ -9,12 +9,13 @@ import { temporaryDirectory } from '#tools/shared/temporary-directory';
 import { applyPatch, type PatchReceipt } from '#tools/source/patches';
 import { generateWgsl } from '#tools/source/wgsl';
 import { loadConfiguration, runtimePath } from '#runtimes/llama-cpp/tools/config';
-import { modelPatches, mtmdPatches, patchDirectory, webgpuPatches, type SourceMode } from '#runtimes/llama-cpp/tools/recipe';
+import { modelPatches, mtmdPatches, patchDirectory, wasmCpuPatches, webgpuPatches, type SourceMode } from '#runtimes/llama-cpp/tools/recipe';
 
 const webgpuBase = 'ggml/src/ggml-webgpu';
 const shaderBase = `${webgpuBase}/wgsl-shaders`;
 const derivedShaders = {
   'ssm_conv_silu.wgsl': 'ssm_conv.wgsl',
+  'ssm_conv_gate.wgsl': 'ssm_conv.wgsl',
   'mul_mat_id_group.wgsl': 'mul_mat_id.wgsl',
   'mul_mat_id_group_decls.tmpl': 'mul_mat_decls.tmpl',
   'mul_mat_id_gather_logical32.wgsl': 'mul_mat_id_gather.wgsl',
@@ -74,13 +75,16 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
     'ggml-webgpu-scale-unary-shaders.hpp': edited({ names: ['scale_unary.wgsl'] }),
     'ggml-webgpu-rms-scale-shaders.hpp': { 'rms_norm_scale.wgsl': join(patched, shaderBase, 'row_norm.wgsl') },
     'ggml-webgpu-ssm-conv-silu-shaders.hpp': edited({ names: ['ssm_conv_silu.wgsl'] }),
+    'ggml-webgpu-ssm-conv-gate-shaders.hpp': edited({ names: ['ssm_conv_gate.wgsl'] }),
     'ggml-webgpu-short-conv-residual-shaders.hpp': edited({ names: ['short_conv_residual.wgsl', 'short_conv_concat_state.wgsl'] }),
-    'ggml-webgpu-depth-mix-shaders.hpp': edited({ names: ['depth_normalize.wgsl', 'depth_scores.wgsl', 'depth_blend.wgsl'] }),
+    'ggml-webgpu-short-conv-dynamic-shaders.hpp': edited({ names: ['short_conv_dynamic.wgsl'] }),
+    'ggml-webgpu-depth-mix-shaders.hpp': edited({ names: ['depth_normalize.wgsl', 'depth_scores.wgsl', 'depth_blend.wgsl', 'depth_blend_staged.wgsl', 'depth_blend_copy.wgsl'] }),
     'ggml-webgpu-l2-clip-shaders.hpp': edited({ names: ['l2_clip.wgsl'] }),
     'ggml-webgpu-router-tail-shaders.hpp': edited({ names: ['router_tail.wgsl', 'router_tail_merged.wgsl'] }),
     'ggml-webgpu-situ-shaders.hpp': edited({ names: ['situ_packed.wgsl'] }),
     'ggml-webgpu-loop-controller-shaders.hpp': edited({ names: ['loop_controller.wgsl'] }),
     'ggml-webgpu-dense-q4-swiglu-shaders.hpp': edited({ names: ['dense_q4_swiglu.wgsl'] }),
+    'ggml-webgpu-q4-geglu-shaders.hpp': edited({ names: ['q4_geglu.wgsl'] }),
     'ggml-webgpu-mul-mat-id-gather-logical32-shaders.hpp': edited({ names: ['mul_mat_id_gather_logical32.wgsl'] }),
     'ggml-webgpu-q8-subgroup-shaders.hpp': { ...common, ...edited({ names: ['mul_mat_vec_acc.tmpl', 'q8_subgroup_matvec.wgsl'] }) },
     'ggml-webgpu-iq3s-id-subgroup-shaders.hpp': { ...common, ...edited({ names: ['iq3s_id_subgroup.wgsl'] }), 'mul_mat_vec_acc.tmpl': join(iq3s, shaderBase, 'mul_mat_vec_acc.tmpl') },
@@ -126,6 +130,7 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   canonical['common_decls.tmpl'] = join(words, shaderBase, 'common_decls.tmpl');
   canonical['flash_attn_decls.tmpl'] = join(source, shaderBase, 'flash_attn_decls.tmpl');
   canonical['flash_attn_tile.wgsl'] = join(source, shaderBase, 'flash_attn_tile.wgsl');
+  canonical['flash_attn_vec_split.wgsl'] = join(source, shaderBase, 'flash_attn_vec_split.wgsl');
   canonical['mul_mat_id_vec.wgsl'] = join(source, shaderBase, 'mul_mat_id_vec.wgsl');
   canonical['mul_mat_vec.wgsl'] = join(source, shaderBase, 'mul_mat_vec.wgsl');
   canonical['mul_mat_reg_tile.wgsl'] = join(source, shaderBase, 'mul_mat_reg_tile.wgsl');
@@ -134,6 +139,7 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   canonical['mul_mat_fwht_1024.wgsl'] = join(source, shaderBase, 'mul_mat_fwht_1024.wgsl');
   canonical['argsort.wgsl'] = join(source, shaderBase, 'argsort.wgsl');
   canonical['row_norm.wgsl'] = join(source, shaderBase, 'row_norm.wgsl');
+  canonical['rms_norm_mul.wgsl'] = join(source, shaderBase, 'rms_norm_mul.wgsl');
   headers['ggml-webgpu-aligned-word-load-shaders.hpp'] = canonical;
   const shaders: Record<string, Record<string, FileIdentity>> = {};
   const generator = join(original, shaderBase, 'embed_wgsl.py');
@@ -209,6 +215,21 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       const patches: PatchReceipt[] = [];
       const selections: PreparationReceipt['selections'] = [];
       let shaders: Record<string, Record<string, FileIdentity>> = {};
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.inklingLoopMix }));
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.gemma4SingleOutputRow }));
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.grammarCandidateStaging }));
+      switch (target) {
+      case 'wasm':
+        for (const patch of wasmCpuPatches) {
+          patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch }));
+        }
+        break;
+      case 'native': break;
+      default: {
+        const _ex: never = target;
+        throw new Error(`Unknown preparation target: ${String(_ex)}`);
+      }
+      }
       if (webgpu) {
         const nativeContext = join(scratch.root, 'native-context.cpp');
         switch (target) {
@@ -227,6 +248,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.inklingRowViews }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.indexedHalfCpu }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.inklingIndexedHalfFlash }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.inklingPackedRelativePositions }));
         shaders = result.shaders;
         switch (target) {
         case 'native': {
@@ -251,8 +273,17 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
           await copyCompanion({ source: join(owned, 'native/io', name), destination: join(root, 'src/models', name) });
         }
       }
+      // Public declarations and the loader are shared. Only a WebGPU device
+      // registers the optional allocation hooks they can call.
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.modelExpertStorageRetry }));
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.contextExpertStorageRetry }));
+      if (webgpu) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuExpertStorageRetry }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuContextStorageRetry }));
+      }
       if (qsa) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsa }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaHostSelection }));
       }
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.chat }));
       for (const patch of mtmdPatches({ mode: mtmdMode })) {

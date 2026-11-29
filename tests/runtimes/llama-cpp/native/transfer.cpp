@@ -9,11 +9,18 @@
 #include "cases/indexed-decode.hpp"
 #include "cases/indexed-live-grid.hpp"
 #include "cases/indexed-q2.hpp"
+#include "cases/indexed-weight-windows.hpp"
+#include "cases/expert-storage.hpp"
 #include "cases/short-conv.hpp"
+#include "cases/short-conv-dynamic.hpp"
+#include "cases/ssm-conv-gate.hpp"
 #include "cases/depth-mix.hpp"
 #include "cases/situ.hpp"
 #include "cases/loop-controller.hpp"
 #include "cases/dense-q4-swiglu.hpp"
+#include "cases/q4-geglu.hpp"
+#include "cases/rms-scale-mul.hpp"
+#include "cases/rms-mul-add.hpp"
 #include "cases/q8-sigmoid-mul.hpp"
 #include "cases/fwht-1024.hpp"
 #include "cases/add-cast-f16.hpp"
@@ -29,11 +36,18 @@ int main() {
     indexed_decode_cases::all();
     indexed_live_grid_cases::all();
     indexed_q2_cases::all();
+    indexed_weight_window_cases::all();
+    expert_storage_cases::all();
     short_conv_cases::all();
+    short_conv_dynamic_cases::all();
+    ssm_conv_gate_cases::all();
     depth_mix_cases::all();
     situ_cases::all();
     loop_controller_cases::all();
     dense_q4_swiglu_cases::all();
+    q4_geglu_cases::all();
+    rms_scale_mul_cases::all();
+    rms_mul_add_cases::all({});
     q8_sigmoid_mul_cases::all();
     fwht_1024_cases::all();
     add_cast_f16_cases::all();

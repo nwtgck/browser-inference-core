@@ -1,0 +1,17 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -345,9 +345,12 @@
+     const auto k = weight->ne[0];
+     const auto m = weight->ne[1];
+     const bool packed_iq4 = weight->type == GGML_TYPE_IQ4_NL || weight->type == GGML_TYPE_NVFP4;
++    const bool packed_iq2 = weight->type == GGML_TYPE_IQ2_XXS || weight->type == GGML_TYPE_IQ2_XS ||
++                            weight->type == GGML_TYPE_IQ2_S;
+     return (weight->type == GGML_TYPE_MXFP4 && k == 2880 && m == 2880) ||
+            (weight->type == GGML_TYPE_Q4_0 && ((k == 2816 && m == 1408) || (k == 704 && m == 2816))) ||
+-           (packed_iq4 && m == 2304 && (k == 1152 || k == 2304));
++           (packed_iq4 && m == 2304 && (k == 1152 || k == 2304)) ||
++           (packed_iq2 && k == 2304 && m == 2304 && weight->ne[2] == 128);
+ }
+ 
+ inline bool ggml_webgpu_indexed_wide_prefill_shape(const ggml_tensor * weight, const ggml_tensor * input,

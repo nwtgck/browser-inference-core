@@ -1,0 +1,51 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4363,9 +4363,10 @@
+         if (key.src0_type == GGML_TYPE_NVFP4 && key.src1_type == GGML_TYPE_F32 && key.f32_accumulator) {
+             defines.push_back("BICORE_NVFP4_STAGE_HALF_VEC");
+         }
+-        // The 128-row IQ3 path already requires a complete K2304 tile layout.
+-        if (tile_k == 32 && key.tile_m == double_row_tile_m &&
+-            (key.src0_type == GGML_TYPE_IQ3_XXS || key.src0_type == GGML_TYPE_IQ3_S)) {
++        // The wide IQ3 path uses full K2304 tiles. IQ4 checks both dimensions and activation alignment.
++        const bool iq3_type = key.src0_type == GGML_TYPE_IQ3_XXS || key.src0_type == GGML_TYPE_IQ3_S;
++        const bool iq4_aligned = key.iq4_paired_half && key.activation_vec4;
++        if (tile_k == 32 && key.tile_m == double_row_tile_m && (iq3_type || iq4_aligned)) {
+             defines.push_back("BICORE_INDEXED_K_VEC4");
+             variant += "_k_vec4";
+         }
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+@@ -113,8 +113,12 @@
+         var x = vec4<f16>(0.0h);
+         if (column < rest_token_n) {
+             let idx = gathered_src1_offset[column] + k;
++#ifdef BICORE_INDEXED_ACTIVATION_VEC4
++            x = vec4<f16>(src1[idx / 4u]);
++#else
+             x = vec4<f16>(f16(src1[idx]), f16(src1[idx + 1u]),
+                           f16(src1[idx + 2u]), f16(src1[idx + 3u]));
++#endif
+         }
+         activation_vectors[elem] = x;
+     }
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
+@@ -760,10 +760,14 @@
+ }
+ 
+ fn iq4_write_half4(at: u32, values: vec4<f16>) {
++#ifdef BICORE_INDEXED_K_VEC4
++    weight_vectors[at / 4u] = values;
++#else
+     shmem[at] = values.x;
+     shmem[at + 1u] = values.y;
+     shmem[at + 2u] = values.z;
+     shmem[at + 3u] = values.w;
++#endif
+ }
+ 
+ fn init_shmem_src0(thread_id: u32, batch_offset: u32, offset_m: u32, k_outer: u32) {

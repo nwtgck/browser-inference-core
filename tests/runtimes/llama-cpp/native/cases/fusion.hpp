@@ -1,7 +1,7 @@
 #pragma once
 
 namespace fusion_cases {
-enum class Family { scale_unary, rms_scale };
+enum class Family { scale_unary, scale_tanh, rms_scale, l2_scale };
 enum class Guard { ordinary, exposed_intermediate, external_consumer, raw_intermediate, raw_output };
 enum class RouterDenominator { clamp, epsilon, other_epsilon, other_scale, exposed };
 enum class RouterAlias { none, sum, result };
@@ -10,14 +10,23 @@ static void graph(Family family, Guard guard, bool final_scale = false) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     const auto memory = transfer_cases::Memory(ggml_init({1024 * 1024, nullptr, true}), ggml_free);
     BICORE_CHECK(memory);
-    auto * input = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, 64, 2);
+    const bool tanh = family == Family::scale_tanh;
+    const bool l2 = family == Family::l2_scale;
+    const bool unary = tanh || family == Family::scale_unary;
+    auto * input =
+        ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, tanh ? 202048 : (l2 ? 128 : 64), tanh ? 1 : (l2 ? 24 : 2));
     ggml_set_input(input);
-    auto * intermediate = family == Family::scale_unary ? ggml_scale(memory.get(), input, 0.5f)
-                                                        : ggml_rms_norm(memory.get(), input, 1e-5f);
-    auto * output = family == Family::scale_unary ? ggml_silu(memory.get(), intermediate)
-                                                  : ggml_scale(memory.get(), intermediate, 0.5f);
+    ggml_tensor * intermediate;
+    ggml_tensor * output;
+    if (unary) {
+        intermediate = ggml_scale(memory.get(), input, tanh ? 0.05f : 0.5f);
+        output = tanh ? ggml_tanh(memory.get(), intermediate) : ggml_silu(memory.get(), intermediate);
+    } else {
+        intermediate = l2 ? ggml_l2_norm(memory.get(), input, 0.375f) : ggml_rms_norm(memory.get(), input, 1e-5f);
+        output = ggml_scale_bias(memory.get(), intermediate, 0.5f, -0.125f);
+    }
     if (final_scale)
-        output = ggml_scale(memory.get(), output, 0.25f);
+        output = ggml_scale(memory.get(), output, tanh ? 20.0f : 0.25f);
     ggml_set_output(output);
     if (guard == Guard::exposed_intermediate)
         ggml_set_output(intermediate);
@@ -41,9 +50,29 @@ static void graph(Family family, Guard guard, bool final_scale = false) {
     if (!fused)
         return;
     const auto pipeline = commands.dispatches[0].pipeline;
+    if (tanh) {
+        const auto & dispatch = commands.dispatches[0];
+        BICORE_CHECK(dispatch.x == 1579 && dispatch.y == 1);
+        const auto & shader = *gpu.context->bind_group_cache.slots[0].pipeline.Get();
+        BICORE_CHECK(shader.name.starts_with(final_scale ? "scale_tanh_scale" : "scale_tanh"));
+    }
+    if (l2) {
+        const bool inplace = ggml_webgpu_tensor_equal(input, output);
+        const auto expected = gpu.context->shader_lib->get_row_norm_scale_pipeline(GGML_OP_L2_NORM, inplace);
+        const auto rms = gpu.context->shader_lib->get_row_norm_scale_pipeline(GGML_OP_RMS_NORM, inplace);
+        const auto other_layout = gpu.context->shader_lib->get_row_norm_scale_pipeline(GGML_OP_L2_NORM, !inplace);
+        BICORE_CHECK(pipeline == expected.pipeline.Get()->id && pipeline != rms.pipeline.Get()->id &&
+                     pipeline != other_layout.pipeline.Get()->id);
+        BICORE_CHECK(commands.dispatches[0].x == 24 && commands.dispatches[0].y == 1);
+        const auto & binding = gpu.context->bind_group_cache.slots[0].bindings.back();
+        std::array<uint32_t, 15> words;
+        std::memcpy(words.data(), binding.buffer.Get()->bytes.data() + binding.offset, sizeof(words));
+        BICORE_CHECK(words[12] == std::bit_cast<uint32_t>(0.375f) && words[13] == std::bit_cast<uint32_t>(0.5f) &&
+                     words[14] == std::bit_cast<uint32_t>(-0.125f));
+    }
     const auto created = ::created, groups = resources.groups_created;
     const float coefficient = 2.5f;
-    auto * scale = family == Family::scale_unary ? intermediate : output;
+    auto * scale = unary ? intermediate : output;
     std::memcpy(scale->op_params, &coefficient, sizeof(coefficient));
     commands = {};
     BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
@@ -70,8 +99,8 @@ static void graph(Family family, Guard guard, bool final_scale = false) {
     int consumed = 1;
     const auto before = ::created;
     webgpu_fusion_view_sources views(*graph);
-    const auto result = family == Family::scale_unary ? ggml_webgpu_scale_unary(gpu.context, graph, 0, views, consumed)
-                                                      : ggml_webgpu_rms_scale(gpu.context, graph, 0, views, consumed);
+    const auto result = unary ? ggml_webgpu_scale_unary(gpu.context, graph, 0, views, consumed)
+                              : ggml_webgpu_row_norm_scale(gpu.context, graph, 0, views, consumed);
     output->data = original_data;
     output->buffer = original_buffer;
     BICORE_CHECK(!result && consumed == 1 && ::created == before && commands.dispatches.empty());
@@ -388,13 +417,87 @@ static void rms_concat() {
     }
 }
 
+static void concat_rms() {
+    enum class Control { ordinary, unaligned, shared_source, raw_view, unpacked };
+    struct Case {
+        Control control;
+        int64_t tokens;
+        uint32_t grid_limit;
+    };
+    for (const auto & test : {
+             Case{Control::ordinary, 1, 64},
+             Case{Control::ordinary, 19, 8},
+             Case{Control::ordinary, 128, 65535},
+             Case{Control::unaligned, 1, 64},
+             Case{Control::shared_source, 1, 64},
+             Case{Control::raw_view, 1, 64},
+             Case{Control::unpacked, 1, 64},
+         }) {
+        transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+        gpu.type.iface.get_max_size = [](ggml_backend_buffer_type_t) -> size_t { return 64 * 1024 * 1024; };
+        auto & limits = gpu.context->global_ctx->capabilities.limits;
+        limits.maxStorageBufferBindingSize = 128 * 1024 * 1024;
+        limits.maxBufferSize = 128 * 1024 * 1024;
+        limits.maxComputeWorkgroupsPerDimension = test.grid_limit;
+        const transfer_cases::Memory memory(ggml_init({128 * 1024, nullptr, true}), ggml_free);
+        auto * ctx = memory.get();
+        constexpr int64_t width = 2304;
+        auto * left = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, width, 1, test.tokens);
+        auto * bank = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, width + 16, 4, test.tokens);
+        ggml_set_input(left);
+        ggml_set_input(bank);
+        const auto offset = bank->nb[1] + (test.control == Control::unaligned ? 4u : 0u);
+        auto * right = test.control == Control::shared_source
+                           ? ggml_view_3d(ctx, left, width, 1, test.tokens, left->nb[1], left->nb[2], 0)
+                           : ggml_view_3d(ctx, bank, width, 1, test.tokens, bank->nb[2], bank->nb[2], offset);
+        auto * concat = ggml_concat(ctx, left, right, 1);
+        auto * norm = ggml_rms_norm(ctx, concat, 1e-6f);
+        auto * result = test.control == Control::unpacked ? norm : ggml_reshape_2d(ctx, norm, 2 * width, test.tokens);
+        ggml_set_output(result);
+        auto * graph = ggml_new_graph_custom(ctx, 32, false);
+        ggml_build_forward_expand(graph, result);
+        if (test.control == Control::raw_view) {
+            auto * reader = ggml_dup(ctx, ggml_view_tensor(ctx, concat));
+            ggml_set_output(reader);
+            ggml_build_forward_expand(graph, reader);
+        }
+        const auto allocator =
+            std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)>(ggml_gallocr_new(&gpu.type), ggml_gallocr_free);
+        BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator.get(), graph));
+        commands = {};
+        BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
+        ggml_backend_synchronize(&gpu.backend);
+        const auto & slots = gpu.context->bind_group_cache.slots;
+        if (test.control != Control::ordinary) {
+            BICORE_CHECK(commands.executed == (test.control == Control::raw_view ? 3u : 2u));
+            const char * canonical = test.control == Control::shared_source ? "concat_f32_src_overlap" : "concat_f32";
+            BICORE_CHECK(slots[0].pipeline.Get()->name == canonical);
+            continue;
+        }
+        BICORE_CHECK(commands.executed == 1 && slots.size() == 1);
+        BICORE_CHECK(slots[0].pipeline.Get()->name == "rms_norm_concat_f32_vec4");
+        BICORE_CHECK(slots[0].bindings.size() == 4);
+        const auto & dispatch = commands.dispatches.front();
+        BICORE_CHECK(dispatch.x == (test.tokens == 19 ? 8u : 2u * test.tokens));
+        BICORE_CHECK(dispatch.y == (test.tokens == 19 ? 5u : 1u));
+        const auto & binding = slots[0].bindings.back();
+        std::array<uint32_t, 10> words;
+        std::memcpy(words.data(), binding.buffer.Get()->bytes.data() + binding.offset, sizeof(words));
+        BICORE_CHECK(words[3] == left->nb[2] / 16 && words[4] == right->nb[2] / 16 && words[5] == norm->nb[2] / 16);
+        BICORE_CHECK(words[6] == width && words[7] == test.tokens);
+        BICORE_CHECK(words[8] == std::bit_cast<uint32_t>(1e-6f) && words[8] == words[9]);
+    }
+}
+
 static void all() {
+    concat_rms();
     rms_concat();
     rms_vec4();
-    for (const auto family : {Family::scale_unary, Family::rms_scale})
+    for (const auto family : {Family::scale_unary, Family::scale_tanh, Family::rms_scale, Family::l2_scale})
         for (const auto guard : {Guard::ordinary, Guard::exposed_intermediate, Guard::external_consumer})
             graph(family, guard);
     graph(Family::scale_unary, Guard::ordinary, true);
+    graph(Family::scale_tanh, Guard::ordinary, true);
     l2_clip_graph(128, 24, 1, true, Guard::ordinary, true);
     l2_clip_graph(128, 8, 1, false, Guard::ordinary, true);
     l2_clip_graph(16, 24, 1, false, Guard::ordinary, true);

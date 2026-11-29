@@ -1,0 +1,316 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-depth-mix.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-depth-mix.hpp
+@@ -11,6 +11,7 @@
+ inline constexpr int width = 2304;
+ inline constexpr int max_depth = 5;
+ inline constexpr int max_queries = 4;
++inline constexpr int max_blend_tokens = 128;
+ inline constexpr float epsilon = 1e-6f;
+ inline constexpr int last_non_concat_nodes = 7;
+ inline constexpr int max_consumed_nodes = max_depth - 1 + last_non_concat_nodes;
+@@ -25,9 +26,9 @@
+     float score_scale;
+ };
+ 
+-inline bool f32_rect(const ggml_tensor * node, int64_t columns, int64_t rows) {
++inline bool f32_rect(const ggml_tensor * node, int64_t columns, int64_t rows, int64_t tokens = 1) {
+     return node && node->type == GGML_TYPE_F32 && node->ne[0] == columns && node->ne[1] == rows &&
+-           node->ne[2] == 1 && node->ne[3] == 1 && ggml_is_contiguous(node);
++           node->ne[2] == tokens && node->ne[3] == 1 && ggml_is_contiguous(node);
+ }
+ 
+ inline bool op_arity(const ggml_tensor * node, ggml_op op, int sources, bool view = false) {
+@@ -132,4 +133,53 @@
+     return result;
+ }
+ 
++struct staged_blend_plan {
++    const ggml_tensor * states;
++    const ggml_tensor * probabilities;
++    const ggml_tensor * copy;
++    const ggml_tensor * output;
++};
++
++inline std::optional<staged_blend_plan> match_staged_blend(
++        const ggml_cgraph & graph, int first, webgpu_fusion_view_sources & views) {
++    if (first < 0 || first >= graph.n_nodes - 1) {
++        return {};
++    }
++    const auto * copy = graph.nodes[first];
++    const auto * output = graph.nodes[first + 1];
++    if (!op_arity(copy, GGML_OP_CONT, 1) || !op_arity(output, GGML_OP_MUL_MAT, 2) ||
++        output->src[1] != copy || (output->flags & GGML_TENSOR_FLAG_COMPUTE) == 0 ||
++        ggml_prec_get_acc(output) != GGML_PREC_UNDEFINED || ggml_prec_get_src(output, 1) != GGML_PREC_UNDEFINED) {
++        return {};
++    }
++    const auto * transpose = copy->src[0];
++    if (!op_arity(transpose, GGML_OP_TRANSPOSE, 1, true)) {
++        return {};
++    }
++    const auto * states = transpose->src[0];
++    const auto * probabilities = output->src[0];
++    const int64_t depth = copy->ne[0];
++    const int64_t queries = output->ne[0];
++    const int64_t tokens = output->ne[2];
++    if (depth < 2 || depth > max_depth || (queries != 1 && queries != 3 && queries != 4) ||
++        tokens < 1 || tokens > max_blend_tokens ||
++        transpose->view_src != states || transpose->view_offs != 0 || transpose->type != GGML_TYPE_F32 ||
++        transpose->ne[0] != depth || transpose->ne[1] != width || transpose->ne[2] != tokens || transpose->ne[3] != 1 ||
++        transpose->nb[0] != states->nb[1] || transpose->nb[1] != states->nb[0] ||
++        (tokens > 1 && transpose->nb[2] != states->nb[2]) ||
++        !f32_rect(states, width, depth, tokens) || !f32_rect(copy, depth, width, tokens) ||
++        probabilities->op != GGML_OP_SOFT_MAX || !f32_rect(probabilities, depth, queries, tokens) ||
++        !f32_rect(output, queries, width, tokens)) {
++        return {};
++    }
++    const int output_index = first + 1;
++    const std::array<int, 2> indices{first, output_index};
++    const std::array<ggml_op, 2> ops{GGML_OP_CONT, GGML_OP_MUL_MAT};
++    if (!ggml_can_fuse_subgraph_ext(&graph, indices.data(), indices.size(), ops.data(), &output_index, 1) ||
++        views.contains(copy)) {
++        return {};
++    }
++    return staged_blend_plan{states, probabilities, copy, output};
++}
++
+ } // namespace depth_mix
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -473,6 +473,10 @@
+     wgpu::Buffer depth_mix_values;
+     wgpu::Buffer depth_mix_probabilities;
+     std::array<std::array<webgpu_pipeline, 3>, depth_mix::max_depth - 1> depth_mix_pipelines;
++    webgpu_pipeline depth_blend_staged_pipeline;
++    webgpu_pipeline depth_blend_in_place_pipeline;
++    webgpu_pipeline depth_blend_copy_pipeline;
++    webgpu_pipeline depth_blend_batched_pipeline;
+ 
+     webgpu_pipeline indexed_vec_mask;
+     webgpu_pipeline indexed_vec_mask_positions;
+@@ -5011,6 +5015,118 @@
+     return encoded;
+ }
+ 
++static std::optional<webgpu_encoded_op> ggml_webgpu_depth_blend_staged(
++        webgpu_context & ctx, const ggml_cgraph & graph, int index,
++        webgpu_fusion_view_sources & views, int & encoded_ops) {
++    const auto plan = depth_mix::match_staged_blend(graph, index, views);
++    if (!plan) {
++        return std::nullopt;
++    }
++
++    constexpr uint32_t workgroup = 128;
++    constexpr uint32_t groups = depth_mix::width / workgroup;
++    static_assert(depth_mix::width % workgroup == 0);
++    constexpr uint32_t workgroup_bytes =
++        ROUNDUP_POW2(depth_mix::max_depth * workgroup * sizeof(ggml_fp16_t), 16u) +
++        ROUNDUP_POW2(depth_mix::max_depth * depth_mix::max_queries * sizeof(ggml_fp16_t), 16u);
++    const auto tokens = static_cast<uint32_t>(plan->output->ne[2]);
++    const bool batched = tokens > 1;
++    const auto & capabilities = ctx->global_ctx->capabilities;
++    const auto & limits = capabilities.limits;
++    if (capabilities.supports_subgroup_matrix ||
++        limits.maxComputeInvocationsPerWorkgroup < workgroup || limits.maxComputeWorkgroupSizeX < workgroup ||
++        limits.maxComputeWorkgroupStorageSize < workgroup_bytes ||
++        limits.maxComputeWorkgroupsPerDimension < std::max(groups, tokens) ||
++        limits.maxStorageBuffersPerShaderStage < 3 || limits.maxBindingsPerBindGroup < 4 ||
++        limits.maxUniformBuffersPerShaderStage < 1 || limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES) {
++        return std::nullopt;
++    }
++
++    const uint64_t state_bytes = ggml_nbytes(plan->states);
++    const uint64_t output_bytes = ggml_nbytes(plan->output);
++    const auto queries = static_cast<uint32_t>(plan->output->ne[0]);
++    constexpr uint64_t row_bytes = depth_mix::width * sizeof(float);
++    webgpu_rms_scale_binding states, probabilities, output;
++    if (!ggml_webgpu_rms_scale_binding(ctx, plan->states, state_bytes, states) ||
++        !ggml_webgpu_rms_scale_binding(ctx, plan->probabilities, ggml_nbytes(plan->probabilities), probabilities) ||
++        !ggml_webgpu_rms_scale_binding(ctx, plan->output, output_bytes, output)) {
++        return std::nullopt;
++    }
++    const auto disjoint = [](const webgpu_rms_scale_binding & a, const webgpu_rms_scale_binding & b) {
++        return a.buffer.Get() != b.buffer.Get() || rms_scale_disjoint(a.offset, a.size, b.offset, b.size);
++    };
++    if (!disjoint(states, probabilities) || !disjoint(probabilities, output)) {
++        return std::nullopt;
++    }
++
++    const bool overlaps_states = !disjoint(states, output);
++    const bool in_place = overlaps_states && !batched && queries == 1 &&
++        output.tensor_offset >= states.tensor_offset &&
++        output.tensor_offset - states.tensor_offset <= state_bytes - row_bytes &&
++        (output.tensor_offset - states.tensor_offset) % row_bytes == 0;
++    const bool copy_back = overlaps_states && !in_place;
++    const uint32_t copy_groups = groups * queries * tokens;
++    webgpu_rms_scale_binding destination = output;
++    if (copy_back) {
++        // The dead CONT allocation can hold the blend before the final
++        // write overlaps its input. Only reuse an independently valid range.
++        if (output_bytes > ggml_nbytes(plan->copy) || copy_groups > limits.maxComputeWorkgroupsPerDimension ||
++            !ggml_webgpu_rms_scale_binding(ctx, plan->copy, output_bytes, destination) ||
++            !disjoint(states, destination) || !disjoint(probabilities, destination) || !disjoint(output, destination)) {
++            return std::nullopt;
++        }
++    }
++
++    auto & pipeline = batched ? ctx->depth_blend_batched_pipeline :
++        (in_place ? ctx->depth_blend_in_place_pipeline : ctx->depth_blend_staged_pipeline);
++    if (!pipeline.pipeline) {
++        pre_wgsl::Preprocessor preprocessor;
++        std::vector<std::string> defines;
++        if (batched) {
++            defines.emplace_back("DEPTH_BLEND_BATCHED");
++        } else if (in_place) {
++            defines.emplace_back("DEPTH_BLEND_IN_PLACE");
++        }
++        const auto shader = preprocessor.preprocess(wgsl_depth_blend_staged, defines);
++        pipeline = ggml_webgpu_create_pipeline(ctx->global_ctx->device, shader.c_str(),
++            batched ? "depth_blend_batched" : (in_place ? "depth_blend_in_place" : "depth_blend_staged"));
++    }
++    const uint32_t dst_offset = in_place
++        ? static_cast<uint32_t>((output.tensor_offset - states.offset) / sizeof(float))
++        : destination.element_offset;
++    const std::array<uint32_t, 6> params = {states.element_offset, probabilities.element_offset, dst_offset,
++        depth_mix::width, static_cast<uint32_t>(plan->states->ne[1]), queries};
++    std::array<wgpu::BindGroupEntry, 3> entries = {
++        ggml_webgpu_make_bind_group_entry(0, states.buffer, states.offset, states.size),
++        ggml_webgpu_make_bind_group_entry(1, probabilities.buffer, probabilities.offset, probabilities.size),
++    };
++    if (!in_place) {
++        entries[2] = ggml_webgpu_make_bind_group_entry(2, destination.buffer, destination.offset, destination.size);
++    }
++    const auto bindings = std::span(entries).first(in_place ? 2 : 3);
++    encoded_ops = 2;
++    if (!copy_back) {
++        return ggml_backend_webgpu_build(ctx, pipeline, params, bindings, groups, tokens);
++    }
++
++    auto & copy_pipeline = ctx->depth_blend_copy_pipeline;
++    if (!copy_pipeline.pipeline) {
++        copy_pipeline = ggml_webgpu_create_pipeline(ctx->global_ctx->device, wgsl_depth_blend_copy, "depth_blend_copy");
++    }
++    const std::array<uint32_t, 3> copy_params = {
++        destination.element_offset, output.element_offset, depth_mix::width * queries * tokens,
++    };
++    const std::array copy_bindings = {
++        ggml_webgpu_make_bind_group_entry(0, destination.buffer, destination.offset, destination.size),
++        ggml_webgpu_make_bind_group_entry(1, output.buffer, output.offset, output.size),
++    };
++    const std::array<webgpu_dispatch_view, 2> dispatches = {{
++        {pipeline, params, bindings, {groups, tokens}},
++        {copy_pipeline, copy_params, copy_bindings, {copy_groups, 1}},
++    }};
++    return ggml_backend_webgpu_build_impl(ctx, dispatches.data(), dispatches.size());
++}
++
+ static std::optional<webgpu_encoded_op> ggml_webgpu_l2_clip(webgpu_context & ctx, const ggml_cgraph * graph,
+                                                           int index, webgpu_fusion_view_sources & views, int & encoded_ops) {
+     l2_clip_plan plan;
+@@ -5862,8 +5978,14 @@
+         case GGML_OP_CPY:
+             if (auto fused = webgpu_add_cast_f16::encode(ctx, *cgraph, node_idx, true, fusion_views, num_encoded_ops)) { return fused; }
+             return ggml_webgpu_cpy(ctx, src0, node);
++        case GGML_OP_CONT:
++            if (src0->op == GGML_OP_TRANSPOSE && src0->ne[1] == depth_mix::width) {
++                if (auto fused = ggml_webgpu_depth_blend_staged(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) {
++                    return fused;
++                }
++            }
++            return ggml_webgpu_cpy(ctx, src0, node);
+         case GGML_OP_DUP:
+-        case GGML_OP_CONT:
+             return ggml_webgpu_cpy(ctx, src0, node);
+         case GGML_OP_SET:
+             return ggml_webgpu_set(ctx, src0, src1, node);
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/depth_blend_copy.wgsl
+@@ -0,0 +1,16 @@
++struct Params {
++    source_offset: u32,
++    output_offset: u32,
++    elements: u32,
++};
++
++@group(0) @binding(0) var<storage, read_write> source: array<f32>;
++@group(0) @binding(1) var<storage, read_write> output: array<f32>;
++@group(0) @binding(2) var<uniform> params: Params;
++
++@compute @workgroup_size(128)
++fn main(@builtin(global_invocation_id) id: vec3<u32>) {
++    if (id.x < params.elements) {
++        output[params.output_offset + id.x] = source[params.source_offset + id.x];
++    }
++}
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/depth_blend_staged.wgsl
+@@ -0,0 +1,70 @@
++enable f16;
++
++struct Params {
++    states_offset: u32,
++    probabilities_offset: u32,
++    output_offset: u32,
++    width: u32,
++    depth: u32,
++    queries: u32,
++};
++
++@group(0) @binding(0) var<storage, read_write> states: array<f32>;
++@group(0) @binding(1) var<storage, read_write> probabilities: array<f32>;
++#ifdef DEPTH_BLEND_IN_PLACE
++@group(0) @binding(2) var<uniform> params: Params;
++var<workgroup> staged_probabilities: array<f16, 5>;
++#else
++@group(0) @binding(2) var<storage, read_write> output: array<f32>;
++@group(0) @binding(3) var<uniform> params: Params;
++var<workgroup> staged_probabilities: array<f16, 5 * 4>;
++#endif
++
++var<workgroup> staged_states: array<f16, 5 * 128>;
++
++@compute @workgroup_size(128)
++fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
++#ifdef DEPTH_BLEND_IN_PLACE
++    let queries = 1u;
++#else
++    let queries = params.queries;
++#endif
++#ifdef DEPTH_BLEND_BATCHED
++    let states_base = params.states_offset + id.y * params.width * params.depth;
++    let probabilities_base = params.probabilities_offset + id.y * params.depth * queries;
++    let output_column = id.y * params.width + id.x;
++#else
++    let states_base = params.states_offset;
++    let probabilities_base = params.probabilities_offset;
++    let output_column = id.x;
++#endif
++    for (var d = 0u; d < params.depth; d++) {
++        staged_states[d * 128u + lane] = f16(states[states_base + d * params.width + id.x]);
++    }
++    if (lane < params.depth * queries) {
++        staged_probabilities[lane] = f16(probabilities[probabilities_base + lane]);
++    }
++    workgroupBarrier();
++
++#ifdef DEPTH_BLEND_IN_PLACE
++    var sum = 0.0;
++    for (var d = 0u; d < params.depth; d++) {
++        sum += f32(staged_probabilities[d]) * f32(staged_states[d * 128u + lane]);
++    }
++    // The output overwrites exactly one whole depth row. Each invocation
++    // reads and writes only its own column of that row.
++    states[params.output_offset + output_column] = sum;
++#else
++    var sum = vec4<f32>(0.0);
++    for (var d = 0u; d < params.depth; d++) {
++        let state = f32(staged_states[d * 128u + lane]);
++        for (var q = 0u; q < params.queries; q++) {
++            sum[q] += f32(staged_probabilities[q * params.depth + d]) * state;
++        }
++    }
++    let out = params.output_offset + output_column * params.queries;
++    for (var q = 0u; q < params.queries; q++) {
++        output[out + q] = sum[q];
++    }
++#endif
++}

@@ -53,6 +53,10 @@ static void indexed_wide_m(const std::filesystem::path & output) {
             const auto & d = *static_cast<const ggml_webgpu_mul_mat_shader_decisions *>(pipeline.context.get());
             BICORE_CHECK(d.tile_m * d.wg_size_m == expected_rows && d.tile_n * d.wg_size_n == 32);
             BICORE_CHECK(d.tile_k == expected_k && d.wg_size == 64);
+            const bool iq4_paired_half = type == GGML_TYPE_IQ4_NL && expected_rows == 128;
+            BICORE_CHECK((pipeline.name.find("_iq4_half") != std::string::npos) == iq4_paired_half);
+            BICORE_CHECK((pipeline.pipeline.Get()->code.find("iq4_pair_codes") != std::string::npos) ==
+                         iq4_paired_half);
             return pipeline;
         };
         const auto narrow = select(6399, 32);
@@ -96,6 +100,8 @@ static void indexed_wide_m(const std::filesystem::path & output) {
             uint32_t memory;
             uint32_t rows;
             bool narrow_k = false;
+            uint32_t input_prefix = 0;
+            uint32_t token_row_padding = 0;
         };
         std::vector<Dispatch> dispatches{{narrow, 6399, 32}, {chosen, 6400, 64}};
         if (has_128_experts) {
@@ -107,7 +113,20 @@ static void indexed_wide_m(const std::filesystem::path & output) {
             context.indexed_src0_aligned = false;
             BICORE_CHECK(select(10496, 64).pipeline.Get() == chosen.pipeline.Get());
             context.indexed_src0_aligned = true;
-            dispatches.push_back({double_rows, 10496, 128, true});
+            context.indexed_src1_vec4_aligned = true;
+            const auto vector_rows = select(10496, 128);
+            BICORE_CHECK(vector_rows.name.ends_with("_tm16") &&
+                         vector_rows.name.find("_activation_vec4") != std::string::npos);
+            BICORE_CHECK((vector_rows.name.find("_k_vec4") != std::string::npos) == (type == GGML_TYPE_IQ4_NL));
+            BICORE_CHECK(double_rows.name.find("_k_vec4") == std::string::npos);
+            BICORE_CHECK(vector_rows.pipeline.Get() != double_rows.pipeline.Get());
+            BICORE_CHECK(select(10495, 64).pipeline.Get() == chosen.pipeline.Get());
+            context.indexed_src1_vec4_aligned = false;
+            BICORE_CHECK(select(10496, 128).pipeline.Get() == double_rows.pipeline.Get());
+            dispatches.push_back({vector_rows, 10496, 128, true});
+            dispatches.push_back({vector_rows, 10496, 128, true, 16});
+            dispatches.push_back({double_rows, 10496, 128, true, 4});
+            dispatches.push_back({double_rows, 10496, 128, true, 0, 4});
             context.prefer_narrow_indexed_k = false;
             BICORE_CHECK(select(8447, 64).pipeline.Get() == chosen.pipeline.Get());
             const auto k64_narrow = select(12543, 32, 64);
@@ -124,13 +143,20 @@ static void indexed_wide_m(const std::filesystem::path & output) {
             const auto k64_rows128 = select(20736, 128, 64);
             BICORE_CHECK(k64_rows128.pipeline.Get() != k64_rows96.pipeline.Get());
             BICORE_CHECK(select(32768, 128, 64).pipeline.Get() == k64_rows128.pipeline.Get());
+            context.indexed_src1_vec4_aligned = true;
+            const auto k64_vector_rows = select(20736, 128, 64);
+            BICORE_CHECK(k64_vector_rows.name.find("_activation_vec4_tk64_tm16") != std::string::npos);
+            BICORE_CHECK(k64_vector_rows.pipeline.Get() != k64_rows128.pipeline.Get());
+            BICORE_CHECK(select(20735, 96, 64).pipeline.Get() == k64_rows96.pipeline.Get());
+            context.indexed_src1_vec4_aligned = false;
             context.indexed_src0_aligned = false;
             BICORE_CHECK(select(32768, 64, 64).pipeline.Get() == k64_wide.pipeline.Get());
             dispatches.push_back({k64_narrow, 12543, 32});
             dispatches.push_back({k64_wide, 12544, 64});
             dispatches.push_back({k64_rows80, 14592, 80});
             dispatches.push_back({k64_rows96, 16640, 96});
-            dispatches.push_back({k64_rows128, 20736, 128});
+            dispatches.push_back({k64_vector_rows, 20736, 128});
+            dispatches.push_back({k64_rows128, 20736, 128, false, 4});
         }
 
         ggml_backend_webgpu_device_context device_context{};
@@ -154,9 +180,15 @@ static void indexed_wide_m(const std::filesystem::path & output) {
         BICORE_CHECK(max_tiles == (has_128_experts ? 156 : 536));
         std::vector<uint8_t> narrow_parameters;
         uint32_t graph_index = 0;
-        for (const auto & [pipeline, memory, rows, narrow_k] : dispatches) {
+        const size_t input_token_stride = input->nb[2];
+        const size_t input_batch_stride = input->nb[3];
+        for (const auto & [pipeline, memory, rows, narrow_k, input_prefix, token_row_padding] : dispatches) {
             limits.maxComputeWorkgroupStorageSize = memory;
             ctx->global_ctx->vendor = narrow_k ? "apple" : "";
+            input->data = reinterpret_cast<void *>(uintptr_t(webgpu_ptr_base) + input_prefix);
+            input->nb[2] = input_token_stride + token_row_padding;
+            input->nb[3] = token_row_padding ? input->nb[2] * input->ne[2] : input_batch_stride;
+            buffers[1].size = ggml_backend_webgpu_buffer_type_get_alloc_size(&buffer_type, input) + input_prefix;
             commands = {};
             ctx->active_command_encoder = ctx->global_ctx->device.CreateCommandEncoder();
             ctx->bind_group_cache.begin_graph(graph_index);
@@ -178,7 +210,12 @@ static void indexed_wide_m(const std::filesystem::path & output) {
             BICORE_CHECK(main.x == max_tiles * CEIL_DIV(m, rows));
             BICORE_CHECK(commands.writes.front().bytes.size() == 512);
             if (rows > 32) {
-                BICORE_CHECK(commands.writes.front().bytes == narrow_parameters);
+                auto parameters = narrow_parameters;
+                const uint32_t offset = input_prefix / sizeof(float);
+                const uint32_t stride = input->nb[2] / sizeof(float);
+                std::memcpy(parameters.data() + 256 + sizeof(uint32_t), &offset, sizeof(offset));
+                std::memcpy(parameters.data() + 256 + 12 * sizeof(uint32_t), &stride, sizeof(stride));
+                BICORE_CHECK(commands.writes.front().bytes == parameters);
             } else {
                 narrow_parameters = commands.writes.front().bytes;
             }
