@@ -13,7 +13,7 @@ schema_version: 1
 kind: browser_inference_core_artifact_integrity
 source:
   repository: https://github.com/nwtgck/browser-inference-core
-  commit: 4894bd34221f55471ed7509a2ba8569b8121e33c
+  commit: 16eb734d0c8990d29c3d43eb6e69fc880ed6b288
   tree_fingerprint:
     algorithm: sha256
     scheme: git-committed-tree-sha256-v1
@@ -64,11 +64,11 @@ source:
 manifest:
   path: manifest.json
   size: 1520
-  sha256: 5097049d0127e8550088561ab78015ae58edd13f580eb8a202760fea6375042a
+  sha256: df410304f493b678695db8768534fabd5d9e284a54f6fa57bf233a39e64626c8
   contents: |
     {
       "formatVersion": 6,
-      "sourceCommit": "4894bd34221f55471ed7509a2ba8569b8121e33c",
+      "sourceCommit": "16eb734d0c8990d29c3d43eb6e69fc880ed6b288",
       "runtimes": {
         "llama-cpp": {
           "manifest": "runtimes/llama-cpp-browser-core/manifest.json",
@@ -102,17 +102,17 @@ manifest:
         {
           "path": "runtimes/llama-cpp-browser-core/manifest.json",
           "bytes": 22951469,
-          "sha256": "4e76b1947b5e9d7a24a23fb928dabeee42cbfa288d6553df7348357cef98e169"
+          "sha256": "856518679def2715c8685bc112694de7e565baa3885f9c21487da55685947f5a"
         },
         {
           "path": "runtimes/speech-cpp-browser-core/manifest.json",
           "bytes": 246446,
-          "sha256": "f7c5fdfe8840678e7e17e141eca69c833b77cf0c7668695d08ed4ff812a89f1c"
+          "sha256": "0fd49c82cad6ee0fb4d7b82106c4dee1421ce9f945702b845eb084b8bd8d0c35"
         },
         {
           "path": "runtimes/stable-diffusion-cpp-browser-core/manifest.json",
           "bytes": 1167936,
-          "sha256": "1eed7286aa896f6081a0c017afedab985a7e9cd87515e5abc44ad4db65b4093f"
+          "sha256": "954fff67092a8d24fede838b245a4b1875fc593393ec99334de9e1132573abea"
         }
       ]
     }
