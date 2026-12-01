@@ -1,0 +1,137 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -5712,8 +5712,7 @@
+     const uint32_t count = static_cast<uint32_t>(plan.history->ne[1]);
+     const uint32_t groups = CEIL_DIV(count, wg);
+     if (limits.maxComputeInvocationsPerWorkgroup < wg || limits.maxComputeWorkgroupSizeX < wg ||
+-        groups > limits.maxComputeWorkgroupsPerDimension || limits.maxStorageBuffersPerShaderStage < 4 ||
+-        limits.maxBindingsPerBindGroup < 5 || limits.maxUniformBuffersPerShaderStage == 0 ||
++        groups > limits.maxComputeWorkgroupsPerDimension || limits.maxUniformBuffersPerShaderStage == 0 ||
+         limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES) {
+         return std::nullopt;
+     }
+@@ -5723,7 +5722,20 @@
+         if (!ggml_webgpu_rms_scale_binding(ctx, tensors[i], ggml_nbytes(tensors[i]), bindings[i])) {
+             return std::nullopt;
+         }
+-        for (int j = 0; j < i; ++j) {
++    }
++    // The matcher guarantees equal, packed channel rows in past and state.
++    // Only sibling views of the same persistent bytes may share one binding.
++    const bool inplace = plan.past->view_src && plan.past->view_src == plan.state->view_src &&
++                         plan.past->view_offs == plan.state->view_offs &&
++                         bindings[0].buffer.Get() == bindings[3].buffer.Get() &&
++                         bindings[0].tensor_offset == bindings[3].tensor_offset && bindings[0].size == bindings[3].size;
++    const uint32_t storage_bindings = inplace ? 3u : 4u;
++    if (limits.maxStorageBuffersPerShaderStage < storage_bindings ||
++        limits.maxBindingsPerBindGroup < storage_bindings + 1) {
++        return std::nullopt;
++    }
++    for (uint32_t i = 0; i < storage_bindings; ++i) {
++        for (uint32_t j = 0; j < i; ++j) {
+             if (bindings[i].buffer.Get() == bindings[j].buffer.Get() &&
+                 !router_tail_disjoint(bindings[i].offset, bindings[i].size, bindings[j].offset, bindings[j].size)) {
+                 return std::nullopt;
+@@ -5734,11 +5746,11 @@
+         bindings[0].element_offset, bindings[1].element_offset, bindings[2].element_offset, bindings[3].element_offset, count
+     };
+     std::array<wgpu::BindGroupEntry, 4> entries;
+-    for (uint32_t i = 0; i < 4; ++i) {
++    for (uint32_t i = 0; i < storage_bindings; ++i) {
+         entries[i] = ggml_webgpu_make_bind_group_entry(i, bindings[i].buffer, bindings[i].offset, bindings[i].size);
+     }
+-    auto pipeline = ctx->shader_lib->get_short_conv_state_pipeline(static_cast<uint32_t>(plan.history->ne[0]));
+-    auto encoded = ggml_backend_webgpu_build(ctx, pipeline, params, entries, groups, 1);
++    auto pipeline = ctx->shader_lib->get_short_conv_state_pipeline(static_cast<uint32_t>(plan.history->ne[0]), inplace);
++    auto encoded = ggml_backend_webgpu_build(ctx, pipeline, params, std::span(entries).first(storage_bindings), groups, 1);
+     consumed = 4;
+     return encoded;
+ }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2225,7 +2225,7 @@
+     webgpu_pipeline situ_pipeline;
+     webgpu_pipeline fwht_1024_pipeline;
+     std::array<webgpu_pipeline, 2> add_cast_f16_pipelines;
+-    std::array<webgpu_pipeline, 3> short_conv_state_pipelines;
++    std::array<std::array<webgpu_pipeline, 3>, 2> short_conv_state_pipelines;
+     webgpu_pipeline loop_controller_pipelines[2][2];
+     std::unordered_map<int, webgpu_pipeline> row_norm_scale_pipelines;
+     webgpu_pipeline rms_vec4_pipelines[4];
+@@ -3124,16 +3124,22 @@
+         }
+     }
+ 
+-    webgpu_pipeline get_short_conv_state_pipeline(uint32_t width) {
++    webgpu_pipeline get_short_conv_state_pipeline(uint32_t width, bool inplace = false) {
+         GGML_ASSERT(width == 3 || width == 4 || width == 7);
+         const size_t variant = width == 7 ? 2 : width - 3;
+-        auto & pipeline = short_conv_state_pipelines[variant];
++        auto & pipeline = short_conv_state_pipelines[inplace][variant];
+         if (!pipeline.pipeline) {
+-            const auto source = preprocessor.preprocess(wgsl_short_conv_concat_state,
+-                {"HISTORY_WIDTH=" + std::to_string(width)});
++            std::vector<std::string> defines = {"HISTORY_WIDTH=" + std::to_string(width)};
++            if (inplace) {
++                defines.push_back("INPLACE_STATE");
++            }
++            const auto source = preprocessor.preprocess(wgsl_short_conv_concat_state, defines);
+             std::string name = "short_conv_concat_state_f32";
+             if (width != 4) {
+                 name += "_w" + std::to_string(width);
++            }
++            if (inplace) {
++                name += "_inplace";
+             }
+             pipeline = ggml_webgpu_create_pipeline(device, source, name.c_str());
+         }
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/short_conv_concat_state.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/short_conv_concat_state.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/short_conv_concat_state.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/short_conv_concat_state.wgsl
+@@ -9,8 +9,14 @@
+ @group(0) @binding(0) var<storage, read_write> past: array<u32>;
+ @group(0) @binding(1) var<storage, read_write> current: array<u32>;
+ @group(0) @binding(2) var<storage, read_write> history: array<u32>;
++#ifdef INPLACE_STATE
++#define STATE past
++@group(0) @binding(3) var<uniform> params: Params;
++#else
++#define STATE state
+ @group(0) @binding(3) var<storage, read_write> state: array<u32>;
+ @group(0) @binding(4) var<uniform> params: Params;
++#endif
+ 
+ @compute @workgroup_size(128)
+ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -30,23 +36,24 @@
+     history[h + 1u] = p1;
+     history[h + 2u] = p2;
+     history[h + 3u] = cur;
+-    state[s] = p1;
+-    state[s + 1u] = p2;
+-    state[s + 2u] = cur;
++    STATE[s] = p1;
++    STATE[s + 1u] = p2;
++    STATE[s + 2u] = cur;
+ #else
+     const past_width: u32 = HISTORY_WIDTH - 1u;
+     let p = params.past_offset + channel * past_width;
+     let h = params.history_offset + channel * HISTORY_WIDTH;
+     let s = params.state_offset + channel * past_width;
++    // An in-place shift writes only a tap that this invocation has already read.
+     for (var tap = 0u; tap < past_width; tap++) {
+         let value = past[p + tap];
+         history[h + tap] = value;
+         if (tap > 0u) {
+-            state[s + tap - 1u] = value;
++            STATE[s + tap - 1u] = value;
+         }
+     }
+     let cur = current[params.current_offset + channel];
+     history[h + past_width] = cur;
+-    state[s + past_width - 1u] = cur;
++    STATE[s + past_width - 1u] = cur;
+ #endif
+ }

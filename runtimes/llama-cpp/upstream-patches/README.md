@@ -57,6 +57,9 @@ comparisons, when retained by tests, own their reference inputs separately.
   for the unused columns. Eligible larger partial Q8_0 tiles reuse the existing
   32-column guarded staging. Quantized weights and F32 accumulation order stay
   the same. The tiles require no additional GPU buffers.
+- The Q8_0 projection with K10240 and M320 retains the 32-row tile at five to
+  eight columns to keep its ten independent workgroups. The eight-column
+  variant uses 2,560 bytes of workgroup memory.
 - Apply after the paired-weight and partial-column staging overlays. Admission
   checks the observed K/M layouts, input and output types, batch layout, and
   device limits. The matrix cache distinguishes the column counts and reuses
@@ -933,7 +936,7 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 
 - **Patch:** `ggml-webgpu-short-conv.patch`, introduced against llama.cpp `c212d25ad`.
 - **Scope:** fuse four-tap F32 `SSM_CONV → RESHAPE → ADD → SCALE` into one dispatch for a single token and sequence. Preserve the tap order and evaluate the residual and scale in their original order. A separate fusion materializes `CONCAT` and writes the usual three-column recurrent state copy in one dispatch using raw 32-bit loads and stores.
-- **Admission:** the epilogue accepts disjoint tensors and exact per-channel residual/output reuse. State fusion requires four disjoint aligned binding ranges and keeps both destinations visible. Graph closure checks protect observed intermediates and side consumers. Dynamic taps retain their existing epilogue. Rollback `SET_ROWS`, multi-token shapes and unsupported layouts retain their existing state update.
+- **Admission:** the epilogue accepts disjoint tensors and exact per-channel residual/output reuse. State fusion normally uses four disjoint aligned binding ranges and keeps both destinations visible. `ggml-webgpu-short-conv-state-alias.patch` also admits an exact recurrent-cache alias introduced by direct state reads in llama.cpp `7dca4a8daa`. It uses one shared state binding when source and destination are views of the same root and byte range. Each invocation owns one channel and reads each tap before overwriting it. Other binding ranges must remain disjoint. Graph closure still protects observed intermediates and side consumers. Dynamic taps, rollback `SET_ROWS`, multi-token shapes and unsupported layouts retain their existing state update.
 - **Integration:** compose in normal and profiling builds, emitting both WGSL sources through the upstream generator. The existing convolution/SiLU fusion continues to be tried first.
 - **No-patch alternative:** retain the staged convolution, residual math and recurrent copy.
 - **Validation and maintenance:** complete-provider cases cover both widths and allocation layouts, independent selection of the two fusions, observed intermediates and overlapping bindings. All 28 llvmpipe fixture pairs matched bit-for-bit for outputs and recurrent state. The fused source retains the F32 operation order, and adapter compilers can reassociate expressions across the former dispatch boundaries. These checks do not establish physical-device model throughput. Recheck the GGML copy destination view, the four-tap expression and the storage access modes when updating upstream.

@@ -7,7 +7,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  struct ggml_webgpu_mul_mat_pipeline_key {
 -    enum class quant_shared_mode : uint32_t { scalar, half_pairs, half_pairs_m8, half_pairs_m8_partial_n };
 +    enum class quant_shared_mode : uint32_t {
-+        scalar, half_pairs, half_pairs_m8, half_pairs_m8_partial_n, half_pairs_m8_n8, half_pairs_m8_n16,
++        scalar, half_pairs, half_pairs_n8, half_pairs_m8, half_pairs_m8_partial_n, half_pairs_m8_n8, half_pairs_m8_n16,
 +    };
      quant_shared_mode shared_mode = quant_shared_mode::scalar;
      // 0: existing geometry, 1/4: small-M register tiles.
@@ -22,16 +22,19 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
                             ((k == 5120 && (m == 6144 || m == 10240 || m == 12288 || m == 17408)) ||
                              (m == 5120 && (k == 17408 || k == 6144))) &&
                             context.src0->ne[2] == 1 && context.src0->ne[3] == 1 &&
-@@ -3992,6 +3993,17 @@
+@@ -3992,6 +3993,20 @@
                             ggml_prec_get_src(context.dst, 1) == GGML_PREC_UNDEFINED &&
                             ggml_is_contiguous(context.src0) && ggml_is_contiguous(context.src1) &&
                             ggml_is_contiguous(context.dst);
 +        const bool q2_c8 = q2_paired && n >= 33 && n <= 128;
 +        const bool q8_projection = (k == 2304 && (m == 1024 || m == 3072)) || (k == 3072 && m == 2304);
-+        const bool q8_n8 = k == 2560 && m == 6144 && n >= 5 && n <= 8;
++        // Preserve the number of independent row groups for the narrow output projection.
++        const bool narrow_projection = k == 10240 && m == 320;
++        const bool q8_n8 = (narrow_projection || (k == 2560 && m == 6144)) && n >= 5 && n <= 8;
++        const uint32_t q8_shared_bytes = n <= 8 ? (narrow_projection ? 2560u : 4608u) :
++                                                  n <= 16 ? 5120u : 6144u;
 +        const bool q8_short = key.src0_type == GGML_TYPE_Q8_0 && (q8_n8 || (q8_projection && n >= 9 && n < 128)) &&
-+                              context.max_wg_size >= 64 &&
-+                              context.wg_mem_limit_bytes >= (n <= 8 ? 4608u : n <= 16 ? 5120u : 6144u) &&
++                              context.max_wg_size >= 64 && context.wg_mem_limit_bytes >= q8_shared_bytes &&
 +                              context.dst->ne[2] == 1 && context.dst->ne[3] == 1 &&
 +                              ggml_is_contiguous(context.src0) && ggml_is_contiguous(context.src1) &&
 +                              ggml_is_contiguous(context.dst);
@@ -40,7 +43,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
          const bool q8_extra_wide = (n >= 64 && n <= 128 && ((k == 320 && m == 10240) || (k == 640 && m == 2560))) ||
                                     (n == 128 && ((k == 2560 && (m == 6144 || m == 10240 || m == 12288)) ||
                                                   (k == 6144 && (m == 2560 || m == 5120)) || (k == 5120 && m == 6144)));
-@@ -4001,20 +4013,27 @@
+@@ -4001,20 +4016,27 @@
                                      context.dst->ne[2] == 1 && context.dst->ne[3] == 1 &&
                                      context.wg_mem_limit_bytes >= 4 * 1024 &&
                                      (q8_extra_wide || q8_extra_narrow);
@@ -61,7 +64,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 -        if ((q2_c8 || q6_short_c8) && key.shared_mode == shared_mode::half_pairs_m8 &&
 +            // Fewer columns per lane avoid accumulating unused outputs in very short batches.
 +            if (short_n8) {
-+                key.shared_mode = shared_mode::half_pairs_m8_n8;
++                key.shared_mode = narrow_projection ? shared_mode::half_pairs_n8 : shared_mode::half_pairs_m8_n8;
 +            } else if (short_n16) {
 +                key.shared_mode = shared_mode::half_pairs_m8_n16;
 +            } else {
@@ -77,15 +80,19 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
              n % (WEBGPU_MUL_MAT_WG_SIZE_N * WEBGPU_MUL_MAT_TILE_N) != 0) {
              key.shared_mode = shared_mode::half_pairs_m8_partial_n;
          }
-@@ -4024,12 +4043,15 @@
+@@ -4024,12 +4046,19 @@
              return it->second;
          }
  
-+        const uint32_t short_columns_per_lane = key.shared_mode == shared_mode::half_pairs_m8_n8 ? 1u :
++        const bool eight_columns = key.shared_mode == shared_mode::half_pairs_n8 ||
++                                   key.shared_mode == shared_mode::half_pairs_m8_n8;
++        const uint32_t short_columns_per_lane = eight_columns ? 1u :
 +                                                key.shared_mode == shared_mode::half_pairs_m8_n16 ? 2u : 0u;
          const bool wide_m = key.shared_mode == shared_mode::half_pairs_m8 ||
 -                            key.shared_mode == shared_mode::half_pairs_m8_partial_n;
-+                            key.shared_mode == shared_mode::half_pairs_m8_partial_n || short_columns_per_lane != 0;
++                            key.shared_mode == shared_mode::half_pairs_m8_partial_n ||
++                            key.shared_mode == shared_mode::half_pairs_m8_n8 ||
++                            key.shared_mode == shared_mode::half_pairs_m8_n16;
          const uint32_t tile_m = wide_m ? 8u :
                                  (key.small_m_tile ? key.small_m_tile : WEBGPU_MUL_MAT_TILE_M);
          const uint32_t tile_n = key.small_m_tile ? 1u :
@@ -95,7 +102,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
          const uint32_t wg_m   = key.small_m_tile ? 1u : WEBGPU_MUL_MAT_WG_SIZE_M;
          const uint32_t wg_n   = key.small_m_tile ? 32u : WEBGPU_MUL_MAT_WG_SIZE_N;
          const char * shader_src = key.use_subgroup_matrix ? wgsl_mul_mat_subgroup_matrix : wgsl_mul_mat_reg_tile;
-@@ -4187,9 +4209,9 @@
+@@ -4187,9 +4216,9 @@
          if (key.shared_mode != shared_mode::scalar) {
              variant += wide_m ? "_half_pairs_m8" : "_half_pairs";
          }

@@ -150,7 +150,124 @@ static void silu_graph(int64_t tokens, Guard guard) {
     compute(graph, dispatches + 1u);
 }
 
+enum class StateAlias {
+    exact,
+    disjoint,
+    shifted,
+    different_root,
+    current_overlap,
+    current_prefix,
+    observed_tail,
+    storage_limit,
+};
+
+static void state_store_alias(uint32_t width, StateAlias alias) {
+    constexpr uint32_t channels = 137;
+    const uint32_t past_width = width - 1;
+    const uint32_t slice = width == 4 ? 19 : 0;
+    const uint32_t row = (channels + slice) * past_width;
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    const auto memory = transfer_cases::Memory(ggml_init({64 * 1024, nullptr, true}), ggml_free);
+    auto * ctx = memory.get();
+    auto * state = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, row, 4);
+    auto * source = alias == StateAlias::different_root ? ggml_dup_tensor(ctx, state) : state;
+    auto * current = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, channels);
+    const auto head = alias == StateAlias::disjoint ? 0 : 2;
+    auto * cache_view = ggml_view_2d(ctx, source, row, 1, source->nb[1], head * source->nb[1]);
+    auto * cache_history = ggml_reshape_3d(ctx, cache_view, past_width, channels + slice, 1);
+    auto * past = width != 4 ? cache_history
+                             : ggml_view_3d(ctx, cache_history, past_width, channels, 1, cache_history->nb[1],
+                                            cache_history->nb[2], slice * cache_history->nb[1]);
+    auto * activation = ggml_transpose(ctx, ggml_reshape_3d(ctx, current, channels, 1, 1));
+    auto * history = ggml_concat(ctx, past, activation, 0);
+    auto * recent = ggml_view_3d(ctx, history, past_width, channels, 1, history->nb[1], history->nb[2], sizeof(float));
+    const auto cell_offset =
+        2 * state->nb[1] + slice * past_width * sizeof(float) + (alias == StateAlias::shifted ? sizeof(float) : 0);
+    auto * cell = ggml_view_2d(ctx, state, channels * past_width, 1, state->nb[1], cell_offset);
+    auto * copy = ggml_cpy(ctx, recent, cell);
+    ggml_set_output(history);
+    if (alias == StateAlias::observed_tail) {
+        ggml_set_output(recent);
+    }
+    auto * graph = ggml_new_graph_custom(ctx, 64, false);
+    ggml_build_forward_expand(graph, copy);
+    const auto storage =
+        transfer_cases::Buffer(ggml_backend_alloc_ctx_tensors_from_buft(ctx, &gpu.type), ggml_backend_buffer_free);
+    BICORE_CHECK(storage);
+    if (alias == StateAlias::different_root) {
+        source->data = state->data;
+        for (auto * tensor : {cache_view, cache_history, past}) {
+            tensor->data = reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(source->data) + tensor->view_offs);
+        }
+        BICORE_CHECK(past->data == cell->data && past->view_src != cell->view_src);
+    }
+    if (alias == StateAlias::current_overlap || alias == StateAlias::current_prefix) {
+        const auto address = reinterpret_cast<uintptr_t>(cell->data);
+        current->data =
+            reinterpret_cast<void *>(alias == StateAlias::current_overlap ? address : address - ggml_nbytes(current));
+        activation->data = current->data;
+        if (alias == StateAlias::current_prefix) {
+            webgpu_rms_scale_binding left, right;
+            BICORE_CHECK(ggml_webgpu_rms_scale_binding(gpu.context, current, ggml_nbytes(current), left) &&
+                         ggml_webgpu_rms_scale_binding(gpu.context, past, ggml_nbytes(past), right));
+            BICORE_CHECK(left.tensor_offset + ggml_nbytes(current) == right.tensor_offset &&
+                         !router_tail_disjoint(left.offset, left.size, right.offset, right.size));
+        }
+    }
+    auto & limits = gpu.context->global_ctx->capabilities.limits;
+    if (alias == StateAlias::exact || alias == StateAlias::storage_limit) {
+        limits.maxStorageBuffersPerShaderStage = alias == StateAlias::exact ? 3 : 2;
+        limits.maxBindingsPerBindGroup = 4;
+        BICORE_CHECK(past->view_src == cell->view_src && past->view_offs == cell->view_offs &&
+                     past->data == cell->data);
+    }
+    const auto * found = std::find(graph->nodes, graph->nodes + graph->n_nodes, history);
+    BICORE_CHECK(found < graph->nodes + graph->n_nodes);
+    const auto index = int(found - graph->nodes);
+    short_conv_state_plan plan{};
+    BICORE_CHECK(plan_short_conv_state(graph, index, plan) == (alias != StateAlias::observed_tail));
+    commands = {};
+    const bool inplace = alias == StateAlias::exact;
+    if (!inplace && alias != StateAlias::disjoint) {
+        int consumed = 1;
+        BICORE_CHECK(!ggml_webgpu_short_conv_state(gpu.context, graph, index, consumed));
+        BICORE_CHECK(consumed == 1 && commands.dispatches.empty());
+        return;
+    }
+    const auto pipeline = gpu.context->shader_lib->get_short_conv_state_pipeline(width, inplace);
+    BICORE_CHECK(gpu.context->shader_lib->get_short_conv_state_pipeline(width, inplace).pipeline.Get() ==
+                 pipeline.pipeline.Get());
+    const auto counterpart = gpu.context->shader_lib->get_short_conv_state_pipeline(width, !inplace);
+    BICORE_CHECK(counterpart.pipeline.Get() != pipeline.pipeline.Get());
+    unsigned binds = 0;
+    commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+        binds = group.bindings.size();
+        for (unsigned a = 0; a < binds - 1; ++a) {
+            for (unsigned b = 0; b < a; ++b) {
+                const auto & left = group.bindings[a];
+                const auto & right = group.bindings[b];
+                BICORE_CHECK(left.buffer != right.buffer ||
+                             router_tail_disjoint(left.offset, left.size, right.offset, right.size));
+            }
+        }
+    };
+    BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
+    ggml_backend_synchronize(&gpu.backend);
+    commands.on_direct_dispatch = {};
+    BICORE_CHECK(binds == (inplace ? 4 : 5) && commands.dispatches.size() == 1);
+    const auto & dispatch = commands.dispatches.front();
+    BICORE_CHECK(dispatch.pipeline == pipeline.pipeline.Get()->id && dispatch.x == 2 && dispatch.y == 1 &&
+                 dispatch.z == 1);
+}
+
 static void all() {
+    for (uint32_t width : {3u, 4u, 7u}) {
+        for (StateAlias alias : {StateAlias::exact, StateAlias::disjoint, StateAlias::shifted,
+                                 StateAlias::different_root, StateAlias::current_overlap, StateAlias::current_prefix,
+                                 StateAlias::observed_tail, StateAlias::storage_limit}) {
+            state_store_alias(width, alias);
+        }
+    }
     for (int64_t channels : {1024, 2304})
         for (bool natural : {false, true})
             for (auto guard : {Guard::ordinary, Guard::observed_convolution, Guard::dynamic_filter,

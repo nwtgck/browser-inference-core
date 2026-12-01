@@ -178,6 +178,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     struct Shape {
         int64_t k, m;
         ggml_type type = GGML_TYPE_Q2_0;
+        uint32_t paired_rows = 64;
     };
     constexpr Shape gate{5120, 17408};
     enum class Precision { automatic, accumulator, input };
@@ -231,7 +232,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
         if (paired) {
             switch (columns_per_group) {
             case 8:
-                suffix = "_half_pairs_m8_n8";
+                suffix = shape.paired_rows == 64 ? "_half_pairs_m8_n8" : "_half_pairs_n8";
                 break;
             case 16:
                 suffix = "_half_pairs_m8_n16";
@@ -245,7 +246,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
         }
         BICORE_CHECK(pipeline.id == dispatch.pipeline &&
                      pipeline.name == std::string("mul_mat_reg_tile_") + ggml_type_name(shape.type) + "_f32" + suffix);
-        const uint32_t groups = (shape.m / (paired ? 64 : 32)) * CEIL_DIV(n, columns_per_group);
+        const uint32_t groups = (shape.m / (paired ? shape.paired_rows : 32)) * CEIL_DIV(n, columns_per_group);
         BICORE_CHECK(dispatch.x <= limits.maxComputeWorkgroupsPerDimension && dispatch.z == 1);
         BICORE_CHECK(limits.maxComputeWorkgroupsPerDimension < groups ? dispatch.y > 1
                                                                       : dispatch.x == groups && dispatch.y == 1);
@@ -351,6 +352,17 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     limits.maxComputeWorkgroupStorageSize = 6144;
     BICORE_CHECK(run(projection, 57, 0, true, false, nullptr) != q8_tail);
     BICORE_CHECK(run({2304, 384, GGML_TYPE_Q8_0}, 57, 0, false, false, nullptr) != q8_tail);
+
+    constexpr Shape narrow_q8{10240, 320, GGML_TYPE_Q8_0, 32};
+    limits.maxComputeWorkgroupStorageSize = 2560;
+    const auto narrow_n8 = run_short(narrow_q8, 5, 8, "q8-dense-narrow-n8");
+    BICORE_CHECK(narrow_n8 != q8_n8 && narrow_n8 != q8_n16 && narrow_n8 != q8_tail);
+    BICORE_CHECK(run_short(narrow_q8, 8, 8, nullptr, 34) == narrow_n8);
+    BICORE_CHECK(run(narrow_q8, 9, 0, false, false, nullptr) != narrow_n8);
+    limits.maxComputeWorkgroupStorageSize = 2559;
+    BICORE_CHECK(run(narrow_q8, 5, 0, false, false, nullptr) != narrow_n8);
+    limits.maxComputeWorkgroupStorageSize = 6144;
+    BICORE_CHECK(run_short(narrow_q8, 5, 8) == narrow_n8);
 }
 
 static void compact_bf16_matvec(const std::filesystem::path & output) {
