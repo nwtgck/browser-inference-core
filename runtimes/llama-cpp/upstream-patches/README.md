@@ -1029,6 +1029,23 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   bindings and allocations. The recorder measures native host allocations.
   Remove the patch when upstream avoids the equivalent temporary allocations.
 
+## Matrix dispatch staging and pipeline ownership
+
+- **Patches** `ggml-webgpu-matmul-local-params.patch` followed by
+  `ggml-webgpu-borrow-matrix-pipelines.patch` against llama.cpp `7dca4a8daa`.
+- **Scope** Keep matrix, matvec and Hadamard uniforms and storage bindings in
+  local arrays. Borrow the cached matrix pipeline during synchronous encoding.
+  Keep ownership for optional or explicit diagnostic matvec pipelines and the
+  MMVQ quantization pass.
+- **Contract** Preserve the base 16 uniform words and the 17- and 20-word
+  epilogues. Stage the MMVQ pair in order before releasing either descriptor.
+  A warm matvec checks device health before borrowing, and arena uploads,
+  queued resource handles and profiling labels retain their existing owners.
+- **Validation and removal** Check warm allocation bounds, cache growth,
+  terminal devices and delayed command execution in both providers. Remove
+  these patches when upstream stages bounded values and borrows equivalent
+  pipelines safely.
+
 ## WebGPU graph encoding summaries
 
 - **Patch** `ggml-webgpu-drop-unused-graph-results.patch` against llama.cpp

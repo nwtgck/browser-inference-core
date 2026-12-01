@@ -1587,6 +1587,20 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-matmul-local-params.patch',
+    target: 'llama-webgpu',
+    reason: 'Stage matrix and Hadamard uniforms and bindings from bounded local storage.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-borrow-matrix-pipelines.patch',
+    target: 'llama-webgpu',
+    reason: 'Borrow cached matrix pipelines during synchronous command encoding.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
