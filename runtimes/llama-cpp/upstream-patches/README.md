@@ -1029,6 +1029,19 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   bindings and allocations. The recorder measures native host allocations.
   Remove the patch when upstream avoids the equivalent temporary allocations.
 
+## WebGPU graph encoding summaries
+
+- **Patch** `ggml-webgpu-drop-unused-graph-results.patch` against llama.cpp
+  `7dca4a8daa`.
+- **Scope** Consume the kernel count and profile labels as each operation is
+  encoded. Skip storing a second copy of the summaries for the entire batch.
+- **Contract** Encoded summaries own counts and optional label strings. The
+  encoder retains GPU resources independently, and the timestamp collector still
+  owns its labels. Submission and parameter arena boundaries stay the same.
+- **Validation and removal** Run graph and submission tests in both provider
+  modes and the profile query boundary tests. Remove this patch when upstream
+  consumes the summaries without storing the extra copies.
+
 ## Profile query capacity with multi-dispatch operations
 
 - **Patch:** `ggml-webgpu-profile-query-budget.patch`.
