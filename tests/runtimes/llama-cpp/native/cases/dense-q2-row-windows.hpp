@@ -92,6 +92,27 @@ static void run(uint32_t columns, uint32_t sg) {
     BICORE_CHECK(!ggml_backend_webgpu_device_supports_op(&device, logits));
     BICORE_CHECK(ggml_prec_set_src(logits, GGML_PREC_UNDEFINED, 1));
     BICORE_CHECK(ggml_backend_webgpu_device_supports_op(&device, logits));
+    if (columns == 1) {
+        // A prefill microbatch without requested logits still reaches the scheduler.
+        auto * empty_input = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, k, 0);
+        auto * empty_logits = ggml_mul_mat(memory.get(), weight, empty_input);
+        BICORE_CHECK(ggml_backend_webgpu_device_supports_op(&device, empty_logits));
+        weight->buffer = nullptr;
+        BICORE_CHECK(!ggml_backend_webgpu_device_supports_op(&device, empty_logits));
+        weight->buffer = &shader_weights.backend;
+        auto * scale = ggml_new_tensor_1d(memory.get(), GGML_TYPE_F32, 1);
+        auto * scaled_logits = ggml_mul_mat_ext(memory.get(), weight, input, nullptr, scale);
+        BICORE_CHECK(!ggml_backend_webgpu_device_supports_op(&device, scaled_logits));
+
+        commands = {};
+        auto * empty_graph = ggml_new_graph_custom(memory.get(), 16, false);
+        ggml_build_forward_expand(empty_graph, empty_logits);
+        BICORE_CHECK(empty_graph->n_nodes == 1 && empty_graph->nodes[0] == empty_logits);
+        webgpu_fusion_view_sources empty_views(*empty_graph);
+        int empty_consumes = 1;
+        BICORE_CHECK(!ggml_webgpu_encode(context, empty_graph, 0, empty_views, empty_consumes));
+        BICORE_CHECK(commands.dispatches.empty());
+    }
     commands = {};
     context->bind_group_cache.begin_graph(0);
     context->batch_compute_passes = false;

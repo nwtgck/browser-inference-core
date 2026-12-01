@@ -1781,7 +1781,10 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Contract:** Reuse the existing matvec shaders for one to four columns.
   Larger operations use the register-tiled matrix shader with a logical
   output column stride. Binding windows address the existing buffers. Check
-  physical spans, precision, and dispatch limits before encoding. Reserve
+  physical spans, precision, scaling, and dispatch limits before encoding.
+  A preallocated leaf can be scheduled even when it exceeds one
+  binding. Zero-column operations are no-ops for resident weights, so an
+  intermediate prefill need not transfer the vocabulary weight. Reserve
   enough parameter slots for the largest accepted operation at a batch edge.
 - **Validation:** Native coverage checks shape, placement, binding ranges and
   command counts at the device limit. Software WebGPU replay checks numeric

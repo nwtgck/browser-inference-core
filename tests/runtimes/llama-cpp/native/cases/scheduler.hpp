@@ -259,6 +259,45 @@ static void prefetch_order() {
     }
 }
 
+static void empty_q2_output() {
+    Backend gpu(BackendKind::webgpu), cpu(BackendKind::host);
+    auto & limits = gpu.context->global_ctx->capabilities.limits;
+    limits.maxStorageBufferBindingSize = uint64_t{1} << 27;
+    limits.maxBufferSize = uint64_t{1} << 29;
+    const auto memory = Memory(ggml_init({65536, nullptr, true}), ggml_free);
+    auto * weight = ggml_new_tensor_2d(memory.get(), GGML_TYPE_Q2_0, 5120, 248320);
+    auto raw = wgpu::Buffer::Acquire(new WGPUBufferImpl);
+    raw.Get()->logical_size = ggml_nbytes(weight);
+    const auto storage = Buffer(ggml_backend_buffer_init(&gpu.type, ggml_backend_webgpu_buffer_interface,
+                                                         new ggml_backend_webgpu_buffer_context(
+                                                             raw, "resident weight", gpu.context->global_ctx),
+                                                         ggml_nbytes(weight)),
+                                ggml_backend_buffer_free);
+    BICORE_CHECK(ggml_backend_tensor_alloc(storage.get(), weight, ggml_backend_buffer_get_base(storage.get())) ==
+                 GGML_STATUS_SUCCESS);
+    ggml_backend_buffer_set_usage(storage.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+    auto sched = scheduler(gpu, cpu);
+    // The model reserves a nonempty compute arena before the first microbatch.
+    // An isolated all-empty graph otherwise gets an unrelated dummy buffer.
+    auto * reserve_input = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, weight->ne[0], 1);
+    auto * reserve = ggml_new_graph_custom(memory.get(), 16, false);
+    ggml_build_forward_expand(reserve, ggml_mul_mat(memory.get(), weight, reserve_input));
+    BICORE_CHECK(ggml_backend_sched_reserve(sched.get(), reserve));
+    for (const int columns : {0, 1}) {
+        ggml_backend_sched_reset(sched.get());
+        auto * input = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, weight->ne[0], columns);
+        auto * logits = ggml_mul_mat(memory.get(), weight, input);
+        auto * graph = ggml_new_graph_custom(memory.get(), 16, false);
+        ggml_build_forward_expand(graph, logits);
+        BICORE_CHECK(ggml_backend_sched_alloc_graph(sched.get(), graph));
+        BICORE_CHECK(ggml_backend_sched_get_tensor_backend(sched.get(), logits) == &gpu.backend);
+        BICORE_CHECK(sched->n_splits == 1 && sched->splits[0].n_inputs == 0);
+        commands = {};
+        BICORE_CHECK(ggml_backend_sched_graph_compute(sched.get(), graph) == GGML_STATUS_SUCCESS);
+        BICORE_CHECK(logits->src[0] == weight && commands.dispatches.size() == (columns == 0 ? 0u : 3u));
+    }
+}
+
 static void all() {
     discovery();
     for (const bool offered : {false, true})
@@ -269,6 +308,7 @@ static void all() {
     public_graph(true, false, false, false);
     event_prefix();
     prefetch_order();
+    empty_q2_output();
     BICORE_CHECK(futures.empty());
 }
 } // namespace transfer_cases
