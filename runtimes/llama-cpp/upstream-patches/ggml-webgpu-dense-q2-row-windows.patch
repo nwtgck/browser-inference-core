@@ -1,0 +1,384 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -29,4 +29,5 @@
+ #include "ggml-impl.h"
+ #include "ggml-webgpu-shader-lib.hpp"
++#include "ggml-webgpu-dense-q2-row-windows.hpp"
+ #include "ggml-webgpu-indexed-vec-mask-shaders.hpp"
+ #include "ggml.h"
+@@ -2158,4 +2159,213 @@
+ 
+     return shader_lib_ctx;
++}
++
++static bool ggml_webgpu_dense_q2_windows_needed(const ggml_tensor * dst, const wgpu::Limits & limits) {
++    const auto * weight = dst->src[0];
++    return dst->op == GGML_OP_MUL_MAT && weight && weight->type == GGML_TYPE_Q2_0 &&
++           weight->ne[0] == webgpu_q2_projection_columns && weight->ne[1] == webgpu_q2_projection_rows &&
++           (ggml_nbytes(weight) > limits.maxStorageBufferBindingSize ||
++            ggml_nbytes(dst) > limits.maxStorageBufferBindingSize);
++}
++
++static uint32_t ggml_webgpu_param_slot_safety_margin(const wgpu::Limits & limits) {
++    // A logical operation can start with batch_size - 1 occupied slots.
++    if (limits.maxBufferSize > limits.maxStorageBufferBindingSize &&
++        limits.maxBufferSize >= webgpu_q2_projection_bytes) {
++        return webgpu_dense_window_dispatch_limit - 1;
++    }
++    return WEBGPU_NUM_PARAM_SLOT_SAFETY_MARGIN;
++}
++
++static std::optional<webgpu_dense_q2_row_window_plan> ggml_webgpu_dense_q2_row_plan(
++        const ggml_tensor * dst, const wgpu::Limits & limits) {
++    const auto * weight = dst->src[0];
++    const auto * input = dst->src[1];
++    if (dst->op != GGML_OP_MUL_MAT || !weight || !input ||
++        weight->type != GGML_TYPE_Q2_0 || weight->view_src || weight->ne[0] != webgpu_q2_projection_columns ||
++        weight->ne[1] != webgpu_q2_projection_rows || input->ne[0] != weight->ne[0] || dst->ne[0] != weight->ne[1] ||
++        input->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 ||
++        input->ne[1] != dst->ne[1] || dst->ne[1] <= 0 || uint64_t(dst->ne[1]) > UINT32_MAX ||
++        ggml_get_src_scale(dst, 0) ||
++        ggml_prec_get_src(dst, 1) == GGML_PREC_BF16 || ggml_prec_get_src(dst, 1) == GGML_PREC_F32) {
++        return {};
++    }
++    for (const auto * tensor : {weight, input, dst}) {
++        if (!ggml_is_contiguous(tensor) || tensor->ne[2] != 1 || tensor->ne[3] != 1) {
++            return {};
++        }
++    }
++    // Require resources for both the cooperative decode fallback and the
++    // register-tiled prefill. The production profile always has shader-f16.
++    const uint64_t grid = limits.maxComputeWorkgroupsPerDimension;
++    if (limits.maxComputeInvocationsPerWorkgroup < 256 || limits.maxComputeWorkgroupSizeX < 256 ||
++        limits.maxComputeWorkgroupStorageSize < 4096 || grid < 256 ||
++        limits.maxStorageBuffersPerShaderStage < 3 || limits.maxBindingsPerBindGroup < 4 ||
++        limits.maxUniformBuffersPerShaderStage == 0 || limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES) {
++        return {};
++    }
++    const uint64_t buffer_limit = sizeof(size_t) < sizeof(uint64_t) ?
++        std::min<uint64_t>(limits.maxBufferSize, SIZE_MAX / 2) : limits.maxBufferSize;
++    const auto plan = ggml_webgpu_plan_dense_q2_row_windows(uint32_t(dst->ne[1]), limits.minStorageBufferOffsetAlignment,
++                                                           limits.maxStorageBufferBindingSize, buffer_limit);
++    if (!plan) {
++        return {};
++    }
++    const uint64_t weight_groups = CEIL_DIV(plan->weight_rows_per_binding, plan->use_matvec ? 4u : 32u);
++    const uint64_t column_groups = CEIL_DIV(plan->columns_per_binding, plan->use_matvec ? 1u : 32u);
++    if (weight_groups * column_groups > std::min<uint64_t>(grid * grid, UINT32_MAX - (grid - 1))) {
++        return {};
++    }
++    return plan;
++}
++
++static void * ggml_backend_webgpu_buffer_get_base(ggml_backend_buffer_t buffer);
++
++// Validate the complete binding envelopes before creating any bind group.
++// Every individual window is contained in its tensor's aligned envelope.
++static bool ggml_webgpu_dense_q2_bindings_fit(
++        const ggml_tensor * dst, const webgpu_global_context & global, bool encoding) {
++    struct binding_range {
++        WGPUBuffer buffer = nullptr;
++        uint64_t begin = 0;
++        uint64_t end = 0;
++    };
++    const uint64_t alignment = global->capabilities.limits.minStorageBufferOffsetAlignment;
++    const auto base_address = reinterpret_cast<uintptr_t>(webgpu_ptr_base);
++    const ggml_tensor * tensors[] = {dst->src[0], dst->src[1], dst};
++    binding_range ranges[3];
++    for (size_t i = 0; i < 3; ++i) {
++        const auto * tensor = tensors[i];
++        if (encoding && (!tensor->buffer || !tensor->data)) {
++            return false;
++        }
++        const auto * root = tensor->view_src ? tensor->view_src : tensor;
++        auto * allocation = root->buffer ? root->buffer : tensor->buffer;
++        const bool in_webgpu = allocation && allocation->iface.get_base == ggml_backend_webgpu_buffer_get_base;
++        if (!in_webgpu) {
++            // A small input may be copied by the scheduler. The destination
++            // may still be unallocated. An oversized CPU weight is ineligible.
++            if (encoding || i == 0 || (i == 2 && allocation)) {
++                return false;
++            }
++            continue;
++        }
++        const auto * buffered = static_cast<const ggml_backend_webgpu_buffer_context *>(allocation->context);
++        if (!buffered || !buffered->buffer || buffered->global_ctx != global ||
++            (tensor->buffer && tensor->buffer != allocation)) {
++            return false;
++        }
++        if (!root->data) {
++            if (encoding || i == 0 || tensor->data) {
++                return false;
++            }
++            continue;
++        }
++        const auto root_address = reinterpret_cast<uintptr_t>(root->data);
++        if (root->view_src || root->view_offs || root_address < base_address ||
++            tensor->view_offs > UINTPTR_MAX - root_address ||
++            (tensor->data && reinterpret_cast<uintptr_t>(tensor->data) != root_address + tensor->view_offs)) {
++            return false;
++        }
++        const uint64_t offset = root_address - base_address + tensor->view_offs;
++        const uint64_t extent = ggml_nbytes(tensor);
++        const uint64_t size = std::min<uint64_t>(allocation->size, buffered->buffer.GetSize());
++        if ((i == 0 ? offset % alignment : offset % sizeof(float)) || offset > size || extent > size - offset) {
++            return false;
++        }
++        ranges[i] = {buffered->buffer.Get(), offset & ~(alignment - 1), offset + extent};
++        for (size_t j = 0; j < i; ++j) {
++            if (ranges[j].buffer == ranges[i].buffer &&
++                ranges[j].begin < ranges[i].end && ranges[i].begin < ranges[j].end) {
++                return false;
++            }
++        }
++    }
++    return true;
++}
++
++static webgpu_encoded_op ggml_webgpu_encode_dense_q2_row_windows(
++        webgpu_context & ctx, ggml_tensor * dst, const webgpu_dense_q2_row_window_plan & plan) {
++    auto * weight = dst->src[0];
++    auto * input = dst->src[1];
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    const uint64_t alignment = limits.minStorageBufferOffsetAlignment;
++    auto shader = ggml_webgpu_mat_context(ctx, weight, input, dst);
++    auto single_col_input = *input;
++    auto single_col_dst = *dst;
++    webgpu_pipeline owned;
++    const webgpu_pipeline * pipeline;
++    uint32_t tile_m, tile_n;
++    if (plan.use_matvec) {
++        single_col_input.ne[1] = single_col_dst.ne[1] = 1;
++        single_col_input.nb[2] = single_col_input.nb[3] = single_col_input.nb[1];
++        single_col_dst.nb[2] = single_col_dst.nb[3] = single_col_dst.nb[1];
++        shader.src1 = &single_col_input;
++        shader.dst = &single_col_dst;
++        pipeline = &ctx->shader_lib->get_mul_mat_vec_pipeline_for_encode(shader, false, false, owned);
++        const auto & decisions = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(pipeline->context.get());
++        tile_m = decisions.outputs_per_wg;
++        tile_n = 1;
++    } else {
++        shader.dense_row_windows = true;
++        shader.supports_subgroup_matrix = false;
++        pipeline = &ctx->shader_lib->get_mul_mat_fast_pipeline(shader, false, false);
++        const auto & decisions = *static_cast<const ggml_webgpu_mul_mat_shader_decisions *>(pipeline->context.get());
++        tile_m = decisions.tile_m * decisions.wg_size_m;
++        tile_n = decisions.tile_n * decisions.wg_size_n;
++    }
++
++    // Each binding refers to a range of the original storage. Keep the 16-word
++    // matvec ABI, and append the logical output stride only for register tiles.
++    struct dispatch_storage {
++        std::array<uint32_t, 17> words;
++        std::array<wgpu::BindGroupEntry, 3> bindings;
++    };
++    std::array<dispatch_storage, webgpu_dense_window_dispatch_limit> storage;
++    size_t dispatch_count = 0;
++    const uint64_t weight_base = ggml_webgpu_tensor_offset(weight);
++    const uint64_t input_base = ggml_webgpu_tensor_offset(input);
++    const uint64_t dst_base = ggml_webgpu_tensor_offset(dst);
++    const auto weights = ggml_webgpu_tensor_buf(weight);
++    const auto activation = ggml_webgpu_tensor_buf(input);
++    const auto output = ggml_webgpu_tensor_buf(dst);
++    const uint32_t max_grid = limits.maxComputeWorkgroupsPerDimension;
++    const uint32_t output_rows = uint32_t(dst->ne[0]);
++    const uint32_t columns = uint32_t(dst->ne[1]);
++    const uint64_t input_stride = uint64_t(input->ne[0]) * sizeof(float);
++    const uint64_t dst_stride = uint64_t(output_rows) * sizeof(float);
++    std::vector<webgpu_dispatch_view> dispatches;
++    dispatches.reserve(plan.dispatches);
++    for (uint32_t col = 0; col < columns; col += plan.columns_per_binding) {
++        const uint32_t cols = std::min(plan.columns_per_binding, columns - col);
++        const uint64_t input_offset = input_base + col * input_stride;
++        const uint64_t dst_offset = dst_base + col * dst_stride;
++        const uint64_t input_binding = input_offset & ~(alignment - 1);
++        const uint64_t dst_binding = dst_offset & ~(alignment - 1);
++        const uint64_t input_prefix = input_offset - input_binding;
++        const uint64_t dst_prefix = dst_offset - dst_binding;
++        for (uint32_t row = 0; row < output_rows; row += plan.weight_rows_per_binding) {
++            const uint32_t rows = std::min(plan.weight_rows_per_binding, output_rows - row);
++            const uint64_t weight_offset = weight_base + uint64_t(row) * weight->nb[1];
++            auto & record = storage[dispatch_count++];
++            record.words = {
++                0u, uint32_t(input_prefix / sizeof(float)), uint32_t(dst_prefix / sizeof(float)) + row,
++                rows, cols, uint32_t(weight->ne[0]), uint32_t(weight->nb[1] / ggml_type_size(weight->type)),
++                uint32_t(input->ne[0]), 0u, 0u, 0u, 0u, 1u, 1u, 1u, 1u, output_rows,
++            };
++            record.bindings = {
++                ggml_webgpu_make_bind_group_entry(0, weights, weight_offset, uint64_t(rows) * weight->nb[1]),
++                ggml_webgpu_make_bind_group_entry(1, activation, input_binding, input_prefix + uint64_t(cols) * input_stride),
++                ggml_webgpu_make_bind_group_entry(2, output, dst_binding, dst_prefix + uint64_t(cols) * dst_stride),
++            };
++            uint32_t x, y;
++            compute_2d_workgroups(CEIL_DIV(rows, tile_m) * CEIL_DIV(cols, tile_n), max_grid, x, y);
++            dispatches.push_back({
++                *pipeline, std::span(record.words).first(plan.use_matvec ? 16 : 17), record.bindings, {x, y}
++            });
++        }
++    }
++    GGML_ASSERT(dispatch_count == plan.dispatches);
++    return ggml_backend_webgpu_build_impl(ctx, dispatches.data(), dispatches.size());
+ }
+ 
+@@ -6220,4 +6430,10 @@
+             return ggml_webgpu_get_rows(ctx, src0, src1, node);
+         case GGML_OP_MUL_MAT:
++            if (const auto & limits = ctx->global_ctx->capabilities.limits;
++                ggml_webgpu_dense_q2_windows_needed(node, limits)) {
++                const auto plan = ggml_webgpu_dense_q2_row_plan(node, limits);
++                GGML_ASSERT(plan && ggml_webgpu_dense_q2_bindings_fit(node, ctx->global_ctx, true));
++                return ggml_webgpu_encode_dense_q2_row_windows(ctx, node, *plan);
++            }
+             if (src0->type == GGML_TYPE_F32 && src0->ne[0] == depth_mix::width &&
+                 node->ne[0] >= 2 && node->ne[0] <= 4) {
+@@ -7822,5 +8038,6 @@
+     webgpu_ctx->param_arena.init(
+         webgpu_ctx->global_ctx->device, WEBGPU_PARAMS_BUF_SIZE_BYTES,
+-        webgpu_ctx->global_ctx->command_submit_batch_size + WEBGPU_NUM_PARAM_SLOT_SAFETY_MARGIN,
++        webgpu_ctx->global_ctx->command_submit_batch_size +
++            ggml_webgpu_param_slot_safety_margin(webgpu_ctx->global_ctx->capabilities.limits),
+         webgpu_ctx->global_ctx->capabilities.limits.minUniformBufferOffsetAlignment);
+     ggml_webgpu_create_buffer(webgpu_ctx->global_ctx->device, webgpu_ctx->set_rows_dev_error_buf,
+@@ -8188,4 +8405,10 @@
+             return ggml_webgpu_indexed_weight_windows_supported(dev, op, ctx->webgpu_global_ctx);
+         }
++    }
++
++    const auto & limits = ctx->webgpu_global_ctx->capabilities.limits;
++    if (ggml_webgpu_dense_q2_windows_needed(op, limits)) {
++        return ggml_webgpu_dense_q2_row_plan(op, limits) &&
++               ggml_webgpu_dense_q2_bindings_fit(op, ctx->webgpu_global_ctx, false);
+     }
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -117,4 +117,5 @@
+     uint64_t    max_storage_binding_bytes = 0;
+     bool        supports_q2_paired_prefill = false;
++    bool        dense_row_windows = false;
+     uint32_t    indexed_extra_weight_bindings = 0;
+     bool        indexed_src0_aligned = false;
+@@ -1921,4 +1922,5 @@
+     bool      packed_half;
+     bool      packed_short_n;
++    bool      dense_row_windows;
+ 
+     bool operator==(const ggml_webgpu_mul_mat_pipeline_key & other) const {
+@@ -1926,5 +1928,6 @@
+                use_subgroup_matrix == other.use_subgroup_matrix && src_overlap == other.src_overlap &&
+                small_m_tile == other.small_m_tile && shared_mode == other.shared_mode &&
+-               packed_half == other.packed_half && packed_short_n == other.packed_short_n;
++               packed_half == other.packed_half && packed_short_n == other.packed_short_n &&
++               dense_row_windows == other.dense_row_windows;
+     }
+ };
+@@ -1937,4 +1940,7 @@
+         ggml_webgpu_hash_combine(seed, key.packed_half);
+         ggml_webgpu_hash_combine(seed, key.packed_short_n);
++        if (key.dense_row_windows) {
++            ggml_webgpu_hash_combine(seed, key.dense_row_windows);
++        }
+         ggml_webgpu_hash_combine(seed, key.src0_type);
+         ggml_webgpu_hash_combine(seed, key.src1_type);
+@@ -3963,4 +3969,5 @@
+                                       0;
+         key.use_subgroup_matrix = context.supports_subgroup_matrix;
++        key.dense_row_windows = context.dense_row_windows;
+         key.src_overlap         = src_overlap;
+         // N<=4 retains the existing host matvec route. Reuse the pinned TK8
+@@ -4291,4 +4298,9 @@
+         }
+ 
++        if (key.dense_row_windows) {
++            defines.push_back("DENSE_ROW_WINDOWS");
++            variant += "_row_windows";
++        }
++
+         auto processed = preprocessor.preprocess(shader_src, defines);
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-dense-q2-row-windows.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-dense-q2-row-windows.hpp
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-dense-q2-row-windows.hpp
+@@ -0,0 +1,58 @@
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++#include <numeric>
++#include <optional>
++
++constexpr uint32_t webgpu_q2_projection_columns = 5120;
++constexpr uint32_t webgpu_q2_projection_rows = 248320;
++constexpr uint32_t webgpu_q2_projection_row_bytes = webgpu_q2_projection_columns / 64 * 18;
++constexpr uint64_t webgpu_q2_projection_bytes = uint64_t(webgpu_q2_projection_rows) * webgpu_q2_projection_row_bytes;
++constexpr uint32_t webgpu_dense_window_dispatch_limit = 32;
++
++struct webgpu_dense_q2_row_window_plan {
++    uint32_t weight_rows_per_binding;
++    uint32_t columns_per_binding;
++    uint32_t dispatches;
++    bool use_matvec;
++};
++
++static std::optional<webgpu_dense_q2_row_window_plan> ggml_webgpu_plan_dense_q2_row_windows(
++        uint32_t columns, uint64_t alignment, uint64_t storage_limit, uint64_t buffer_limit) {
++    constexpr uint64_t dst_column_bytes = uint64_t(webgpu_q2_projection_rows) * sizeof(float);
++    constexpr uint64_t src1_column_bytes = uint64_t(webgpu_q2_projection_columns) * sizeof(float);
++    storage_limit = std::min<uint64_t>(storage_limit, UINT32_MAX) & ~UINT64_C(3);
++    if (!columns || alignment < sizeof(float) || (alignment & (alignment - 1)) || storage_limit < alignment ||
++        webgpu_q2_projection_bytes > buffer_limit || uint64_t(columns) * dst_column_bytes > buffer_limit ||
++        (webgpu_q2_projection_bytes <= storage_limit && uint64_t(columns) * dst_column_bytes <= storage_limit)) {
++        return {};
++    }
++
++    // The allocation starts at a storage-aligned address. Each subsequent
++    // weight window also starts on both a row and an alignment boundary.
++    const uint64_t row_alignment = alignment / std::gcd(alignment, uint64_t(webgpu_q2_projection_row_bytes));
++    const uint64_t rows_per_binding = std::min<uint64_t>(webgpu_q2_projection_rows,
++        storage_limit / webgpu_q2_projection_row_bytes / row_alignment * row_alignment);
++    if (!rows_per_binding) {
++        return {};
++    }
++
++    // An activation or destination view can start inside its storage binding.
++    // Include its largest possible F32 prefix in sizing both column spans.
++    const uint64_t column_storage = storage_limit - (alignment - sizeof(float));
++    const bool use_matvec = columns <= 4;
++    const uint64_t columns_per_binding = std::min<uint64_t>(use_matvec ? 1 : columns,
++        std::min(column_storage / dst_column_bytes, column_storage / src1_column_bytes));
++    if (!columns_per_binding) {
++        return {};
++    }
++    const uint64_t dispatches = ((webgpu_q2_projection_rows + rows_per_binding - 1) / rows_per_binding) *
++                                ((columns + columns_per_binding - 1) / columns_per_binding);
++    if (dispatches > webgpu_dense_window_dispatch_limit) {
++        return {};
++    }
++    return webgpu_dense_q2_row_window_plan{
++        uint32_t(rows_per_binding), uint32_t(columns_per_binding), uint32_t(dispatches), use_matvec
++    };
++}
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
+@@ -39,4 +39,7 @@
+     broadcast2: u32,
+     broadcast3: u32
++#ifdef DENSE_ROW_WINDOWS
++    , dst_column_stride: u32
++#endif
+ };
+ 
+@@ -244,5 +247,9 @@
+                 let global_row = output_row_base + tm;
+                 if (global_row < params.m) {
++#ifdef DENSE_ROW_WINDOWS
++                    let dst_idx = dst_batch_offset + global_col * params.dst_column_stride + global_row;
++#else
+                     let dst_idx = dst_batch_offset + global_col * params.m + global_row;
++#endif
+                     dst[dst_idx/VEC_SIZE] = store_val(acc, tn, tm);
+                 }

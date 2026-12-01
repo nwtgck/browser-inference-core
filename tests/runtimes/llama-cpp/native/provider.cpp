@@ -299,6 +299,7 @@ static void encoding_and_upload() {
 #include "cases/profile-query.hpp"
 #include "cases/subgroup.hpp"
 #include "cases/matrix.hpp"
+#include "cases/dense-q2-row-windows.hpp"
 #include "cases/argsort.hpp"
 #include "cases/argsort-buffer-size.hpp"
 #include "cases/cache.hpp"
@@ -333,6 +334,7 @@ int main(int argc, char ** argv) {
     copy_cases::all();
     subgroup_cases::all(argv[1]);
     matrix_cases::all(argv[1]);
+    dense_q2_row_windows::all();
     argsort_cases::all(argv[1]);
     argsort_buffer_size_cases::all(argv[1]);
     cache_cases::all();

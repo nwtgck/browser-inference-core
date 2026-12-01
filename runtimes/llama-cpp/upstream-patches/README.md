@@ -1770,6 +1770,24 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Validation:** Native provider tests exercise dispatch, cache reuse, and fallback in both provider modes. Isolated software WebGPU replay checks all outputs and output bounds with sampled real rows at the full dispatch dimensions, including a control with all four codes and a shifted binding start. Full-model generation and physical GPU speed require separate measurement.
 - **Removal:** Drop the stage when upstream provides equivalent Q2_0 matvec selection and layout coverage.
 
+## Dense Q2_0 vocabulary binding windows
+
+- **Patch:** `ggml-webgpu-dense-q2-row-windows.patch`, against llama.cpp `7dca4a8daa`.
+- **Scope:** Split the contiguous 5120 × 248320 projection into aligned weight
+  row and output column ranges on devices that can allocate the tensors but
+  cannot bind them in full. The weight must already reside on the same WebGPU
+  device. Automatic model placement and oversized CPU weight transfers are
+  outside this path.
+- **Contract:** Reuse the existing matvec shaders for one to four columns.
+  Larger operations use the register-tiled matrix shader with a logical
+  output column stride. Binding windows address the existing buffers. Check
+  physical spans, precision, and dispatch limits before encoding. Reserve
+  enough parameter slots for the largest accepted operation at a batch edge.
+- **Validation:** Native coverage checks shape, placement, binding ranges and
+  command counts at the device limit. Software WebGPU replay checks numeric
+  output from emitted shaders. Remove when upstream supports equivalent
+  resident dense projections with storage binding windows.
+
 ## Independently owned model vocabulary and chat metadata
 
 - **Scope:** reuse native vocabulary and chat metadata for a host-owned graph.
