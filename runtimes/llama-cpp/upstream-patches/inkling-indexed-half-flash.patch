@@ -1,8 +1,31 @@
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -1107,6 +1107,10 @@
+ };
+ 
+ struct llm_graph_context {
++    struct relative_half_mask {
++        ggml_backend_t backend;
++    };
++
+     const llama_model & model;
+ 
+     const llama_hparams & hparams;
+@@ -1360,7 +1364,8 @@
+                   float   kq_scale,
+                     int   il,
+             ggml_tensor * k_scale = nullptr,
+-            ggml_tensor * v_scale = nullptr) const;
++            ggml_tensor * v_scale = nullptr,
++            const relative_half_mask * half_mask = nullptr) const;
+ 
+     llm_graph_input_attn_no_cache * build_attn_inp_no_cache() const;
+ 
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index a96577f..3139c4b 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
-@@ -3137,6 +3137,31 @@ ggml_tensor * llm_graph_context::build_pos_bias(ggml_tensor * pos_bucket, ggml_t
+@@ -3143,6 +3143,31 @@
      return pos_bias;
  }
  
@@ -34,38 +57,60 @@ index a96577f..3139c4b 100644
  ggml_tensor * llm_graph_context::build_attn_mha(
           ggml_tensor * q,
           ggml_tensor * k,
-@@ -3150,7 +3175,8 @@ ggml_tensor * llm_graph_context::build_attn_mha(
+@@ -3157,7 +3182,8 @@
                 float   kq_scale,
                   int   il,
-          ggml_tensor * bias_table,
--         ggml_tensor * bias_indices) const {
-+         ggml_tensor * bias_indices,
+          ggml_tensor * k_scale,
+-         ggml_tensor * v_scale) const {
++         ggml_tensor * v_scale,
 +         const relative_half_mask * half_mask) const {
      const bool v_trans = v->nb[1] > v->nb[2];
  
      // split the batch into streams if needed
-@@ -3192,6 +3218,11 @@ ggml_tensor * llm_graph_context::build_attn_mha(
+@@ -3172,6 +3198,22 @@
+     k = ggml_permute(ctx0, k, 0, 2, 1, 3);
+     v = ggml_permute(ctx0, v, 0, 2, 1, 3);
+ 
++    auto dense_bias_mask = [&]() {
++        ggml_tensor * table = ggml_cont(ctx0, ggml_permute(ctx0, bias, 1, 0, 2, 3));
++        ggml_tensor * dense_bias = ggml_get_rows(ctx0, table, bias_idxs);
++        dense_bias = ggml_reshape_4d(ctx0, dense_bias, q->ne[2], bias_idxs->ne[0], q->ne[1], n_stream);
++        dense_bias = ggml_cont(ctx0, ggml_permute(ctx0, dense_bias, 2, 0, 1, 3));
++        cb(dense_bias, "kq_b", il);
++
++        ggml_tensor * mask = kq_mask->type == GGML_TYPE_F32 ? kq_mask : ggml_cast(ctx0, kq_mask, GGML_TYPE_F32);
++        mask = ggml_add(ctx0, dense_bias, mask);
++        if (cparams.flash_attn) {
++            mask = ggml_cast(ctx0, mask, GGML_TYPE_F16);
++        }
++        cb(mask, "kq_mask_rel_pos", il);
++        return mask;
++    };
++
+     ggml_tensor * cur;
+ 
+     const bool use_flash_attn = cparams.flash_attn && (!bias || bias_idxs);
+@@ -3186,6 +3228,11 @@
+         if (v_trans) {
              v = ggml_transpose(ctx0, v);
          }
- 
++
 +        // Check the actual cache placement before any K/V casts hide it.
 +        const auto device = half_mask && half_mask->backend ? ggml_backend_get_device(half_mask->backend) : nullptr;
 +        const bool kv_resident = device && relative_attention_cache_on_device(k, device) &&
 +                                           relative_attention_cache_on_device(v, device);
-+
+ 
          // this can happen when KV cache is not used (e.g. an embedding model with non-causal attn)
          if (k->type == GGML_TYPE_F32) {
-             k = ggml_cast(ctx0, k, GGML_TYPE_F16);
-@@ -3215,7 +3246,22 @@ ggml_tensor * llm_graph_context::build_attn_mha(
+@@ -3210,6 +3257,30 @@
+         GGML_ASSERT(n_kv_max >= 0 && n_kv_max <= INT32_MAX);
          ggml_flash_attn_ext_set_n_kv_max(cur, static_cast<int32_t>(n_kv_max));
          ggml_prec_set_acc(cur, GGML_PREC_F32);
- 
--        if (bias_table) {
-+        if (bias_table && half_mask) {
++
++        if (bias && bias_idxs && half_mask) {
 +            bool supported = false;
 +            if (kv_resident && !kv_rows && !v_mla &&
-+                relative_attention_bias_matches(q, k, kq_mask, bias_table, bias_indices)) {
-+                ggml_flash_attn_ext_add_indexed_bias(cur, bias_table, bias_indices);
++                relative_attention_bias_matches(q, k, kq_mask, bias, bias_idxs)) {
 +                // Preserve rounding after F32(raw) + bias and before the head slope.
 +                cur->op_params[5] = 2;
 +                supported = ggml_backend_dev_supports_op(device, cur);
@@ -73,35 +118,43 @@ index a96577f..3139c4b 100644
 +            if (supported) {
 +                ggml_backend_sched_set_tensor_backend(sched, cur, half_mask->backend);
 +            } else {
-+                ggml_flash_attn_ext_add_indexed_bias(cur, nullptr, nullptr);
++                ggml_flash_attn_ext_set_bias(cur, nullptr, nullptr);
++                cur->op_params[5] = 0;
 +                cur->src[3] = dense_bias_mask();
 +            }
-+        } else if (bias_table) {
-             ggml_flash_attn_ext_add_indexed_bias(cur, bias_table, bias_indices);
-             auto * dev = model.dev_layer(il);
-             if ((!cparams.offload_kqv && ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_CPU) || !ggml_backend_dev_supports_op(dev, cur)) {
-@@ -3758,7 +3804,8 @@ static ggml_tensor * build_attn_iswa_impl(
++        } else if (bias && bias_idxs) {
++            auto * dev = model.dev_layer(il);
++            if (dev && ((!cparams.offload_kqv && ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_CPU) ||
++                        !ggml_backend_dev_supports_op(dev, cur))) {
++                ggml_flash_attn_ext_set_bias(cur, nullptr, nullptr);
++                cur->src[3] = dense_bias_mask();
++            }
++        }
+ 
+         if (v_mla) {
+ #if 0
+@@ -3740,7 +3811,8 @@
              float     kq_scale,
              int       il,
-         ggml_tensor * bias_table = nullptr,
--        ggml_tensor * bias_indices = nullptr) {
-+        ggml_tensor * bias_indices = nullptr,
+         ggml_tensor * bias = nullptr,
+-        ggml_tensor * bias_idxs = nullptr) {
++        ggml_tensor * bias_idxs = nullptr,
 +        const llm_graph_context::relative_half_mask * half_mask = nullptr) {
      ggml_context * ctx0 = gctx.ctx0;
      ggml_cgraph  * gf   = gctx.gf;
  
-@@ -3824,7 +3871,7 @@ static ggml_tensor * build_attn_iswa_impl(
-     ggml_tensor * k = use_kv_cur ? k_cur : mctx_cur->get_k(ctx0, il);
+@@ -3807,7 +3879,7 @@
      ggml_tensor * v = use_kv_cur ? v_cur : mctx_cur->get_v(ctx0, il);
  
--    ggml_tensor * cur = gctx.build_attn_mha(q, k, v, kq_b, kq_mask, kv_rows, sinks, v_mla, 0, kq_scale, il, bias_table, bias_indices);
-+    ggml_tensor * cur = gctx.build_attn_mha(q, k, v, kq_b, kq_mask, kv_rows, sinks, v_mla, 0, kq_scale, il, bias_table, bias_indices, half_mask);
-     cur = build_attn_scale_kv_output(ctx0, mctx_cur, cur, il);
+     ggml_tensor * cur = gctx.build_attn_mha(q, k, v, kq_mask, kv_rows, bias, bias_idxs, sinks, v_mla, 0, kq_scale, il,
+-            mctx_cur->get_k_scale(il), mctx_cur->get_v_scale(il));
++            mctx_cur->get_k_scale(il), mctx_cur->get_v_scale(il), half_mask);
      gctx.cb(cur, "kqv_out", il);
  
-@@ -4500,8 +4547,25 @@ ggml_tensor * llm_graph_context::build_attn(
+     if (v_rot) {
+@@ -4503,8 +4575,25 @@
      GGML_ASSERT(attn_mask.rows == nullptr);
-     ggml_tensor * indices = is_swa ? inp->self_rel_pos_swa : inp->self_rel_pos;
+     ggml_tensor * bias_idxs = is_swa ? inp->self_rel_pos_swa : inp->self_rel_pos;
  
 +    relative_half_mask half_mask{nullptr};
 +#if defined(__EMSCRIPTEN__) || defined(LLAMA_TEST_INDEXED_RELATIVE_BIAS_BROWSER)
@@ -120,34 +173,9 @@ index a96577f..3139c4b 100644
 +        }
 +    }
 +#endif
-     return build_attn_iswa_impl(*this, inp_attn, wo, wo_b, wo_s, q_cur, k_cur, v_cur, nullptr, attn_mask.raw, nullptr,
--            sinks, nullptr, kq_scale, il, bias_table, indices);
-+            sinks, nullptr, kq_scale, il, bias_table, indices, half_mask.backend ? &half_mask : nullptr);
+     return build_attn_iswa_impl(*this, inp_attn, wo, wo_b, q_cur, k_cur, v_cur, attn_mask.raw, nullptr,
+-            sinks, nullptr, kq_scale, il, bias, bias_idxs);
++            sinks, nullptr, kq_scale, il, bias, bias_idxs, half_mask.backend ? &half_mask : nullptr);
  }
  
  void llm_graph_context::build_dense_out(
-diff --git a/src/llama-graph.h b/src/llama-graph.h
-index 508d055..49c5082 100644
---- a/src/llama-graph.h
-+++ b/src/llama-graph.h
-@@ -1099,6 +1099,10 @@ struct llm_graph_amax_src1 {
- };
- 
- struct llm_graph_context {
-+    struct relative_half_mask {
-+        ggml_backend_t backend;
-+    };
-+
-     const llama_model & model;
- 
-     const llama_hparams & hparams;
-@@ -1351,7 +1355,8 @@ struct llm_graph_context {
-                   float   kq_scale,
-                     int   il,
-             ggml_tensor * bias_table = nullptr,   // [n_bins, n_head_q, n_tokens]
--            ggml_tensor * bias_indices = nullptr) const;
-+            ggml_tensor * bias_indices = nullptr,
-+            const relative_half_mask * half_mask = nullptr) const;
- 
-     llm_graph_input_attn_no_cache * build_attn_inp_no_cache() const;
- 

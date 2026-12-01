@@ -69,7 +69,8 @@ static void check_provider(ggml_type quant, int64_t k, int64_t input_rows, uint3
     auto * weights = ggml_new_tensor_3d(memory.get(), quant, k, rows, experts);
     auto * input = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, k, input_rows, 1);
     auto * ids = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, selected, 1);
-    auto * result = ggml_mul_mat_id(memory.get(), weights, input, ids);
+    auto * scale = ggml_needs_scale(quant) ? ggml_new_tensor_1d(memory.get(), GGML_TYPE_F32, experts) : nullptr;
+    auto * result = ggml_mul_mat_id_ext(memory.get(), weights, input, ids, scale, nullptr);
     const std::array<ggml_tensor *, 4> tensors{weights, input, ids, result};
     std::vector<transfer_cases::Buffer> storage;
     ggml_webgpu_shader_lib_context decision{};
@@ -95,6 +96,15 @@ static void check_provider(ggml_type quant, int64_t k, int64_t input_rows, uint3
         decision.indexed_binding_bytes[i] = bytes;
         decision.indexed_buffer_remaining[i] = bytes;
     }
+    if (scale) {
+        storage.emplace_back(
+            ggml_backend_buft_alloc_buffer(&gpu.type, ggml_backend_buft_get_alloc_size(&gpu.type, scale)),
+            ggml_backend_buffer_free);
+        BICORE_CHECK(storage.back());
+        BICORE_CHECK(ggml_backend_tensor_alloc(storage.back().get(), scale,
+                                               ggml_backend_buffer_get_base(storage.back().get())) ==
+                     GGML_STATUS_SUCCESS);
+    }
     if (independent) {
         check_bounds(decision);
     } else {
@@ -105,7 +115,7 @@ static void check_provider(ggml_type quant, int64_t k, int64_t input_rows, uint3
     commands = {};
     BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
     ggml_backend_synchronize(&gpu.backend);
-    BICORE_CHECK(commands.dispatches.size() == 1);
+    BICORE_CHECK(commands.dispatches.size() == (scale ? 2 : 1));
     const auto & dispatch = commands.dispatches.front();
     const uint32_t rows_per_group = independent ? 4 * (128 / sg_max) : 4;
     BICORE_CHECK(dispatch.x == CEIL_DIV(rows, rows_per_group) * selected && dispatch.y == 1 && dispatch.z == 1);

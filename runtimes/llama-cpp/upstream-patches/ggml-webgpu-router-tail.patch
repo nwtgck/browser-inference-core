@@ -1,3 +1,4 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 @@ -9,6 +9,7 @@
@@ -8,7 +9,7 @@
  
  #include "ggml-backend-impl.h"
  #include "ggml-backend-host-snapshot.h"
-@@ -3656,6 +3657,104 @@
+@@ -4090,6 +4091,104 @@
  
  static void * ggml_backend_webgpu_buffer_get_base(ggml_backend_buffer_t buffer);
  
@@ -113,14 +114,15 @@
  struct webgpu_ssm_conv_silu_binding {
      wgpu::Buffer buffer;
      uint64_t offset = 0, size = 0, tensor_offset = 0, tensor_size = 0;
-@@ -3898,6 +3997,7 @@
+@@ -4341,6 +4440,7 @@
          case GGML_OP_SET_ROWS:
              return ggml_webgpu_set_rows(ctx, src0, src1, node);
          case GGML_OP_GET_ROWS:
 +            if (auto fused = ggml_webgpu_router_tail(ctx, cgraph, node_idx, num_encoded_ops)) { return fused; }
              return ggml_webgpu_get_rows(ctx, src0, src1, node);
          case GGML_OP_MUL_MAT:
-             return ggml_webgpu_mul_mat(ctx, src0, src1, node);
+             return ggml_webgpu_apply_mul_mat_scale(ctx, node, ggml_webgpu_mul_mat(ctx, src0, src1, node));
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 @@ -9,6 +9,7 @@
@@ -131,7 +133,7 @@
  #include "ggml-webgpu-mul-mat-id-group-shaders.hpp"
  #include "ggml-webgpu-iq3s-id-subgroup-shaders.hpp"
  #include "ggml.h"
-@@ -1457,6 +1458,7 @@
+@@ -1554,6 +1555,7 @@
      wgpu::Device           device;
      pre_wgsl::Preprocessor preprocessor;
  
@@ -139,7 +141,7 @@
      std::unordered_map<int, webgpu_pipeline> rms_scale_pipelines;
      std::unordered_map<int, webgpu_pipeline> scale_unary_pipelines;
      std::unordered_map<int, webgpu_pipeline> moe_sum_pipelines;
-@@ -2139,6 +2141,17 @@
+@@ -2315,6 +2317,17 @@
          return ssm_scan_pipelines[key];
      }
  
@@ -157,6 +159,8 @@
      webgpu_pipeline get_rms_scale_pipeline(bool inplace) {
          const int key = int(inplace);
          auto it = rms_scale_pipelines.find(key);
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-router-tail.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-router-tail.hpp
+new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-router-tail.hpp
 @@ -0,0 +1,90 @@
@@ -250,6 +254,8 @@
 +inline bool router_tail_disjoint(uint64_t a, uint64_t an, uint64_t b, uint64_t bn) {
 +    return an && bn && (a <= b ? an <= b - a : bn <= a - b);
 +}
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/router_tail.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/router_tail.wgsl
+new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/router_tail.wgsl
 @@ -0,0 +1,55 @@
@@ -308,6 +314,8 @@
 +        dst[params.offset_dst + token * params.stride_dst + lid.x] = selected / denominator;
 +    }
 +}
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/router_tail_merged.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/router_tail_merged.wgsl
+new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/router_tail_merged.wgsl
 @@ -0,0 +1,55 @@

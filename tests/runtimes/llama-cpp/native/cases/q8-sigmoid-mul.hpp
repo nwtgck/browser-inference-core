@@ -12,6 +12,7 @@ enum class Use {
     varying_subgroups,
     wrong_shape,
     explicit_precision,
+    weight_scale,
     partial_alias,
     input_stride
 };
@@ -48,13 +49,14 @@ static void graph(const Projection & projection, uint32_t subgroup, Use use) {
     auto * weight = ggml_view_2d(persistent, weight_root, k, m, weight_root->nb[1], prefix);
     auto * input = ggml_new_tensor_1d(persistent, GGML_TYPE_F32, k);
     auto * attention_input = ggml_new_tensor_2d(persistent, GGML_TYPE_F32, 128, m / 128);
+    auto * scale = use == Use::weight_scale ? ggml_new_tensor_1d(persistent, GGML_TYPE_F32, 1) : nullptr;
     const auto allocated = transfer_cases::Buffer(ggml_backend_alloc_ctx_tensors_from_buft(persistent, &gpu.type),
                                                   ggml_backend_buffer_free);
     BICORE_CHECK(allocated);
 
     auto * attention = ggml_dup(ctx, attention_input);
     auto * value = ggml_reshape_1d(ctx, attention, m);
-    auto * matvec = ggml_mul_mat(ctx, weight, input);
+    auto * matvec = ggml_mul_mat_ext(ctx, weight, input, scale, nullptr);
     if (use == Use::explicit_precision) {
         BICORE_CHECK(ggml_prec_set_acc(matvec, GGML_PREC_F32));
     }
@@ -110,12 +112,17 @@ static void graph(const Projection & projection, uint32_t subgroup, Use use) {
         run(slice);
     }
     const bool fused = use == Use::separate || use == Use::in_place;
-    const size_t expected = fused ? 1 : 3;
+    const size_t expected = fused ? 1 : 3 + (scale ? 1 : 0);
     BICORE_CHECK(commands.dispatches.size() == expected && commands.executed == expected);
 #ifdef GGML_WEBGPU_GPU_PROFILE
     BICORE_CHECK(commands.timestamp_pairs.size() == expected);
 #endif
     if (!fused) {
+        if (scale) {
+            const auto & epilogue = gpu.context->bind_group_cache.slots[1];
+            BICORE_CHECK(epilogue.pipeline.Get()->name.starts_with("mul_mat_scale") && epilogue.bindings.size() == 3);
+            BICORE_CHECK(epilogue.bindings[0].buffer.Get() == ggml_webgpu_tensor_buf(scale).Get());
+        }
         return;
     }
     const auto & dispatch = commands.dispatches.front();
@@ -154,7 +161,35 @@ static void graph(const Projection & projection, uint32_t subgroup, Use use) {
                  resources.groups_created == groups_after_cold);
 }
 
+static void scale_binding_limit() {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    const auto memory = transfer_cases::Memory(ggml_init({16 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(memory);
+    auto * ctx = memory.get();
+    constexpr int64_t rows = 64;
+    constexpr size_t bytes = rows * sizeof(float);
+    auto * weights = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1, rows);
+    auto * input = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 1);
+    auto * base = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, rows + 1);
+    auto * aligned = ggml_view_1d(ctx, base, rows, 0);
+    auto * shifted = ggml_view_1d(ctx, base, rows, sizeof(float));
+    auto * direct = ggml_mul_mat_ext(ctx, weights, input, aligned, nullptr);
+    auto * rebased = ggml_mul_mat_ext(ctx, weights, input, shifted, nullptr);
+    const auto buffer =
+        transfer_cases::Buffer(ggml_backend_alloc_ctx_tensors_from_buft(ctx, &gpu.type), ggml_backend_buffer_free);
+    BICORE_CHECK(buffer && aligned->buffer == buffer.get() && shifted->buffer == buffer.get());
+    auto & limits = gpu.context->global_ctx->capabilities.limits;
+    BICORE_CHECK(ggml_webgpu_tensor_binding_size(gpu.context, aligned) == bytes);
+    BICORE_CHECK(ggml_webgpu_tensor_binding_size(gpu.context, shifted) == bytes + sizeof(float));
+    limits.maxStorageBufferBindingSize = bytes;
+    BICORE_CHECK(ggml_backend_dev_supports_op(&gpu.device, direct));
+    BICORE_CHECK(!ggml_backend_dev_supports_op(&gpu.device, rebased));
+    limits.maxStorageBufferBindingSize = bytes + sizeof(float);
+    BICORE_CHECK(ggml_backend_dev_supports_op(&gpu.device, rebased));
+}
+
 static void all() {
+    scale_binding_limit();
     for (const Projection projection :
          {Projection{GGML_TYPE_Q8_0, 2304, 3072}, Projection{GGML_TYPE_Q4_K, 6656, 4096},
           Projection{GGML_TYPE_Q8_0, 6656, 4096}}) {
@@ -162,7 +197,7 @@ static void all() {
         graph(projection, 16, Use::in_place);
         for (const auto use : {Use::separate, Use::in_place, Use::raw_matvec_reader, Use::raw_sigmoid_reader,
                                Use::observed_matvec, Use::split, Use::varying_subgroups, Use::wrong_shape,
-                               Use::explicit_precision, Use::partial_alias, Use::input_stride}) {
+                               Use::explicit_precision, Use::weight_scale, Use::partial_alias, Use::input_stride}) {
             graph(projection, 32, use);
         }
     }

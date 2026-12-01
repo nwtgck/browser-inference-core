@@ -46,7 +46,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  #include "ggml-webgpu-short-conv-residual.hpp"
  #include "ggml-webgpu-short-conv-dynamic.hpp"
  #include "ggml-webgpu-short-conv-state.hpp"
-@@ -7504,6 +7507,27 @@
+@@ -7504,6 +7507,31 @@
      return true;
  }
  
@@ -65,6 +65,10 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    }
 +    const auto * ctx = static_cast<ggml_backend_webgpu_device_context *>(dev->context);
 +    const auto & global = ctx->webgpu_global_ctx;
++    if (const auto * scale = ggml_get_src_scale(op, 0);
++        scale && !ggml_webgpu_scalar_binding_fits(global, scale, sizeof(float))) {
++        return false;
++    }
 +    const bool q2_down = weight->type == GGML_TYPE_Q2_0 && weight->ne[0] == 1152 &&
 +                         weight->ne[1] == 2304 && weight->ne[2] == 128 && op->ne[1] == 8;
 +    return (q2_down || ggml_webgpu_indexed_weight_needs_windows(weight, global->capabilities.limits)) &&
