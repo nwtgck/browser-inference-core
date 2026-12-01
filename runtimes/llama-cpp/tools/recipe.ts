@@ -875,6 +875,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-fwht-private-tail.patch',
+    target: 'llama-webgpu',
+    reason: 'Finish the fixed-size Hadamard transform in private values once each butterfly is local to one lane.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_fwht_1024.wgsl'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-q2-prefill-wide-m.patch',
     target: 'llama-webgpu',
     reason: 'use 64-row paired-half tiles in matching dense Q2_0 prefill',

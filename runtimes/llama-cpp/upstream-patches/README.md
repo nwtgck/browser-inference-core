@@ -2308,6 +2308,9 @@ transpose with equivalent precision and dispatch behavior.
 ## WebGPU 1024-point Hadamard transform
 
 - **Patch** `ggml-webgpu-fwht-1024.patch` against llama.cpp `c212d25ad`.
+- **Follow-up** `ggml-webgpu-fwht-private-tail.patch` completes spans 128,
+  256 and 512 in each lane's eight private values. It preserves the butterfly
+  order, 128-lane workgroup and 4 KiB allocation and removes three barriers.
 - **Scope** Use a butterfly transform for an explicitly Hadamard-hinted
   F32 matrix product with packed 1024-element columns, at least five columns,
   and default source and accumulator precision. Require 128 invocations and
@@ -2322,9 +2325,11 @@ transpose with equivalent precision and dispatch behavior.
 - **Validation and removal** Exercise the complete normal and profiling
   providers with contiguous views, shared buffers, explicit precision, and
   unsupported layouts and limits. Compare the emitted WGSL with the dense
-  register-tile shader on representative decode and prefill shapes. Omitting
-  this overlay uses the original matrix product. Remove it when upstream
-  WebGPU accelerates the Hadamard hint with compatible layout and precision.
+  register-tile shader on representative decode and prefill shapes. Compare
+  the private tail with the shared-memory transform on ordinary, offset-view
+  and special-value inputs. Omitting both overlays uses the original matrix
+  product. Remove them when upstream WebGPU accelerates the Hadamard hint with
+  compatible layout and precision.
 
 ## WebGPU packed F16 mask addition
 
