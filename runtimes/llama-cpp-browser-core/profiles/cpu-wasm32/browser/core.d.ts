@@ -803,7 +803,7 @@ interface WasmModule {
   _ggml_new_graph_custom(_0: number, _1: number, _2: number): number;
   _ggml_build_forward_order(_0: number, _1: number): void;
   _ggml_flash_attn_ext(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number, _6: number, _7: number): number;
-  _ggml_flash_attn_ext_add_sinks(_0: number, _1: number): void;
+  _ggml_flash_attn_ext_set_sinks(_0: number, _1: number): void;
   _ggml_soft_max_add_sinks(_0: number, _1: number): void;
   _ggml_mul_mat_id(_0: number, _1: number, _2: number, _3: number): number;
   _ggml_swiglu_clamp(_0: number, _1: number, _2: number, _3: number): number;
@@ -851,8 +851,8 @@ interface WasmModule {
   _llama_adapter_get_alora_invocation_tokens(_0: number): number;
   _llama_batch_ext_add(_0: number, _1: number): number;
   _llama_chat_builtin_templates(_0: number, _1: number): number;
-  _ggml_backend_dev_host_buffer_type(_0: number): number;
   _ggml_is_quantized(_0: number): number;
+  _ggml_backend_dev_host_buffer_type(_0: number): number;
   _llama_set_abort_callback(_0: number, _1: number, _2: number): void;
   _ggml_backend_buft_alloc_buffer(_0: number, _1: number): number;
   _ggml_backend_buffer_get_base(_0: number): number;
@@ -916,7 +916,9 @@ interface WasmModule {
   _ggml_backend_buffer_is_host(_0: number): number;
   _ggml_fp32_to_fp16(_0: number): number;
   _ggml_mul_mat_set_hint(_0: number, _1: number): void;
+  _ggml_mul_mat_ext(_0: number, _1: number, _2: number, _3: number, _4: number): number;
   _ggml_ceil(_0: number, _1: number): number;
+  _ggml_mul_mat_id_ext(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number): number;
   _ggml_group_norm(_0: number, _1: number, _2: number, _3: number): number;
   _ggml_reglu_split(_0: number, _1: number, _2: number): number;
   _ggml_swiglu(_0: number, _1: number): number;
@@ -927,9 +929,9 @@ interface WasmModule {
   _ggml_argsort_top_k(_0: number, _1: number, _2: number): number;
   _ggml_add_id(_0: number, _1: number, _2: number, _3: number): number;
   _ggml_flash_attn_ext_rows(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number, _6: number, _7: number, _8: number): number;
+  _ggml_flash_attn_ext_set_bias(_0: number, _1: number, _2: number): void;
   _ggml_flash_attn_ext_set_n_kv_max(_0: number, _1: number): void;
-  _ggml_flash_attn_ext_add_indexed_bias(_0: number, _1: number, _2: number): void;
-  _ggml_backend_dev_supports_op(_0: number, _1: number): number;
+  _ggml_needs_scale(_0: number): number;
   _ggml_top_k_mask(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number): number;
   _ggml_fill_inplace(_0: number, _1: number, _2: number): number;
   _ggml_unary(_0: number, _1: number, _2: number): number;
@@ -948,10 +950,15 @@ interface WasmModule {
   _ggml_backend_tensor_copy_async(_0: number, _1: number, _2: number, _3: number): void;
   _llama_ftype_name(_0: number): number;
   _gguf_get_val_u16(_0: number, _1: bigint): number;
+  _gguf_get_tensor_ne(_0: number, _1: bigint): number;
+  _ggml_is_scalar(_0: number): number;
+  _ggml_is_vector(_0: number): number;
   _ggml_validate_row_data(_0: number, _1: number, _2: number): number;
   _ggml_backend_tensor_alloc(_0: number, _1: number, _2: number): number;
+  _ggml_new_tensor(_0: number, _1: number, _2: number, _3: number): number;
   _ggml_ssm_scan(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number, _6: number, _7: number, _8: bigint): number;
   _ggml_rwkv_wkv6(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number, _6: number): number;
+  _ggml_backend_dev_supports_op(_0: number, _1: number): number;
   _gguf_set_val_i32(_0: number, _1: number, _2: number): void;
   _gguf_set_val_u64(_0: number, _1: number, _2: bigint): void;
   _gguf_set_arr_str(_0: number, _1: number, _2: number, _3: number): void;
@@ -1044,7 +1051,6 @@ interface WasmModule {
   _ggml_set_f32_1d(_0: number, _1: number, _2: number): void;
   _ggml_set_f32_nd(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number): void;
   _ggml_cpu_fp16_to_fp32(_0: number, _1: number, _2: bigint): void;
-  _ggml_cpu_bf16_to_fp32(_0: number, _1: number, _2: bigint): void;
   _ggml_threadpool_free(_0: number): void;
   _ggml_threadpool_pause(_0: number): void;
   _ggml_threadpool_resume(_0: number): void;
@@ -1062,6 +1068,7 @@ interface WasmModule {
   _ggml_cpu_fp32_to_fp16(_0: number, _1: number, _2: bigint): void;
   _ggml_cpu_fp32_to_bf16(_0: number, _1: number, _2: bigint): void;
   _ggml_cpu_fp32_to_i32(_0: number, _1: number, _2: bigint): void;
+  _ggml_cpu_bf16_to_fp32(_0: number, _1: number, _2: bigint): void;
   _ggml_cpu_has_avx(): number;
   _ggml_cpu_has_avx_vnni(): number;
   _ggml_cpu_has_avx2(): number;
@@ -1101,7 +1108,6 @@ interface WasmModule {
   _ggml_can_repeat(_0: number, _1: number): number;
   _ggml_is_contiguous_rows(_0: number): number;
   _ggml_is_contiguous_1(_0: number): number;
-  _ggml_is_scalar(_0: number): number;
   _ggml_is_contiguous_channels(_0: number): number;
   _ggml_prec_get_acc(_0: number): number;
   _ggml_get_data_f32(_0: number): number;
@@ -1120,7 +1126,6 @@ interface WasmModule {
   _ggml_unary_op_name(_0: number): number;
   _ggml_glu_op_name(_0: number): number;
   _ggml_op_desc(_0: number): number;
-  _ggml_is_vector(_0: number): number;
   _ggml_is_3d(_0: number): number;
   _ggml_ftype_to_ggml_type(_0: number): number;
   _ggml_is_transposed(_0: number): number;
@@ -1136,7 +1141,6 @@ interface WasmModule {
   _ggml_used_mem(_0: number): number;
   _ggml_set_no_alloc(_0: number, _1: number): void;
   _ggml_get_mem_buffer(_0: number): number;
-  _ggml_new_tensor(_0: number, _1: number, _2: number, _3: number): number;
   _ggml_get_data(_0: number): number;
   _ggml_view_tensor(_0: number, _1: number): number;
   _ggml_dup_inplace(_0: number, _1: number): number;
@@ -1219,7 +1223,9 @@ interface WasmModule {
   _ggml_pad_ext_circular(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number, _6: number, _7: number, _8: number, _9: number): number;
   _ggml_timestep_embedding(_0: number, _1: number, _2: number, _3: number): number;
   _ggml_flash_attn_ext_get_prec(_0: number): number;
+  _ggml_flash_attn_ext_add_sinks(_0: number, _1: number): void;
   _ggml_flash_attn_ext_has_indexed_bias(_0: number): number;
+  _ggml_flash_attn_ext_add_indexed_bias(_0: number, _1: number, _2: number): void;
   _ggml_flash_attn_back(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number): number;
   _ggml_win_part(_0: number, _1: number, _2: number): number;
   _ggml_win_unpart(_0: number, _1: number, _2: number, _3: number, _4: number): number;
@@ -1317,7 +1323,6 @@ interface WasmModule {
   _gguf_get_val_u64(_0: number, _1: bigint): bigint;
   _gguf_get_val_i64(_0: number, _1: bigint): bigint;
   _gguf_get_val_f64(_0: number, _1: bigint): number;
-  _gguf_get_tensor_ne(_0: number, _1: bigint): number;
   _gguf_set_val_u8(_0: number, _1: number, _2: number): void;
   _gguf_set_val_i8(_0: number, _1: number, _2: number): void;
   _gguf_set_val_i16(_0: number, _1: number, _2: number): void;

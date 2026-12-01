@@ -13,11 +13,11 @@ schema_version: 1
 kind: browser_inference_core_artifact_integrity
 source:
   repository: https://github.com/nwtgck/browser-inference-core
-  commit: 16eb734d0c8990d29c3d43eb6e69fc880ed6b288
+  commit: 1d1704c1fbc2953e4568a9e4cee5c72fdc1f1a59
   tree_fingerprint:
     algorithm: sha256
     scheme: git-committed-tree-sha256-v1
-    value: b2d4335d0692c8ea5936585a1b30e21f302baac7bf5dd20fc739224625fa3ff3
+    value: 5ab81f6254bc657086f75cde8e85e4b6d4bef3dd326d5d502712847e1e11b3be
     reproduce: |
       # Run with Bash from the repository root after initializing recursive submodules.
       # Hashes committed objects only; changed and untracked worktree files are excluded.
@@ -64,11 +64,11 @@ source:
 manifest:
   path: manifest.json
   size: 1520
-  sha256: df410304f493b678695db8768534fabd5d9e284a54f6fa57bf233a39e64626c8
+  sha256: e6772ceb2257500ac88554690c59b795025cad21b0b9b74063b366aeaf31de5f
   contents: |
     {
       "formatVersion": 6,
-      "sourceCommit": "16eb734d0c8990d29c3d43eb6e69fc880ed6b288",
+      "sourceCommit": "1d1704c1fbc2953e4568a9e4cee5c72fdc1f1a59",
       "runtimes": {
         "llama-cpp": {
           "manifest": "runtimes/llama-cpp-browser-core/manifest.json",
@@ -101,18 +101,18 @@ manifest:
         },
         {
           "path": "runtimes/llama-cpp-browser-core/manifest.json",
-          "bytes": 22951469,
-          "sha256": "856518679def2715c8685bc112694de7e565baa3885f9c21487da55685947f5a"
+          "bytes": 23450882,
+          "sha256": "0991a92ee5a4edd752ff0183cb2785ba68c7e6c5809259e860df2bf8ad1a25fa"
         },
         {
           "path": "runtimes/speech-cpp-browser-core/manifest.json",
           "bytes": 246446,
-          "sha256": "0fd49c82cad6ee0fb4d7b82106c4dee1421ce9f945702b845eb084b8bd8d0c35"
+          "sha256": "0d95a8824a49be15452ec396a921a174b17a0948aac2c9581e34705b3ceec91d"
         },
         {
           "path": "runtimes/stable-diffusion-cpp-browser-core/manifest.json",
           "bytes": 1167936,
-          "sha256": "954fff67092a8d24fede838b245a4b1875fc593393ec99334de9e1132573abea"
+          "sha256": "1f0542d4881040e43125a29a00fd9c8d20184ec534594ecc2f25ed36ba5b3d10"
         }
       ]
     }
