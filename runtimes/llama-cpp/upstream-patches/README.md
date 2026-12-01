@@ -12,21 +12,6 @@ specified below. The runtime source gitlink selects the upstream revision.
 Re-evaluate compatibility at each pin update rather than treating a revision or
 these workarounds as permanent.
 
-## Current preparation contract
-
-The production recipe is `runtimes/llama-cpp/tools/recipe.ts`, executed by
-`tools/prepare.ts` in this runtime. It applies individual reviewable patches to a
-private coherent source tree and then runs the unchanged upstream shader emitter.
-Input/output digests identify the selected inputs and results; they are not
-whole-file compatibility gates. C++ compilation and focused native/behavioral
-checks establish separate contracts. See
-[the source-preparation contract](../../../docs/source-preparation.md).
-
-The entries below describe each retained change's supported behavior, coupling,
-limits and removal condition. Current compilation uses the final composition,
-not a chain of historical generated-header fixtures. Historical numerical
-comparisons, when retained by tests, own their reference inputs separately.
-
 ## WebGPU allocation snapshot
 
 - **Scope.** The synchronous `bicore_llama_get_webgpu_memory_v1` wrapper reads
@@ -46,6 +31,42 @@ comparisons, when retained by tests, own their reference inputs separately.
   remain unverified.
 - **Removal.** Replace the private reads when a stable upstream API reports
   the owned allocation breakdown with checked widths.
+
+## Current preparation contract
+
+The production recipe is `runtimes/llama-cpp/tools/recipe.ts`, executed by
+`tools/prepare.ts` in this runtime. It applies individual reviewable patches to a
+private coherent source tree and then runs the unchanged upstream shader emitter.
+Input/output digests identify the selected inputs and results; they are not
+whole-file compatibility gates. C++ compilation and focused native/behavioral
+checks establish separate contracts. See
+[the source-preparation contract](../../../docs/source-preparation.md).
+
+The entries below describe each retained change's supported behavior, coupling,
+limits and removal condition. Current compilation uses the final composition,
+not a chain of historical generated-header fixtures. Historical numerical
+comparisons, when retained by tests, own their reference inputs separately.
+
+## Paired quantized tiles for short prefill
+
+- `ggml-webgpu-quant-short-prefill.patch` extends the existing paired Q2_0 and
+  Q8_0 WebGPU matrix kernels against `7dca4a8daa01d1c040332dddd2cd236eab494e86`.
+- Use eight input columns per workgroup for measured five-to-eight-column
+  projections and sixteen for eligible Q8_0 projections with nine to sixteen
+  columns. Their shared tiles keep complete K blocks and guard activation loads
+  for the unused columns. Eligible larger partial Q8_0 tiles reuse the existing
+  32-column guarded staging. Quantized weights and F32 accumulation order stay
+  the same. The tiles require no additional GPU buffers.
+- Apply after the paired-weight and partial-column staging overlays. Admission
+  checks the observed K/M layouts, input and output types, batch layout, and
+  device limits. The matrix cache distinguishes the column counts and reuses
+  each shader when the number of valid columns varies inside its tile.
+- Native provider contracts cover cache reuse, dispatch geometry, bindings and
+  fallback boundaries. Software WebGPU comparisons validate output and kernel
+  duration for representative shapes. Browser inference timing is separate.
+- The equivalent upstream matrix pipeline remains the general fallback. Remove
+  this layer when upstream supplies the same behavior or the paired kernels are
+  retired.
 
 ## Upstream WebGPU weight scales
 

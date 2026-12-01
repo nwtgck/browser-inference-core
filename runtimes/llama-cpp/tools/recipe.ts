@@ -1514,6 +1514,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-quant-short-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Use paired staging and smaller column tiles for measured Q2 and Q8 prefill batches.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

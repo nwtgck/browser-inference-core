@@ -165,7 +165,7 @@ static void supported_type_controls(std::vector<Case> & cases) {
     }
 }
 
-static void q2_paired_prefill(const std::filesystem::path & output) {
+static void quant_paired_prefill(const std::filesystem::path & output) {
     auto ctx = recording_context();
     auto & limits = ctx->global_ctx->capabilities.limits;
     limits.minStorageBufferOffsetAlignment = 256;
@@ -177,11 +177,12 @@ static void q2_paired_prefill(const std::filesystem::path & output) {
 
     struct Shape {
         int64_t k, m;
+        ggml_type type = GGML_TYPE_Q2_0;
     };
     constexpr Shape gate{5120, 17408};
     enum class Precision { automatic, accumulator, input };
     const auto run = [&](const Shape & shape, int64_t n, size_t prefix, bool overlap, bool paired, const char * capture,
-                         Precision precision = Precision::automatic) {
+                         Precision precision = Precision::automatic, uint32_t columns_per_group = 32) {
         std::array<ggml_tensor, 3> tensors{};
         const std::array columns{shape.k, shape.k, shape.m};
         const std::array rows{shape.m, n, n};
@@ -190,7 +191,7 @@ static void q2_paired_prefill(const std::filesystem::path & output) {
         backing.reserve(tensors.size());
         for (size_t i = 0; i < tensors.size(); ++i) {
             auto & tensor = tensors[i];
-            tensor.type = i == 0 ? GGML_TYPE_Q2_0 : GGML_TYPE_F32;
+            tensor.type = i == 0 ? shape.type : GGML_TYPE_F32;
             tensor.ne[0] = columns[i];
             tensor.ne[1] = rows[i];
             tensor.ne[2] = tensor.ne[3] = 1;
@@ -226,11 +227,25 @@ static void q2_paired_prefill(const std::filesystem::path & output) {
         const auto & dispatch = commands.dispatches.front();
         const auto & slot = ctx->bind_group_cache.slots.front();
         const auto & pipeline = *slot.pipeline.Get();
-        const char * suffix =
-            paired ? (n % 32 != 0 ? "_half_pairs_m8_partial_n" : "_half_pairs_m8") : (overlap ? "_src_overlap" : "");
+        const char * suffix = overlap ? "_src_overlap" : "";
+        if (paired) {
+            switch (columns_per_group) {
+            case 8:
+                suffix = "_half_pairs_m8_n8";
+                break;
+            case 16:
+                suffix = "_half_pairs_m8_n16";
+                break;
+            case 32:
+                suffix = n % 32 ? "_half_pairs_m8_partial_n" : "_half_pairs_m8";
+                break;
+            default:
+                BICORE_CHECK(false);
+            }
+        }
         BICORE_CHECK(pipeline.id == dispatch.pipeline &&
-                     pipeline.name == std::string("mul_mat_reg_tile_q2_0_f32") + suffix);
-        const uint32_t groups = (shape.m / (paired ? 64 : 32)) * CEIL_DIV(n, 32);
+                     pipeline.name == std::string("mul_mat_reg_tile_") + ggml_type_name(shape.type) + "_f32" + suffix);
+        const uint32_t groups = (shape.m / (paired ? 64 : 32)) * CEIL_DIV(n, columns_per_group);
         BICORE_CHECK(dispatch.x <= limits.maxComputeWorkgroupsPerDimension && dispatch.z == 1);
         BICORE_CHECK(limits.maxComputeWorkgroupsPerDimension < groups ? dispatch.y > 1
                                                                       : dispatch.x == groups && dispatch.y == 1);
@@ -239,13 +254,14 @@ static void q2_paired_prefill(const std::filesystem::path & output) {
         std::array<uint32_t, 16> params{};
         std::memcpy(params.data(), commands.writes.front().bytes.data(), sizeof(params));
         if (!overlap) {
-            const size_t blocks_per_row = shape.k / 64;
-            const size_t weight_bytes = prefix + shape.m * blocks_per_row * 18;
+            const size_t blocks_per_row = shape.k / ggml_blck_size(shape.type);
+            const size_t block_bytes = ggml_type_size(shape.type);
+            const size_t weight_bytes = prefix + shape.m * blocks_per_row * block_bytes;
             BICORE_CHECK(slot.bindings.size() == 4 && slot.bindings[0].offset == 0 &&
                          slot.bindings[0].size == ROUNDUP_POW2(weight_bytes, 4));
             BICORE_CHECK(slot.bindings[1].offset == 0 && slot.bindings[1].size == sizeof(float) * shape.k * n);
             BICORE_CHECK(slot.bindings[2].offset == 0 && slot.bindings[2].size == sizeof(float) * shape.m * n);
-            BICORE_CHECK(params[0] == prefix / 18 && params[6] == blocks_per_row);
+            BICORE_CHECK(params[0] == prefix / block_bytes && params[6] == blocks_per_row);
         }
         const auto command = ctx->active_command_encoder.Finish();
         ctx->global_ctx->queue.Submit(1, &command);
@@ -298,6 +314,43 @@ static void q2_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run({5120, 12288}, 39, 0, false, true, "q2-dense-attn-q39") == partial);
     BICORE_CHECK(run({17408, 5120}, 114, 0, false, true, "q2-dense-down114") == partial);
     BICORE_CHECK(run({6144, 10240}, 128, 0, false, false, nullptr) == scalar);
+
+    const auto run_short = [&](const Shape & shape, int64_t n, uint32_t columns, const char * capture = nullptr,
+                               size_t prefix = 0) {
+        return run(shape, n, prefix, false, true, capture, Precision::automatic, columns);
+    };
+    const auto q2_n8 = run_short(gate, 5, 8, "q2-dense-short-n8", 18);
+    BICORE_CHECK(q2_n8 != wide && q2_n8 != partial && q2_n8 != scalar);
+    for (const Shape shape :
+         {gate, Shape{17408, 5120}, Shape{6144, 5120}, Shape{5120, 10240}, Shape{5120, 6144}, Shape{5120, 12288}}) {
+        BICORE_CHECK(run_short(shape, 5, 8) == q2_n8 && run_short(shape, 8, 8) == q2_n8);
+        BICORE_CHECK(run(shape, 9, 0, false, false, nullptr) == scalar);
+    }
+    BICORE_CHECK(run(gate, 5, 0, false, false, nullptr, Precision::accumulator) == scalar);
+    BICORE_CHECK(run({6144, 10240}, 5, 0, false, false, nullptr) == scalar);
+
+    constexpr Shape projection{2304, 3072, GGML_TYPE_Q8_0};
+    constexpr Shape q8_short{2560, 6144, GGML_TYPE_Q8_0};
+    const auto q8_n8 = run_short(q8_short, 5, 8, "q8-dense-short-n8");
+    BICORE_CHECK(run_short(q8_short, 8, 8) == q8_n8);
+    BICORE_CHECK(run(q8_short, 9, 0, false, false, nullptr) != q8_n8);
+    const auto q8_n16 = run_short(projection, 14, 16, "q8-dense-short-n16");
+    const auto q8_tail = run_short(projection, 57, 32, "q8-dense-partial-prefill");
+    BICORE_CHECK(q8_n16 != q8_tail && q8_n16 != q8_n8 && q8_tail != q8_n8);
+    for (const Shape shape : {projection, Shape{2304, 1024, GGML_TYPE_Q8_0}, Shape{3072, 2304, GGML_TYPE_Q8_0}}) {
+        BICORE_CHECK(run_short(shape, 9, 16) == q8_n16 && run_short(shape, 16, 16) == q8_n16);
+        BICORE_CHECK(run_short(shape, 17, 32) == q8_tail && run_short(shape, 29, 32) == q8_tail);
+        BICORE_CHECK(run_short(shape, 57, 32, nullptr, 34) == q8_tail && run_short(shape, 127, 32) == q8_tail);
+        BICORE_CHECK(run_short(shape, 64, 32) == run_short(shape, 128, 32));
+    }
+    limits.maxComputeWorkgroupStorageSize = 5119;
+    BICORE_CHECK(run(projection, 14, 0, false, false, nullptr) != q8_n16);
+    limits.maxComputeWorkgroupStorageSize = 5120;
+    BICORE_CHECK(run_short(projection, 14, 16) == q8_n16);
+    BICORE_CHECK(run(projection, 57, 0, false, false, nullptr) != q8_tail);
+    limits.maxComputeWorkgroupStorageSize = 6144;
+    BICORE_CHECK(run(projection, 57, 0, true, false, nullptr) != q8_tail);
+    BICORE_CHECK(run({2304, 384, GGML_TYPE_Q8_0}, 57, 0, false, false, nullptr) != q8_tail);
 }
 
 static void compact_bf16_matvec(const std::filesystem::path & output) {
@@ -386,7 +439,7 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
 
 static void all(const std::filesystem::path & output) {
     compact_bf16_matvec(output);
-    q2_paired_prefill(output);
+    quant_paired_prefill(output);
     std::vector<Case> cases;
     for (const auto type : {GGML_TYPE_Q4_0, GGML_TYPE_Q4_K}) {
         // Keep independent admission boundaries, then exercise interactions at
