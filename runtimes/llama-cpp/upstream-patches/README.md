@@ -1029,6 +1029,18 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   bindings and allocations. The recorder measures native host allocations.
   Remove the patch when upstream avoids the equivalent temporary allocations.
 
+## Cached pipelines for convolution, GDN and elementwise dispatches
+
+- **Patch** `ggml-webgpu-borrow-op-pipelines.patch` against llama.cpp `7dca4a8daa`.
+- **Scope** Borrow cached SSM convolution (including SiLU and gate fusions),
+  gated delta net, unary and binary pipelines during synchronous encoding in
+  normal and profile WebGPU builds.
+- **Contract** The shader library owns the cached pipelines. Encoding keeps
+  the GPU handles needed by commands and copies labels into profile results.
+- **Validation and removal** The native command recorder checks warm allocation
+  budgets and verifies deferred execution and profiling labels after cache and
+  library release. Remove when upstream avoids the equivalent owning copies.
+
 ## Matrix dispatch staging and pipeline ownership
 
 - **Patches** `ggml-webgpu-matmul-local-params.patch` followed by

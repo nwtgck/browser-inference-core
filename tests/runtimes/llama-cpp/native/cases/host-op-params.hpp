@@ -81,14 +81,13 @@ static void run(const std::string & label, webgpu_context & ctx, Invoke invoke, 
 #endif
         if (repetition) {
             BICORE_CHECK(created == compiled && resources.groups_created == groups);
-            // A cached pipeline may still own a long name. Descriptors must
-            // fit local storage; profiling additionally owns its result name.
-            size_t call_budget = 1, byte_budget = pipeline.size() + 1;
+            // Warm dispatches borrow their pipeline and stage descriptors on the stack.
 #ifdef GGML_WEBGPU_GPU_PROFILE
-            call_budget += 2;
-            byte_budget += sizeof(std::string) + pipeline.size() + 1;
+            // Only the profile result needs storage for the name it owns.
+            BICORE_CHECK(calls <= 2 && bytes <= sizeof(std::string) + pipeline.size() + 1);
+#else
+            BICORE_CHECK(calls == 0 && bytes == 0);
 #endif
-            BICORE_CHECK(calls <= call_budget && bytes <= byte_budget);
         }
         BICORE_CHECK(commands.writes.empty() && ctx->global_ctx->queue.Get()->pending.empty());
         ctx->bind_group_cache.end_graph();
