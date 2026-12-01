@@ -11,9 +11,11 @@ struct Matrix {
     uint32_t row_tile, max_tiles;
     ggml_prec accumulator;
     int64_t tokens = 128;
+    bool split_weights = false;
 };
 
-constexpr Matrix split_q2{GGML_TYPE_Q2_0, 640, 2560, 512, 10, 10, 32, 536, GGML_PREC_UNDEFINED};
+constexpr Matrix split_q2{GGML_TYPE_Q2_0, 640, 2560, 512, 10, 10, 32, 536, GGML_PREC_UNDEFINED, 128, true};
+constexpr Matrix single_q2{GGML_TYPE_Q2_0, 1152, 2304, 128, 8, 8, 128, 156, GGML_PREC_UNDEFINED};
 constexpr Matrix paired_q4{GGML_TYPE_Q4_0, 2816, 1408, 48, 8, 1, 64, 78, GGML_PREC_UNDEFINED};
 constexpr Matrix iq4_broadcast{GGML_TYPE_IQ4_NL, 2304, 2304, 128, 8, 1, 64, 156, GGML_PREC_UNDEFINED};
 constexpr Matrix iq4_per_slot{GGML_TYPE_IQ4_NL, 1152, 2304, 128, 8, 8, 64, 156, GGML_PREC_UNDEFINED};
@@ -32,14 +34,17 @@ struct Graph {
     const uint32_t full_grid;
 
     explicit Graph(const Matrix & matrix, std::string_view vendor = {})
-        : split(matrix.type == GGML_TYPE_Q2_0), scaled(ggml_needs_scale(matrix.type)),
+        : split(matrix.split_weights), scaled(ggml_needs_scale(matrix.type)),
           row_groups(CEIL_DIV(matrix.m, matrix.row_tile)), full_grid(row_groups * matrix.max_tiles) {
         auto & global = *gpu.context->global_ctx;
         global.vendor = vendor;
         global.command_submit_batch_size = 32;
         auto & limits = global.capabilities.limits;
         limits.maxBufferSize = (split ? 256 : 512) * 1024 * 1024;
-        limits.maxStorageBufferBindingSize = (split ? 128 : 512) * 1024 * 1024;
+        limits.maxStorageBufferBindingSize = (matrix.type != GGML_TYPE_Q2_0    ? 512
+                                              : split && matrix.experts == 128 ? 48
+                                                                               : 128) *
+                                             1024 * 1024;
         auto * weights = ggml_new_tensor_3d(memory.get(), matrix.type, matrix.k, matrix.m, matrix.experts);
         auto * inputs = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, matrix.k, matrix.input_rows, matrix.tokens);
         auto * ids_a = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, matrix.used, matrix.tokens);
@@ -145,7 +150,7 @@ struct Graph {
                                           [&](const auto & binding) { return binding.buffer.Get() == arguments; }));
             }
             if (split) {
-                constexpr uint64_t window = 117964800;
+                const uint64_t window = allocations.front().size / 2;
                 BICORE_CHECK(bindings[0].size == window && bindings[5].size == window &&
                              bindings[0].buffer.Get() == bindings[5].buffer.Get() &&
                              bindings[0].offset + window == bindings[5].offset);
@@ -327,6 +332,21 @@ static void check_teardown() {
 
 static void all() {
     check_activation(split_q2);
+    check_activation(single_q2, "apple", 10496);
+    auto limited_q2 = single_q2;
+    limited_q2.row_tile = 64;
+    check_activation(limited_q2, "nvidia", 10495);
+    limited_q2.row_tile = 32;
+    limited_q2.split_weights = true;
+    Graph split_down(limited_q2);
+    split_down.run(Grid::direct);
+    BICORE_CHECK(spontaneous_scopes.empty());
+    limited_q2.split_weights = false;
+    limited_q2.tokens = 127;
+    limited_q2.max_tiles = 155;
+    Graph partial_q2(limited_q2);
+    partial_q2.run(Grid::direct);
+    BICORE_CHECK(spontaneous_scopes.empty());
     check_activation(paired_q4);
     for (const auto & matrix : {iq4_broadcast, iq4_per_slot, nvfp4_broadcast, nvfp4_per_slot}) {
         auto double_rows = matrix;

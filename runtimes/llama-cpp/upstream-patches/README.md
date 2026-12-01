@@ -1267,6 +1267,24 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   Remove when upstream provides comparable row tiling and dispatch for these
   indexed layouts.
 
+## Wider Q2_0 indexed prefill for a full batch
+
+- **Patch** `ggml-webgpu-indexed-q2-wide-prefill.patch` against llama.cpp
+  `7dca4a8daa`, after the shared low-bit prefill and scaled-matmul overlays.
+- **Scope** Reuse 64- or 128-row tiles and live dispatch for a contiguous
+  K1152/M2304 Q2_0 tensor with one weight binding, 128 experts, eight
+  input routes and 128 tokens. The existing checks bound the grid and the
+  shared memory, and use the direct grid when the shared argument is unavailable.
+- **Contract** Keep the packed weight representation, K order, input and output
+  bindings and the gather descriptors. Use the original tile for split weights,
+  partial batches and other shapes. The live grid uses the existing 12-byte
+  argument buffer.
+- **Validation and removal** Exercise live-grid activation, full and partial
+  batches, split-weight fallback and shared-memory limits in both native
+  providers. Replay the emitted gather and matrix shaders in software WebGPU,
+  including a transition to a zero-workgroup indirect dispatch. Remove when
+  upstream supports equivalent tiling and dispatch.
+
 ## Fixed F32 projection for K2304 and M128
 
 - **Patch** `ggml-webgpu-f32-fixed-projection.patch` against llama.cpp
