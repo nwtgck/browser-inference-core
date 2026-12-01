@@ -1595,6 +1595,16 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-nvfp4-stream-columns.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse staged activations and accumulate few-column NVFP4 down projections directly.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-matmul-local-params.patch',
     target: 'llama-webgpu',
     reason: 'Stage matrix and Hadamard uniforms and bindings from bounded local storage.',

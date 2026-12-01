@@ -1348,6 +1348,22 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   shaders with different routing distributions and scale classes. Remove when
   upstream supplies an equivalent path for this projection.
 
+## NVFP4 expert down prefill with up to four active columns
+
+- **Patch** `ggml-webgpu-nvfp4-stream-columns.patch` against llama.cpp `7dca4a8daa`.
+- **Scope** Use direct row accumulation when an NVFP4 K1152/M2304 down-projection
+  tile has one to four live columns. Require 128 experts, eight slots, 5 to
+  128 input tokens, aligned activations, F32 accumulation, and a 128-row tile.
+- **Contract** Reuse the existing staging space to round each input column to
+  F16 once. Decode packed weights as each row is consumed and accumulate in
+  ascending K order. Keep gather, weight windows and dispatch geometry. Other
+  column counts use the regular tiled kernel. The workgroup-uniform count
+  adds 16 bytes to the existing shared-memory requirement.
+- **Validation and removal** Verify the cache, direct and indirect ownership,
+  shared-memory limit and token boundaries. Replay single and split bindings
+  against regular staging and independent F32 dot products. Remove when
+  upstream processes narrow expert tiles with equivalent precision and buffers.
+
 ## Fixed F32 projection for K2304 and M128
 
 - **Patch** `ggml-webgpu-f32-fixed-projection.patch` against llama.cpp

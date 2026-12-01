@@ -392,6 +392,33 @@ static void check_wider_iq4_down_projection() {
     BICORE_CHECK(run(short_batch, 10496) == "mul_mat_id_iq4_nl_f32");
 }
 
+static void check_nvfp4_stream_columns() {
+    const auto run = [](const Matrix & matrix, std::string_view vendor, uint32_t memory, bool expected) {
+        Graph fixture(matrix, vendor);
+        auto & global = *fixture.gpu.context->global_ctx;
+        global.capabilities.limits.maxComputeWorkgroupStorageSize = memory;
+        global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
+        fixture.run(Grid::direct);
+        const auto & pipeline = fixture.gpu.context->bind_group_cache.slots[1].pipeline;
+        BICORE_CHECK((pipeline.Get()->name.find("_nvfp4_stream4") != std::string::npos) == expected);
+    };
+    auto down = nvfp4_per_slot;
+    down.row_tile = 128;
+    for (const auto [vendor, memory] : {std::pair{"apple", 10512u}, std::pair{"nvidia", 20752u}}) {
+        run(down, vendor, memory, true);
+        run(down, vendor, memory - 1, false);
+    }
+    down.tokens = 5;
+    down.max_tiles = 40;
+    run(down, "apple", 10512, true);
+    down.tokens = 4;
+    down.max_tiles = 32;
+    run(down, "apple", 10512, false);
+    auto gate = nvfp4_broadcast;
+    gate.row_tile = 128;
+    run(gate, "apple", 10512, false);
+}
+
 static void all() {
     check_activation(split_q2);
     check_activation(single_q2, "apple", 10496);
@@ -434,6 +461,7 @@ static void all() {
     check_iq3_stream_columns();
     check_wider_expert_gate_projection();
     check_wider_iq4_down_projection();
+    check_nvfp4_stream_columns();
     check_rejection();
     check_teardown();
 }
