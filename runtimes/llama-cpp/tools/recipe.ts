@@ -1697,6 +1697,26 @@ export const modelPatches = {
       'src/llama.cpp',
     ],
   },
+  boundedOutputStorage: {
+    file: 'llama-model-bounded-output.patch',
+    target: 'llama',
+    reason: 'Offer explicit bounded placement for oversized dense Q2_0 output weights using checked model allocation.',
+    files: [
+      'include/llama.h',
+      'src/llama-context.cpp',
+      'src/llama-model-loader.cpp',
+      'src/llama-model-loader.h',
+      'src/llama-model.cpp',
+      'src/llama-model.h',
+      'src/llama.cpp',
+    ],
+  },
+  webgpuBoundedOutputStorage: {
+    file: 'ggml-webgpu-bounded-q2-storage.patch',
+    target: 'llama-webgpu',
+    reason: 'Check both vector and tiled dispatch limits before promoting an oversized dense output weight.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
   inklingLoopMix: {
     file: 'inkling-loop-shared-mix-state.patch',
     target: 'llama',

@@ -287,6 +287,10 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaHostSelection }));
       }
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.chat }));
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.boundedOutputStorage }));
+      if (webgpu) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuBoundedOutputStorage }));
+      }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));
       }

@@ -1791,6 +1791,29 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   output from emitted shaders. Remove when upstream supports equivalent
   resident dense projections with storage binding windows.
 
+## Bounded placement of dense vocabulary weights
+
+- **Patches:** `llama-model-bounded-output.patch` and
+  `ggml-webgpu-bounded-q2-storage.patch`, against llama.cpp `7dca4a8daa`.
+- **Scope:** The additional loader takes the caller's physical output-column
+  limit. A separate, contiguous 5120 × 248320 Q2_0 output weight of a Qwen35
+  decoder can use checked optional WebGPU allocation if ordinary placement
+  declines it. Tied weights, scales, tensor overrides and MTP loads use
+  ordinary placement. The existing loader remains available for callers
+  using arbitrary graph shapes or intentionally retaining the weight on CPU.
+- **Contract:** The device checks physical size, dispatch budgets for both
+  vector and tiled paths, and room for the complete logits binding after
+  padding and alignment. Context setup and execution check the promised
+  bound. Weight allocation exhaustion reopens the same files with ordinary
+  placement. The existing context retry ABI also covers the promoted weight.
+- **Dependencies:** Dense Q2_0 row windows and the checked optional storage
+  allocator. Remove the loader and device probe when upstream can place the
+  same oversized weight safely using the actual graph limits.
+- **Validation:** The native device fixture exercises the allocation probe
+  with a metadata-only weight and two binding limits. ABI tests validate the
+  pointer arguments, output limit and suspending export. End-to-end throughput
+  and memory usage depend on the GPU and require real-model measurement.
+
 ## Independently owned model vocabulary and chat metadata
 
 - **Scope:** reuse native vocabulary and chat metadata for a host-owned graph.

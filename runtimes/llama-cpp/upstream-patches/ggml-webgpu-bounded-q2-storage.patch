@@ -1,0 +1,56 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -8365,16 +8365,50 @@
+            ggml_nbytes(weight) > (limits.maxStorageBufferBindingSize & ~UINT64_C(3));
+ }
+ 
++static bool ggml_webgpu_optional_dense_q2_storage_supported(const ggml_tensor * op, const wgpu::Limits & limits) {
++    if (!ggml_webgpu_dense_q2_row_plan(op, limits) ||
++        ggml_nbytes(op->src[0]) <= limits.maxStorageBufferBindingSize) {
++        return false;
++    }
++
++    // Downstream logits operations still bind the result as a whole. Leave
++    // room for an alignment prefix and one row of sampler padding.
++    const uint64_t padded_logits =
++        (uint64_t(op->ne[1]) + 1) * ggml_row_size(GGML_TYPE_F32, op->ne[0]) +
++        (limits.minStorageBufferOffsetAlignment - 1);
++    if (padded_logits > std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize)) {
++        return false;
++    }
++    if (op->ne[1] <= 4) {
++        return true;
++    }
++
++    // The four-column path needs one dispatch per weight window and column.
++    // It can exceed the dispatch budget even when the tiled path fits.
++    auto short_input = *op->src[1];
++    auto short_output = *op;
++    for (auto * tensor : {&short_input, &short_output}) {
++        tensor->ne[1] = 4;
++        tensor->nb[2] = tensor->nb[3] = tensor->nb[1] * 4;
++    }
++    short_output.src[1] = &short_input;
++    return ggml_webgpu_dense_q2_row_plan(&short_output, limits).has_value();
++}
++
+ static bool ggml_webgpu_expert_storage_supports(ggml_backend_dev_t dev, const ggml_tensor * op) {
+     const auto * weight = op->src[0];
+     const auto * allocation = weight ? weight->buffer : nullptr;
+-    // Only the file loader may choose optional placement for an unallocated bank.
+-    if (op->op != GGML_OP_MUL_MAT_ID || !weight || weight->data || !allocation ||
++    // Only the file loader may choose optional placement for an unallocated weight.
++    if ((op->op != GGML_OP_MUL_MAT_ID && op->op != GGML_OP_MUL_MAT) ||
++        !weight || weight->data || !allocation ||
+         !ggml_webgpu_empty_backend_probe(allocation) || allocation->buft != ggml_backend_dev_buffer_type(dev)) {
+         return false;
+     }
+     const auto * ctx = static_cast<ggml_backend_webgpu_device_context *>(dev->context);
+     const auto & global = ctx->webgpu_global_ctx;
++    if (op->op == GGML_OP_MUL_MAT) {
++        return ggml_webgpu_optional_dense_q2_storage_supported(op, global->capabilities.limits);
++    }
+     if (const auto * scale = ggml_get_src_scale(op, 0);
+         scale && !ggml_webgpu_scalar_binding_fits(global, scale, sizeof(float))) {
+         return false;

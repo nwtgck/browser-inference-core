@@ -115,7 +115,41 @@ static void context_allocations(Result result, bool tracked) {
     }
 }
 
+static void dense_output_support() {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    auto & limits = gpu.context->global_ctx->capabilities.limits;
+    limits.maxStorageBufferBindingSize = uint64_t{1} << 27;
+    limits.maxBufferSize = uint64_t{1} << 29;
+    const auto get = reinterpret_cast<ggml_webgpu_get_expert_storage_v1_t>(
+        ggml_backend_reg_get_proc_address(&gpu.registry, GGML_WEBGPU_EXPERT_STORAGE_V1));
+    BICORE_CHECK(get);
+    const auto * storage = get();
+    const transfer_cases::Memory memory(ggml_init({65536, nullptr, true}), ggml_free);
+    auto * weight = ggml_new_tensor_2d(memory.get(), GGML_TYPE_Q2_0, 5120, 248320);
+    const auto project = [&](uint32_t columns) {
+        auto * input = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, weight->ne[0], columns);
+        return ggml_mul_mat(memory.get(), weight, input);
+    };
+    const transfer_cases::Buffer probe(ggml_backend_buft_alloc_buffer(&gpu.type, 0), ggml_backend_buffer_free);
+    auto * bounded = project(128);
+    BICORE_CHECK(!storage->supports(&gpu.device, bounded));
+    weight->buffer = probe.get();
+    BICORE_CHECK(storage->supports(&gpu.device, bounded));
+    BICORE_CHECK(!ggml_backend_webgpu_device_supports_op(&gpu.device, bounded));
+    BICORE_CHECK(storage->supports(&gpu.device, project(134)));
+    BICORE_CHECK(!storage->supports(&gpu.device, project(135)));
+
+    limits.maxBufferSize = ggml_nbytes(weight) - 4;
+    BICORE_CHECK(!storage->supports(&gpu.device, bounded));
+    limits.maxBufferSize = uint64_t{1} << 29;
+    limits.maxStorageBufferBindingSize = uint64_t{1} << 24;
+    auto * tiled = project(8);
+    BICORE_CHECK(ggml_webgpu_dense_q2_row_plan(tiled, limits));
+    BICORE_CHECK(!storage->supports(&gpu.device, tiled));
+}
+
 static void all() {
+    dense_output_support();
     for (auto result : {Result::fits, Result::exhausted, Result::validation_and_exhaustion, Result::device_lost}) {
         allocate(result);
         context_allocations(result, true);
