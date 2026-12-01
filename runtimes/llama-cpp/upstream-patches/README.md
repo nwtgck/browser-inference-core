@@ -1013,6 +1013,20 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   15 storage entries, uniform packing, and separate and batched compute passes.
   Retire the patch when upstream provides equivalent bounded staging storage.
 
+## Local descriptors for convolution, GDN and elementwise dispatches
+
+- **Patch** `ggml-webgpu-local-op-params.patch` against llama.cpp `7dca4a8daa`.
+- **Scope** Use local arrays for the uniforms and storage descriptors of SSM
+  convolution, gated delta net, unary and binary operations. Pass the populated
+  portion to the existing single-dispatch builder in both WebGPU recipes.
+- **Contract** The builder copies uniforms and consumes entries synchronously.
+  Queued commands retain their buffer handles, and profile results own labels.
+  Gated delta net uses at most twelve storage entries before the uniform.
+- **Validation and removal** Record cold and warm dispatches in both providers,
+  including combined bindings and deferred queue consumption. Compare uniforms,
+  bindings and allocations. The recorder measures native host allocations.
+  Remove the patch when upstream avoids the equivalent temporary allocations.
+
 ## Profile query capacity with multi-dispatch operations
 
 - **Patch:** `ggml-webgpu-profile-query-budget.patch`.

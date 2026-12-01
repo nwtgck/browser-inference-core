@@ -1083,6 +1083,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-local-op-params.patch',
+    target: 'llama-webgpu',
+    reason: 'Keep uniform and storage descriptors for common single dispatches in local arrays.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-q4-zero-short-workgroup.patch',
     target: 'llama-webgpu',
     reason: 'Use fewer idle lanes for short ordinary Q4_0 matrix-vector products.',
