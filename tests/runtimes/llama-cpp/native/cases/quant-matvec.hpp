@@ -589,7 +589,8 @@ static void check_long_k_matvecs(ggml_webgpu_shader_lib & library, const std::fi
 }
 
 static void check_dense_q2_matvecs(ggml_webgpu_shader_lib & library, const std::filesystem::path & output) {
-    constexpr std::pair<int64_t, int64_t> shapes[] = {{5120, 17408}, {17408, 5120}, {6144, 5120}};
+    constexpr std::pair<int64_t, int64_t> shapes[] = {{5120, 6144},  {5120, 10240}, {5120, 12288},
+                                                      {5120, 17408}, {6144, 5120},  {17408, 5120}};
     for (const uint32_t sg : {16u, 32u}) {
         wgpu::ComputePipeline shared;
         for (const auto [k, m] : shapes) {
