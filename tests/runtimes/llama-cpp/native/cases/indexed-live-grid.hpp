@@ -330,6 +330,29 @@ static void check_teardown() {
     BICORE_CHECK(spontaneous_scopes.empty());
 }
 
+static void check_wider_iq3_projection() {
+    const auto run = [](const Matrix & matrix, uint32_t shared_bytes) {
+        Graph fixture(matrix);
+        fixture.gpu.context->global_ctx->capabilities.limits.maxComputeWorkgroupStorageSize = shared_bytes;
+        fixture.run(Grid::direct);
+        BICORE_CHECK(spontaneous_scopes.empty());
+        return fixture.gpu.context->bind_group_cache.slots[1].pipeline.Get()->name;
+    };
+    for (const auto type : {GGML_TYPE_IQ3_S, GGML_TYPE_IQ3_XXS}) {
+        for (const auto [tokens, tiles] : {std::pair{39, 390}, std::pair{90, 524}, std::pair{128, 536}}) {
+            const Matrix matrix{type, 2560, 640, 512, 10, 1, 128, uint32_t(tiles), GGML_PREC_UNDEFINED, tokens};
+            BICORE_CHECK(run(matrix, 10512).ends_with("_k_vec4_row_vectors_stream_columns_tm16"));
+        }
+    }
+    Matrix tail{GGML_TYPE_IQ3_S, 2560, 640, 512, 10, 1, 32, 390, GGML_PREC_UNDEFINED, 39};
+    BICORE_CHECK(run(tail, 10511) == "mul_mat_id_iq3_s_f32");
+    tail.tokens = 38;
+    tail.max_tiles = 380;
+    BICORE_CHECK(run(tail, 10512) == "mul_mat_id_iq3_s_f32");
+    const Matrix full{GGML_TYPE_IQ3_XXS, 2560, 640, 512, 10, 1, 64, 536, GGML_PREC_UNDEFINED};
+    BICORE_CHECK(run(full, 10511) == "mul_mat_id_iq3_xxs_f32_tm8");
+}
+
 static void all() {
     check_activation(split_q2);
     check_activation(single_q2, "apple", 10496);
@@ -370,6 +393,7 @@ static void all() {
     check_wider_quantized_prefill();
     check_iq2_row_vectors();
     check_iq3_stream_columns();
+    check_wider_iq3_projection();
     check_rejection();
     check_teardown();
 }
