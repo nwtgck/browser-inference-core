@@ -237,6 +237,9 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
             case 16:
                 suffix = "_half_pairs_m8_n16";
                 break;
+            case 24:
+                suffix = "_half_pairs_n24";
+                break;
             case 32:
                 suffix = n % 32 ? "_half_pairs_m8_partial_n" : "_half_pairs_m8";
                 break;
@@ -363,6 +366,19 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(narrow_q8, 5, 0, false, false, nullptr) != narrow_n8);
     limits.maxComputeWorkgroupStorageSize = 6144;
     BICORE_CHECK(run_short(narrow_q8, 5, 8) == narrow_n8);
+
+    limits.maxComputeWorkgroupStorageSize = 3584;
+    const auto narrow_n24 = run_short(narrow_q8, 39, 24, "q8-dense-narrow-n24");
+    BICORE_CHECK(narrow_n24 != narrow_n8);
+    BICORE_CHECK(run_short(narrow_q8, 33, 24) == narrow_n24);
+    BICORE_CHECK(run_short(narrow_q8, 47, 24, "q8-dense-narrow-n24-offset", 34) == narrow_n24);
+    BICORE_CHECK(run_short(narrow_q8, 48, 24) == narrow_n24);
+    BICORE_CHECK(run(narrow_q8, 32, 0, false, false, nullptr) != narrow_n24);
+    BICORE_CHECK(run(narrow_q8, 49, 0, false, false, nullptr) != narrow_n24);
+    limits.maxComputeWorkgroupStorageSize = 3583;
+    BICORE_CHECK(run(narrow_q8, 39, 0, false, false, nullptr) != narrow_n24);
+    limits.maxComputeWorkgroupStorageSize = 6144;
+    BICORE_CHECK(run(narrow_q8, 39, 0, true, false, nullptr) != narrow_n24);
 }
 
 static void compact_bf16_matvec(const std::filesystem::path & output) {

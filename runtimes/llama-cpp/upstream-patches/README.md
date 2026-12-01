@@ -59,7 +59,9 @@ comparisons, when retained by tests, own their reference inputs separately.
   the same. The tiles require no additional GPU buffers.
 - The Q8_0 projection with K10240 and M320 retains the 32-row tile at five to
   eight columns to keep its ten independent workgroups. The eight-column
-  variant uses 2,560 bytes of workgroup memory.
+  variant uses 2,560 bytes of workgroup memory. For 33 to 48 columns, two
+  24-column tiles per row group retain the twenty workgroups and reduce unused
+  columns. This variant uses 3,584 bytes of workgroup memory.
 - Apply after the paired-weight and partial-column staging overlays. Admission
   checks the observed K/M layouts, input and output types, batch layout, and
   device limits. The matrix cache distinguishes the column counts and reuses
