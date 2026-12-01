@@ -353,6 +353,33 @@ static void check_wider_iq3_projection() {
     BICORE_CHECK(run(full, 10511) == "mul_mat_id_iq3_xxs_f32_tm8");
 }
 
+static void check_wider_iq4_down_projection() {
+    const auto run = [](const Matrix & matrix, uint32_t shared_bytes, bool unaligned_input = false) {
+        Graph fixture(matrix);
+        fixture.gpu.context->global_ctx->capabilities.limits.maxComputeWorkgroupStorageSize = shared_bytes;
+        if (unaligned_input) {
+            auto * input = ggml_graph_node(fixture.graph, 0)->src[1];
+            input->data = reinterpret_cast<void *>(uintptr_t(webgpu_ptr_base) + sizeof(float));
+            input->buffer->size += sizeof(float);
+            ggml_webgpu_tensor_buf(input).Get()->logical_size = input->buffer->size;
+        }
+        const auto direct = fixture.run(Grid::direct);
+        const auto label = fixture.gpu.context->bind_group_cache.slots[1].pipeline.Get()->name;
+        fixture.gpu.context->global_ctx->capabilities.limits.maxComputeWorkgroupsPerDimension = fixture.full_grid - 1;
+        BICORE_CHECK(fixture.run(Grid::capped) == direct && spontaneous_scopes.empty());
+        return label;
+    };
+    for (const auto [tokens, tiles] : {std::pair{39, 390}, std::pair{90, 524}, std::pair{128, 536}}) {
+        Matrix matrix{GGML_TYPE_IQ4_NL, 640, 2560, 512, 10, 10, 128, uint32_t(tiles), GGML_PREC_UNDEFINED, tokens};
+        BICORE_CHECK(run(matrix, 10496).ends_with("_iq4_half_k_vec4_activation_vec4_tm16"));
+        matrix.row_tile = tokens == 128 ? 64 : 32;
+        const std::string stock = tokens == 128 ? "mul_mat_id_iq4_nl_f32_tm8" : "mul_mat_id_iq4_nl_f32";
+        BICORE_CHECK(run(matrix, 10495) == stock && run(matrix, 10496, true) == stock);
+    }
+    const Matrix short_batch{GGML_TYPE_IQ4_NL, 640, 2560, 512, 10, 10, 32, 380, GGML_PREC_UNDEFINED, 38};
+    BICORE_CHECK(run(short_batch, 10496) == "mul_mat_id_iq4_nl_f32");
+}
+
 static void all() {
     check_activation(split_q2);
     check_activation(single_q2, "apple", 10496);
@@ -394,6 +421,7 @@ static void all() {
     check_iq2_row_vectors();
     check_iq3_stream_columns();
     check_wider_iq3_projection();
+    check_wider_iq4_down_projection();
     check_rejection();
     check_teardown();
 }

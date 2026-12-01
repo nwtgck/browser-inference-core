@@ -1588,6 +1588,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-iq4-expert-down-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Use the 128-row paired-half kernel for aligned IQ4_NL expert down projections.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-matmul-local-params.patch',
     target: 'llama-webgpu',
     reason: 'Stage matrix and Hadamard uniforms and bindings from bounded local storage.',

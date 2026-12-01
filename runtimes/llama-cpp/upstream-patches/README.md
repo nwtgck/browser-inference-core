@@ -1331,6 +1331,22 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   using software WebGPU. Remove when upstream supplies equivalent tiling and
   sparse-column processing for these shapes.
 
+## Wider IQ4_NL expert down prefill
+
+- **Patch** `ggml-webgpu-iq4-expert-down-prefill.patch` against llama.cpp
+  `7dca4a8daa`, after the indexed tiling and paired-half overlays.
+- **Scope** Use the existing K32/M128 paired-half kernel for a single aligned
+  K640/M2560 weight binding with 512 experts and ten input slots per token.
+  Require aligned F32 input, F32 output, 39 to 128 tokens, 64 invocations and
+  at least 10,496 bytes of workgroup memory.
+- **Contract** Keep the packed weights, bindings, gather descriptors and
+  accumulation order. The paired decoder handles unusual scales through the
+  existing F32 conversion. Other input layouts use the previous selection.
+- **Validation and removal** Check shader selection, grid, and the alignment,
+  storage and token boundaries with the native provider. Replay the actual
+  shaders with different routing distributions and scale classes. Remove when
+  upstream supplies an equivalent path for this projection.
+
 ## Fixed F32 projection for K2304 and M128
 
 - **Patch** `ggml-webgpu-f32-fixed-projection.patch` against llama.cpp
