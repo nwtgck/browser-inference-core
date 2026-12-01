@@ -2083,6 +2083,21 @@ transpose with equivalent precision and dispatch behavior.
   Remove this patch when upstream prunes equivalent padding and loads merge
   pipelines on demand.
 
+## WebGPU sort merge heads and top-k scratch
+
+- **Patches** `ggml-webgpu-argsort-buffer-size.patch` and
+  `ggml-webgpu-argsort-merge-heads.patch` against llama.cpp `7dca4a8daa`.
+- **Scope** Size both TOP_K index regions from the first-stage retained indices,
+  keeping full regions for ARGSORT. Reuse live heads in each merge chunk and
+  read only the run that advances. Keep the comparator and tie ordering.
+- **Integration** Apply after compact workgroups in both WebGPU recipes and
+  embed the prepared merge shader. Existing scratch alignment still applies.
+- **Validation and removal** Check the real allocator, encoded binding spans,
+  merge dispatches, and both embedded providers. Compare ascending and
+  descending merge outputs with a bounded reference on software WebGPU.
+  Use the original reservation and merge until upstream provides equivalent
+  bounds and sizing. Remove each patch independently when covered upstream.
+
 ## Vector Flash Attention mask workgroups
 
 - **Patch** `ggml-webgpu-flash-mask-block-workgroup.patch` against llama.cpp `c212d25ad`.

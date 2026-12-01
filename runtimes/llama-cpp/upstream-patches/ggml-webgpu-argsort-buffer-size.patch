@@ -1,0 +1,133 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -846,6 +846,40 @@
+ };
+ 
+ /** Argsort **/
++
++struct ggml_webgpu_argsort_workgroup_sizes {
++    uint32_t workgroup_size;
++    uint32_t network_size;
++};
++
++inline uint32_t ggml_webgpu_argsort_max_workgroup_size(const wgpu::Limits & limits) {
++    return std::min(limits.maxComputeInvocationsPerWorkgroup, limits.maxComputeWorkgroupSizeX);
++}
++
++// The allocator needs the same physical first-stage width as the factory.
++inline ggml_webgpu_argsort_workgroup_sizes ggml_webgpu_argsort_workgroups(
++        int64_t elements, uint32_t max_workgroup_size, size_t storage_bytes) {
++    const size_t max_lanes = std::min<size_t>(max_workgroup_size, storage_bytes / GGML_WEBGPU_I32_SIZE_BYTES);
++    const uint32_t network_size = std::max(1u, static_cast<uint32_t>(std::bit_floor(max_lanes)));
++    const bool compact = elements >= 128 && elements <= 512 && elements < network_size &&
++                         std::has_single_bit(static_cast<uint32_t>(elements));
++    return { compact ? static_cast<uint32_t>(elements) : network_size, network_size };
++}
++
++struct ggml_webgpu_argsort_first_stage {
++    uint32_t tiles;
++    uint32_t block_size;
++    uint32_t index_width;
++};
++
++inline ggml_webgpu_argsort_first_stage ggml_webgpu_argsort_first_stage_layout(
++        uint32_t elements, uint32_t picks, uint32_t workgroup_size, bool top_k) {
++    GGML_ASSERT(elements > 0 && workgroup_size > 0 && (!top_k || (picks > 0 && picks <= elements)));
++    const uint32_t full_tiles = (elements - 1) / workgroup_size;
++    const uint32_t block_size = top_k ? std::min(workgroup_size, picks) : workgroup_size;
++    const uint32_t last_tile = elements - full_tiles * workgroup_size;
++    return { full_tiles + 1, block_size, full_tiles * block_size + std::min(last_tile, block_size) };
++}
+ 
+ struct ggml_webgpu_argsort_pipeline_key {
+     uint32_t workgroup_size;
+@@ -2646,13 +2680,9 @@
+         const int32_t order =
+             is_top_k ? (int32_t) GGML_SORT_ORDER_DESC : (int32_t) ggml_get_op_params_i32(context.dst, 0);
+ 
+-        const size_t max_lanes = std::min<size_t>(context.max_wg_size,
+-                                                  context.wg_mem_limit_bytes / GGML_WEBGPU_I32_SIZE_BYTES);
+-        const uint32_t network_size = std::max(1u, static_cast<uint32_t>(std::bit_floor(max_lanes)));
+-        const int64_t elements = context.src0->ne[0];
+-        const bool compact = elements >= 128 && elements <= 512 && elements < network_size &&
+-                             std::has_single_bit(static_cast<uint32_t>(elements));
+-        const uint32_t workgroup_size = compact ? static_cast<uint32_t>(elements) : network_size;
++        const auto [workgroup_size, network_size] = ggml_webgpu_argsort_workgroups(
++            context.src0->ne[0], context.max_wg_size, context.wg_mem_limit_bytes);
++        const bool compact = workgroup_size != network_size;
+         const ggml_webgpu_argsort_pipeline_key key{workgroup_size, network_size, order};
+         auto it = argsort_pipelines.find(key);
+         if (it != argsort_pipelines.end()) {
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -4443,26 +4443,16 @@
+     shader_lib_ctx.src1                           = nullptr;
+     shader_lib_ctx.dst                            = dst;
+     const auto & limits = ctx->global_ctx->capabilities.limits;
+-    shader_lib_ctx.max_wg_size = std::min(limits.maxComputeInvocationsPerWorkgroup, limits.maxComputeWorkgroupSizeX);
+-    shader_lib_ctx.wg_mem_limit_bytes = ctx->global_ctx->capabilities.limits.maxComputeWorkgroupStorageSize;
++    shader_lib_ctx.max_wg_size        = ggml_webgpu_argsort_max_workgroup_size(limits);
++    shader_lib_ctx.wg_mem_limit_bytes = limits.maxComputeWorkgroupStorageSize;
+ 
+     webgpu_pipeline argsort_pipeline = ctx->shader_lib->get_argsort_pipeline(shader_lib_ctx);
+     auto * argsort_decisions = static_cast<ggml_webgpu_generic_shader_decisions *>(argsort_pipeline.context.get());
+ 
+     const uint32_t src_ne0 = (uint32_t) src->ne[0];
+     const uint32_t nrows   = (uint32_t) ggml_nrows(src);
+-    const uint32_t npr     = CEIL_DIV(src_ne0, argsort_decisions->wg_size);
+-    const uint32_t block_size =
+-        is_top_k ? std::min(argsort_decisions->wg_size, (uint32_t) dst->ne[0]) : argsort_decisions->wg_size;
+-    uint32_t out_ne0 = src_ne0;
+-    if (is_top_k) {
+-        if (npr > 1) {
+-            const uint32_t last_tile = src_ne0 - (npr - 1) * argsort_decisions->wg_size;
+-            out_ne0                  = (npr - 1) * block_size + std::min(last_tile, block_size);
+-        } else {
+-            out_ne0 = block_size;
+-        }
+-    }
++    const auto [npr, block_size, out_ne0] = ggml_webgpu_argsort_first_stage_layout(
++        src_ne0, uint32_t(dst->ne[0]), argsort_decisions->wg_size, is_top_k);
+ 
+     uint32_t merge_len    = block_size;
+     uint32_t merge_passes = 0;
+@@ -7396,10 +7386,35 @@
+             {
+                 const ggml_tensor * src0 = tensor->src[0];
+                 if (src0) {
+-                    const size_t full = sizeof(int32_t) * ggml_nelements(src0);
+-                    res               = ROUNDUP_POW2(
+-                        full * 2 + ctx->webgpu_global_ctx->capabilities.limits.minStorageBufferOffsetAlignment,
+-                        WEBGPU_STORAGE_BUF_BINDING_MULT);
++                    const auto & limits = ctx->webgpu_global_ctx->capabilities.limits;
++                    int64_t width = src0->ne[0];
++                    bool compact = src0->type == GGML_TYPE_F32 && ggml_is_contiguous_rows(src0) &&
++                                   tensor->type == GGML_TYPE_I32 && ggml_is_contiguous(tensor) &&
++                                   width > 0 && uint64_t(width) <= UINT32_MAX &&
++                                   tensor->ne[0] > 0 && tensor->ne[0] <= width;
++                    for (int d = 1; d < GGML_MAX_DIMS; ++d) {
++                        compact = compact && src0->ne[d] == tensor->ne[d];
++                    }
++                    if (compact) {
++                        const auto sizes = ggml_webgpu_argsort_workgroups(
++                            width, ggml_webgpu_argsort_max_workgroup_size(limits),
++                            limits.maxComputeWorkgroupStorageSize);
++                        width = ggml_webgpu_argsort_first_stage_layout(
++                            uint32_t(width), uint32_t(tensor->ne[0]), sizes.workgroup_size, true).index_width;
++                    }
++                    // Both ping-pong regions use the first-stage index width. One full
++                    // alignment allowance covers the gap between them at any tensor offset.
++                    size_t bytes = ggml_is_empty(src0) ? 0 : sizeof(int32_t);
++                    for (int d = 0; d < GGML_MAX_DIMS; ++d) {
++                        const int64_t extent = d == 0 ? width : src0->ne[d];
++                        GGML_ASSERT(extent >= 0 && (bytes == 0 || uint64_t(extent) <= SIZE_MAX / bytes));
++                        bytes *= size_t(extent);
++                    }
++                    const size_t alignment = limits.minStorageBufferOffsetAlignment;
++                    GGML_ASSERT(alignment <= SIZE_MAX - (WEBGPU_STORAGE_BUF_BINDING_MULT - 1));
++                    const size_t padding = alignment + WEBGPU_STORAGE_BUF_BINDING_MULT - 1;
++                    GGML_ASSERT(bytes <= (SIZE_MAX - padding) / 2);
++                    res = std::max(res, size_t(ROUNDUP_POW2(bytes * 2 + alignment, WEBGPU_STORAGE_BUF_BINDING_MULT)));
+                 }
+             }
+             break;

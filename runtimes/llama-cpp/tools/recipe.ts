@@ -819,6 +819,23 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-argsort-buffer-size.patch',
+    target: 'llama-webgpu',
+    reason: 'size TOP_K scratch from the shared first-stage index layout',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-argsort-merge-heads.patch',
+    target: 'llama-webgpu',
+    reason: 'reuse live argsort merge heads and avoid exhausted-run reads',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/argsort_merge.wgsl'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-flash-mask-block-workgroup.patch',
     target: 'llama-webgpu',
     reason: 'use a compact workgroup for vector Flash Attention mask classification',
