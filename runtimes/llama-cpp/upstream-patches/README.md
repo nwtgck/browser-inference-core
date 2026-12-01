@@ -47,6 +47,24 @@ comparisons, when retained by tests, own their reference inputs separately.
 - **Removal.** Replace the private reads when a stable upstream API reports
   the owned allocation breakdown with checked widths.
 
+## Upstream WebGPU weight scales
+
+- `ggml-webgpu-upstream-scaled-matmul.patch` was reviewed against
+  `7dca4a8daa01d1c040332dddd2cd236eab494e86`.
+- Route scaled products around fusions that cannot apply the scale.
+  Preserve F32 accumulation for scaled grouped expert products and the existing
+  F16 fast paths for unscaled products. Indexed scale dispatches use expert IDs
+  to skip inactive slots even for a single shared scale.
+- Apply after the WebGPU fusion and grouped expert patches in
+  both runtime variants. Recheck the source scale slots, group accumulator types,
+  scheduler admission and WGSL dispatch bindings at each upstream update.
+- Native recorder cases cover scaled fusion fallback and indexed
+  weight scaling after direct and indirect dispatch. They check dispatch and
+  bindings. Target GPU performance and numerical behavior require GPU tests.
+- Using the upstream matrix kernels for scaled products is the alternative.
+  Remove this patch when the affected fusion and grouped expert paths provide
+  equivalent scale handling, or when those downstream paths are retired.
+
 ## Portable explicit subgroup matvec selection
 
 - **Patches:** `ggml-webgpu-subgroup-size-control.patch`,

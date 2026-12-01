@@ -135,8 +135,10 @@ static int run_q8_short_cases(int argc, char ** argv) {
                 "factory F16 exclusion");
         b.type = GGML_TYPE_F32;
         a.type = GGML_TYPE_Q5_1;
-        require(static_cast<ggml_webgpu_mul_mat_vec_shader_decisions *>(get(320).context.get())->wg_size == 256,
-                "factory other quant exclusion");
+        const auto q5 = get(320);
+        require(static_cast<ggml_webgpu_mul_mat_vec_shader_decisions *>(q5.context.get())->wg_size == 64 &&
+                    q5.pipeline.Get() != p64.pipeline.Get(),
+                "upstream Q5 row sizing is independent of Q8");
         a.type = GGML_TYPE_Q8_0;
         require(get(320).pipeline.Get()->id == p64.pipeline.Get()->id, "type fallback must not pollute Q8 cache");
         for (const uint32_t sg : {16u, 32u}) {

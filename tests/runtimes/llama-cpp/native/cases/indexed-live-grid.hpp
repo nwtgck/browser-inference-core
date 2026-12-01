@@ -24,15 +24,16 @@ struct Graph {
     transfer_cases::Backend gpu{transfer_cases::BackendKind::webgpu};
     transfer_cases::Memory memory{ggml_init({128 * 1024, nullptr, true}), ggml_free};
     ggml_cgraph * graph = ggml_new_graph_custom(memory.get(), 16, false);
-    std::array<ggml_backend_buffer, 6> allocations{};
+    std::array<ggml_backend_buffer, 7> allocations{};
     std::vector<ggml_backend_webgpu_buffer_context> storage;
     const bool split;
+    const bool scaled;
     const uint32_t row_groups;
     const uint32_t full_grid;
 
     explicit Graph(const Matrix & matrix, std::string_view vendor = {})
-        : split(matrix.type == GGML_TYPE_Q2_0), row_groups(CEIL_DIV(matrix.m, matrix.row_tile)),
-          full_grid(row_groups * matrix.max_tiles) {
+        : split(matrix.type == GGML_TYPE_Q2_0), scaled(ggml_needs_scale(matrix.type)),
+          row_groups(CEIL_DIV(matrix.m, matrix.row_tile)), full_grid(row_groups * matrix.max_tiles) {
         auto & global = *gpu.context->global_ctx;
         global.vendor = vendor;
         global.command_submit_batch_size = 32;
@@ -43,8 +44,9 @@ struct Graph {
         auto * inputs = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, matrix.k, matrix.input_rows, matrix.tokens);
         auto * ids_a = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, matrix.used, matrix.tokens);
         auto * ids_b = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, matrix.used, matrix.tokens);
-        auto * out_a = ggml_mul_mat_id(memory.get(), weights, inputs, ids_a);
-        auto * out_b = ggml_mul_mat_id(memory.get(), weights, inputs, ids_b);
+        auto * scale = scaled ? ggml_new_tensor_1d(memory.get(), GGML_TYPE_F32, matrix.experts) : nullptr;
+        auto * out_a = ggml_mul_mat_id_ext(memory.get(), weights, inputs, ids_a, scale, nullptr);
+        auto * out_b = ggml_mul_mat_id_ext(memory.get(), weights, inputs, ids_b, scale, nullptr);
         if (matrix.accumulator != GGML_PREC_UNDEFINED) {
             BICORE_CHECK(ggml_prec_set_acc(out_a, matrix.accumulator) && ggml_prec_set_acc(out_b, matrix.accumulator));
         }
@@ -54,9 +56,9 @@ struct Graph {
 
         // The recorder needs binding bounds for the resident operands. Actual
         // bytes are used only for parameters and the device-written argument.
-        const std::array tensors{weights, inputs, ids_a, ids_b, out_a, out_b};
+        const std::array tensors{weights, inputs, ids_a, ids_b, out_a, out_b, scale};
         storage.reserve(tensors.size());
-        for (size_t i = 0; i < tensors.size(); ++i) {
+        for (size_t i = 0; i < tensors.size() && tensors[i]; ++i) {
             auto * tensor = tensors[i];
             const size_t size = ggml_backend_buft_get_alloc_size(&gpu.type, tensor);
             auto * handle = new WGPUBufferImpl;
@@ -83,6 +85,9 @@ struct Graph {
             // reads each buffer at execution time, so reordering or reusing a
             // stale grid breaks the nonzero-to-zero transition.
             commands.on_direct_dispatch = [rows = row_groups, writes = 0](const WGPUBindGroupImpl & group) mutable {
+                if (group.bindings.size() == 4) {
+                    return; // scale epilogue
+                }
                 BICORE_CHECK(group.bindings.size() == 6 && writes < 2);
                 const auto & args = group.bindings[4];
                 const auto & params = group.bindings[5];
@@ -98,29 +103,33 @@ struct Graph {
         }
 
         const auto prior_waits = waits;
+        const uint32_t kernels_per_op = scaled ? 3 : 2;
+        const uint32_t kernels = 2 * kernels_per_op;
         BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
         BICORE_CHECK(commands.queue_waits == 0);
 #ifdef GGML_WEBGPU_GPU_PROFILE
-        BICORE_CHECK(waits == prior_waits + 1 && commands.passes == 4);
-        BICORE_CHECK(commands.timestamp_pairs.size() == 4 && commands.resolved_queries == std::vector<uint32_t>{8});
+        BICORE_CHECK(waits == prior_waits + 1 && commands.passes == kernels);
+        BICORE_CHECK(commands.timestamp_pairs.size() == kernels &&
+                     commands.resolved_queries == std::vector<uint32_t>{2 * kernels});
 #else
         BICORE_CHECK(waits == prior_waits && commands.passes == 1 && commands.executed == 0);
 #endif
         drain_queue(gpu.context->global_ctx->queue.Get());
         commands.on_direct_dispatch = {};
-        BICORE_CHECK(commands.executed == 4 && commands.dispatches.size() == 4);
+        BICORE_CHECK(commands.executed == kernels && commands.dispatches.size() == kernels);
 
         MainPipelines main_pipelines{};
         WGPUBuffer arguments = nullptr;
         const auto & slots = gpu.context->bind_group_cache.slots;
         BICORE_CHECK(slots.size() == commands.dispatches.size());
         for (size_t op = 0; op < main_pipelines.size(); ++op) {
-            const auto & gather = commands.dispatches[2 * op];
-            const auto & main = commands.dispatches[2 * op + 1];
+            const size_t first = kernels_per_op * op;
+            const auto & gather = commands.dispatches[first];
+            const auto & main = commands.dispatches[first + 1];
             BICORE_CHECK(!gather.arguments && gather.x == 1 && gather.y == 1 && gather.z == 1);
             BICORE_CHECK(bool(main.arguments) == indirect);
             if (indirect) {
-                const auto & bindings = slots[2 * op].bindings;
+                const auto & bindings = slots[first].bindings;
                 BICORE_CHECK(main.argument_offset == 0 && bindings[4].buffer.Get() == main.arguments);
                 BICORE_CHECK(op == 0 || arguments == main.arguments);
                 arguments = main.arguments;
@@ -129,7 +138,7 @@ struct Graph {
             } else {
                 BICORE_CHECK(main.x == full_grid && main.y == 1 && main.z == 1);
             }
-            const auto & bindings = slots[2 * op + 1].bindings;
+            const auto & bindings = slots[first + 1].bindings;
             BICORE_CHECK(bindings.size() == (split ? 7 : 6));
             if (indirect) {
                 BICORE_CHECK(std::none_of(bindings.begin(), bindings.end(),
@@ -142,6 +151,11 @@ struct Graph {
                              bindings[0].offset + window == bindings[5].offset);
             }
             main_pipelines[op] = main.pipeline;
+            if (scaled) {
+                BICORE_CHECK(slots[first + 1].pipeline.Get()->name.find("_acc_f32") != std::string::npos);
+                const auto & scale = slots[first + 2];
+                BICORE_CHECK(scale.pipeline.Get()->name.starts_with("mul_mat_scale") && scale.bindings.size() == 4);
+            }
         }
         const std::vector<std::array<uint32_t, 3>> grids =
             indirect ? std::vector<std::array<uint32_t, 3>>{{3 * row_groups, 1, 1}, {0, 1, 1}}
@@ -242,11 +256,8 @@ static void check_wider_quantized_prefill() {
     check_activation(short_nv, "apple", 16384);
     short_nv.row_tile = 80;
     check_activation(short_nv, "nvidia", 16384);
-    short_nv.row_tile = 32;
     short_nv.accumulator = GGML_PREC_F16;
-    Graph direct_nv(short_nv);
-    direct_nv.run(Grid::direct);
-    BICORE_CHECK(spontaneous_scopes.empty());
+    check_activation(short_nv, "nvidia", 16384);
 }
 
 static void check_iq2_row_vectors() {
@@ -333,12 +344,8 @@ static void all() {
     f32.row_tile = 128;
     f32.accumulator = GGML_PREC_F32;
     check_activation(f32, "nvidia");
-    Matrix half = nvfp4_per_slot;
-    half.accumulator = GGML_PREC_UNDEFINED;
-    half.row_tile = 32;
-    Graph unchanged(half);
-    unchanged.run(Grid::direct);
-    BICORE_CHECK(spontaneous_scopes.empty());
+    f32.accumulator = GGML_PREC_UNDEFINED;
+    check_activation(f32, "nvidia");
     check_partial_iq4();
     check_wider_quantized_prefill();
     check_iq2_row_vectors();

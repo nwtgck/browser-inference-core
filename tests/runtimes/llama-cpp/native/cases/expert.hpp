@@ -152,7 +152,8 @@ static void indexed_k_adapter_selection() {
         auto * weights = ggml_new_tensor_3d(graph.get(), type, 2304, 2304, 128);
         auto * input = ggml_new_tensor_3d(graph.get(), GGML_TYPE_F32, 2304, 1, 128);
         auto * ids = ggml_new_tensor_2d(graph.get(), GGML_TYPE_I32, 8, 128);
-        auto * dst = ggml_mul_mat_id(graph.get(), weights, input, ids);
+        auto * scale = ggml_needs_scale(type) ? ggml_new_tensor_1d(graph.get(), GGML_TYPE_F32, 1) : nullptr;
+        auto * dst = ggml_mul_mat_id_ext(graph.get(), weights, input, ids, scale, nullptr);
         const auto precision = type == GGML_TYPE_NVFP4 ? GGML_PREC_F32 : GGML_PREC_UNDEFINED;
         BICORE_CHECK(ggml_prec_set_acc(dst, precision));
 

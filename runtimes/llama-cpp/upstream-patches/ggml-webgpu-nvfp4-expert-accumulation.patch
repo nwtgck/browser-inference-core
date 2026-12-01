@@ -1,6 +1,7 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -1523,10 +1523,13 @@
+@@ -1429,10 +1429,13 @@
      uint32_t  workgroup_size;
      uint32_t  subgroup_size;
      int       vectorized;
@@ -15,7 +16,7 @@
      }
  };
  
-@@ -1540,6 +1543,7 @@
+@@ -1446,6 +1449,7 @@
          ggml_webgpu_hash_combine(seed, key.workgroup_size);
          ggml_webgpu_hash_combine(seed, key.subgroup_size);
          ggml_webgpu_hash_combine(seed, key.vectorized);
@@ -23,7 +24,7 @@
          return seed;
      }
  };
-@@ -3272,6 +3276,10 @@
+@@ -3061,6 +3065,10 @@
          key.src0_type                           = context.src0->type;
          key.src1_type                           = context.src1->type;
          key.n_experts                           = context.src0->ne[2];
@@ -34,7 +35,7 @@
          key.vectorized = (vec4_aligned && context.src0->ne[0] % 4 == 0 && context.src0->ne[1] % 4 == 0 &&
                            (context.src0->type == GGML_TYPE_F32 || context.src0->type == GGML_TYPE_F16)) ?
                               1 :
-@@ -3285,6 +3293,9 @@
+@@ -3074,6 +3082,9 @@
          std::vector<std::string> defines;
          std::string              variant = "mul_mat_id";
          defines.push_back("MUL_MAT_ID");
@@ -44,7 +45,7 @@
  
          // src1 type
          switch (context.src1->type) {
-@@ -3384,6 +3395,9 @@
+@@ -3173,6 +3184,9 @@
              variant += "_vectorized";
          }
  
@@ -54,9 +55,10 @@
          auto processed = preprocessor.preprocess(wgsl_mul_mat_id_group, defines);
  
          auto decisions       = std::make_shared<ggml_webgpu_mul_mat_shader_decisions>();
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
 --- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
-@@ -5,14 +5,20 @@
+@@ -5,15 +5,21 @@
  
  #include "mul_mat_decls.tmpl"
  
@@ -67,23 +69,26 @@
 +#endif
 +
  #ifdef VEC
--fn store_val(acc: array<array<f16, TILE_M>, TILE_N>, tn: u32, tm: u32) -> vec4<f32> {
+-fn store_val(acc: array<array<f32, TILE_M>, TILE_N>, tn: u32, tm: u32) -> vec4<f32> {
+-    return vec4<f32>(acc[tn][tm], acc[tn][tm + 1], acc[tn][tm + 2], acc[tn][tm + 3]);
 +fn store_val(acc: array<array<MUL_MAT_ID_ACC_TYPE, TILE_M>, TILE_N>, tn: u32, tm: u32) -> vec4<f32> {
-     return vec4<f32>(f32(acc[tn][tm]), f32(acc[tn][tm + 1]), f32(acc[tn][tm + 2]), f32(acc[tn][tm + 3]));
++    return vec4<f32>(f32(acc[tn][tm]), f32(acc[tn][tm + 1]), f32(acc[tn][tm + 2]), f32(acc[tn][tm + 3]));
  }
  #endif
  
  #ifdef SCALAR
--fn store_val(acc: array<array<f16, TILE_M>, TILE_N>, tn: u32, tm: u32) -> f32 {
+-fn store_val(acc: array<array<f32, TILE_M>, TILE_N>, tn: u32, tm: u32) -> f32 {
+-    return acc[tn][tm];
 +fn store_val(acc: array<array<MUL_MAT_ID_ACC_TYPE, TILE_M>, TILE_N>, tn: u32, tm: u32) -> f32 {
-     return f32(acc[tn][tm]);
++    return f32(acc[tn][tm]);
  }
  #endif
+ 
 @@ -125,7 +131,7 @@
      let dst2_stride = params.m * params.n_expert_used;
      let dst1_stride = params.m;
  
--    var acc: array<array<f16, TILE_M>, TILE_N>;
+-    var acc: array<array<f32, TILE_M>, TILE_N>;
 +    var acc: array<array<MUL_MAT_ID_ACC_TYPE, TILE_M>, TILE_N>;
  
      for (var k_outer = 0u; k_outer < params.k; k_outer += TILE_K) {
@@ -93,9 +98,9 @@
                      let src1_val = shmem[TILE_SRC0_SHMEM + src1_idx];
                      for (var tm = 0u; tm < TILE_M; tm++) {
 +#ifdef MUL_MAT_ID_ACC_F32
-+                        acc[tn][tm] += f32(src0_tile[tm]) * f32(src1_val);
+                         acc[tn][tm] += f32(src0_tile[tm]) * f32(src1_val);
 +#else
-                         acc[tn][tm] += src0_tile[tm] * src1_val;
++                        acc[tn][tm] += src0_tile[tm] * src1_val;
 +#endif
                      }
                  }

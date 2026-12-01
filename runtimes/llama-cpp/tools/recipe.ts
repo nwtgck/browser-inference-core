@@ -1499,6 +1499,21 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-upstream-scaled-matmul.patch',
+    target: 'llama-webgpu',
+    reason: 'Preserve upstream weight scaling and F32 accumulation alongside downstream fusions.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-q4-geglu.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-q8-sigmoid-mul.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-f32-matvec-epilogue.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

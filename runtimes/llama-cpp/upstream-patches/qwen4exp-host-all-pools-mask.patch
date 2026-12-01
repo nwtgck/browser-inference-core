@@ -1,6 +1,7 @@
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
-@@ -725,6 +725,15 @@
+@@ -745,6 +745,15 @@
          mctx->get_idx()->set_input_k_idxs(k_idxs, ubatch);
          mctx->set_input_kpool(pool_cells, pool_idxs, pool_mask, tail_idxs, nullptr, new_pool_idxs, new_pool_rep,
                                ubatch, new_pool_pos);
@@ -16,7 +17,7 @@
      }
  
      bool can_reuse(const llm_graph_params & params) override {
-@@ -756,6 +765,7 @@
+@@ -776,6 +785,7 @@
      // Graph-local selection shared by layers using these same pool inputs.
      // The mask type is fixed by the graph's flash-attention configuration.
      ggml_tensor * all_pool_selection = nullptr;
@@ -24,7 +25,7 @@
      ggml_tensor * new_pool_idxs = nullptr; // I32 [kpool, n_new]   members of the blocks to re-pool this ubatch
      ggml_tensor * new_pool_flat = nullptr; // I32 [kpool*n_new]    view of new_pool_idxs, shared by the QSA layers
      ggml_tensor * new_pool_rep  = nullptr; // I64 [n_new]          cell to write each new pooled key into
-@@ -766,6 +776,32 @@
+@@ -786,6 +796,32 @@
      uint32_t n_new = 0; // padded to a stable bound, never below 1
      uint32_t n_sel = 0;
      uint32_t n_kv  = 0;
@@ -57,7 +58,7 @@
  };
  
  llama_model_qwen4exp::llm_graph_input_kpool * llama_model_qwen4exp::graph::build_inp_kpool(const llama_memory_hybrid_idx_context * mctx_hyb) {
-@@ -875,6 +911,19 @@
+@@ -895,6 +931,19 @@
          return inp_kpool->all_pool_selection;
      }
  
@@ -77,7 +78,7 @@
      ggml_tensor * score;
      if (all_pools) {
          // Ranking cannot exclude a pool. Keep visibility, sentinel and scatter
-@@ -1024,8 +1073,14 @@
+@@ -1044,8 +1093,14 @@
      // the selection replaces the kq_mask: split it into the streams of the K view
      const int64_t n_stream = k->ne[3];
      GGML_ASSERT(sel->ne[0] == k->ne[2] && sel->ne[1] % n_stream == 0);
@@ -92,5 +93,5 @@
 +        GGML_ASSERT(n_stream == 1 && sel->ne[1] == 1);
 +    }
  
-     ggml_tensor * cur = build_attn_mha(q, k, v, nullptr, sel, nullptr, nullptr, nullptr, n_sel, kq_scale, il);
+     ggml_tensor * cur = build_attn_mha(q, k, v, sel, nullptr, nullptr, nullptr, nullptr, nullptr, n_sel, kq_scale, il);
      cb(cur, "kqv_out", il);

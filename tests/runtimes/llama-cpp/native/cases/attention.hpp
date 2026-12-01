@@ -189,7 +189,7 @@ static void all(const std::filesystem::path & output) {
     BICORE_CHECK(!skips_masked_tiles(select(context, {.mask_layout = MaskLayout::padded_row})));
 
     for (const auto [width, base, wider] :
-         std::array<std::array<uint32_t, 3>, 3>{{{128, 54, 64}, {256, 23, 55}, {512, 7, 23}}}) {
+         std::array<std::array<uint32_t, 3>, 3>{{{128, 54, 64}, {256, 23, 54}, {512, 7, 23}}}) {
         const auto masked = select(context, {.width = width});
         const auto unmasked = select(context, {.width = width, .mask_layout = MaskLayout::absent});
         const auto narrow = select(context, {.width = width, .keys = 767, .mask_layout = MaskLayout::absent});
@@ -206,11 +206,11 @@ static void all(const std::filesystem::path & output) {
             unmasked.pipeline.Get());
     }
 
-    // At width 256, KV57 needs 33,776 bytes after each shader allocation is rounded separately.
-    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 33760})) == 56);
-    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 33775})) == 56);
-    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 33776})) == 57);
-    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 33760, .mask_layout = MaskLayout::absent})) ==
+    // At width 256, KV57 needs 34,016 bytes with padded K rows and separate allocation rounding.
+    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 33984})) == 56);
+    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 34015})) == 56);
+    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 34016})) == 57);
+    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 33984, .mask_layout = MaskLayout::absent})) ==
                  57);
 }
 } // namespace attention_cases

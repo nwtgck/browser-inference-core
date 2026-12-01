@@ -1,0 +1,213 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
+@@ -41,7 +41,8 @@
+     const auto * second = graph.nodes[index + 1];
+     auto * output = graph.nodes[index + 2];
+     if (first->op != GGML_OP_MUL_MAT || !matches_projection_weight(first->src[0]) ||
+-        second->op != GGML_OP_MUL_MAT || output->op != GGML_OP_GLU ||
++        second->op != GGML_OP_MUL_MAT || ggml_get_src_scale(first, 0) || ggml_get_src_scale(second, 0) ||
++        output->op != GGML_OP_GLU ||
+         ggml_get_glu_op(output) != GGML_GLU_OP_SWIGLU || !default_params(output, 1)) {
+         return std::nullopt;
+     }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-q4-geglu.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-q4-geglu.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-q4-geglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-q4-geglu.hpp
+@@ -40,7 +40,8 @@
+     const auto * second = graph.nodes[index + 1];
+     auto * output = graph.nodes[index + 2];
+     if (first->op != GGML_OP_MUL_MAT || !projection_shape(first->src[0]) ||
+-        second->op != GGML_OP_MUL_MAT || output->op != GGML_OP_GLU ||
++        second->op != GGML_OP_MUL_MAT || ggml_get_src_scale(first, 0) || ggml_get_src_scale(second, 0) ||
++        output->op != GGML_OP_GLU ||
+         ggml_get_glu_op(output) != GGML_GLU_OP_GEGLU || !default_params(output, 1)) {
+         return std::nullopt;
+     }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-q8-sigmoid-mul.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-q8-sigmoid-mul.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-q8-sigmoid-mul.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-q8-sigmoid-mul.hpp
+@@ -22,7 +22,7 @@
+     }
+     const auto * mat = graph.nodes[index];
+     auto * weights = mat->src[0];
+-    if (mat->op != GGML_OP_MUL_MAT || !matches_projection_weight(weights)) {
++    if (mat->op != GGML_OP_MUL_MAT || ggml_get_src_scale(mat, 0) || !matches_projection_weight(weights)) {
+         return std::nullopt;
+     }
+     const uint32_t input_width = uint32_t(weights->ne[0]);
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-f32-matvec-epilogue.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-f32-matvec-epilogue.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-f32-matvec-epilogue.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-f32-matvec-epilogue.hpp
+@@ -31,7 +31,8 @@
+     plan = {};
+     if (!graph || index < 0 || index >= graph->n_nodes || graph->n_nodes - index < 4) { return false; }
+     ggml_tensor * matmul = graph->nodes[index];
+-    if (!matmul || matmul->op != GGML_OP_MUL_MAT || matmul->type != GGML_TYPE_F32) { return false; }
++    if (!matmul || matmul->op != GGML_OP_MUL_MAT || matmul->type != GGML_TYPE_F32 ||
++        ggml_get_src_scale(matmul, 0)) { return false; }
+     ggml_tensor * weights = matmul->src[0];
+     ggml_tensor * input = matmul->src[1];
+     if (!weights || !input || weights->type != GGML_TYPE_F32 || input->type != GGML_TYPE_F32 ||
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2656,8 +2656,8 @@
+                     (weights->ne[2] == 48 || weights->ne[2] == 128) &&
+                     input->ne[1] == 1 && dst->ne[1] == 8 && ids->ne[0] == 8 &&
+                     row_tile == 64 && main.tile_k == 64;
+-    const auto nv_acc = weights->type == GGML_TYPE_NVFP4 ? ggml_prec_get_acc(dst) : GGML_PREC_UNDEFINED;
+-    const bool nvfp4_f32 = nv_acc == GGML_PREC_BF16 || nv_acc == GGML_PREC_F32;
++    const bool nvfp4_f32 = weights->type == GGML_TYPE_NVFP4 &&
++                           ggml_webgpu_indexed_f32_accumulator(dst, weights->type);
+     const bool grouped_quant = ggml_webgpu_indexed_wide_prefill_shape(weights, input, nvfp4_f32) &&
+                                !weights->view_src && ggml_is_contiguous(weights) &&
+                                dst->ne[1] == 8 && ids->ne[0] == 8 &&
+@@ -2860,19 +2860,19 @@
+     ggml_webgpu_shader_lib_context shader_lib_ctx = {};
+     shader_lib_ctx.max_wg_size = ctx->global_ctx->capabilities.limits.maxComputeInvocationsPerWorkgroup;
+ 
+-    webgpu_pipeline pipeline = ctx->shader_lib->get_mul_mat_scale_pipeline(shader_lib_ctx, per_expert);
++    webgpu_pipeline pipeline = ctx->shader_lib->get_mul_mat_scale_pipeline(shader_lib_ctx, ids != nullptr);
+ 
+     const size_t   s_ts   = ggml_type_size(scale->type);
+     const uint32_t n_rows = (uint32_t) (dst->ne[1] * dst->ne[2] * dst->ne[3]);
+ 
+     std::vector<uint32_t> params = {
+         (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, scale) / s_ts),
+-        per_expert ? (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, ids) / ggml_type_size(ids->type)) : 0,
++        ids ? (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, ids) / ggml_type_size(ids->type)) : 0,
+         (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, dst) / ggml_type_size(dst->type)),
+         per_channel ? (uint32_t) (scale->nb[0] / s_ts) : 0,
+         per_expert ? (uint32_t) ((per_channel_expert ? scale->nb[1] : scale->nb[0]) / s_ts) : 0,
+-        per_expert ? (uint32_t) (ids->nb[0] / ggml_type_size(ids->type)) : 0,
+-        per_expert ? (uint32_t) (ids->nb[1] / ggml_type_size(ids->type)) : 0,
++        ids ? (uint32_t) (ids->nb[0] / ggml_type_size(ids->type)) : 0,
++        ids ? (uint32_t) (ids->nb[1] / ggml_type_size(ids->type)) : 0,
+         (uint32_t) (dst->nb[1] / ggml_type_size(dst->type)),
+         (uint32_t) (dst->nb[2] / ggml_type_size(dst->type)),
+         (uint32_t) (dst->nb[3] / ggml_type_size(dst->type)),
+@@ -2884,7 +2884,7 @@
+ 
+     std::vector<wgpu::BindGroupEntry> entries;
+     entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, scale));
+-    if (per_expert) {
++    if (ids) {
+         entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, ids));
+     }
+     entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, entries.size(), dst));
+@@ -6211,7 +6211,7 @@
+             if (auto fused = webgpu_q8_sigmoid_mul::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+             if (auto fused = ggml_webgpu_f32_matvec_epilogue(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+             if (auto fused = ggml_webgpu_loop_controller(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+-            if (ggml_get_op_params_i32(node, 1) == GGML_HINT_SRC0_IS_HADAMARD) {
++            if (ggml_get_op_params_i32(node, 1) == GGML_HINT_SRC0_IS_HADAMARD && !ggml_get_src_scale(node, 0)) {
+                 if (auto transform = ggml_webgpu_fwht_1024(ctx, src0, src1, node)) {
+                     return transform;
+                 }
+@@ -8127,6 +8127,11 @@
+     ggml_tensor * src0 = op->src[0];
+     ggml_tensor * src1 = op->src[1];
+     ggml_tensor * src2 = op->src[2];
++
++    if (const auto * scale = ggml_get_src_scale(op, 0);
++        scale && !ggml_webgpu_scalar_binding_fits(ctx->webgpu_global_ctx, scale, sizeof(float))) {
++        return false;
++    }
+ 
+     if (op->op == GGML_OP_MUL_MAT_ID && src0) {
+         const auto & limits = ctx->webgpu_global_ctx->capabilities.limits;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -182,7 +182,7 @@
+     const uint32_t sg_min = context.min_subgroup_size;
+     const uint32_t sg_max = context.max_subgroup_size;
+     if (context.src0->type != GGML_TYPE_Q8_0) {
+-        return ggml_webgpu_row_matvec_workgroup(context, use_mmvq);
++        return fallback;
+     }
+     if (!context.supports_subgroups || use_mmvq || src_overlap ||
+         context.src1->type != GGML_TYPE_F32 ||
+@@ -389,6 +389,16 @@
+            (weight->type == GGML_TYPE_Q4_0 && ((k == 2816 && m == 1408) || (k == 704 && m == 2816))) ||
+            (packed_iq4 && m == 2304 && (k == 1152 || k == 2304)) ||
+            (packed_low_bit && k == 2304 && m == 2304 && weight->ne[2] == 128);
++}
++
++inline bool ggml_webgpu_indexed_f32_accumulator(const ggml_tensor * op, ggml_type weight_type) {
++    if (op == nullptr) {
++        return false;
++    }
++    // Apply the scale after the product without overflowing an F16 sum.
++    const auto precision = ggml_prec_get_acc(op);
++    return ggml_get_src_scale(op, 0) ||
++           (weight_type == GGML_TYPE_NVFP4 && (precision == GGML_PREC_BF16 || precision == GGML_PREC_F32));
+ }
+ 
+ inline bool ggml_webgpu_indexed_wide_prefill_shape(const ggml_tensor * weight, const ggml_tensor * input,
+@@ -3545,8 +3555,10 @@
+             if (key.workgroup_size < WEBGPU_MUL_MAT_VEC_WG_SIZE) {
+                 key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::single_block_q4_0;
+             }
++        } else if (key.src0_type == GGML_TYPE_Q8_0) {
++            key.workgroup_size = ggml_webgpu_q8_short_workgroup(context, key.use_mmvq, src_overlap);
+         } else {
+-            key.workgroup_size = ggml_webgpu_q8_short_workgroup(context, key.use_mmvq, src_overlap);
++            key.workgroup_size = ggml_webgpu_row_matvec_workgroup(context, key.use_mmvq);
+         }
+         // The ordinary short cooperative Q8 selector sizes the workgroup
+         // for all K blocks at four lanes per block. Forced profile variants
+@@ -4245,10 +4257,7 @@
+         GGML_ASSERT(key.extra_weight_bindings <= 2 &&
+                     (!key.extra_weight_bindings || key.src0_type == GGML_TYPE_Q2_0 ||
+                      ggml_webgpu_indexed_window_type(context.src0)));
+-        if (key.src0_type == GGML_TYPE_NVFP4) {
+-            const auto precision = ggml_prec_get_acc(context.dst);
+-            key.f32_accumulator = precision == GGML_PREC_BF16 || precision == GGML_PREC_F32;
+-        }
++        key.f32_accumulator = ggml_webgpu_indexed_f32_accumulator(context.dst, key.src0_type);
+         key.vectorized = (vec4_aligned && context.src0->ne[0] % 4 == 0 && context.src0->ne[1] % 4 == 0 &&
+                           (context.src0->type == GGML_TYPE_F32 || context.src0->type == GGML_TYPE_F16)) ?
+                              1 :
+@@ -4366,13 +4375,13 @@
+         // WebGPU counts a separate workgroup u32 as a 16-byte allocation.
+         constexpr uint32_t stream_shared_bytes = sizeof(ggml_fp16_t) * 32u * (2u * wide_rows + cols) +
+                                                  2u * sizeof(uint32_t) * cols + 16u;
+-        key.iq3_stream_columns = iq3_type && key.src1_type == GGML_TYPE_F32 && !key.vectorized &&
++        key.iq3_stream_columns = iq3_type && key.src1_type == GGML_TYPE_F32 && !key.vectorized && !key.f32_accumulator &&
+             key.tile_k == 32 && key.tile_m == double_row_tile_m && k > 0 && k % 256 == 0 &&
+             tokens >= 2 && tokens <= 32 && context.wg_mem_limit_bytes >= stream_shared_bytes;
+         const bool row_vector_type = (iq3_type && tokens == 128) || key.src0_type == GGML_TYPE_IQ2_XXS ||
+                                      key.src0_type == GGML_TYPE_IQ2_XS || key.src0_type == GGML_TYPE_IQ2_S;
+         // Pack consecutive output rows for long-input expert tiles.
+-        key.prefill_row_vectors = row_vector_type && key.src1_type == GGML_TYPE_F32 && !key.vectorized &&
++        key.prefill_row_vectors = row_vector_type && key.src1_type == GGML_TYPE_F32 && !key.vectorized && !key.f32_accumulator &&
+             key.tile_k == 32 && key.tile_m == double_row_tile_m && k > 0 && k % 256 == 0 &&
+             tokens >= 64 && tokens <= 128;
+ 
+@@ -4499,7 +4508,8 @@
+         }
+         // The wide IQ3 path uses full K2304 tiles. IQ4 checks both dimensions and activation alignment.
+         const bool iq4_aligned = key.iq4_paired_half && key.activation_vec4;
+-        if (tile_k == 32 && key.tile_m == double_row_tile_m && (iq3_type || iq4_aligned || key.prefill_row_vectors)) {
++        if (!key.f32_accumulator && tile_k == 32 && key.tile_m == double_row_tile_m &&
++            (iq3_type || iq4_aligned || key.prefill_row_vectors)) {
+             defines.push_back("BICORE_INDEXED_K_VEC4");
+             variant += "_k_vec4";
+         }
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+@@ -361,7 +361,11 @@
+                 let src1_idx = local_n * TILE_K + k_inner;
+                 let src1_val = shmem[TILE_SRC0_SHMEM + src1_idx];
+                 for (var tm = 0u; tm < TILE_M; tm++) {
++#ifdef MUL_MAT_ID_ACC_F32
++                    acc[0][tm] += f32(src0_tile[tm]) * f32(src1_val);
++#else
+                     acc[0][tm] += src0_tile[tm] * src1_val;
++#endif
+                 }
+             }
+ #endif

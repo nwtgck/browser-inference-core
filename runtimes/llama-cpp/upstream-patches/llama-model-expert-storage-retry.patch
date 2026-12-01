@@ -28,14 +28,14 @@ diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
  }
  
  // checks if the weight tensor can be used with the specified buffer type and device
--static bool weight_buft_supported(const llama_hparams & hparams, ggml_tensor * w, ggml_op op, ggml_backend_buffer_type_t buft, ggml_backend_dev_t dev) {
-+static bool weight_buft_supported(const llama_hparams & hparams, ggml_tensor * w, ggml_op op,
+-static bool weight_buft_supported(const llama_hparams & hparams, ggml_tensor * w, const ggml_tensor * scale_meta, ggml_op op, ggml_backend_buffer_type_t buft, ggml_backend_dev_t dev) {
++static bool weight_buft_supported(const llama_hparams & hparams, ggml_tensor * w, const ggml_tensor * scale_meta, ggml_op op,
 +                                  ggml_backend_buffer_type_t buft, ggml_backend_dev_t dev,
 +                                  llama_expert_storage_map * expert_storage) {
      GGML_ASSERT(w != nullptr);
  
      if (op == GGML_OP_NONE) {
-@@ -1150,21 +1152,37 @@
+@@ -1152,21 +1154,37 @@
  
      // create a temporary dummy buffer for the weight so that supports_op can check the buffer type
      GGML_ASSERT(w->buffer == nullptr);
@@ -68,33 +68,33 @@ diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
  }
  
  // find the first buffer type in the list that can use the tensor
--static ggml_backend_buffer_type_t select_weight_buft(const llama_hparams & hparams, ggml_tensor * tensor, ggml_op op, const buft_list_t * buft_list) {
-+static ggml_backend_buffer_type_t select_weight_buft(const llama_hparams & hparams, ggml_tensor * tensor, ggml_op op,
+-static ggml_backend_buffer_type_t select_weight_buft(const llama_hparams & hparams, ggml_tensor * tensor, const ggml_tensor * scale_meta, ggml_op op, const buft_list_t * buft_list) {
++static ggml_backend_buffer_type_t select_weight_buft(const llama_hparams & hparams, ggml_tensor * tensor, const ggml_tensor * scale_meta, ggml_op op,
 +                                                     const buft_list_t * buft_list, llama_expert_storage_map * expert_storage) {
      GGML_ASSERT(!buft_list->empty());
      for (const auto & cur : *buft_list) {
          ggml_backend_dev_t cur_dev = cur.first;
          ggml_backend_buffer_type_t cur_buft = cur.second;
--        if (weight_buft_supported(hparams, tensor, op, cur_buft, cur_dev)) {
-+        if (weight_buft_supported(hparams, tensor, op, cur_buft, cur_dev, expert_storage)) {
+-        if (weight_buft_supported(hparams, tensor, scale_meta, op, cur_buft, cur_dev)) {
++        if (weight_buft_supported(hparams, tensor, scale_meta, op, cur_buft, cur_dev, expert_storage)) {
              return cur_buft;
          }
      }
-@@ -1334,7 +1352,7 @@
+@@ -1393,7 +1411,7 @@
                  if (std::regex_search(tensor_name, pattern)) {
                      if (overrides->buft == ggml_backend_cpu_buffer_type()) {
                          // when overriding to a CPU buffer, consider the extra buffer types
--                        buft = select_weight_buft(hparams, t_meta, op, buft_list_cpu);
-+                        buft = select_weight_buft(hparams, t_meta, op, buft_list_cpu, nullptr);
+-                        buft = select_weight_buft(hparams, t_meta, scale_meta, op, buft_list_cpu);
++                        buft = select_weight_buft(hparams, t_meta, scale_meta, op, buft_list_cpu, nullptr);
                          if (use_mmap) {
                              static std::once_flag once;
                              std::call_once(once, [] {
-@@ -1355,7 +1373,8 @@
+@@ -1414,7 +1432,8 @@
          }
  
          if (!buft) {
--            buft = select_weight_buft(hparams, t_meta, op, buft_list);
-+            buft = select_weight_buft(hparams, t_meta, op, buft_list,
+-            buft = select_weight_buft(hparams, t_meta, scale_meta, op, buft_list);
++            buft = select_weight_buft(hparams, t_meta, scale_meta, op, buft_list,
 +                                      try_expert_storage ? &expert_storage : nullptr);
              if (!buft) {
                  throw std::runtime_error(format("failed to find a compatible buffer type for tensor %s", tn.str().c_str()));
@@ -120,7 +120,7 @@ diff --git a/src/llama-model-loader.h b/src/llama-model-loader.h
  
  struct llama_model_loader {
      // Holds information on a model weight
-@@ -81,6 +85,8 @@
+@@ -82,6 +86,8 @@
      bool check_tensors;
      bool no_alloc;
      bool load_mtp;
@@ -132,7 +132,7 @@ diff --git a/src/llama-model-loader.h b/src/llama-model-loader.h
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -2173,6 +2173,28 @@
+@@ -2006,6 +2006,28 @@
  
      load_prec_policy(ml);
  
@@ -161,7 +161,7 @@ diff --git a/src/llama-model.cpp b/src/llama-model.cpp
      ml.init_mappings(true, use_mlock ? &pimpl->mlock_mmaps : nullptr);
      pimpl->mappings.reserve(ml.mappings.size());
  
-@@ -2235,20 +2257,22 @@
+@@ -2068,20 +2090,22 @@
                  }
              }
          } else {
@@ -190,7 +190,7 @@ diff --git a/src/llama-model.cpp b/src/llama-model.cpp
                  std::vector<ggml_backend_buffer_t> lock_bufs;
                  for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
                      if (t->buffer != nullptr && std::find(lock_bufs.begin(), lock_bufs.end(), t->buffer) == lock_bufs.end()) {
-@@ -2262,7 +2286,7 @@
+@@ -2095,7 +2119,7 @@
                      mlock_buf->grow_to(ggml_backend_buffer_get_size(lock_buf));
                  }
              }

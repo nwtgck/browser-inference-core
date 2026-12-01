@@ -47,11 +47,12 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     auto * weights = ggml_new_tensor_3d(memory.get(), shape.type, shape.k, shape.m, shape.experts);
     auto * input = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, shape.k, shape.input_rows, tokens);
     auto * ids = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, shape.selected, tokens);
-    auto * output = ggml_mul_mat_id(memory.get(), weights, input, ids);
+    auto * scale = ggml_needs_scale(shape.type) ? ggml_new_tensor_1d(memory.get(), GGML_TYPE_F32, 1) : nullptr;
+    auto * output = ggml_mul_mat_id_ext(memory.get(), weights, input, ids, scale, nullptr);
     if (shape.accumulator != GGML_PREC_UNDEFINED) {
         BICORE_CHECK(ggml_prec_set_acc(output, shape.accumulator));
     }
-    const std::array operands{weights, input, ids, output};
+    const std::array operands{weights, input, ids, output, scale};
     const auto plan = ggml_webgpu_indexed_weight_windows(weights, limits);
     BICORE_CHECK(plan && plan->extra_bindings() == shape.extra_bindings);
     BICORE_CHECK(plan->first == shape.first_experts * weights->nb[2]);
@@ -60,7 +61,7 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
 
     auto * load_input = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, shape.k, shape.selected, 512);
     auto * load_ids = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, shape.selected, 512);
-    auto * load_op = ggml_mul_mat_id(memory.get(), weights, load_input, load_ids);
+    auto * load_op = ggml_mul_mat_id_ext(memory.get(), weights, load_input, load_ids, scale, nullptr);
     if (shape.accumulator != GGML_PREC_UNDEFINED) {
         BICORE_CHECK(ggml_prec_set_acc(load_op, shape.accumulator));
     }
@@ -107,6 +108,9 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
 
     std::vector<transfer_cases::Buffer> storage;
     for (auto * tensor : operands) {
+        if (!tensor) {
+            continue;
+        }
         const size_t size = ggml_backend_buft_get_alloc_size(&gpu.type, tensor) + alignment;
         auto * handle = new WGPUBufferImpl;
         handle->logical_size = size;
@@ -127,6 +131,9 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     const std::array<uint32_t, 3> expected_grid{uint32_t(CEIL_DIV(shape.m, row_tile)), 1, 1};
     if (indirect) {
         commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+            if (group.bindings.size() == 4) {
+                return; // scale epilogue
+            }
             BICORE_CHECK(group.bindings.size() == 6);
             const auto & args = group.bindings[4];
             const auto & uniform = group.bindings[5];
@@ -140,12 +147,18 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     ggml_backend_synchronize(&gpu.backend);
     commands.on_direct_dispatch = {};
     const std::size_t count = tokens == 1 ? 1 : 2;
-    BICORE_CHECK(commands.dispatches.size() == count);
-    BICORE_CHECK((commands.dispatches.back().arguments != nullptr) == indirect);
+    BICORE_CHECK(commands.dispatches.size() == count + (scale ? 1 : 0));
+    const auto & main_dispatch = commands.dispatches[count - 1];
+    BICORE_CHECK((main_dispatch.arguments != nullptr) == indirect);
     if (indirect) {
         BICORE_CHECK(commands.indirect_grids.size() == 1 && commands.indirect_grids.front() == expected_grid);
     }
     const auto & main = gpu.context->bind_group_cache.slots[count - 1];
+    if (scale) {
+        const auto & epilogue = gpu.context->bind_group_cache.slots[count];
+        BICORE_CHECK(epilogue.pipeline.Get()->name.starts_with("mul_mat_scale") && epilogue.bindings.size() == 4);
+        BICORE_CHECK(epilogue.bindings[1].buffer.Get() == ggml_webgpu_tensor_buf(ids).Get());
+    }
     const unsigned original_storage = tokens == 1 ? 4 : 5;
     BICORE_CHECK(main.bindings.size() == original_storage + shape.extra_bindings + 1);
     const auto & first = main.bindings[0];
@@ -177,10 +190,10 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     if (tokens == 1) {
         BICORE_CHECK((shader.name.find("_independent_sg32") != std::string::npos) == subgroups);
         const uint32_t rows_per_group = subgroups ? 16 : 4;
-        BICORE_CHECK(commands.dispatches.back().x == CEIL_DIV(shape.m, rows_per_group) * shape.selected);
+        BICORE_CHECK(main_dispatch.x == CEIL_DIV(shape.m, rows_per_group) * shape.selected);
     } else if (shape.type == GGML_TYPE_Q4_0 && shape.k == 2816 && tokens == 128) {
         BICORE_CHECK(shader.name.find("_tk64_tm8") != std::string::npos);
-        BICORE_CHECK(commands.dispatches.back().x == 3432);
+        BICORE_CHECK(main_dispatch.x == 3432);
     } else if (shape.type == GGML_TYPE_IQ4_NL || shape.type == GGML_TYPE_NVFP4) {
         BICORE_CHECK(shader.name.find(workgroup_storage == 16384 ? "_tm10" : "_tm16") != std::string::npos);
         if (shape.type == GGML_TYPE_NVFP4) {

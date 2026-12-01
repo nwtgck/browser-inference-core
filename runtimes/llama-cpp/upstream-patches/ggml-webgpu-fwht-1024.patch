@@ -1,6 +1,33 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1923,6 +1923,7 @@
+     std::unordered_map<uint64_t, webgpu_pipeline> router_tail_pipelines;
+     std::unordered_map<bool, webgpu_pipeline> short_conv_residual_pipelines;
+     webgpu_pipeline situ_pipeline;
++    webgpu_pipeline fwht_1024_pipeline;
+     webgpu_pipeline short_conv_state_pipeline;
+     webgpu_pipeline loop_controller_pipelines[2][2];
+     std::unordered_map<int, webgpu_pipeline> rms_scale_pipelines;
+@@ -3345,6 +3346,14 @@
+         return mul_mat_vec_pipelines[key];
+     }
+ 
++    webgpu_pipeline & get_fwht_1024_pipeline() {
++        if (!fwht_1024_pipeline.pipeline) {
++            fwht_1024_pipeline = ggml_webgpu_create_pipeline(
++                device, wgsl_mul_mat_fwht_1024, "mul_mat_fwht_1024_f32_half_input_wg128");
++        }
++        return fwht_1024_pipeline;
++    }
++
+     webgpu_pipeline get_mul_mat_fast_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap, bool vec4_aligned) {
+         ggml_webgpu_mul_mat_pipeline_key key = {};
+         key.src0_type                        = context.src0->type;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -5071,8 +5071,53 @@
+@@ -5260,8 +5260,53 @@
      return ggml_backend_webgpu_build(ctx, pipeline, params, entries, wg_x, wg_y);
  }
  
@@ -54,7 +81,7 @@
  
  // Returns the encoded command, or std::nullopt if the operation is a no-op
  static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
-@@ -5119,6 +5164,11 @@
+@@ -5308,6 +5353,11 @@
              if (auto fused = webgpu_q8_sigmoid_mul::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
              if (auto fused = ggml_webgpu_f32_matvec_epilogue(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
              if (auto fused = ggml_webgpu_loop_controller(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
@@ -63,34 +90,11 @@
 +                    return transform;
 +                }
 +            }
-             return ggml_webgpu_mul_mat(ctx, src0, src1, node);
+             return ggml_webgpu_apply_mul_mat_scale(ctx, node, ggml_webgpu_mul_mat(ctx, src0, src1, node));
          case GGML_OP_MUL_MAT_ID:
-             return ggml_webgpu_mul_mat_id(ctx, src0, src1, src2, node);
---- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-+++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -1861,6 +1861,7 @@
-     std::unordered_map<uint64_t, webgpu_pipeline> router_tail_pipelines;
-     std::unordered_map<bool, webgpu_pipeline> short_conv_residual_pipelines;
-     webgpu_pipeline situ_pipeline;
-+    webgpu_pipeline fwht_1024_pipeline;
-     webgpu_pipeline short_conv_state_pipeline;
-     webgpu_pipeline loop_controller_pipelines[2][2];
-     std::unordered_map<int, webgpu_pipeline> rms_scale_pipelines;
-@@ -3231,6 +3232,14 @@
-         return mul_mat_vec_pipelines[key];
-     }
- 
-+    webgpu_pipeline & get_fwht_1024_pipeline() {
-+        if (!fwht_1024_pipeline.pipeline) {
-+            fwht_1024_pipeline = ggml_webgpu_create_pipeline(
-+                device, wgsl_mul_mat_fwht_1024, "mul_mat_fwht_1024_f32_half_input_wg128");
-+        }
-+        return fwht_1024_pipeline;
-+    }
-+
-     webgpu_pipeline get_mul_mat_fast_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap, bool vec4_aligned) {
-         ggml_webgpu_mul_mat_pipeline_key key = {};
-         key.src0_type                        = context.src0->type;
+             return ggml_webgpu_apply_mul_mat_scale(ctx, node, ggml_webgpu_mul_mat_id(ctx, src0, src1, src2, node));
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_fwht_1024.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_fwht_1024.wgsl
+new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_fwht_1024.wgsl
 @@ -0,0 +1,41 @@
