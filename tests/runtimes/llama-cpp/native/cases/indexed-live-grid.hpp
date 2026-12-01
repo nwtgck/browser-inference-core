@@ -330,7 +330,7 @@ static void check_teardown() {
     BICORE_CHECK(spontaneous_scopes.empty());
 }
 
-static void check_wider_iq3_projection() {
+static void check_wider_expert_gate_projection() {
     const auto run = [](const Matrix & matrix, uint32_t shared_bytes) {
         Graph fixture(matrix);
         fixture.gpu.context->global_ctx->capabilities.limits.maxComputeWorkgroupStorageSize = shared_bytes;
@@ -339,18 +339,30 @@ static void check_wider_iq3_projection() {
         return fixture.gpu.context->bind_group_cache.slots[1].pipeline.Get()->name;
     };
     for (const auto type : {GGML_TYPE_IQ3_S, GGML_TYPE_IQ3_XXS}) {
-        for (const auto [tokens, tiles] : {std::pair{39, 390}, std::pair{90, 524}, std::pair{128, 536}}) {
+        for (const auto [tokens, tiles] : {std::pair{5, 50}, std::pair{14, 140}, std::pair{38, 380}, std::pair{39, 390},
+                                           std::pair{90, 524}, std::pair{128, 536}}) {
             const Matrix matrix{type, 2560, 640, 512, 10, 1, 128, uint32_t(tiles), GGML_PREC_UNDEFINED, tokens};
             BICORE_CHECK(run(matrix, 10512).ends_with("_k_vec4_row_vectors_stream_columns_tm16"));
         }
     }
-    Matrix tail{GGML_TYPE_IQ3_S, 2560, 640, 512, 10, 1, 32, 390, GGML_PREC_UNDEFINED, 39};
+    Matrix tail{GGML_TYPE_IQ3_S, 2560, 640, 512, 10, 1, 32, 50, GGML_PREC_UNDEFINED, 5};
     BICORE_CHECK(run(tail, 10511) == "mul_mat_id_iq3_s_f32");
-    tail.tokens = 38;
-    tail.max_tiles = 380;
+    tail.tokens = 4;
+    tail.max_tiles = 40;
     BICORE_CHECK(run(tail, 10512) == "mul_mat_id_iq3_s_f32");
     const Matrix full{GGML_TYPE_IQ3_XXS, 2560, 640, 512, 10, 1, 64, 536, GGML_PREC_UNDEFINED};
     BICORE_CHECK(run(full, 10511) == "mul_mat_id_iq3_xxs_f32_tm8");
+
+    for (const auto [tokens, tiles] :
+         {std::pair{39, 390}, std::pair{90, 524}, std::pair{109, 530}, std::pair{128, 536}}) {
+        Matrix matrix{GGML_TYPE_IQ2_S, 2560, 640, 512, 10, 1, 128, uint32_t(tiles), GGML_PREC_UNDEFINED, tokens};
+        BICORE_CHECK(run(matrix, 10496) == "mul_mat_id_iq2_s_f32_k_vec4_row_vectors_tm16");
+        matrix.row_tile = tokens == 128 ? 64 : 32;
+        const std::string_view stock = tokens == 128 ? "mul_mat_id_iq2_s_f32_tm8" : "mul_mat_id_iq2_s_f32";
+        BICORE_CHECK(run(matrix, 10495) == stock);
+    }
+    const Matrix short_iq2{GGML_TYPE_IQ2_S, 2560, 640, 512, 10, 1, 32, 380, GGML_PREC_UNDEFINED, 38};
+    BICORE_CHECK(run(short_iq2, 10496) == "mul_mat_id_iq2_s_f32");
 }
 
 static void check_wider_iq4_down_projection() {
@@ -420,7 +432,7 @@ static void all() {
     check_wider_quantized_prefill();
     check_iq2_row_vectors();
     check_iq3_stream_columns();
-    check_wider_iq3_projection();
+    check_wider_expert_gate_projection();
     check_wider_iq4_down_projection();
     check_rejection();
     check_teardown();

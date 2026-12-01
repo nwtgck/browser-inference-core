@@ -1,16 +1,18 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -4435,6 +4435,24 @@
+@@ -4435,6 +4435,27 @@
              key.tile_m = wide_tile_m;
          }
  
 +        const bool iq3_type = key.src0_type == GGML_TYPE_IQ3_XXS || key.src0_type == GGML_TYPE_IQ3_S;
-+        // WebGPU counts a separate workgroup u32 as a 16-byte allocation.
-+        constexpr uint32_t stream_shared_bytes = sizeof(ggml_fp16_t) * 32u * (2u * wide_rows + cols) +
-+                                                 2u * sizeof(uint32_t) * cols + 16u;
-+        const bool wide_iq3_prefill = iq3_type && wide_gate_up && key.n_experts == 512 &&
-+            tokens >= 39 && tokens <= 128 && key.tile_k == 32 && !key.f32_accumulator && !key.vectorized &&
++        constexpr uint32_t wide_shared_bytes = sizeof(ggml_fp16_t) * 32u * (2u * wide_rows + cols) +
++                                               2u * sizeof(uint32_t) * cols;
++        // WebGPU counts the IQ3 column count's workgroup u32 as a 16-byte allocation.
++        constexpr uint32_t stream_shared_bytes = wide_shared_bytes + 16u;
++        const bool wide_gate_prefill = (iq3_type || (key.src0_type == GGML_TYPE_IQ2_S && tokens >= 39)) &&
++            wide_gate_up && key.n_experts == 512 && tokens >= 5 && tokens <= 128 &&
++            key.tile_k == 32 && !key.f32_accumulator && !key.vectorized &&
 +            key.src1_type == GGML_TYPE_F32 && context.dst->type == GGML_TYPE_F32 &&
 +            !key.extra_weight_bindings && context.indexed_src0_aligned && !context.src0->view_src &&
 +            ggml_is_contiguous(context.src0) && context.src0->ne[3] == 1 &&
@@ -18,15 +20,16 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +            context.src1->ne[3] == 1 && ids && ids->type == GGML_TYPE_I32 && ids->ne[0] == 10 &&
 +            ids->ne[1] == tokens && ids->ne[2] == 1 && ids->ne[3] == 1 &&
 +            context.dst->ne[0] == m && context.dst->ne[1] == 10 && context.dst->ne[3] == 1 &&
-+            context.max_wg_size >= grouped_threads && context.wg_mem_limit_bytes >= stream_shared_bytes;
-+        if (wide_iq3_prefill) {
++            context.max_wg_size >= grouped_threads &&
++            context.wg_mem_limit_bytes >= (iq3_type ? stream_shared_bytes : wide_shared_bytes);
++        if (wide_gate_prefill) {
 +            key.tile_m = double_row_tile_m;
 +        }
 +
          // Paired staging assumes complete packed blocks and output row tiles.
          const uint32_t output_rows = key.tile_m * WEBGPU_MUL_MAT_WG_SIZE_M;
          key.iq4_paired_half = key.src0_type == GGML_TYPE_IQ4_NL && key.src1_type == GGML_TYPE_F32 &&
-@@ -4447,19 +4465,16 @@
+@@ -4447,19 +4468,16 @@
                                context.indexed_src1_vec4_aligned && key.tile_m == double_row_tile_m &&
                                key.tile_k % 4u == 0 && k % key.tile_k == 0 && m % output_rows == 0;
  
@@ -37,7 +40,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
          key.iq3_stream_columns = iq3_type && key.src1_type == GGML_TYPE_F32 && !key.vectorized && !key.f32_accumulator &&
              key.tile_k == 32 && key.tile_m == double_row_tile_m && k > 0 && k % 256 == 0 &&
 -            tokens >= 2 && tokens <= 32 && context.wg_mem_limit_bytes >= stream_shared_bytes;
-+            ((tokens >= 2 && tokens <= 32) || wide_iq3_prefill) &&
++            ((tokens >= 2 && tokens <= 32) || wide_gate_prefill) &&
 +            context.wg_mem_limit_bytes >= stream_shared_bytes;
          const bool row_vector_type = (iq3_type && tokens == 128) || key.src0_type == GGML_TYPE_IQ2_XXS ||
                                       key.src0_type == GGML_TYPE_IQ2_XS || key.src0_type == GGML_TYPE_IQ2_S;
@@ -45,7 +48,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 -        key.prefill_row_vectors = row_vector_type && key.src1_type == GGML_TYPE_F32 && !key.vectorized && !key.f32_accumulator &&
 -            key.tile_k == 32 && key.tile_m == double_row_tile_m && k > 0 && k % 256 == 0 &&
 -            tokens >= 64 && tokens <= 128;
-+        key.prefill_row_vectors = wide_iq3_prefill || (row_vector_type && key.src1_type == GGML_TYPE_F32 &&
++        key.prefill_row_vectors = wide_gate_prefill || (row_vector_type && key.src1_type == GGML_TYPE_F32 &&
 +            !key.vectorized && !key.f32_accumulator && key.tile_k == 32 && key.tile_m == double_row_tile_m &&
 +            k > 0 && k % 256 == 0 && tokens >= 64 && tokens <= 128);
  

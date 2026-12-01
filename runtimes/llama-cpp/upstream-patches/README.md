@@ -1315,17 +1315,18 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   including a transition to a zero-workgroup indirect dispatch. Remove when
   upstream supports equivalent tiling and dispatch.
 
-## Wider indexed IQ3 expert prefill
+## Wider indexed IQ2_S and IQ3 expert gate and up prefill
 
-- **Patch** `ggml-webgpu-iq3-expert-wide-prefill.patch` against llama.cpp
-  `7dca4a8daa`, after the indexed tiling and IQ3 row-vector overlays.
-- **Scope** Use the existing K32/M128 kernel with row vectors and the one- and
-  two-column paths for a contiguous single-binding K2560/M640 IQ3_S or IQ3_XXS
-  projection. This applies to 512 experts, ten routes, and 39 to 128 tokens.
+- **Patch** `ggml-webgpu-512-expert-gate-prefill.patch` against llama.cpp
+  `7dca4a8daa`, after the indexed tiling and row-vector overlays.
+- **Scope** Use the existing K32/M128 kernel with row vectors for contiguous
+  single-binding K2560/M640 projections with 512 experts and ten routes.
+  IQ2_S uses this tile from 39 to 128 tokens. IQ3_S and IQ3_XXS use it from
+  5 to 128 tokens, including the one- and two-column paths.
 - **Contract** Keep the half-precision accumulation order, packed weights,
-  gather descriptors, and storage buffer allocations. The kernel needs
-  10,512 bytes of workgroup memory and 64 invocations. Other layouts and
-  kernels using F32 accumulators use the existing factory selections.
+  gather descriptors, and storage buffer allocations. The kernel needs 64
+  invocations and 10,496 bytes of workgroup memory for IQ2_S or 10,512 bytes
+  for IQ3. Other layouts and F32 accumulators use the prior selections.
 - **Validation and removal** Check the generated shader and direct grids and
   exercise capacity and token-count boundaries. Compare output and timing
   using software WebGPU. Remove when upstream supplies equivalent tiling and
