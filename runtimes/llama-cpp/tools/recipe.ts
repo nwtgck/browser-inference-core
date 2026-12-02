@@ -1825,6 +1825,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-dense-q4-swiglu-7680.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse dense Q4_K SwiGLU fusion for the K2048/M7680 projection pair.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

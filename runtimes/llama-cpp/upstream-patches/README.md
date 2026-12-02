@@ -2397,10 +2397,12 @@ transpose with equivalent precision and dispatch behavior.
 
 - **Patches** `ggml-webgpu-dense-q4-swiglu.patch` against llama.cpp `c212d25ad`
   and `ggml-webgpu-dense-q4-swiglu-lfm.patch` against `07ba74babd`.
+  The `ggml-webgpu-dense-q4-swiglu-7680.patch` extension targets `7dca4a8daa`
+  and applies after the dense Q2_0 fusion overlay.
 - **Scope** Fuse two dense Q4_K × F32 matvecs with the same F32 input and
-  their split SwiGLU into one dispatch. Admission covers K6656/M19968 and
-  K2048/M10752, with one token, one batch, and ordinary independent matvecs
-  with fixed subgroup width 16 or 32. The encoder supplies the
+  their split SwiGLU into one dispatch. Admission covers K6656/M19968,
+  K2048/M10752 and K2048/M7680, with one token, one batch, and ordinary
+  independent matvecs with fixed subgroup width 16 or 32. The encoder supplies the
   dimensions in the uniform block. The four-row reduction and
   the activation approximation follow the
   ordinary shaders. The input sums for Q4_K minimum offsets are shared across
@@ -2421,6 +2423,10 @@ transpose with equivalent precision and dispatch behavior.
   The normal Wasm ABI used the fused dispatch and produced identical output
   in a synthetic graph with the same weights. Physical-device and full-model throughput
   remain unmeasured.
+  The K2048/M7680 extension reuses the same pipeline and adds adjacent
+  shape, binding-capacity, cache reuse and requested-width fallback checks.
+  The emitted fused dispatch matched the independent full-shape numerical
+  reference in software WebGPU replay with both reported widths.
 - **Alternative and removal** Use the two independent matvecs and separate
   SwiGLU until upstream can fuse them with equivalent numerical and lifetime
   behavior. Review Q4_K packing, graph closure and the independent subgroup

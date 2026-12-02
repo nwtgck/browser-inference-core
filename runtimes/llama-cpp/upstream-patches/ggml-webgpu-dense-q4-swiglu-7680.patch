@@ -1,0 +1,18 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
+@@ -21,13 +21,13 @@
+     }
+     if (weight->type != GGML_TYPE_Q4_K) {
+         return false;
+     }
+     // Keep admission to complete, independently reduced projection pairs.
+-    // The WGSL uses uniform dimensions, so both shapes share one pipeline.
++    // At K2048, both admitted output widths share the ordinary pipeline.
+     return (weight->ne[0] == 6656 && weight->ne[1] == 19968) ||
+-           (weight->ne[0] == 2048 && weight->ne[1] == 10752);
++           (weight->ne[0] == 2048 && (weight->ne[1] == 10752 || weight->ne[1] == 7680));
+ }
+ 
+ static bool default_params(const ggml_tensor * tensor, size_t skip) {
+     return std::all_of(std::begin(tensor->op_params) + skip, std::end(tensor->op_params),
+         [](int32_t word) { return word == 0; });
