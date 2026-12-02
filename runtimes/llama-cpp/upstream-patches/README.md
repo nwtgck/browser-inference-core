@@ -1996,10 +1996,11 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Patch** `ggml-webgpu-q4-zero-512-subgroup.patch` against llama.cpp
   `7dca4a8daa`, after the existing Q4 selector and requested-width stages.
 - **Scope** Reuse the existing independent Q4_0 matvec for K2048/M512,
-  N1 and singleton batch, only for fixed advertised subgroup width 16 or 32.
-  Variable-width devices keep the cooperative path for this shape, including
-  devices with optional subgroup size control. Existing ordinary matvec,
-  layout, alias and resource checks apply.
+  N1 and singleton batch, for fixed subgroup width 16 or 32 and for an explicit
+  requested width 16 when subgroup-size-control is enabled. The additional
+  `ggml-webgpu-q4-zero-512-requested.patch` applies after the fixed-width stage.
+  Other variable-width configurations keep the cooperative path. Existing
+  ordinary matvec, layout, alias and resource checks apply.
 - **Validation and removal** Verify selector and encoded parameters in normal
   and profile providers and compare actual emitted WGSL on a device with an
   independent reference. Physical-device and full-model performance are not

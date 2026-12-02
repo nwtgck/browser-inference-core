@@ -1,0 +1,11 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -727,7 +727,7 @@
+     if (!context.supports_subgroups || !context.subgroup_size_control_enabled ||
+         context.min_subgroup_size == 0 || context.min_subgroup_size >= context.max_subgroup_size ||
+         context.min_subgroup_size > 16 || context.max_subgroup_size < 16) { return 0; }
+-    return ggml_webgpu_q4_matvec_subgroup_eligible(context, use_mmvq, src_overlap) ? 16 : 0;
++    return ggml_webgpu_q4_matvec_subgroup_eligible(context, use_mmvq, src_overlap, false, true) ? 16 : 0;
+ }
+ 
+ 
