@@ -266,6 +266,15 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'llama-sampler-raw-greedy.patch',
+    target: 'llama-webgpu',
+    reason: 'greedy sampling directly from raw logits',
+    files: [
+      'src/llama-sampler.cpp',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-matmul-vec4-layout.patch',
     target: 'llama-webgpu',
     reason: 'matmul vec4 layout',

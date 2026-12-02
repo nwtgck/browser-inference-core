@@ -458,6 +458,14 @@ commit with different bytes or invent a future artifact identity.
 - **No-patch alternative:** retain the upstream public getter synchronization behavior or wait for an equivalent upstream implementation.
 - **Removal:** upstream provides equivalent synchronization or the owner drops the optimization; remove patch, preparation, target replacement, tests and provenance entry together.
 
+## Greedy sampling directly from raw logits
+
+- **Patch:** `llama-sampler-raw-greedy.patch`, after `llama-sampler-single-sync.patch`.
+- **Scope:** normal and profiling WebGPU builds skip construction of the vocabulary-sized candidate array for raw logits with a bare CPU greedy sampler or a chain containing only that sampler. The scan holds the first maximum, ignores later NaNs and keeps token zero when its logit is NaN. Wasm SIMD reduces four interleaved streams, merges lane winners using the lower token ID for ties, then scans the scalar tail. Chain timing and acceptance still run. Chains with additional samplers and backend-produced sampled outputs follow the existing path.
+- **Evidence and limits:** the prepared sampler matched the existing greedy selection for synthetic inputs with ties, infinities, signed zeros and NaNs on native, Wasm32 SIMD and Wasm64 SIMD. A native synthetic model exercised `llama_sampler_sample`, chain acceptance, scratch allocation and the top-k fallback. These checks cover the host selection step. GPU computation and logits readback are unchanged, and end-to-end performance on physical devices remains unmeasured.
+- **No-patch alternative:** materialize the candidate array and run the upstream greedy sampler.
+- **Removal:** remove the patch and its recipe entry when upstream can select directly from full-vocabulary logits with the same semantics.
+
 ## Bounded synchronous WebGPU model upload
 
 - **Patch:** `llama-model-loader-webgpu-chunked-upload.patch`.

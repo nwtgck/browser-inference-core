@@ -15,7 +15,9 @@ test('concrete normal/profile recipes preserve order and isolate dedicated templ
   const profile = webgpuPatches({ mode: 'profile' });
   for (const patches of [normal, profile]) {
     assert.equal(patches.length, new Set(patches.map(patch => patch.file)).size);
-    assert.ok(patches.findIndex(patch => patch.file === 'llama-sampler-single-sync.patch') < patches.findIndex(patch => patch.file.includes('matmul-vec4-layout')));
+    const singleSync = patches.findIndex(patch => patch.file === 'llama-sampler-single-sync.patch');
+    const rawGreedy = patches.findIndex(patch => patch.file === 'llama-sampler-raw-greedy.patch');
+    assert.ok(singleSync >= 0 && singleSync < rawGreedy && rawGreedy < patches.findIndex(patch => patch.file.includes('matmul-vec4-layout')));
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-iq3s-row-split.patch')?.target, 'iq3s');
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-indexed-iq2-s-field-loads.patch')?.target, 'iq3s');
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-indexed-iq3-xxs-selected-code.patch')?.target, 'iq3s');
