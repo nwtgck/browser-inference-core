@@ -1646,6 +1646,26 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   comparison. Physical-device throughput requires measurement. Remove the
   patch when upstream supplies equivalent kernels and dispatch geometry.
 
+## Paired IQ3_S expert decode projections
+
+- **Patch** `ggml-webgpu-iq3s-coacc.patch` against llama.cpp `7dca4a8daa`.
+  Apply after the independent indexed matvec and checked binding overlays.
+- **Scope** Pair adjacent IQ3_S indexed matvecs at K2560/M640 with ten
+  routes and one token. Both use the same broadcast F32 input and top-k ID
+  view. Require both independent matvecs to select the same fixed width
+  of 16 or 32 and all six ranges to be disjoint checked storage bindings.
+- **Contract** Share activation loads across the two accumulators and keep
+  both original outputs. Reuse the existing weights and buffers, including
+  the exact top-k span of a larger sort result. Keep one optional pipeline
+  per subgroup width. Revalidate the plan after a cold attempt and use the
+  ordinary route if admission fails or validation rejects the pipeline.
+- **Validation and removal** Exercise real top-k layout, large single
+  bindings, view offsets, aliases, cold rejection and graph splits in the
+  native provider. Compare the generated shader against numerical and timing
+  replay. The software GPU runs use smaller expert storage banks and do not
+  verify physical SG32 performance. Remove this overlay when upstream can
+  share the input with the same binding and graph contracts.
+
 ## Live grids for 512-expert prefill
 
 - **Patch** `ggml-webgpu-wide-expert-live-grid.patch` against llama.cpp

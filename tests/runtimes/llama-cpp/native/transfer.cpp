@@ -7,6 +7,7 @@
 #include "cases/fusion.hpp"
 #include "cases/raw-view-fusions.hpp"
 #include "cases/indexed-decode.hpp"
+#include "cases/indexed-iq3s-coacc.hpp"
 #include "cases/indexed-live-grid.hpp"
 #include "cases/indexed-q2.hpp"
 #include "cases/indexed-weight-windows.hpp"
@@ -34,6 +35,7 @@ int main() {
     fusion_cases::all();
     raw_view_fusion_cases::all();
     indexed_decode_cases::all();
+    indexed_iq3s_coacc_cases::all();
     indexed_live_grid_cases::all();
     indexed_q2_cases::all();
     indexed_weight_window_cases::all();
