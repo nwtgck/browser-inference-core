@@ -2022,19 +2022,27 @@ transpose with equivalent precision and dispatch behavior.
 - **Patches** `ggml-webgpu-loop-controller.patch` and
   `ggml-webgpu-loop-controller-context-normal.patch`, against llama.cpp
   `c212d25`. The profiling recipe already exposes the stock factory context.
+  The later `ggml-webgpu-loop-decode-geometry.patch` specializes the dispatch
+  against `7dca4a8daa`.
 - **Scope** Two contiguous F32 K64/M2304/T1 matrix-vector projections sharing a
   gate, followed by the exact TANH, MUL, SUB, TANH, MUL and ADD data dependencies.
   Both projections must select the existing 256-invocation, four-row vec4
   geometry. Preserve the stock operations for unrecognized graphs, other layouts
   and limits, partial overlaps, or observable intermediates. The shared view index
   accounts for raw view readers in other scheduler slices.
-- **Contract** Evaluate both projections with the same two-stage subgroup
-  reduction or workgroup tree as the stock operation. Evaluate the stock TANH
-  clamp and elementwise update formula. Bind disjoint ranges on the same device
+- **Contract** The fallback evaluates both projections with the two-stage
+  subgroup reduction or workgroup tree. With a fixed subgroup width of 16 or
+  32, subgroup zero covers all 16 input vectors, using its active lane rank
+  and count, and writes four rows without workgroup scratch or barriers.
+  The contiguous, aligned F32 K4608/M64/T1 gate projection selects 32
+  invocations in the four-row matvec shader on the same adapters. Its final
+  reduction strides over shared partials by the active subgroup lane count.
+  Both controller geometries use the stock TANH clamp and elementwise update
+  formula. Bind disjoint ranges on the same device
   allocation using consistent storage access. When the current input and the
   result have identical ranges, a single binding reads and writes each element
-  in place. The fused pass writes only the destination and uses workgroup-local
-  storage. WGSL permits FMA contraction across the fused MUL, SUB and ADD, so
+  in place. The fused pass writes only the destination. WGSL permits FMA
+  contraction across the fused MUL, SUB and ADD, so
   intermediate rounding can differ from the storage boundaries of separate
   passes. Subgroup packing and floating-point results can vary by adapter.
 - **Integration** The normal and profiling recipes embed the same dedicated
@@ -2042,12 +2050,10 @@ transpose with equivalent precision and dispatch behavior.
   matvec factory within the WebGPU backend.
 - **Validation and limits** Native encoder tests cover dispatch, bindings and
   parameters, ownership and closure. Dawn/llvmpipe replay compared the emitted
-  WGSL with stock, including non-finite inputs and cancellation. The 48-chain
-  replay shortened from 241.60 ms to 134.87 ms on llvmpipe reporting a subgroup
-  width of 32 with 16 active lanes. The Apple Metal adapter reported width 32,
-  and its active lane count, numerical results and model throughput remain
-  unmeasured. A separate 64-invocation prototype was tested at fixed subgroup
-  width 16. The production path uses the canonical 256-invocation geometry.
+  WGSL with stock, including non-finite inputs and cancellation. The direct
+  subgroup geometry was also checked at reported widths of 16 and 32, for
+  disjoint and in-place outputs. Physical GPU speed and full-model numerical
+  behavior require target-device measurements.
 - **Alternative** Retain the two projections and six pointwise passes.
 - **Removal** Retire when upstream fuses this graph with equivalent numerical,
   layout and lifetime behavior. Recheck the canonical matvec factory, reduction
