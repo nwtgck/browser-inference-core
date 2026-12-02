@@ -1235,6 +1235,24 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   upstream covers the same shapes and scale loads. Review the 17-byte
   MXFP4 block and subgroup mapping on upstream updates.
 
+## Independent indexed Q4_K decode
+
+- **Patch** `ggml-webgpu-indexed-q4-k-matvec.patch` against llama.cpp
+  `7dca4a8daa`. Apply after the existing independent indexed decode overlays.
+- **Scope** Admit single-token Q4_K with 256 experts and eight selections.
+  K2048/M512 uses one shared F32 input, and K512/M2048 uses per-slot input.
+  Require fixed width 32 or an advertised 8–32 range, and a validated single
+  weight binding. The existing cooperative path remains the fallback.
+- **Contract** Use four rows per independent subgroup and the existing virtual
+  lane mapping when the active width is smaller than 32. Keep the canonical
+  Q4_K decoder, binding layout, uniform ABI and buffer allocation. F32
+  reduction order may differ from the cooperative kernel.
+- **Validation and removal** Check encoder geometry, full bank bounds and
+  fallback in both modes. Replay the emitted WGSL with independent packed
+  dequantization, per-slot input, repeated or skipped IDs and padded grids.
+  Remove this selector overlay when upstream admits these shapes with
+  equivalent accuracy and dispatch performance.
+
 ## Aligned windows for oversized indexed weights
 
 - **Patches** `ggml-webgpu-indexed-weight-windows.patch` and

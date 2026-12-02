@@ -1,0 +1,26 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -482,7 +482,8 @@
+     const bool iq2_or_iq3_xxs = a->type == GGML_TYPE_IQ2_XXS || a->type == GGML_TYPE_IQ2_XS ||
+                                   a->type == GGML_TYPE_IQ2_S || a->type == GGML_TYPE_IQ3_XXS;
+     const bool mxfp4_or_q4_0 = a->type == GGML_TYPE_MXFP4 || a->type == GGML_TYPE_Q4_0;
+-    if ((!iq1 && !iq2_or_iq3_xxs && !mxfp4_or_q4_0 && a->type != GGML_TYPE_IQ3_S &&
++    const bool q4_k = a->type == GGML_TYPE_Q4_K;
++    if ((!iq1 && !iq2_or_iq3_xxs && !mxfp4_or_q4_0 && !q4_k && a->type != GGML_TYPE_IQ3_S &&
+          a->type != GGML_TYPE_Q5_1 && a->type != GGML_TYPE_IQ4_NL && a->type != GGML_TYPE_NVFP4 &&
+          a->type != GGML_TYPE_Q8_0 && a->type != GGML_TYPE_Q5_K && a->type != GGML_TYPE_Q2_0) ||
+         x->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 || ids->type != GGML_TYPE_I32 ||
+@@ -494,6 +495,13 @@
+         x->ne[2] != 1 || dst->ne[2] != 1 || ids->ne[1] != 1 || ids->ne[2] != 1 ||
+         a->ne[3] != 1 || x->ne[3] != 1 || dst->ne[3] != 1 || ids->ne[3] != 1) {
+         return false;
++    }
++    if (q4_k) {
++        const bool supported_width = sg == 32 && (sg_min == 8 || sg_min == 32);
++        const bool gate_up = a->ne[0] == 2048 && a->ne[1] == 512 && x->ne[1] == 1;
++        const bool down = a->ne[0] == 512 && a->ne[1] == 2048 && x->ne[1] == 8;
++        return !context.indexed_extra_weight_bindings && supported_width && a->ne[2] == 256 &&
++               dst->ne[1] == 8 && (gate_up || down);
+     }
+     if (a->type == GGML_TYPE_IQ3_S) {
+         return (sg == 16 || sg == 32 || sg == 64) &&
