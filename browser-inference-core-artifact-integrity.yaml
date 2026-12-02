@@ -64,7 +64,7 @@ source:
 manifest:
   path: manifest.json
   size: 1520
-  sha256: 80db073598998d4b1bc19b419e393e581393971361210996fc1ab3e00a0225fd
+  sha256: 493a0900b5c257bbbd5a6b0b0931df9389f661fca224875c72dcffbcdae1c609
   contents: |
     {
       "formatVersion": 6,
@@ -102,7 +102,7 @@ manifest:
         {
           "path": "runtimes/llama-cpp-browser-core/manifest.json",
           "bytes": 22959859,
-          "sha256": "31853588aa3323742bc672e1438cc59f7bdd28af9e297d81eeb5f5527afa883d"
+          "sha256": "06a2b834d1db17739f0d05fb05d38c20be845beb5d44b4729dc50eee1ad44f23"
         },
         {
           "path": "runtimes/speech-cpp-browser-core/manifest.json",
