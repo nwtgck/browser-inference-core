@@ -2428,24 +2428,29 @@ transpose with equivalent precision and dispatch behavior.
 - **Patches** `ggml-webgpu-dense-q4-swiglu.patch` against llama.cpp `c212d25ad`
   and `ggml-webgpu-dense-q4-swiglu-lfm.patch` against `07ba74babd`.
   The `ggml-webgpu-dense-q4-swiglu-7680.patch` extension targets `7dca4a8daa`
-  and applies after the dense Q2_0 fusion overlay.
+  and applies after the dense Q2_0 fusion overlay. Apply
+  `ggml-webgpu-dense-q4-swiglu-requested.patch` after the shape extension and
+  paired IQ3_S graph encoder overlay.
 - **Scope** Fuse two dense Q4_K × F32 matvecs with the same F32 input and
   their split SwiGLU into one dispatch. Admission covers K6656/M19968,
   K2048/M10752 and K2048/M7680, with one token, one batch, and ordinary
-  independent matvecs with fixed subgroup width 16 or 32. The encoder supplies the
-  dimensions in the uniform block. The four-row reduction and
-  the activation approximation follow the
-  ordinary shaders. The input sums for Q4_K minimum offsets are shared across
-  both projections without changing their accumulation order.
+  independent matvecs with either the same fixed subgroup width of 16 or 32,
+  or both requesting an explicit width of 16. The encoder supplies dimensions
+  in the uniform block. The four-row reduction and activation approximation
+  follow the ordinary shaders. The projections share input sums for Q4_K
+  minimum offsets while keeping the same accumulation order.
 - **Contract** Check the graph closure, raw view readers, GPUBuffer ownership,
   alignment and live ranges. Equivalent separate operations are available
   for other shapes, observable intermediate values, overlapping live ranges
   and rejected optional pipelines. Recheck the graph after cold creation,
-  invalidating the shared view index even when optional creation is rejected.
+  invalidating the shared view index and retrieving current operands before
+  encoding a fallback after an attempted creation.
 - **Integration** The normal and GPU-profiling recipes specialize the same
-  WGSL with the selected fixed subgroup width. The optional cache uses the
-  existing device generation and error scope handling. The public ABI and
-  GGML tensor storage format are unchanged.
+  WGSL. The explicit-width variant uses `@subgroup_size(16)` and a separate
+  cache entry. Keep the explicit width when retrying with ordinary weight
+  loads after rejection of the aligned variant. The optional cache uses the
+  existing device generation and error scopes. The public ABI and GGML
+  tensor storage format are unchanged.
 - **Validation and limits** The complete-provider contract checks dispatch,
   bindings, and fallback for raw views, aliasing and scope rejection. In a
   software WebGPU comparison over real-size packed Q4_K weights, the fused
@@ -2454,7 +2459,8 @@ transpose with equivalent precision and dispatch behavior.
   in a synthetic graph with the same weights. Physical-device and full-model throughput
   remain unmeasured.
   The K2048/M7680 extension reuses the same pipeline and adds adjacent
-  shape, binding-capacity, cache reuse and requested-width fallback checks.
+  shape and binding-capacity checks. Cover explicit-width cache isolation,
+  rejection to separate matvecs and replanning after a cold request.
   The emitted fused dispatch matched the independent full-shape numerical
   reference in software WebGPU replay with both reported widths.
 - **Alternative and removal** Use the two independent matvecs and separate

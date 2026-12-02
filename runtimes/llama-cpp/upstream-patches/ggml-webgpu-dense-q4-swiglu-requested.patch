@@ -1,0 +1,189 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -6558,20 +6558,25 @@
+     if ((node->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
+         return std::nullopt;
+     }
+-    if (node->op == GGML_OP_MUL_MAT_ID) {
+-        bool created = false;
++    bool created = false;
++    if (node->op == GGML_OP_MUL_MAT) {
++        if (auto fused = webgpu_dense_q4_swiglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
++            return fused;
++        }
++    } else if (node->op == GGML_OP_MUL_MAT_ID) {
+         if (auto fused = webgpu_iq3s_coacc::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
+             return fused;
+         }
+-        if (created) {
+-            // The optional pipeline attempt may have yielded to graph work.
+-            if (node_idx >= cgraph->n_nodes) {
+-                return std::nullopt;
+-            }
+-            node = cgraph->nodes[node_idx];
+-            if (!node || ggml_is_empty(node) || (node->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
+-                return std::nullopt;
+-            }
++    }
++    if (created) {
++        // The optional pipeline attempt may have yielded before the ordinary dispatch.
++        if (node_idx >= cgraph->n_nodes) {
++            return std::nullopt;
++        }
++        nodes = cgraph->nodes;
++        node = nodes[node_idx];
++        if (!node || ggml_is_empty(node) || (node->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
++            return std::nullopt;
+         }
+     }
+     WEBGPU_LOG_DEBUG("ggml_webgpu_encode(" << node << ", " << ggml_op_name(node->op) << ")");
+@@ -6620,7 +6625,6 @@
+                     return fused;
+                 }
+             }
+-            if (auto fused = webgpu_dense_q4_swiglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+             if (auto fused = webgpu_q4_geglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+             if (auto fused = webgpu_q8_sigmoid_mul::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+             if (auto fused = ggml_webgpu_f32_matvec_epilogue(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
+@@ -89,6 +89,7 @@
+     uint32_t input_width;
+     uint32_t output_width;
+     ggml_type weight_type;
++    bool requested_subgroup;
+ 
+     bool use_aligned_weight_header() const {
+         return weight_type == GGML_TYPE_Q4_K && input_width == 6656 && output_width == 19968;
+@@ -118,12 +119,16 @@
+         // Check the disjoint-binding key first. The physical check below
+         // establishes this assumption before entering the optional factory.
+         const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(ordinary, false, false);
+-        if (key.use_mmvq || key.num_cols != 1 || key.requested_subgroup_size || key.workgroup_size != workgroup ||
+-            (key.subgroup_size != 16 && key.subgroup_size != 32) ||
+-            (result.subgroup && result.subgroup != key.subgroup_size)) {
+-            return std::nullopt;
+-        }
+-        result.subgroup = key.subgroup_size;
++        const bool requested = key.requested_subgroup_size != 0;
++        const uint32_t subgroup = requested ? key.requested_subgroup_size : key.subgroup_size;
++        if (key.use_mmvq || key.num_cols != 1 || key.workgroup_size != workgroup ||
++            (requested ? result.weight_type != GGML_TYPE_Q4_K || subgroup != 16 || key.subgroup_size != 0 :
++                         (subgroup != 16 && subgroup != 32)) ||
++            (result.subgroup && (result.subgroup != subgroup || result.requested_subgroup != requested))) {
++            return std::nullopt;
++        }
++        result.subgroup = subgroup;
++        result.requested_subgroup = requested;
+     }
+     static_assert(WEBGPU_MUL_MAT_VEC_K_Q_OUTPUTS_PER_WG == rows_per_subgroup);
+     const uint32_t output_tile = workgroup / result.subgroup * rows_per_subgroup;
+@@ -155,18 +160,19 @@
+ }
+ 
+ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, ggml_cgraph & graph, int index,
+-                                               webgpu_fusion_view_sources & views, int & consumed) {
++                                               webgpu_fusion_view_sources & views, int & consumed, bool & created) {
++    created = false;
+     auto dispatch = plan(ctx, graph, index, views);
+     if (!dispatch) {
+         return std::nullopt;
+     }
+-    bool created = false;
+     const uint32_t subgroup = dispatch->subgroup;
++    const bool requested_subgroup = dispatch->requested_subgroup;
+     const auto weight_type = dispatch->weight_type;
+     const bool aligned_header = dispatch->use_aligned_weight_header();
+     auto pipeline = weight_type == GGML_TYPE_Q2_0
+         ? ctx->shader_lib->get_dense_q2_swiglu_pipeline(subgroup, created)
+-        : ctx->shader_lib->get_dense_q4_swiglu_pipeline(subgroup, aligned_header, created);
++        : ctx->shader_lib->get_dense_q4_swiglu_pipeline(subgroup, requested_subgroup, aligned_header, created);
+     if (created) {
+         // A cold optional attempt can yield even when it returns no pipeline.
+         // Refresh the shared view index before this or a later fusion uses it.
+@@ -177,8 +183,8 @@
+     }
+     if (created) {
+         dispatch = plan(ctx, graph, index, views);
+-        if (!dispatch || dispatch->subgroup != subgroup || dispatch->weight_type != weight_type ||
+-            dispatch->use_aligned_weight_header() != aligned_header) {
++        if (!dispatch || dispatch->subgroup != subgroup || dispatch->requested_subgroup != requested_subgroup ||
++            dispatch->weight_type != weight_type || dispatch->use_aligned_weight_header() != aligned_header) {
+             return std::nullopt;
+         }
+     }
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -3210,22 +3210,29 @@
+         return pipeline;
+     }
+ 
+-    webgpu_pipeline get_dense_q4_swiglu_pipeline(uint32_t subgroup, bool aligned_header, bool & created) {
++    webgpu_pipeline get_dense_q4_swiglu_pipeline(uint32_t subgroup, bool requested_subgroup, bool aligned_header,
++                                               bool & created) {
++        created = false;
+         require_healthy_device();
+-        GGML_ASSERT(subgroup == 16 || subgroup == 32);
++        GGML_ASSERT(requested_subgroup ? subgroup == 16 : (subgroup == 16 || subgroup == 32));
+         if (!optional_dense_swiglu) {
+             optional_dense_swiglu = std::make_unique<dense_swiglu_cache_type>(
+                 optional_device->control, optional_device->generation);
+         }
+         try {
+-            // Preserve the existing width-only keys for the ordinary shader.
+             constexpr uint32_t aligned_header_key_bit = 1u << 6;
++            constexpr uint32_t requested_subgroup_key_bit = 1u << 7;
++            const uint32_t standard_key = subgroup | (requested_subgroup ? requested_subgroup_key_bit : 0u);
+             const auto select_pipeline = [&](uint32_t key) {
+                 return optional_dense_swiglu->select(key, true,
+                     [&] {
+                         created = true;
+                         std::vector<std::string> defines = {"LOGICAL_SUBGROUP_WIDTH=" + std::to_string(subgroup)};
+                         std::string variant = "dense_q4_swiglu_r4_sg" + std::to_string(subgroup);
++                        if (requested_subgroup) {
++                            defines.push_back("REQUESTED_SUBGROUP_SIZE=" + std::to_string(subgroup));
++                            variant += "_requested" + std::to_string(subgroup);
++                        }
+                         if ((key & aligned_header_key_bit) != 0u) {
+                             defines.push_back("DENSE_Q4_SWIGLU_ALIGNED_HEADER");
+                             variant += "_aligned_header";
+@@ -3236,13 +3243,13 @@
+                     [] { return webgpu_pipeline{}; }).pipeline;
+             };
+             if (aligned_header) {
+-                const uint32_t aligned_key = subgroup | aligned_header_key_bit;
++                const uint32_t aligned_key = standard_key | aligned_header_key_bit;
+                 auto pipeline = select_pipeline(aligned_key);
+                 if (pipeline.pipeline || !optional_dense_swiglu->rejected(aligned_key)) {
+                     return pipeline;
+                 }
+             }
+-            return select_pipeline(subgroup);
++            return select_pipeline(standard_key);
+         } catch (const std::exception & error) {
+             GGML_ABORT("ggml_webgpu: optional dense Q4 SwiGLU pipeline is terminal: %s", error.what());
+         }
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+@@ -1,7 +1,10 @@
+ enable subgroups;
++#ifdef REQUESTED_SUBGROUP_SIZE
++enable subgroup_size_control;
++#endif
+ enable f16;
+ 
+-// LOGICAL_SUBGROUP_WIDTH is the checked fixed subgroup width for the unchanged accumulator.
++// LOGICAL_SUBGROUP_WIDTH is the fixed or requested subgroup width for the accumulator.
+ // The actual workgroup has 128 invocations.
+ 
+ fn get_byte(value: u32, index: u32) -> u32 {
+@@ -398,6 +401,9 @@
+ }
+ 
+ @compute @workgroup_size(128)
++#ifdef REQUESTED_SUBGROUP_SIZE
++@subgroup_size(REQUESTED_SUBGROUP_SIZE)
++#endif
+ fn main(
+     @builtin(workgroup_id) wg_id: vec3<u32>,
+     @builtin(num_workgroups) num_wg: vec3<u32>,

@@ -16,9 +16,10 @@ enum class Guard {
     rows_above,
     storage_binding_limit,
     physical_buffer_limit,
-    requested16,
     subgroup_range,
     cold_raw_view,
+    cold_input_change,
+    cold_width_request_change,
     cold_shape_change,
     rejection,
     aligned_rejection
@@ -28,7 +29,7 @@ static void configure(transfer_cases::Backend & gpu, uint32_t subgroup, bool var
     auto & global = *gpu.context->global_ctx;
     auto & caps = global.capabilities;
     caps.supports_subgroups = true;
-    caps.min_subgroup_size = variable_subgroup ? 16 : subgroup;
+    caps.min_subgroup_size = variable_subgroup ? 8 : subgroup;
     caps.max_subgroup_size = subgroup;
     caps.limits.maxStorageBufferBindingSize = 128 * 1024 * 1024;
     caps.limits.maxBufferSize = 256 * 1024 * 1024;
@@ -38,10 +39,17 @@ static void configure(transfer_cases::Backend & gpu, uint32_t subgroup, bool var
     arena.init(global.device, WEBGPU_PARAMS_BUF_SIZE_BYTES, 74, 256);
 }
 
+static void configure_requested16(transfer_cases::Backend & gpu) {
+    configure(gpu, 32, true);
+    gpu.context->global_ctx->capabilities.subgroup_size_control_enabled = true;
+}
+
 static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_width, int64_t m,
                       unsigned warm_pipeline = 0, ggml_type weight_type = GGML_TYPE_Q4_K) {
     const bool q2 = weight_type == GGML_TYPE_Q2_0;
-    const uint32_t subgroup = gpu.context->global_ctx->capabilities.max_subgroup_size;
+    auto & caps = gpu.context->global_ctx->capabilities;
+    const bool requested = !q2 && caps.subgroup_size_control_enabled;
+    const uint32_t subgroup = requested ? 16 : caps.max_subgroup_size;
     const int64_t k = guard == Guard::shape ? input_width - 256 : input_width;
     if (guard == Guard::rows_below) {
         --m;
@@ -144,6 +152,16 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
                      webgpu_fusion_view_sources(slice).contains(root));
     };
 
+    if (requested) {
+        for (auto * projection : {gate, up}) {
+            const auto ordinary =
+                ggml_webgpu_mat_context(gpu.context, projection->src[0], projection->src[1], projection);
+            const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(ordinary, false, false);
+            BICORE_CHECK(!key.use_mmvq && key.num_cols == 1 && key.workgroup_size == 128 && key.subgroup_size == 0 &&
+                         key.requested_subgroup_size == 16);
+        }
+    }
+
     const auto run = [&](bool fused) {
         commands = {};
         BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, &slice) == GGML_STATUS_SUCCESS);
@@ -170,14 +188,18 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
             BICORE_CHECK(first.pipeline.Get()->name.starts_with(prefix) &&
                          pipeline_at(1).pipeline.Get()->name.starts_with(prefix) &&
                          pipeline_at(2).pipeline.Get()->name == "glu_swiglu_f32_split");
-            if (guard == Guard::requested16) {
-                const auto ordinary = ggml_webgpu_mat_context(gpu.context, gate_weight, x, gate);
-                const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(ordinary, false, false);
-                BICORE_CHECK(key.subgroup_size == 0 && key.requested_subgroup_size == 16);
+            if (requested) {
                 const auto expected = "mul_mat_vec_q4_K_f32_requested16_independent_sg16_wg128";
-                BICORE_CHECK(pipeline_at(0).pipeline.Get()->name == expected &&
-                             pipeline_at(1).pipeline.Get()->name == expected);
-                BICORE_CHECK(commands.dispatches[0].x == 240 && commands.dispatches[1].x == 240);
+                for (size_t i = 0; i < 2; ++i) {
+                    const auto & ordinary = commands.dispatches[i];
+                    BICORE_CHECK(pipeline_at(i).pipeline.Get()->name == expected && ordinary.x == workgroups &&
+                                 ordinary.y == 1 && ordinary.z == 1);
+                }
+            }
+            if (guard == Guard::cold_input_change) {
+                BICORE_CHECK(first.bindings[1].buffer.Get() == ggml_webgpu_tensor_buf(input).Get() &&
+                             first.bindings[1].buffer.Get() != ggml_webgpu_tensor_buf(x).Get() &&
+                             first.bindings[1].offset == ggml_webgpu_tensor_align_offset(gpu.context, input));
             }
             if (q2 && (guard == Guard::different_input || guard == Guard::observed_projection ||
                        guard == Guard::halfword_weight_view)) {
@@ -193,7 +215,10 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
         const auto & dispatch = commands.dispatches.front();
         const bool aligned_header = !q2 && input_width == 6656 && guard != Guard::aligned_rejection;
         const std::string prefix = q2 ? "dense_q2_swiglu_r4_sg" : "dense_q4_swiglu_r4_sg";
-        const auto name = prefix + std::to_string(subgroup) + (aligned_header ? "_aligned_header" : "");
+        const auto name = prefix + std::to_string(subgroup) + (requested ? "_requested16" : "") +
+                          (aligned_header ? "_aligned_header" : "");
+        const auto & code = first.pipeline.Get()->code;
+        BICORE_CHECK((code.find("@subgroup_size(16)") != std::string::npos) == requested);
         BICORE_CHECK(first.pipeline.Get()->name == name && dispatch.x == workgroups && dispatch.y == 1 &&
                      dispatch.z == 1);
         BICORE_CHECK(first.bindings.size() == 5);
@@ -261,8 +286,9 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
         webgpu_fusion_view_sources views(slice);
         const auto previous_created = created;
         int consumed = 1;
+        bool made = false;
         commands = {};
-        BICORE_CHECK(!webgpu_dense_q4_swiglu::encode(gpu.context, slice, 0, views, consumed));
+        BICORE_CHECK(!webgpu_dense_q4_swiglu::encode(gpu.context, slice, 0, views, consumed, made) && !made);
         BICORE_CHECK(commands.dispatches.empty() && consumed == 1 && pushes == before && created == previous_created);
         limits.maxStorageBufferBindingSize = original_limit;
         buffer.Get()->logical_size = original_override;
@@ -274,14 +300,20 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
         on_wait_once = [&] { append_late_reader(x); };
         inject = WGPUErrorType_Validation;
         int consumed = 1;
+        bool made = false;
         commands = {};
-        BICORE_CHECK(!webgpu_dense_q4_swiglu::encode(gpu.context, slice, 0, views, consumed));
+        BICORE_CHECK(!webgpu_dense_q4_swiglu::encode(gpu.context, slice, 0, views, consumed, made) && made);
         BICORE_CHECK(commands.dispatches.empty() && consumed == 1 && views.contains(x));
         BICORE_CHECK(!on_wait_once && pushes == before + 3 && inject == WGPUErrorType_NoError);
         // The new reader observes an input, so the next eligible graph still
-        // reaches the cached rejection.
+        // reaches the cached fusion rejection. The ordinary requested pipeline has its own first attempt.
         run(false);
-        BICORE_CHECK(pushes == before + 3);
+        const auto after_fallback = before + (requested ? 6 : 3);
+        BICORE_CHECK(pushes == after_fallback);
+        if (requested) {
+            run(false);
+            BICORE_CHECK(pushes == after_fallback);
+        }
     } else if (guard == Guard::aligned_rejection) {
         inject = WGPUErrorType_Validation;
         pipeline = run(true);
@@ -294,6 +326,28 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
         BICORE_CHECK(!on_wait_once && pushes == before + 3);
         run(false);
         BICORE_CHECK(pushes == before + 3);
+    } else if (guard == Guard::cold_input_change) {
+        BICORE_CHECK(requested && !reversed);
+        on_wait_once = [&] { gate->src[1] = input; };
+        inject = WGPUErrorType_Validation;
+        run(false);
+        BICORE_CHECK(!on_wait_once && gate->src[1] == input && pushes == before + 6);
+        run(false);
+        BICORE_CHECK(pushes == before + 6);
+    } else if (guard == Guard::cold_width_request_change) {
+        BICORE_CHECK(requested);
+        webgpu_fusion_view_sources views(slice);
+        on_wait_once = [&] {
+            caps.min_subgroup_size = caps.max_subgroup_size = 16;
+            caps.subgroup_size_control_enabled = false;
+            const auto replanned = webgpu_dense_q4_swiglu::plan(gpu.context, slice, 0, views);
+            BICORE_CHECK(replanned && replanned->subgroup == subgroup && !replanned->requested_subgroup);
+        };
+        int consumed = 1;
+        bool made = false;
+        commands = {};
+        BICORE_CHECK(!webgpu_dense_q4_swiglu::encode(gpu.context, slice, 0, views, consumed, made) && made);
+        BICORE_CHECK(!on_wait_once && consumed == 1 && commands.dispatches.empty() && pushes == before + 3);
     } else if (guard == Guard::cold_shape_change) {
         webgpu_fusion_view_sources views(slice);
         on_wait_once = [&] {
@@ -316,13 +370,14 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
             BICORE_CHECK(replanned && replanned->subgroup == subgroup && replanned->input_width == 2048);
         };
         int consumed = 1;
+        bool made = false;
         commands = {};
-        BICORE_CHECK(!webgpu_dense_q4_swiglu::encode(gpu.context, slice, 0, views, consumed));
+        BICORE_CHECK(!webgpu_dense_q4_swiglu::encode(gpu.context, slice, 0, views, consumed, made) && made);
         BICORE_CHECK(!on_wait_once && consumed == 1 && commands.dispatches.empty() && pushes == before + 3);
     } else {
         const bool fused = guard == Guard::ordinary || guard == Guard::reversed || guard == Guard::final_view;
         pipeline = run(fused);
-        const auto expected_pushes = before + ((fused && !warm_pipeline) || guard == Guard::requested16 ? 3 : 0);
+        const auto expected_pushes = before + (fused && !warm_pipeline ? 3 : 0);
         BICORE_CHECK(pushes == expected_pushes && (!warm_pipeline || pipeline == warm_pipeline));
         if (guard == Guard::ordinary) {
             const auto created_after_cold = created;
@@ -337,19 +392,13 @@ static void graph(uint32_t subgroup, Guard guard, int64_t input_width = 6656, in
                   ggml_type weight_type = GGML_TYPE_Q4_K) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     configure(gpu, subgroup, guard == Guard::subgroup_range);
-    if (guard == Guard::requested16) {
-        auto & caps = gpu.context->global_ctx->capabilities;
-        caps.min_subgroup_size = 8;
-        caps.max_subgroup_size = 32;
-        caps.subgroup_size_control_enabled = true;
-    }
     graph(gpu, guard, input_width, m, 0, weight_type);
 }
 
-static void cache_lifecycle(uint32_t subgroup, bool q2 = false) {
+static void cache_lifecycle(uint32_t subgroup, bool q2 = false, bool requested = false) {
     const auto get_pipeline = [&](ggml_webgpu_shader_lib & library, bool & made) {
         return q2 ? library.get_dense_q2_swiglu_pipeline(subgroup, made)
-                  : library.get_dense_q4_swiglu_pipeline(subgroup, true, made);
+                  : library.get_dense_q4_swiglu_pipeline(subgroup, requested, true, made);
     };
     auto context = recording_context();
     auto & library = *context->shader_lib;
@@ -393,10 +442,10 @@ static void q2_q4_cache_isolation(uint32_t subgroup) {
     BICORE_CHECK(pushes == before + 3 && inject == WGPUErrorType_NoError);
     made = false;
     BICORE_CHECK(!library.get_dense_q2_swiglu_pipeline(subgroup, made).pipeline && !made && pushes == before + 3);
-    const auto q4_aligned = library.get_dense_q4_swiglu_pipeline(subgroup, true, made);
+    const auto q4_aligned = library.get_dense_q4_swiglu_pipeline(subgroup, false, true, made);
     BICORE_CHECK(q4_aligned.pipeline && made && q4_aligned.pipeline.Get()->name == q4_name + "_aligned_header");
     made = false;
-    const auto q4_canonical = library.get_dense_q4_swiglu_pipeline(subgroup, false, made);
+    const auto q4_canonical = library.get_dense_q4_swiglu_pipeline(subgroup, false, false, made);
     BICORE_CHECK(q4_canonical.pipeline && made && q4_canonical.pipeline.Get()->name == q4_name);
     const uint32_t other_subgroup = subgroup == 16 ? 32 : 16;
     made = false;
@@ -408,18 +457,96 @@ static void q2_q4_cache_isolation(uint32_t subgroup) {
     auto & reverse_library = *reverse->shader_lib;
     made = false;
     inject = WGPUErrorType_Validation;
-    const auto q4_fallback = reverse_library.get_dense_q4_swiglu_pipeline(subgroup, true, made);
+    const auto q4_fallback = reverse_library.get_dense_q4_swiglu_pipeline(subgroup, false, true, made);
     BICORE_CHECK(q4_fallback.pipeline && made && q4_fallback.pipeline.Get()->name == q4_name);
     BICORE_CHECK(inject == WGPUErrorType_NoError);
     made = false;
     const auto q2 = reverse_library.get_dense_q2_swiglu_pipeline(subgroup, made);
     BICORE_CHECK(q2.pipeline && made && q2.pipeline.Get()->name == "dense_q2_swiglu_r4_sg" + std::to_string(subgroup));
     made = false;
-    const auto q4_warm = reverse_library.get_dense_q4_swiglu_pipeline(subgroup, true, made);
+    const auto q4_warm = reverse_library.get_dense_q4_swiglu_pipeline(subgroup, false, true, made);
     BICORE_CHECK(q4_warm.pipeline.Get() == q4_fallback.pipeline.Get() && !made && futures.empty());
 }
 
+static void requested_cache_isolation() {
+    auto context = recording_context();
+    auto & library = *context->shader_lib;
+    bool made = false;
+    const auto before = pushes;
+    const auto fixed_standard = library.get_dense_q4_swiglu_pipeline(16, false, false, made);
+    BICORE_CHECK(fixed_standard.pipeline && made);
+    const auto fixed_aligned = library.get_dense_q4_swiglu_pipeline(16, false, true, made);
+    BICORE_CHECK(fixed_aligned.pipeline && made && fixed_aligned.pipeline.Get() != fixed_standard.pipeline.Get());
+    const auto requested_standard = library.get_dense_q4_swiglu_pipeline(16, true, false, made);
+    BICORE_CHECK(requested_standard.pipeline && made &&
+                 requested_standard.pipeline.Get()->name == "dense_q4_swiglu_r4_sg16_requested16");
+    const auto requested_aligned = library.get_dense_q4_swiglu_pipeline(16, true, true, made);
+    BICORE_CHECK(requested_aligned.pipeline && made &&
+                 requested_aligned.pipeline.Get()->name == "dense_q4_swiglu_r4_sg16_requested16_aligned_header");
+    BICORE_CHECK(pushes == before + 12);
+    BICORE_CHECK(library.get_dense_q4_swiglu_pipeline(16, true, true, made).pipeline.Get() ==
+                     requested_aligned.pipeline.Get() &&
+                 !made);
+    BICORE_CHECK(library.get_dense_q4_swiglu_pipeline(16, false, false, made).pipeline.Get() ==
+                     fixed_standard.pipeline.Get() &&
+                 !made && pushes == before + 12);
+
+    auto rejected = recording_context();
+    auto & rejected_library = *rejected->shader_lib;
+    inject = WGPUErrorType_Validation;
+    BICORE_CHECK(!rejected_library.get_dense_q4_swiglu_pipeline(16, true, false, made).pipeline && made);
+    BICORE_CHECK(inject == WGPUErrorType_NoError && pushes == before + 15);
+    inject = WGPUErrorType_Validation;
+    BICORE_CHECK(!rejected_library.get_dense_q4_swiglu_pipeline(16, true, true, made).pipeline && made);
+    BICORE_CHECK(inject == WGPUErrorType_NoError && pushes == before + 18);
+    // Both requested entries were refused, even when the equivalent fixed entries exist.
+    BICORE_CHECK(rejected_library.get_dense_q4_swiglu_pipeline(16, false, false, made).pipeline && made);
+    BICORE_CHECK(rejected_library.get_dense_q4_swiglu_pipeline(16, false, true, made).pipeline && made);
+    BICORE_CHECK(!rejected_library.get_dense_q4_swiglu_pipeline(16, true, true, made).pipeline && !made &&
+                 pushes == before + 24 && futures.empty());
+}
+
+static void requested_graphs() {
+    {
+        transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+        configure_requested16(gpu);
+        const auto short_pipeline = graph(gpu, Guard::ordinary, 2048, 7680);
+        BICORE_CHECK(short_pipeline && graph(gpu, Guard::ordinary, 2048, 10752, short_pipeline) == short_pipeline);
+        BICORE_CHECK(graph(gpu, Guard::ordinary, 6656, 19968) != short_pipeline);
+    }
+    {
+        transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+        configure_requested16(gpu);
+        const auto fallback = graph(gpu, Guard::aligned_rejection, 6656, 19968);
+        BICORE_CHECK(fallback && graph(gpu, Guard::ordinary, 2048, 7680, fallback) == fallback);
+    }
+    {
+        transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+        configure_requested16(gpu);
+        graph(gpu, Guard::rejection, 2048, 7680);
+    }
+    {
+        transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+        configure_requested16(gpu);
+        graph(gpu, Guard::cold_input_change, 2048, 7680);
+    }
+    {
+        transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+        configure_requested16(gpu);
+        graph(gpu, Guard::cold_width_request_change, 2048, 7680);
+        graph(gpu, Guard::ordinary, 2048, 7680);
+    }
+    {
+        transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+        configure_requested16(gpu);
+        graph(gpu, Guard::subgroup_range, 5120, 17408, 0, GGML_TYPE_Q2_0);
+    }
+}
+
 static void all() {
+    cache_lifecycle(16, false, true);
+    requested_cache_isolation();
+    requested_graphs();
     for (const uint32_t subgroup : {16u, 32u}) {
         cache_lifecycle(subgroup);
         cache_lifecycle(subgroup, true);
@@ -457,7 +584,7 @@ static void all() {
     for (const auto guard :
          {Guard::different_input, Guard::observed_projection, Guard::raw_view, Guard::live_alias, Guard::shape,
           Guard::rows_below, Guard::rows_above, Guard::subgroup_range, Guard::storage_binding_limit,
-          Guard::physical_buffer_limit, Guard::requested16, Guard::cold_raw_view, Guard::rejection}) {
+          Guard::physical_buffer_limit, Guard::cold_raw_view, Guard::rejection}) {
         graph(32, guard, 2048, 7680);
     }
     graph(16, Guard::ordinary, 5120, 17408, GGML_TYPE_Q2_0);
