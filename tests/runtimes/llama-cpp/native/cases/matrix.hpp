@@ -719,6 +719,14 @@ static void all(const std::filesystem::path & output) {
     cases.push_back(four_rows(10240, 128, 4608, true));
     cases.push_back(four_rows(10240, 129, 4608, false));
     cases.push_back(four_rows(10236, 128, 4608, false));
+    for (const auto rows : {2, 3}) {
+        for (const auto columns : {19, 128}) {
+            auto partial_rows = f32(10240, rows, columns, 4608, false);
+            partial_rows.expected_small_m = 4;
+            partial_rows.expected_grid_x = CEIL_DIV(columns, 32);
+            cases.push_back(partial_rows);
+        }
+    }
     const auto bf16_half = [&](int64_t k, int64_t m, int64_t n, uint32_t shared, bool packed) {
         auto test = m == 4 ? four_rows(k, n, shared, packed) : f32(k, m, n, shared, packed);
         test.left = GGML_TYPE_BF16;
