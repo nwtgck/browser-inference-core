@@ -1,0 +1,195 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2025,6 +2025,7 @@
+     bool      activation_vec4;
+     bool      iq3_stream_columns;
+     bool      nvfp4_stream_columns;
++    bool      iq4_stream_row_pairs;
+     bool      prefill_row_vectors;
+ 
+     bool operator==(const ggml_webgpu_mul_mat_id_pipeline_key & other) const {
+@@ -2034,7 +2035,8 @@
+                f32_accumulator == other.f32_accumulator && tile_k == other.tile_k && tile_m == other.tile_m &&
+                extra_weight_bindings == other.extra_weight_bindings && iq4_paired_half == other.iq4_paired_half &&
+                activation_vec4 == other.activation_vec4 && iq3_stream_columns == other.iq3_stream_columns &&
+-               nvfp4_stream_columns == other.nvfp4_stream_columns && prefill_row_vectors == other.prefill_row_vectors;
++               nvfp4_stream_columns == other.nvfp4_stream_columns &&
++               iq4_stream_row_pairs == other.iq4_stream_row_pairs && prefill_row_vectors == other.prefill_row_vectors;
+     }
+ };
+ 
+@@ -2056,6 +2058,7 @@
+         ggml_webgpu_hash_combine(seed, key.activation_vec4);
+         ggml_webgpu_hash_combine(seed, key.iq3_stream_columns);
+         ggml_webgpu_hash_combine(seed, key.nvfp4_stream_columns);
++        ggml_webgpu_hash_combine(seed, key.iq4_stream_row_pairs);
+         ggml_webgpu_hash_combine(seed, key.prefill_row_vectors);
+         return seed;
+     }
+@@ -4571,14 +4574,25 @@
+             ((tokens >= 2 && tokens <= 32) || wide_gate_prefill) &&
+             context.wg_mem_limit_bytes >= stream_shared_bytes;
+         // Four 1152-value activation columns fit in the existing 128-row staging area.
+-        const uint32_t nvfp4_stream_shared_bytes = wide_m_shared_bytes +
++        const uint32_t wide_stream_shared_bytes = wide_m_shared_bytes +
+                                                   sizeof(ggml_fp16_t) * key.tile_k * wide_rows + 16u;
+         key.nvfp4_stream_columns = key.src0_type == GGML_TYPE_NVFP4 && key.f32_accumulator && key.activation_vec4 &&
+             k == 1152 && m == 2304 && key.n_experts == 128 && (key.tile_k == 32 || key.tile_k == 64) &&
+             tokens >= 5 && tokens <= 128 && context.max_wg_size >= grouped_threads &&
+-            context.wg_mem_limit_bytes >= nvfp4_stream_shared_bytes && context.indexed_src0_aligned &&
++            context.wg_mem_limit_bytes >= wide_stream_shared_bytes && context.indexed_src0_aligned &&
+             !context.src0->view_src && ggml_is_contiguous(context.src0) && context.src0->ne[3] == 1 &&
+             context.src1->ne[0] == k && context.src1->ne[1] == 8 && context.src1->ne[2] == tokens &&
++            context.src1->ne[3] == 1 && ids && ids->type == GGML_TYPE_I32 && ids->ne[0] == 8 &&
++            ids->ne[1] == tokens && ids->ne[2] == 1 && ids->ne[3] == 1 && context.dst->type == GGML_TYPE_F32 &&
++            context.dst->ne[0] == m && context.dst->ne[1] == 8 && context.dst->ne[3] == 1;
++        // Two 512-value panels of four half activations reuse the existing
++        // 128-row weight staging space. The uniform column count needs 16 bytes.
++        key.iq4_stream_row_pairs = key.iq4_paired_half && key.activation_vec4 && !key.f32_accumulator &&
++            key.tile_k == 32 && tokens == 128 &&
++            context.max_wg_size >= grouped_threads && context.wg_mem_limit_bytes >= wide_stream_shared_bytes &&
++            context.indexed_src0_aligned && !context.src0->view_src && ggml_is_contiguous(context.src0) &&
++            ggml_webgpu_indexed_wide_prefill_shape(context.src0, context.src1, false, key.extra_weight_bindings) &&
++            context.src0->ne[3] == 1 && context.src1->ne[0] == k && context.src1->ne[2] == tokens &&
+             context.src1->ne[3] == 1 && ids && ids->type == GGML_TYPE_I32 && ids->ne[0] == 8 &&
+             ids->ne[1] == tokens && ids->ne[2] == 1 && ids->ne[3] == 1 && context.dst->type == GGML_TYPE_F32 &&
+             context.dst->ne[0] == m && context.dst->ne[1] == 8 && context.dst->ne[3] == 1;
+@@ -4731,6 +4745,10 @@
+         if (key.nvfp4_stream_columns) {
+             defines.push_back("BICORE_NVFP4_STREAM_COLUMNS");
+             variant += "_nvfp4_stream4";
++        }
++        if (key.iq4_stream_row_pairs) {
++            defines.push_back("BICORE_IQ4_STREAM_ROW_PAIRS");
++            variant += "_iq4_stream_row_pairs";
+         }
+         if (key.activation_vec4) {
+             defines.push_back("BICORE_INDEXED_ACTIVATION_VEC4");
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+@@ -280,6 +280,90 @@
+ }
+ #endif
+ 
++#ifdef BICORE_IQ4_STREAM_ROW_PAIRS
++var<workgroup> iq4_stream_count: u32;
++
++struct Iq4StreamSums {
++    first: vec4<f16>,
++    second: vec4<f16>,
++}
++
++fn iq4_stream_stage(thread_id: u32, columns: u32, panels: u32, k_base: u32, k_count: u32) {
++    for (var packet = thread_id; packet < (k_count / 4u) * panels; packet += TOTAL_WORKGROUP_SIZE) {
++        let panel = packet % panels;
++        let k = (packet / panels) * 4u;
++        var x: array<vec4<f16>, 4>;
++        for (var c = 0u; c < 4u; c++) {
++            let col = panel * 4u + c;
++            if (col < columns) {
++                x[c] = vec4<f16>(src1[(gathered_src1_offset[col] + k_base + k) / 4u]);
++            }
++        }
++        let at = k * panels + panel;
++        weight_vectors[at] = vec4<f16>(x[0].x, x[1].x, x[2].x, x[3].x);
++        weight_vectors[at + panels] = vec4<f16>(x[0].y, x[1].y, x[2].y, x[3].y);
++        weight_vectors[at + 2u * panels] = vec4<f16>(x[0].z, x[1].z, x[2].z, x[3].z);
++        weight_vectors[at + 3u * panels] = vec4<f16>(x[0].w, x[1].w, x[2].w, x[3].w);
++    }
++}
++
++
++struct Iq4StreamRows {
++    a: Iq4StreamSums,
++    b: Iq4StreamSums,
++}
++
++fn iq4_stream_decode(word: u32, scale: f32, use_half: bool, phase: u32) -> vec4<f16> {
++    let value = iq4_pair_codes(word, phase);
++    if (use_half) {
++        return f16(scale) * vec4<f16>(value);
++    }
++    return vec4<f16>(scale * value);
++}
++
++fn iq4_stream_chunk(first_row: u32, batch: u32, k_base: u32, k_count: u32,
++                    prior: Iq4StreamRows) -> Iq4StreamRows {
++    var sums = prior;
++    for (var k = 0u; k < k_count; k += 32u) {
++        let block = batch + first_row * params.stride_01 + (k_base + k) / 32u;
++        let first = block * 18u;
++        let second = first + TOTAL_WORKGROUP_SIZE * params.stride_01 * 18u;
++        let scale_a = load_f16_as_f32_at_src0(first);
++        let scale_b = load_f16_as_f32_at_src0(second);
++        let mag_a = abs(scale_a);
++        let mag_b = abs(scale_b);
++        let use_half_a = mag_a >= 0.00006103515625 && mag_a <= 512.0;
++        let use_half_b = mag_b >= 0.00006103515625 && mag_b <= 512.0;
++        var words_a: array<u32, 4>;
++        var words_b: array<u32, 4>;
++        for (var word = 0u; word < 4u; word++) {
++            words_a[word] = load_u32_at_src0(first + 2u + 4u * word);
++            words_b[word] = load_u32_at_src0(second + 2u + 4u * word);
++        }
++        for (var phase = 0u; phase < 2u; phase++) {
++            for (var word = 0u; word < 4u; word++) {
++                let wa = iq4_stream_decode(words_a[word], scale_a, use_half_a, phase * 4u);
++                let wb = iq4_stream_decode(words_b[word], scale_b, use_half_b, phase * 4u);
++                let at = (k + 16u * phase + 4u * word) * 2u;
++                for (var elem = 0u; elem < 4u; elem++) {
++                    let left = weight_vectors[at + elem * 2u];
++                    let right = weight_vectors[at + elem * 2u + 1u];
++                    sums.a.first += wa[elem] * left;
++                    sums.a.second += wa[elem] * right;
++                    sums.b.first += wb[elem] * left;
++                    sums.b.second += wb[elem] * right;
++                }
++            }
++        }
++    }
++    return sums;
++}
++
++const IQ4_STREAM_K = 512u;
++const_assert 2u * TOTAL_WORKGROUP_SIZE == WORKGROUP_SIZE_M * TILE_M;
++const_assert 2u * IQ4_STREAM_K <= TILE_SRC0_SHMEM / 4u;
++#endif
++
+ @compute @workgroup_size(TOTAL_WORKGROUP_SIZE)
+ fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
+         @builtin(local_invocation_id) local_id: vec3<u32>,
+@@ -376,6 +460,34 @@
+             let sums = nvfp4_stream_row(row, src0_batch_offset, columns);
+             for (var c = 0u; c < columns; c++) {
+                 dst[gathered_dst_offset[c] + row] = sums[c];
++            }
++        }
++        return;
++    }
++#elif defined(BICORE_IQ4_STREAM_ROW_PAIRS)
++    if (thread_id == 0u) {
++        iq4_stream_count = rest_token_n;
++    }
++    let columns = workgroupUniformLoad(&iq4_stream_count);
++    if (columns >= 7u && columns <= 8u) {
++        let panels = 2u;
++        var result: Iq4StreamRows;
++        let row0 = offset_wg_m + thread_id;
++        for (var k_base = 0u; k_base < params.k; k_base += IQ4_STREAM_K) {
++            let k_count = min(params.k - k_base, IQ4_STREAM_K);
++            iq4_stream_stage(thread_id, columns, panels, k_base, k_count);
++            workgroupBarrier();
++            result = iq4_stream_chunk(row0, src0_batch_offset, k_base, k_count, result);
++            workgroupBarrier();
++        }
++        let sums = array<Iq4StreamSums, 2>(result.a, result.b);
++        for (var r = 0u; r < 2u; r++) {
++            let row = offset_wg_m + thread_id + r * TOTAL_WORKGROUP_SIZE;
++            for (var c = 0u; c < min(columns, 4u); c++) {
++                dst[gathered_dst_offset[c] + row] = f32(sums[r].first[c]);
++            }
++            for (var c = 4u; c < columns; c++) {
++                dst[gathered_dst_offset[c] + row] = f32(sums[r].second[c - 4u]);
+             }
+         }
+         return;

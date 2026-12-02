@@ -1376,6 +1376,30 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   against regular staging and independent F32 dot products. Remove when
   upstream processes narrow expert tiles with equivalent precision and buffers.
 
+## IQ4_NL prefill with seven or eight active columns
+
+- **Patch** `ggml-webgpu-iq4-prefill-row-pairs.patch` against llama.cpp
+  `7dca4a8daa`, after the paired-half and packed shared-load overlays.
+- **Scope** Select the K32, 128-row paired-half IQ4_NL path for aligned,
+  contiguous K1152/M2304 per-slot or K2304/M2304 broadcast projections.
+  Require 128 input tokens, 128 stored experts, eight selected experts,
+  aligned F32 input and F32 output, 64 invocations and 10,512 bytes of
+  workgroup storage.
+  Stream only tiles with seven or eight routed columns.
+- **Contract** Round each activation to half once per K chunk. Reuse the
+  weight staging space for two activation panels and read each activation
+  vector once per two output rows. Decode the original packed weights and
+  retain half accumulation in ascending K order. Other tile populations use
+  the existing inner loop. The workgroup-uniform column count adds 16 bytes
+  of shared storage. Buffer allocations, routing, grids and weight windows
+  keep their existing layout. Shader compile-time assertions bind the two
+  panels and output rows per invocation to the selected tile geometry.
+- **Validation and removal** Verify normal and profiling encoder selection,
+  the token and shared-memory limits, and cache separation. Compare the
+  emitted shader with the existing path on full expert banks, including mixed
+  tile populations. Remove when upstream supplies the same numerical and
+  layout behavior and can process these tiles with comparable throughput.
+
 ## Fixed F32 projection for K2304 and M128
 
 - **Patch** `ggml-webgpu-f32-fixed-projection.patch` against llama.cpp

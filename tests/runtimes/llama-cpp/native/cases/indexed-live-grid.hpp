@@ -419,6 +419,34 @@ static void check_nvfp4_stream_columns() {
     run(gate, "apple", 10512, false);
 }
 
+static void check_iq4_stream_row_pairs() {
+    for (auto matrix : {iq4_broadcast, iq4_per_slot}) {
+        matrix.row_tile = 128;
+        Graph fixture(matrix, "apple");
+        auto & global = *fixture.gpu.context->global_ctx;
+        global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
+        const auto run = [&](uint32_t bytes, bool streams) {
+            global.capabilities.limits.maxComputeWorkgroupStorageSize = bytes;
+            const auto selected = fixture.run(Grid::direct);
+            const auto & pipeline = fixture.gpu.context->bind_group_cache.slots[1].pipeline;
+            BICORE_CHECK((pipeline.Get()->name.find("_iq4_stream_row_pairs") != std::string::npos) == streams);
+            return selected;
+        };
+        const auto fast = run(10512, true);
+        const auto base = run(10511, false);
+        BICORE_CHECK(fast != base && run(10512, true) == fast && run(10511, false) == base);
+
+        matrix.tokens = 127;
+        matrix.max_tiles = 155;
+        Graph tail(matrix, "apple");
+        auto & tail_global = *tail.gpu.context->global_ctx;
+        tail_global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
+        tail.run(Grid::direct);
+        const auto & tail_pipeline = tail.gpu.context->bind_group_cache.slots[1].pipeline;
+        BICORE_CHECK(tail_pipeline.Get()->name.ends_with("_iq4_half_k_vec4_activation_vec4_tm16"));
+    }
+}
+
 static void all() {
     check_activation(split_q2);
     check_activation(single_q2, "apple", 10496);
@@ -462,6 +490,7 @@ static void all() {
     check_wider_expert_gate_projection();
     check_wider_iq4_down_projection();
     check_nvfp4_stream_columns();
+    check_iq4_stream_row_pairs();
     check_rejection();
     check_teardown();
 }
