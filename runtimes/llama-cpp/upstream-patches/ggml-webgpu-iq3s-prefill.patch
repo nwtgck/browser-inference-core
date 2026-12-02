@@ -1,0 +1,1173 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -461,6 +461,12 @@
+ 
+ typedef std::shared_ptr<webgpu_global_context_struct> webgpu_global_context;
+ 
++struct webgpu_iq3s_prefill_resources {
++    std::array<webgpu_pipeline, 3> pipelines;
++    wgpu::Buffer routing;
++    wgpu::Buffer dispatch_args;
++};
++
+ // All the base objects needed to run operations on a WebGPU device
+ struct webgpu_context_struct {
+     // Points to global instances owned by ggml_backend_webgpu_reg_context
+@@ -468,6 +474,8 @@
+     // Stable for all indexed nodes in one graph encode.
+     const wgpu::Buffer *     graph_indexed_live_grid_args = nullptr;
+     bool                     graph_may_issue_indexed_live_grid = false;
++    std::optional<ggml_webgpu_optional::Attempt<webgpu_iq3s_prefill_resources>> iq3s_prefill;
++    bool graph_iq3s_prefill_ready = false;
+ 
+     std::unique_ptr<ggml_webgpu_shader_lib> shader_lib;
+ 
+@@ -851,7 +859,7 @@
+         size_t offset;
+     };
+     // Keep single dispatches and two-dispatch batches (such as MMVQ) local.
+-    std::array<dispatch_state, 2> local_states;
++    std::array<dispatch_state, 3> local_states;
+     std::vector<dispatch_state> batch_states;
+     result.num_kernels = dispatch_count;
+     // Invalid oversized batches still fail at the existing arena guard without
+@@ -6499,6 +6507,7 @@
+ #include "ggml-webgpu-rms-scale-mul.hpp"
+ #include "ggml-webgpu-dense-q4-swiglu.hpp"
+ #include "ggml-webgpu-iq3s-coacc.hpp"
++#include "ggml-webgpu-iq3s-prefill.hpp"
+ #include "ggml-webgpu-q4-geglu.hpp"
+ #include "ggml-webgpu-q4-prefill-geglu.hpp"
+ #include "ggml-webgpu-q8-sigmoid-mul.hpp"
+@@ -6582,6 +6591,11 @@
+         return node && !ggml_is_empty(node) && (node->flags & GGML_TENSOR_FLAG_COMPUTE) != 0;
+     };
+     if (created && !refresh_after_pipeline()) { return std::nullopt; }
++    if (node->op == GGML_OP_MUL_MAT_ID && node->ne[2] == webgpu_iq3s_prefill::tokens) {
++        if (auto fused = webgpu_iq3s_prefill::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) {
++            return fused;
++        }
++    }
+     if (node->op == GGML_OP_MUL_MAT && node->ne[1] == webgpu_q4_prefill_geglu::n) {
+         bool prefill_created = false;
+         if (auto fused = webgpu_q4_prefill_geglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, prefill_created)) {
+@@ -6858,6 +6872,7 @@
+ 
+     ctx->graph_indexed_live_grid_args = ggml_webgpu_snapshot_indexed_live_grid_args(
+         *ctx->global_ctx, ctx->graph_may_issue_indexed_live_grid);
++    ctx->graph_iq3s_prefill_ready = webgpu_iq3s_prefill::snapshot(ctx);
+     WEBGPU_CPU_PROFILE_TOTAL_START(graph_compute);
+     ctx->bind_group_cache.begin_graph(ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed));
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -53,7 +53,9 @@
+                 for (ggml_bitset_t used = visited.used[word]; used; used &= used - 1) {
+                     const auto * node = visited.keys[(word << BITSET_SHR) + std::countr_zero(used)];
+                     for (const auto * input : node->src) {
+-                        if (input && input->op == GGML_OP_MUL_MAT) { edges.emplace_back(input, node); }
++                        if (input && (input->op == GGML_OP_MUL_MAT || input->op == GGML_OP_MUL_MAT_ID)) {
++                            edges.emplace_back(input, node);
++                        }
+                     }
+                 }
+             }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp
+@@ -0,0 +1,279 @@
++#pragma once
++
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++#include "ggml-webgpu-iq3s-prefill-shaders.hpp"
++
++#include <bit>
++
++namespace webgpu_iq3s_prefill {
++
++using namespace webgpu_checked_tensor_binding;
++using ggml_webgpu_optional::Outcome;
++
++constexpr uint32_t k = 2560, m = 640, tokens = 128, experts = 512, routes = 10;
++constexpr uint32_t row_groups = m / 128;
++constexpr uint32_t slots = routes * tokens;
++constexpr uint32_t max_tiles = experts + (slots - experts) / 32;
++constexpr uint32_t positions_bytes = slots * sizeof(uint32_t);
++constexpr uint32_t descriptor_bytes = (1 + 3 * max_tiles) * sizeof(uint32_t);
++constexpr uint32_t dispatch_bytes = 6 * sizeof(uint32_t);
++constexpr uint32_t shared_bytes = 18704;
++constexpr uint32_t workgroup_size = 256;
++constexpr int operations = 3;
++
++struct routing_layout {
++    uint64_t short_offset;
++    uint64_t dense_offset;
++    uint64_t bytes;
++};
++
++static routing_layout layout(uint32_t alignment) {
++    const auto align = [alignment](uint64_t value) {
++        const uint64_t mask = uint64_t(alignment) - 1;
++        return (value + mask) & ~mask;
++    };
++    const uint64_t short_offset = align(positions_bytes);
++    const uint64_t dense_offset = align(short_offset + descriptor_bytes);
++    return {short_offset, dense_offset, dense_offset + descriptor_bytes};
++}
++
++static bool supports(const webgpu_context & ctx) {
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    const uint32_t alignment = limits.minStorageBufferOffsetAlignment;
++    return alignment >= sizeof(uint32_t) && std::has_single_bit(alignment) &&
++           layout(alignment).bytes <= SIZE_MAX &&
++           limits.maxBufferSize >= std::max<uint64_t>(layout(alignment).bytes, dispatch_bytes) &&
++           limits.maxStorageBufferBindingSize >= descriptor_bytes &&
++           limits.maxComputeInvocationsPerWorkgroup >= workgroup_size &&
++           limits.maxComputeWorkgroupSizeX >= workgroup_size &&
++           limits.maxComputeWorkgroupStorageSize >= shared_bytes &&
++           limits.maxComputeWorkgroupsPerDimension >= row_groups * max_tiles &&
++           limits.maxStorageBuffersPerShaderStage >= 6 && limits.maxBindingsPerBindGroup >= 7 &&
++           limits.maxUniformBuffersPerShaderStage >= 1 && ctx->param_arena.slot_size >= 16 * sizeof(uint32_t) &&
++           limits.maxUniformBufferBindingSize >= ctx->param_arena.slot_size;
++}
++
++static bool packed_shape(const ggml_tensor * tensor, ggml_type type, uint32_t x, uint32_t y, uint32_t z) {
++    uint64_t bytes;
++    return tensor && tensor->type == type && tensor->ne[0] == x && tensor->ne[1] == y &&
++           tensor->ne[2] == z && tensor->ne[3] == 1 && packed_bytes(tensor, bytes);
++}
++
++static bool default_params(const ggml_tensor * tensor, size_t first_param, size_t first_src) {
++    return std::all_of(std::begin(tensor->op_params) + first_param, std::end(tensor->op_params),
++                       [](int32_t word) { return word == 0; }) &&
++           std::all_of(std::begin(tensor->src) + first_src, std::end(tensor->src),
++                       [](const ggml_tensor * src) { return src == nullptr; });
++}
++
++struct dispatch_plan {
++    binding gate;
++    binding up;
++    binding input;
++    binding ids;
++    binding output;
++    uint32_t ids_stride;
++};
++
++static std::optional<dispatch_plan> plan(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                        webgpu_fusion_view_sources & views) {
++    if (index < 0 || index >= graph.n_nodes || graph.n_nodes - index < operations) { return std::nullopt; }
++    auto * first = graph.nodes[index];
++    auto * second = graph.nodes[index + 1];
++    auto * output = graph.nodes[index + 2];
++    if (!first || !second || !output || first == second || first->op != GGML_OP_MUL_MAT_ID ||
++        second->op != GGML_OP_MUL_MAT_ID || output->op != GGML_OP_GLU ||
++        ggml_get_glu_op(output) != GGML_GLU_OP_SWIGLU ||
++        !default_params(first, 0, 3) || !default_params(second, 0, 3) || !default_params(output, 1, 2)) {
++        return std::nullopt;
++    }
++    auto * gate = output->src[0];
++    auto * up = output->src[1];
++    if (!((gate == first && up == second) || (gate == second && up == first))) { return std::nullopt; }
++    for (const auto * node : {gate, up, output}) {
++        if (node->view_src || node->view_offs || !packed_shape(node, GGML_TYPE_F32, m, routes, tokens)) {
++            return std::nullopt;
++        }
++    }
++    const auto * gate_bank = gate->src[0];
++    const auto * up_bank = up->src[0];
++    const auto * input = gate->src[1];
++    const auto * ids = gate->src[2];
++    if (!packed_shape(gate_bank, GGML_TYPE_IQ3_S, k, m, experts) ||
++        !packed_shape(up_bank, GGML_TYPE_IQ3_S, k, m, experts) || gate_bank->view_src || up_bank->view_src ||
++        input != up->src[1] || !packed_shape(input, GGML_TYPE_F32, k, 1, tokens) ||
++        !ids || ids != up->src[2] || ids->type != GGML_TYPE_I32 || ids->ne[0] != routes ||
++        ids->ne[1] != tokens || ids->ne[2] != 1 || ids->ne[3] != 1 || ids->nb[0] != sizeof(uint32_t) ||
++        (ids->nb[1] != routes * sizeof(uint32_t) && ids->nb[1] != experts * sizeof(uint32_t)) || !supports(ctx)) {
++        return std::nullopt;
++    }
++    const int indices[] = {index, index + 1, index + 2};
++    const int outputs[] = {index + 2};
++    const ggml_op ops[] = {GGML_OP_MUL_MAT_ID, GGML_OP_MUL_MAT_ID, GGML_OP_GLU};
++    if (!ggml_can_fuse_subgraph_ext(&graph, indices, operations, ops, outputs, 1) ||
++        views.contains(gate) || views.contains(up) ||
++        views.has_other_matmul_consumer(gate, output) || views.has_other_matmul_consumer(up, output)) {
++        return std::nullopt;
++    }
++
++    const auto ids_span = (tokens - 1) * ids->nb[1] + routes * sizeof(uint32_t);
++    dispatch_plan result{};
++    std::array<buffer_facts, 5> facts{};
++    if (!get_binding(ctx, gate_bank, facts, result.gate) || result.gate.element_offset != 0 ||
++        !get_binding(ctx, up_bank, facts, result.up) || result.up.element_offset != 0 ||
++        !get_binding(ctx, input, facts, result.input) ||
++        !get_binding_for_span(ctx, ids, ids_span, facts, result.ids) ||
++        !get_binding(ctx, output, facts, result.output)) {
++        return std::nullopt;
++    }
++    const auto bindings = {&result.gate, &result.up, &result.input, &result.ids, &result.output};
++    for (auto it = bindings.begin(); it != bindings.end(); ++it) {
++        for (auto prev = bindings.begin(); prev != it; ++prev) {
++            if (bindings_overlap(**it, **prev)) { return std::nullopt; }
++        }
++    }
++    result.ids_stride = ids->nb[1] / sizeof(uint32_t);
++    return result;
++}
++
++static bool valid(const webgpu_iq3s_prefill_resources & resources) {
++    return resources.routing && resources.dispatch_args &&
++           std::all_of(resources.pipelines.begin(), resources.pipelines.end(),
++                       [](const auto & pipeline) { return bool(pipeline.pipeline); });
++}
++
++// Snapshot availability once per graph. The first eligible graph uses its
++// ordinary kernels even if all scope callbacks run during that encode.
++static bool snapshot(webgpu_context & ctx) {
++    auto & attempt = ctx->iq3s_prefill;
++    if (!attempt) { return false; }
++    if (attempt->outcome == Outcome::pending) {
++        if (std::any_of(attempt->scopes.begin(), attempt->scopes.end(), [](const auto & scope) {
++                return !scope->done.load(std::memory_order_acquire);
++            })) { return false; }
++        ggml_webgpu_optional::finish_optional(*attempt, ctx->global_ctx->optional_device->control, valid);
++        if (attempt->outcome == Outcome::terminal) {
++            GGML_ABORT("ggml_webgpu: IQ3_S prefill scope completion failed (reason %d)", int(attempt->fatal));
++        }
++        attempt->scopes = {};
++        if (attempt->outcome == Outcome::rejected) {
++            attempt->pipeline = {};
++        }
++    }
++    return attempt->outcome == Outcome::ready;
++}
++
++static void issue(webgpu_context & ctx) {
++    auto & global = *ctx->global_ctx;
++    struct ops {
++        using Pipeline = webgpu_iq3s_prefill_resources;
++        wgpu::Device & device;
++        wgpu::Instance & instance;
++        uint64_t routing_bytes;
++
++        uint64_t now_ns() const noexcept {
++            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                std::chrono::steady_clock::now().time_since_epoch()).count());
++        }
++        void push(wgpu::ErrorFilter filter) { device.PushErrorScope(filter); }
++        Pipeline create() {
++            pre_wgsl::Preprocessor preprocessor;
++            const auto short_main = preprocessor.preprocess(wgsl_mul_mat_id_iq3s_hybrid_main, {"BICORE_IQ3S_HYBRID_SHORT"});
++            const auto dense_main = preprocessor.preprocess(wgsl_mul_mat_id_iq3s_hybrid_main, {});
++            Pipeline bundle;
++            bundle.pipelines = {
++                ggml_webgpu_create_pipeline(device, wgsl_mul_mat_id_iq3s_hybrid_gather, "mul_mat_id_iq3s_hybrid_gather"),
++                ggml_webgpu_create_pipeline(device, short_main.c_str(), "mul_mat_id_iq3s_hybrid_short"),
++                ggml_webgpu_create_pipeline(device, dense_main.c_str(), "mul_mat_id_iq3s_hybrid_dense"),
++            };
++            ggml_webgpu_create_buffer(device, bundle.routing, routing_bytes, wgpu::BufferUsage::Storage,
++                                      "mul_mat_id IQ3_S prefill routing");
++            ggml_webgpu_create_buffer(device, bundle.dispatch_args, dispatch_bytes,
++                                      wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect,
++                                      "mul_mat_id IQ3_S prefill indirect dispatch");
++            return bundle;
++        }
++        wgpu::Future pop(wgpu::CallbackMode mode,
++                        void (*callback)(wgpu::PopErrorScopeStatus, wgpu::ErrorType, wgpu::StringView,
++                                         ggml_webgpu_optional::Ticket *) noexcept,
++                        ggml_webgpu_optional::Ticket * ticket) {
++            return device.PopErrorScope(mode, callback, ticket);
++        }
++        wgpu::WaitStatus wait(wgpu::Future future, uint64_t timeout) { return instance.WaitAny(future, timeout); }
++        bool valid(const Pipeline & bundle) { return webgpu_iq3s_prefill::valid(bundle); }
++    } api{global.device, global.instance, layout(global.capabilities.limits.minStorageBufferOffsetAlignment).bytes};
++    auto attempt = ggml_webgpu_optional::create_optional(api, global.optional_device->control, 0, true,
++                                                        ggml_webgpu_optional::WaitBudget::after_issue);
++    if (attempt.outcome != Outcome::pending) {
++        GGML_ABORT("ggml_webgpu: IQ3_S prefill scope issue failed (reason %d)", int(attempt.fatal));
++    }
++    ctx->iq3s_prefill.emplace(std::move(attempt));
++}
++
++static wgpu::BindGroupEntry entry(uint32_t index, const binding & bound) {
++    return ggml_webgpu_make_bind_group_entry(index, bound.buffer, bound.offset, bound.size);
++}
++
++struct launch {
++    const wgpu::Buffer & args;
++
++    void operator()(wgpu::ComputePassEncoder & pass, const std::pair<uint32_t, uint32_t> & groups, size_t index) const {
++        if (index == 0) {
++            webgpu_dispatch_direct{}(pass, groups, index);
++        } else {
++            pass.DispatchWorkgroupsIndirect(args, (index - 1) * 3 * sizeof(uint32_t));
++        }
++    }
++};
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                               webgpu_fusion_view_sources & views, int & consumed) {
++    if (ctx->iq3s_prefill && !ctx->graph_iq3s_prefill_ready) { return std::nullopt; }
++    const auto dispatch = plan(ctx, graph, index, views);
++    if (!dispatch) { return std::nullopt; }
++    if (!ctx->graph_iq3s_prefill_ready) {
++        issue(ctx);
++        return std::nullopt;
++    }
++
++    const auto & resources = ctx->iq3s_prefill->pipeline;
++    const auto & d = *dispatch;
++    const auto routing = layout(ctx->global_ctx->capabilities.limits.minStorageBufferOffsetAlignment);
++    const uint32_t proj_stride = k / ggml_blck_size(GGML_TYPE_IQ3_S);
++    const std::array<uint32_t, 8> gather_params{
++        d.ids.element_offset, d.output.element_offset, experts, routes, tokens, d.ids_stride, m, row_groups,
++    };
++    const std::array<uint32_t, 16> main_params{
++        d.gate.element_offset, d.up.element_offset, d.input.element_offset, d.output.element_offset,
++        k, m, experts, routes, tokens, 1, proj_stride, proj_stride, k, proj_stride * m, proj_stride * m, k,
++    };
++    const auto positions = [&](uint32_t index) {
++        return ggml_webgpu_make_bind_group_entry(index, resources.routing, 0, positions_bytes);
++    };
++    const auto tiles = [&](uint32_t index, uint64_t offset) {
++        return ggml_webgpu_make_bind_group_entry(index, resources.routing, offset, descriptor_bytes);
++    };
++    const std::array gather_entries{
++        entry(0, d.ids), positions(1), tiles(2, routing.short_offset), entry(3, d.output),
++        ggml_webgpu_make_bind_group_entry(4, resources.dispatch_args, 0, dispatch_bytes),
++        tiles(5, routing.dense_offset),
++    };
++    const auto main_entries = [&](uint64_t offset) {
++        return std::array{entry(0, d.gate), entry(1, d.up), entry(2, d.input),
++                          entry(3, d.output), positions(4), tiles(5, offset)};
++    };
++    const auto short_entries = main_entries(routing.short_offset);
++    const auto dense_entries = main_entries(routing.dense_offset);
++    const std::array<webgpu_dispatch_view, 3> dispatches{{
++        {resources.pipelines[0], gather_params, gather_entries, {1, 1}},
++        {resources.pipelines[1], main_params, short_entries, {0, 0}},
++        {resources.pipelines[2], main_params, dense_entries, {0, 0}},
++    }};
++    auto encoded = ggml_backend_webgpu_build_impl(ctx, dispatches.data(), dispatches.size(),
++                                                  launch{resources.dispatch_args});
++    GGML_ASSERT(encoded.num_kernels == dispatches.size());
++    consumed = operations;
++    return encoded;
++}
++
++} // namespace webgpu_iq3s_prefill
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq3s_hybrid_gather.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq3s_hybrid_gather.wgsl
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq3s_hybrid_gather.wgsl
+@@ -0,0 +1,127 @@
++enable f16;
++
++struct MulMatIdGatherParams {
++    offset_ids: u32,
++    offset_dst: u32,
++
++    n_expert: u32,
++    n_expert_used: u32,
++    n_tokens: u32,
++
++    stride_ids_1: u32,
++
++    m: u32,
++    rows_per_tile: u32,
++};
++
++@group(0) @binding(0) var<storage, read_write> ids: array<i32>;        // [n_expert_used, n_tokens]
++@group(0) @binding(1) var<storage, read_write> ids_slot_pos: array<u32>; // [n_expert_used * n_tokens]
++@group(0) @binding(2) var<storage, read_write> ids_tiles: array<u32>; // [n_tiles, (expert, first slot, n slots) * n_tiles]
++
++@group(0) @binding(3) var<storage, read_write> dst: array<f32>; // [m, n_expert_used, n_tokens]
++
++@group(0) @binding(4) var<storage, read_write> dispatch_args: array<u32, 6>;
++@group(0) @binding(5) var<storage, read_write> ids_dense_tiles: array<u32>;
++@group(0) @binding(6) var<uniform> params: MulMatIdGatherParams;
++
++// per expert: the slot count, replaced by the first slot of the expert in ids_slot_pos by the prefix sum, then advanced as its write cursor
++var<workgroup> ids_count: array<atomic<u32>, 512u>;
++
++// launched as a single workgroup, where the threads process the elements of ids in parallel with atomics
++@compute @workgroup_size(256u)
++fn main(@builtin(local_invocation_id) local_id: vec3<u32>) {
++
++    let thread_id = local_id.x;
++    let ids_slots_num = params.n_expert_used * params.n_tokens;
++
++    for (var e = thread_id; e < 512u; e += 256u) {
++        atomicStore(&ids_count[e], 0u);
++    }
++
++    workgroupBarrier();
++
++    // count the slots of each expert
++    for (var i = thread_id; i < ids_slots_num; i += 256u) {
++        let row = i / params.n_expert_used;
++        let col = i % params.n_expert_used;
++        let expert = ids[params.offset_ids + row * params.stride_ids_1 + col];
++        if (expert != -1) { // skipped slot, owned by no expert
++            atomicAdd(&ids_count[u32(expert)], 1u);
++        }
++    }
++
++    workgroupBarrier();
++
++    // exclusive prefix sum over the counts, and emit one tile descriptor per `32u` slots of each expert
++    if (thread_id == 0u) {
++        var base: u32 = 0;
++        var short_tiles = 0u;
++        var dense_tiles = 0u;
++
++        for (var e: u32 = 0; e < 512u; e += 1) {
++            let n = atomicLoad(&ids_count[e]);
++
++            atomicStore(&ids_count[e], base);
++
++            for (var k: u32 = 0; k < n; k += 32u) {
++                let columns = min(n - k, 32u);
++                if (columns <= 2u) {
++                    let at = 1u + 3u * short_tiles;
++                    ids_tiles[at] = e;
++                    ids_tiles[at + 1u] = base + k;
++                    ids_tiles[at + 2u] = columns;
++                    short_tiles += 1u;
++                } else {
++                    let at = 1u + 3u * dense_tiles;
++                    ids_dense_tiles[at] = e;
++                    ids_dense_tiles[at + 1u] = base + k;
++                    ids_dense_tiles[at + 2u] = columns;
++                    dense_tiles += 1u;
++                }
++            }
++
++            base += n;
++        }
++
++        ids_tiles[0] = short_tiles;
++        ids_dense_tiles[0] = dense_tiles;
++        dispatch_args[0] = params.rows_per_tile * short_tiles;
++        dispatch_args[1] = 1u;
++        dispatch_args[2] = 1u;
++        dispatch_args[3] = params.rows_per_tile * dense_tiles;
++        dispatch_args[4] = 1u;
++        dispatch_args[5] = 1u;
++    }
++
++    workgroupBarrier();
++
++    // store the position in ids tensor to ids_slot_pos
++    for (var i = thread_id; i < ids_slots_num; i += 256u) {
++        let row = i / params.n_expert_used;
++        let col = i % params.n_expert_used;
++        let expert = ids[params.offset_ids + row * params.stride_ids_1 + col];
++        if (expert != -1) {
++            let pos = atomicAdd(&ids_count[u32(expert)], 1u);
++            ids_slot_pos[pos] = i;
++        }
++    }
++
++    let zero_lanes = min(32u, 256u);
++    let zero_groups = 256u / zero_lanes;
++    let zero_group = thread_id / zero_lanes;
++    let zero_lane = thread_id % zero_lanes;
++    if (zero_group < zero_groups) {
++        // the matmul writes only the rows that an expert owns, so zero the rows of the skipped slots
++        for (var i = zero_group; i < ids_slots_num; i += zero_groups) {
++            let row = i / params.n_expert_used;
++            let col = i % params.n_expert_used;
++            if (ids[params.offset_ids + row * params.stride_ids_1 + col] != -1) {
++                continue;
++            }
++            let dst_row = params.offset_dst + i * params.m;
++            for (var r = zero_lane; r < params.m; r += zero_lanes) {
++                dst[dst_row + r] = 0.0f;
++            }
++        }
++    }
++}
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq3s_hybrid_main.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq3s_hybrid_main.wgsl
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq3s_hybrid_main.wgsl
+@@ -0,0 +1,676 @@
++enable f16;
++
++
++fn get_byte(value: u32, index: u32) -> u32 {
++    return (value >> (index * 8)) & 0xFF;
++}
++
++fn get_byte_i32(value: u32, index: u32) -> i32 {
++    return bitcast<i32>(((value >> (index * 8)) & 0xFF) << 24) >> 24;
++}
++
++
++fn f16_from_u16(bits: u32) -> f16 {
++    let packed = unpack2x16float(bits);
++    return f16(packed[0]);
++}
++
++
++fn load_u16_at_src0(byte_offset: u32) -> u32 {
++    let word = src0[byte_offset / 4u];
++    let shift = (byte_offset & 0x2u) * 8u;
++    return (word >> shift) & 0xFFFFu;
++}
++
++// Always reads the 4-byte-aligned word containing byte_offset.
++// Caller extracts the 16-bit half it needs via & 0xFFFFu or >> 16u.
++// this is used in k-quants for better performance
++fn load_u32_at_src0_aligned(byte_offset: u32) -> u32 {
++    return src0[(byte_offset & ~3u) / 4u];
++}
++
++fn load_u32_at_src0(byte_offset: u32) -> u32 {
++    let word_idx = byte_offset / 4u;
++    let shift = (byte_offset & 0x3u) * 8u;
++    let lo = src0[word_idx];
++    let hi = src0[word_idx + select(0u, 1u, shift != 0u)];
++    return (lo >> shift) | (hi << ((32u - shift) & 31u));
++}
++
++fn load_f16_at_src0(byte_offset: u32) -> f16 {
++    let packed = unpack2x16float(load_u16_at_src0(byte_offset));
++    return f16(packed[0]);
++}
++
++fn load_f16_as_f32_at_src0(byte_offset: u32) -> f32 {
++    let word = src0[byte_offset / 4u];
++    let shift = (byte_offset & 0x2u) * 8u;
++    let d_bits = (word >> shift) & 0xFFFFu;
++    return unpack2x16float(d_bits)[0];
++}
++
++
++
++
++// bf16 helpers
++
++
++
++
++
++
++
++
++
++
++
++const kmask_iq2xs : array<u32, 2> = array<u32, 2>(
++    0x08040201u, // 1, 2, 4, 8
++    0x80402010u  // 16, 32, 64, 128
++);
++
++const ksigns_iq2xs: array<u32, 32> = array<u32, 32>(
++    0x03828100,0x87060584,0x8b0a0988,0x0f8e8d0c,
++    0x93121190,0x17969514,0x1b9a9918,0x9f1e1d9c,
++    0xa32221a0,0x27a6a524,0x2baaa928,0xaf2e2dac,
++    0x33b2b130,0xb73635b4,0xbb3a39b8,0x3fbebd3c,
++    0xc34241c0,0x47c6c544,0x4bcac948,0xcf4e4dcc,
++    0x53d2d150,0xd75655d4,0xdb5a59d8,0x5fdedd5c,
++    0x63e2e160,0xe76665e4,0xeb6a69e8,0x6feeed6c,
++    0xf37271f0,0x77f6f574,0x7bfaf978,0xff7e7dfc
++);
++
++
++
++
++
++const iq3s_grid = array<u32, 512>(
++    0x01010101, 0x01010103, 0x01010105, 0x0101010b, 0x0101010f, 0x01010301, 0x01010303, 0x01010305,
++    0x01010309, 0x0101030d, 0x01010501, 0x01010503, 0x0101050b, 0x01010707, 0x01010901, 0x01010905,
++    0x0101090b, 0x0101090f, 0x01010b03, 0x01010b07, 0x01010d01, 0x01010d05, 0x01010f03, 0x01010f09,
++    0x01010f0f, 0x01030101, 0x01030103, 0x01030105, 0x01030109, 0x01030301, 0x01030303, 0x0103030b,
++    0x01030501, 0x01030507, 0x0103050f, 0x01030703, 0x0103070b, 0x01030909, 0x01030d03, 0x01030d0b,
++    0x01030f05, 0x01050101, 0x01050103, 0x0105010b, 0x0105010f, 0x01050301, 0x01050307, 0x0105030d,
++    0x01050503, 0x0105050b, 0x01050701, 0x01050709, 0x01050905, 0x0105090b, 0x0105090f, 0x01050b03,
++    0x01050b07, 0x01050f01, 0x01050f07, 0x01070107, 0x01070303, 0x0107030b, 0x01070501, 0x01070505,
++    0x01070703, 0x01070707, 0x0107070d, 0x01070909, 0x01070b01, 0x01070b05, 0x01070d0f, 0x01070f03,
++    0x01070f0b, 0x01090101, 0x01090307, 0x0109030f, 0x01090503, 0x01090509, 0x01090705, 0x01090901,
++    0x01090907, 0x01090b03, 0x01090f01, 0x010b0105, 0x010b0109, 0x010b0501, 0x010b0505, 0x010b050d,
++    0x010b0707, 0x010b0903, 0x010b090b, 0x010b090f, 0x010b0d0d, 0x010b0f07, 0x010d010d, 0x010d0303,
++    0x010d0307, 0x010d0703, 0x010d0b05, 0x010d0f03, 0x010f0101, 0x010f0105, 0x010f0109, 0x010f0501,
++    0x010f0505, 0x010f050d, 0x010f0707, 0x010f0b01, 0x010f0b09, 0x03010101, 0x03010103, 0x03010105,
++    0x03010109, 0x03010301, 0x03010303, 0x03010307, 0x0301030b, 0x0301030f, 0x03010501, 0x03010505,
++    0x03010703, 0x03010709, 0x0301070d, 0x03010b09, 0x03010b0d, 0x03010d03, 0x03010f05, 0x03030101,
++    0x03030103, 0x03030107, 0x0303010d, 0x03030301, 0x03030309, 0x03030503, 0x03030701, 0x03030707,
++    0x03030903, 0x03030b01, 0x03030b05, 0x03030f01, 0x03030f0d, 0x03050101, 0x03050305, 0x0305030b,
++    0x0305030f, 0x03050501, 0x03050509, 0x03050705, 0x03050901, 0x03050907, 0x03050b0b, 0x03050d01,
++    0x03050f05, 0x03070103, 0x03070109, 0x0307010f, 0x03070301, 0x03070307, 0x03070503, 0x0307050f,
++    0x03070701, 0x03070709, 0x03070903, 0x03070d05, 0x03070f01, 0x03090107, 0x0309010b, 0x03090305,
++    0x03090309, 0x03090703, 0x03090707, 0x03090905, 0x0309090d, 0x03090b01, 0x03090b09, 0x030b0103,
++    0x030b0301, 0x030b0307, 0x030b0503, 0x030b0701, 0x030b0705, 0x030b0b03, 0x030d0501, 0x030d0509,
++    0x030d050f, 0x030d0909, 0x030d090d, 0x030f0103, 0x030f0107, 0x030f0301, 0x030f0305, 0x030f0503,
++    0x030f070b, 0x030f0903, 0x030f0d05, 0x030f0f01, 0x05010101, 0x05010103, 0x05010107, 0x0501010b,
++    0x0501010f, 0x05010301, 0x05010305, 0x05010309, 0x0501030d, 0x05010503, 0x05010507, 0x0501050f,
++    0x05010701, 0x05010705, 0x05010903, 0x05010907, 0x0501090b, 0x05010b01, 0x05010b05, 0x05010d0f,
++    0x05010f01, 0x05010f07, 0x05010f0b, 0x05030101, 0x05030105, 0x05030301, 0x05030307, 0x0503030f,
++    0x05030505, 0x0503050b, 0x05030703, 0x05030709, 0x05030905, 0x05030b03, 0x05050103, 0x05050109,
++    0x0505010f, 0x05050503, 0x05050507, 0x05050701, 0x0505070f, 0x05050903, 0x05050b07, 0x05050b0f,
++    0x05050f03, 0x05050f09, 0x05070101, 0x05070105, 0x0507010b, 0x05070303, 0x05070505, 0x05070509,
++    0x05070703, 0x05070707, 0x05070905, 0x05070b01, 0x05070d0d, 0x05090103, 0x0509010f, 0x05090501,
++    0x05090507, 0x05090705, 0x0509070b, 0x05090903, 0x05090f05, 0x05090f0b, 0x050b0109, 0x050b0303,
++    0x050b0505, 0x050b070f, 0x050b0901, 0x050b0b07, 0x050b0f01, 0x050d0101, 0x050d0105, 0x050d010f,
++    0x050d0503, 0x050d0b0b, 0x050d0d03, 0x050f010b, 0x050f0303, 0x050f050d, 0x050f0701, 0x050f0907,
++    0x050f0b01, 0x07010105, 0x07010303, 0x07010307, 0x0701030b, 0x0701030f, 0x07010505, 0x07010703,
++    0x07010707, 0x0701070b, 0x07010905, 0x07010909, 0x0701090f, 0x07010b03, 0x07010d07, 0x07010f03,
++    0x07030103, 0x07030107, 0x0703010b, 0x07030309, 0x07030503, 0x07030507, 0x07030901, 0x07030d01,
++    0x07030f05, 0x07030f0d, 0x07050101, 0x07050305, 0x07050501, 0x07050705, 0x07050709, 0x07050b01,
++    0x07070103, 0x07070301, 0x07070309, 0x07070503, 0x07070507, 0x0707050f, 0x07070701, 0x07070903,
++    0x07070907, 0x0707090f, 0x07070b0b, 0x07070f07, 0x07090107, 0x07090303, 0x0709030d, 0x07090505,
++    0x07090703, 0x07090b05, 0x07090d01, 0x07090d09, 0x070b0103, 0x070b0301, 0x070b0305, 0x070b050b,
++    0x070b0705, 0x070b0909, 0x070b0b0d, 0x070b0f07, 0x070d030d, 0x070d0903, 0x070f0103, 0x070f0107,
++    0x070f0501, 0x070f0505, 0x070f070b, 0x09010101, 0x09010109, 0x09010305, 0x09010501, 0x09010509,
++    0x0901050f, 0x09010705, 0x09010903, 0x09010b01, 0x09010f01, 0x09030105, 0x0903010f, 0x09030303,
++    0x09030307, 0x09030505, 0x09030701, 0x0903070b, 0x09030907, 0x09030b03, 0x09030b0b, 0x09050103,
++    0x09050107, 0x09050301, 0x0905030b, 0x09050503, 0x09050707, 0x09050901, 0x09050b0f, 0x09050d05,
++    0x09050f01, 0x09070109, 0x09070303, 0x09070307, 0x09070501, 0x09070505, 0x09070703, 0x0907070b,
++    0x09090101, 0x09090105, 0x09090509, 0x0909070f, 0x09090901, 0x09090f03, 0x090b010b, 0x090b010f,
++    0x090b0503, 0x090b0d05, 0x090d0307, 0x090d0709, 0x090d0d01, 0x090f0301, 0x090f030b, 0x090f0701,
++    0x090f0907, 0x090f0b03, 0x0b010105, 0x0b010301, 0x0b010309, 0x0b010505, 0x0b010901, 0x0b010909,
++    0x0b01090f, 0x0b010b05, 0x0b010d0d, 0x0b010f09, 0x0b030103, 0x0b030107, 0x0b03010b, 0x0b030305,
++    0x0b030503, 0x0b030705, 0x0b030f05, 0x0b050101, 0x0b050303, 0x0b050507, 0x0b050701, 0x0b05070d,
++    0x0b050b07, 0x0b070105, 0x0b07010f, 0x0b070301, 0x0b07050f, 0x0b070909, 0x0b070b03, 0x0b070d0b,
++    0x0b070f07, 0x0b090103, 0x0b090109, 0x0b090501, 0x0b090705, 0x0b09090d, 0x0b0b0305, 0x0b0b050d,
++    0x0b0b0b03, 0x0b0b0b07, 0x0b0d0905, 0x0b0f0105, 0x0b0f0109, 0x0b0f0505, 0x0d010303, 0x0d010307,
++    0x0d01030b, 0x0d010703, 0x0d010707, 0x0d010d01, 0x0d030101, 0x0d030501, 0x0d03050f, 0x0d030d09,
++    0x0d050305, 0x0d050709, 0x0d050905, 0x0d050b0b, 0x0d050d05, 0x0d050f01, 0x0d070101, 0x0d070309,
++    0x0d070503, 0x0d070901, 0x0d09050b, 0x0d090907, 0x0d090d05, 0x0d0b0101, 0x0d0b0107, 0x0d0b0709,
++    0x0d0b0d01, 0x0d0d010b, 0x0d0d0901, 0x0d0f0303, 0x0d0f0307, 0x0f010101, 0x0f010109, 0x0f01010f,
++    0x0f010501, 0x0f010505, 0x0f01070d, 0x0f010901, 0x0f010b09, 0x0f010d05, 0x0f030105, 0x0f030303,
++    0x0f030509, 0x0f030907, 0x0f03090b, 0x0f050103, 0x0f050109, 0x0f050301, 0x0f05030d, 0x0f050503,
++    0x0f050701, 0x0f050b03, 0x0f070105, 0x0f070705, 0x0f07070b, 0x0f070b07, 0x0f090103, 0x0f09010b,
++    0x0f090307, 0x0f090501, 0x0f090b01, 0x0f0b0505, 0x0f0b0905, 0x0f0d0105, 0x0f0d0703, 0x0f0f0101
++);
++
++const NQ = 16u;
++
++fn load_byte_at_src0_aligned(byte_offset: u32) -> u32 {
++    return get_byte(load_u32_at_src0_aligned(byte_offset), byte_offset % 4u);
++}
++
++
++
++
++
++
++
++fn create_iq_gw4(ig: u32) -> vec4<f32> {
++    return vec4<f32>(
++            f32(get_byte(iq3s_grid[ig], 0)),
++            f32(get_byte(iq3s_grid[ig], 1)),
++            f32(get_byte(iq3s_grid[ig], 2)),
++            f32(get_byte(iq3s_grid[ig], 3)),
++        );
++}
++
++fn create_iq2_m4(signs: u32, mask_phase: u32) -> vec4<f32> {
++    return vec4<f32>(
++            select(1.0, -1.0, (get_byte(kmask_iq2xs[mask_phase], 0) & signs) != 0u),
++            select(1.0, -1.0, (get_byte(kmask_iq2xs[mask_phase], 1) & signs) != 0u),
++            select(1.0, -1.0, (get_byte(kmask_iq2xs[mask_phase], 2) & signs) != 0u),
++            select(1.0, -1.0, (get_byte(kmask_iq2xs[mask_phase], 3) & signs) != 0u),
++        );
++}
++
++
++fn load_iq3_16(src0_idx: u32, k_in_block: u32) -> array<vec4<f16>, 4> {
++    let block_byte_base  = src0_idx * 110u; // BLOCK_SIZE_BYTES = 110u;
++    let d_byte_base      = block_byte_base +   0u;
++    let qs_byte_base     = block_byte_base +   2u;
++    let qh_byte_base     = block_byte_base +  66u;
++    let signs_byte_base  = block_byte_base +  74u;
++    let scales_byte_base = block_byte_base + 106u;
++
++    let d = load_f16_as_f32_at_src0(d_byte_base);
++
++    let sub_block = k_in_block / 32u;
++    let phase     = (k_in_block / NQ) % 2u;
++
++    let scale = (load_byte_at_src0_aligned(scales_byte_base + 1u * (sub_block / 2u)) >> (4u * (sub_block % 2u))) & 0xFu;
++    let db    = d * (1.0 + 2.0 * f32(scale));
++
++    let qs_u32    = load_u32_at_src0(qs_byte_base + 8u * sub_block + 4u * phase);
++    let qh_u4     = (load_byte_at_src0_aligned(qh_byte_base + 1u * sub_block) >> (4u * phase)) & 0xFu;
++    let signs_u16 = (load_u32_at_src0(signs_byte_base + 4u * sub_block + 2u * phase)) & 0xFFFFu;
++
++    let ig_0_3   = ((qs_u32 >>  0u) & 0xFFu) | ((qh_u4 & 0x1u) << 8u);
++    let ig_4_7   = ((qs_u32 >>  8u) & 0xFFu) | ((qh_u4 & 0x2u) << 7u);
++    let ig_8_11  = ((qs_u32 >> 16u) & 0xFFu) | ((qh_u4 & 0x4u) << 6u);
++    let ig_12_15 = ((qs_u32 >> 24u) & 0xFFu) | ((qh_u4 & 0x8u) << 5u);
++
++    let gp0_signs = get_byte(signs_u16, 0);
++    let gp1_signs = get_byte(signs_u16, 1);
++
++    let m_0_3_val4   = create_iq2_m4(gp0_signs, 0);
++    let m_4_7_val4   = create_iq2_m4(gp0_signs, 1);
++    let m_8_11_val4  = create_iq2_m4(gp1_signs, 0);
++    let m_12_15_val4 = create_iq2_m4(gp1_signs, 1);
++
++    let gw_0_3_val4   = create_iq_gw4(ig_0_3);
++    let gw_4_7_val4   = create_iq_gw4(ig_4_7);
++    let gw_8_11_val4  = create_iq_gw4(ig_8_11);
++    let gw_12_15_val4 = create_iq_gw4(ig_12_15);
++
++    return array<vec4<f16>, 4>(
++        vec4<f16>(db * m_0_3_val4 * gw_0_3_val4),
++        vec4<f16>(db * m_4_7_val4 * gw_4_7_val4),
++        vec4<f16>(db * m_8_11_val4 * gw_8_11_val4),
++        vec4<f16>(db * m_12_15_val4 * gw_12_15_val4),
++    );
++}
++
++fn load_u16_at_src0_up(byte_offset: u32) -> u32 {
++    let word = src_up[byte_offset / 4u];
++    let shift = (byte_offset & 0x2u) * 8u;
++    return (word >> shift) & 0xFFFFu;
++}
++
++// Always reads the 4-byte-aligned word containing byte_offset.
++// Caller extracts the 16-bit half it needs via & 0xFFFFu or >> 16u.
++// this is used in k-quants for better performance
++fn load_u32_at_src0_aligned_up(byte_offset: u32) -> u32 {
++    return src_up[(byte_offset & ~3u) / 4u];
++}
++
++fn load_u32_at_src0_up(byte_offset: u32) -> u32 {
++    let word_idx = byte_offset / 4u;
++    let shift = (byte_offset & 0x3u) * 8u;
++    let lo = src_up[word_idx];
++    let hi = src_up[word_idx + select(0u, 1u, shift != 0u)];
++    return (lo >> shift) | (hi << ((32u - shift) & 31u));
++}
++
++fn load_f16_at_src0_up(byte_offset: u32) -> f16 {
++    let packed = unpack2x16float(load_u16_at_src0_up(byte_offset));
++    return f16(packed[0]);
++}
++
++fn load_f16_as_f32_at_src0_up(byte_offset: u32) -> f32 {
++    let word = src_up[byte_offset / 4u];
++    let shift = (byte_offset & 0x2u) * 8u;
++    let d_bits = (word >> shift) & 0xFFFFu;
++    return unpack2x16float(d_bits)[0];
++}
++
++fn load_byte_at_src0_aligned_up(byte_offset: u32) -> u32 {
++    return get_byte(load_u32_at_src0_aligned_up(byte_offset), byte_offset % 4u);
++}
++
++fn load_iq3_16_up(src0_idx: u32, k_in_block: u32) -> array<vec4<f16>, 4> {
++    let block_byte_base  = src0_idx * 110u; // BLOCK_SIZE_BYTES = 110u;
++    let d_byte_base      = block_byte_base +   0u;
++    let qs_byte_base     = block_byte_base +   2u;
++    let qh_byte_base     = block_byte_base +  66u;
++    let signs_byte_base  = block_byte_base +  74u;
++    let scales_byte_base = block_byte_base + 106u;
++
++    let d = load_f16_as_f32_at_src0_up(d_byte_base);
++
++    let sub_block = k_in_block / 32u;
++    let phase     = (k_in_block / NQ) % 2u;
++
++    let scale = (load_byte_at_src0_aligned_up(scales_byte_base + 1u * (sub_block / 2u)) >> (4u * (sub_block % 2u))) & 0xFu;
++    let db    = d * (1.0 + 2.0 * f32(scale));
++
++    let qs_u32    = load_u32_at_src0_up(qs_byte_base + 8u * sub_block + 4u * phase);
++    let qh_u4     = (load_byte_at_src0_aligned_up(qh_byte_base + 1u * sub_block) >> (4u * phase)) & 0xFu;
++    let signs_u16 = (load_u32_at_src0_up(signs_byte_base + 4u * sub_block + 2u * phase)) & 0xFFFFu;
++
++    let ig_0_3   = ((qs_u32 >>  0u) & 0xFFu) | ((qh_u4 & 0x1u) << 8u);
++    let ig_4_7   = ((qs_u32 >>  8u) & 0xFFu) | ((qh_u4 & 0x2u) << 7u);
++    let ig_8_11  = ((qs_u32 >> 16u) & 0xFFu) | ((qh_u4 & 0x4u) << 6u);
++    let ig_12_15 = ((qs_u32 >> 24u) & 0xFFu) | ((qh_u4 & 0x8u) << 5u);
++
++    let gp0_signs = get_byte(signs_u16, 0);
++    let gp1_signs = get_byte(signs_u16, 1);
++
++    let m_0_3_val4   = create_iq2_m4(gp0_signs, 0);
++    let m_4_7_val4   = create_iq2_m4(gp0_signs, 1);
++    let m_8_11_val4  = create_iq2_m4(gp1_signs, 0);
++    let m_12_15_val4 = create_iq2_m4(gp1_signs, 1);
++
++    let gw_0_3_val4   = create_iq_gw4(ig_0_3);
++    let gw_4_7_val4   = create_iq_gw4(ig_4_7);
++    let gw_8_11_val4  = create_iq_gw4(ig_8_11);
++    let gw_12_15_val4 = create_iq_gw4(ig_12_15);
++
++    return array<vec4<f16>, 4>(
++        vec4<f16>(db * m_0_3_val4 * gw_0_3_val4),
++        vec4<f16>(db * m_4_7_val4 * gw_4_7_val4),
++        vec4<f16>(db * m_8_11_val4 * gw_8_11_val4),
++        vec4<f16>(db * m_12_15_val4 * gw_12_15_val4),
++    );
++}
++
++fn accumulate_k_packet(weight: vec4<f16>, activation: vec4<f16>, acc: f16) -> f16 {
++    // Keep the scalar K order and the original half accumulator.
++    var result = acc;
++    result += weight.x * activation.x;
++    result += weight.y * activation.y;
++    result += weight.z * activation.z;
++    result += weight.w * activation.w;
++    return result;
++}
++
++#ifndef BICORE_IQ3S_HYBRID_SHORT
++struct PackedWeightRows {
++    x: vec4<f16>,
++    y: vec4<f16>,
++    z: vec4<f16>,
++    w: vec4<f16>,
++}
++
++fn accumulate_output_rows(weight: PackedWeightRows, activation: vec4<f16>, acc: vec4<f16>) -> vec4<f16> {
++    // Each lane keeps the original ascending-K accumulation order.
++    var sum = acc;
++    sum += weight.x * activation.x;
++    sum += weight.y * activation.y;
++    sum += weight.z * activation.z;
++    sum += weight.w * activation.w;
++    return sum;
++}
++
++#endif
++fn load_stream_activation(pos: u32) -> vec4<f16> {
++    return vec4<f16>(f16(src1[pos]), f16(src1[pos + 1u]), f16(src1[pos + 2u]), f16(src1[pos + 3u]));
++}
++
++fn accumulate_column_pair(w: vec4<f16>, a: vec4<f16>, b: vec4<f16>, sum: vec2<f16>) -> vec2<f16> {
++    var result = sum;
++    result += w.x * vec2<f16>(a.x, b.x);
++    result += w.y * vec2<f16>(a.y, b.y);
++    result += w.z * vec2<f16>(a.z, b.z);
++    result += w.w * vec2<f16>(a.w, b.w);
++    return result;
++}
++
++fn op(a: f32, b: f32) -> f32 {
++    return a / (1.0 + exp(-a)) * b;
++}
++
++struct MatrixParams {
++    offset_gate: u32,
++    offset_up: u32,
++    offset_src1: u32,
++    offset_dst: u32,
++    k: u32,
++    m: u32,
++    n_expert: u32,
++    n_expert_used: u32,
++    n_tokens: u32,
++    b_ne1: u32,
++    gate_row_stride: u32,
++    up_row_stride: u32,
++    stride_11: u32,
++    gate_expert_stride: u32,
++    up_expert_stride: u32,
++    stride_12: u32,
++}
++
++@group(0) @binding(0) var<storage, read_write> src0: array<u32>;
++@group(0) @binding(1) var<storage, read_write> src_up: array<u32>;
++@group(0) @binding(2) var<storage, read_write> src1: array<f32>;
++@group(0) @binding(3) var<storage, read_write> dst: array<f32>;
++@group(0) @binding(4) var<storage, read_write> ids_slot_pos: array<u32>;
++@group(0) @binding(5) var<storage, read_write> ids_tiles: array<u32>;
++
++@group(0) @binding(6) var<uniform> params: MatrixParams;
++
++#ifdef BICORE_IQ3S_HYBRID_SHORT
++fn write_results(index: u32, gate: f32, up: f32) {
++    dst[index] = op(gate, up);
++}
++
++
++fn stream_one(row: u32, gate_base: u32, up_base: u32, source_offset: u32, destination_offset: u32) {
++    var gate = 0.0h;
++    var up = 0.0h;
++    for (var k = 0u; k < params.k; k += 16u) {
++        let wg = load_iq3_16(gate_base + row * params.gate_row_stride + k / 256u, k % 256u);
++        let wu = load_iq3_16_up(up_base + row * params.up_row_stride + k / 256u, k % 256u);
++        for (var i = 0u; i < 4u; i++) {
++            let x = load_stream_activation(source_offset + k + i * 4u);
++            gate = accumulate_k_packet(wg[i], x, gate);
++            up = accumulate_k_packet(wu[i], x, up);
++        }
++    }
++    write_results(destination_offset + row, f32(gate), f32(up));
++}
++
++fn stream_two(row: u32, gate_base: u32, up_base: u32, left: u32, right: u32, output0: u32, output1: u32) {
++    var gate = vec2<f16>(0.0h);
++    var up = vec2<f16>(0.0h);
++    for (var k = 0u; k < params.k; k += 16u) {
++        let wg = load_iq3_16(gate_base + row * params.gate_row_stride + k / 256u, k % 256u);
++        let wu = load_iq3_16_up(up_base + row * params.up_row_stride + k / 256u, k % 256u);
++        for (var i = 0u; i < 4u; i++) {
++            let x0 = load_stream_activation(left + k + i * 4u);
++            let x1 = load_stream_activation(right + k + i * 4u);
++            gate = accumulate_column_pair(wg[i], x0, x1, gate);
++            up = accumulate_column_pair(wu[i], x0, x1, up);
++        }
++    }
++    write_results(output0 + row, f32(gate.x), f32(up.x));
++    write_results(output1 + row, f32(gate.y), f32(up.y));
++}
++
++fn input_offset(position: u32) -> u32 {
++    let token = position / params.n_expert_used;
++    let slot = position % params.n_expert_used;
++    return params.offset_src1 + token * params.stride_12 + (slot % params.b_ne1) * params.stride_11;
++}
++
++fn output_offset(position: u32) -> u32 {
++    return params.offset_dst + position * params.m;
++}
++
++@compute @workgroup_size(128)
++fn main(@builtin(workgroup_id) wg: vec3<u32>,
++        @builtin(local_invocation_id) local_id: vec3<u32>) {
++    let row_groups = params.m / 128u;
++    let tile = wg.x / row_groups;
++    if (tile >= ids_tiles[0]) {
++        return;
++    }
++    let at = 1u + 3u * tile;
++    let columns = ids_tiles[at + 2u];
++    if (columns < 1u || columns > 2u) {
++        return;
++    }
++    let expert = ids_tiles[at];
++    let first = ids_tiles[at + 1u];
++    let row = (wg.x % row_groups) * 128u + local_id.x;
++    let gate_base = params.offset_gate + expert * params.gate_expert_stride;
++    let up_base = params.offset_up + expert * params.up_expert_stride;
++    let left = ids_slot_pos[first];
++    if (columns == 1u) {
++        stream_one(row, gate_base, up_base, input_offset(left), output_offset(left));
++    } else {
++        let right = ids_slot_pos[first + 1u];
++        stream_two(row, gate_base, up_base, input_offset(left), input_offset(right),
++                   output_offset(left), output_offset(right));
++    }
++}
++#else
++const ROW_TILE = 128u;
++const COLUMN_TILE = 32u;
++const TILE_K = 32u;
++const K_PACKETS = TILE_K / 4u;
++const BANK_PACKETS = ROW_TILE * K_PACKETS;
++
++// Two weight tiles, later reused as exactly 128 * 32 F32 gate values.
++const_assert 2u * BANK_PACKETS * 2u == ROW_TILE * COLUMN_TILE;
++var<workgroup> weight_or_gate_words: array<vec2<u32>, 2u * BANK_PACKETS>;
++var<workgroup> activation_vectors: array<vec4<f16>, COLUMN_TILE * K_PACKETS>;
++var<workgroup> gathered_dst_offset: array<u32, COLUMN_TILE>;
++var<workgroup> gathered_src1_offset: array<u32, COLUMN_TILE>;
++var<workgroup> column_count: u32;
++
++fn write_results(index: u32, gate: f32, up: f32) {
++    dst[index] = op(gate, up);
++}
++
++
++fn stage_weight_tile(lane: u32, bank: u32, base: u32, row_stride: u32, row_start: u32, k_start: u32) {
++    for (var elem = lane * 16u; elem < ROW_TILE * TILE_K; elem += 64u * 16u) {
++        let row = row_start + elem / TILE_K;
++        let k = k_start + elem % TILE_K;
++        let block = base + row * row_stride + k / 256u;
++        var values: array<vec4<f16>, 4>;
++        if (bank == 0u) {
++            values = load_iq3_16(block, k % 256u);
++        } else {
++            values = load_iq3_16_up(block, k % 256u);
++        }
++        for (var i = 0u; i < 4u; i++) {
++            weight_or_gate_words[bank * BANK_PACKETS + elem / 4u + i] = bitcast<vec2<u32>>(values[i]);
++        }
++    }
++}
++
++fn stage_activation_tile(lane: u32, columns: u32, k_start: u32) {
++    let padded = ((columns + 3u) / 4u) * 4u;
++    for (var elem = lane; elem < padded * K_PACKETS; elem += 128u) {
++        let column = elem / K_PACKETS;
++        var values = vec4<f16>(0.0h);
++        if (column < columns) {
++            values = load_stream_activation(gathered_src1_offset[column] + k_start + (elem % K_PACKETS) * 4u);
++        }
++        activation_vectors[elem] = values;
++    }
++}
++
++fn read_weight_rows(base: u32) -> PackedWeightRows {
++    let a = bitcast<vec4<f16>>(weight_or_gate_words[base]);
++    let b = bitcast<vec4<f16>>(weight_or_gate_words[base + K_PACKETS]);
++    let c = bitcast<vec4<f16>>(weight_or_gate_words[base + 2u * K_PACKETS]);
++    let d = bitcast<vec4<f16>>(weight_or_gate_words[base + 3u * K_PACKETS]);
++    return PackedWeightRows(vec4<f16>(a.x, b.x, c.x, d.x), vec4<f16>(a.y, b.y, c.y, d.y),
++                            vec4<f16>(a.z, b.z, c.z, d.z), vec4<f16>(a.w, b.w, c.w, d.w));
++}
++
++fn stream_one(row: u32, gate_base: u32, up_base: u32) {
++    var gate = 0.0h;
++    var up = 0.0h;
++    for (var k = 0u; k < params.k; k += 16u) {
++        let wg = load_iq3_16(gate_base + row * params.gate_row_stride + k / 256u, k % 256u);
++        let wu = load_iq3_16_up(up_base + row * params.up_row_stride + k / 256u, k % 256u);
++        for (var i = 0u; i < 4u; i++) {
++            let x = load_stream_activation(gathered_src1_offset[0] + k + i * 4u);
++            gate = accumulate_k_packet(wg[i], x, gate);
++            up = accumulate_k_packet(wu[i], x, up);
++        }
++    }
++    write_results(gathered_dst_offset[0] + row, f32(gate), f32(up));
++}
++
++fn stream_two(row: u32, gate_base: u32, up_base: u32) {
++    var gate = vec2<f16>(0.0h);
++    var up = vec2<f16>(0.0h);
++    for (var k = 0u; k < params.k; k += 16u) {
++        let wg = load_iq3_16(gate_base + row * params.gate_row_stride + k / 256u, k % 256u);
++        let wu = load_iq3_16_up(up_base + row * params.up_row_stride + k / 256u, k % 256u);
++        for (var i = 0u; i < 4u; i++) {
++            let x0 = load_stream_activation(gathered_src1_offset[0] + k + i * 4u);
++            let x1 = load_stream_activation(gathered_src1_offset[1] + k + i * 4u);
++            gate = accumulate_column_pair(wg[i], x0, x1, gate);
++            up = accumulate_column_pair(wu[i], x0, x1, up);
++        }
++    }
++    write_results(gathered_dst_offset[0] + row, f32(gate.x), f32(up.x));
++    write_results(gathered_dst_offset[1] + row, f32(gate.y), f32(up.y));
++}
++
++@compute @workgroup_size(128)
++fn main(@builtin(workgroup_id) wg: vec3<u32>,
++        @builtin(local_invocation_id) local_id: vec3<u32>,
++        @builtin(num_workgroups) num_wg: vec3<u32>) {
++    let thread = local_id.x;
++    let row_groups = params.m / ROW_TILE;
++    let linear = wg.y * num_wg.x + wg.x;
++    let tile = linear / row_groups;
++    let row_start = (linear % row_groups) * ROW_TILE;
++    var expert = 0u;
++    var count = 0u;
++    if (tile < ids_tiles[0]) {
++        let tile_start = 1u + 3u * tile;
++        expert = ids_tiles[tile_start];
++        let slot_start = ids_tiles[tile_start + 1u];
++        count = ids_tiles[tile_start + 2u];
++        if (thread < count) {
++            let position = ids_slot_pos[slot_start + thread];
++            let token = position / params.n_expert_used;
++            let slot = position % params.n_expert_used;
++            gathered_src1_offset[thread] = params.offset_src1 + token * params.stride_12 +
++                                          (slot % params.b_ne1) * params.stride_11;
++            gathered_dst_offset[thread] = params.offset_dst + position * params.m;
++        }
++    }
++    if (thread == 0u) {
++        column_count = count;
++    }
++    let columns = workgroupUniformLoad(&column_count);
++    if (columns == 0u) {
++        return;
++    }
++
++    let gate_base = params.offset_gate + expert * params.gate_expert_stride;
++    let up_base = params.offset_up + expert * params.up_expert_stride;
++    if (columns == 1u) {
++        stream_one(row_start + thread, gate_base, up_base);
++        return;
++    }
++    if (columns == 2u) {
++        stream_two(row_start + thread, gate_base, up_base);
++        return;
++    }
++
++    let bank = thread / 64u;
++    let lane = thread % 64u;
++    let local_m = lane % 8u;
++    let local_n = lane / 8u;
++    let row_stride = select(params.gate_row_stride, params.up_row_stride, bank == 1u);
++    let weight_base = select(gate_base, up_base, bank == 1u);
++    let weight_tile_base = bank * BANK_PACKETS;
++    let output_row_base = local_m * 16u;
++    let many_columns = columns > 8u;
++    let output_col_base = select(local_n, local_n * 4u, many_columns);
++    let outputs_per_lane = select(1u, 4u, many_columns);
++    var acc: array<array<vec4<f16>, 4>, 4>;
++    for (var k = 0u; k < params.k; k += TILE_K) {
++        stage_weight_tile(lane, bank, weight_base, row_stride, row_start, k);
++        stage_activation_tile(thread, columns, k);
++        workgroupBarrier();
++
++        if (!many_columns && local_n < columns) {
++            for (var packet = 0u; packet < K_PACKETS; packet++) {
++                let x = activation_vectors[local_n * K_PACKETS + packet];
++                for (var tm = 0u; tm < 4u; tm++) {
++                    let row = output_row_base + tm * 4u;
++                    let weight = read_weight_rows(weight_tile_base + row * K_PACKETS + packet);
++                    acc[0][tm] = accumulate_output_rows(weight, x, acc[0][tm]);
++                }
++            }
++        } else if (many_columns && output_col_base < columns) {
++            for (var packet = 0u; packet < K_PACKETS; packet++) {
++                var activations: array<vec4<f16>, 4>;
++                for (var tn = 0u; tn < 4u; tn++) {
++                    activations[tn] = activation_vectors[(output_col_base + tn) * K_PACKETS + packet];
++                }
++                for (var tm = 0u; tm < 4u; tm++) {
++                    let row = output_row_base + tm * 4u;
++                    let weight = read_weight_rows(weight_tile_base + row * K_PACKETS + packet);
++                    for (var tn = 0u; tn < 4u; tn++) {
++                        acc[tn][tm] = accumulate_output_rows(weight, activations[tn], acc[tn][tm]);
++                    }
++                }
++            }
++        }
++
++        workgroupBarrier();
++    }
++
++    if (bank == 0u) {
++        for (var tn = 0u; tn < outputs_per_lane; tn++) {
++            let column = output_col_base + tn;
++            if (column < columns) {
++                for (var tm = 0u; tm < 4u; tm++) {
++                    let cell = column * (ROW_TILE / 2u) + output_row_base / 2u + tm * 2u;
++                    let gate = vec4<f32>(acc[tn][tm]);
++                    weight_or_gate_words[cell] = bitcast<vec2<u32>>(gate.xy);
++                    weight_or_gate_words[cell + 1u] = bitcast<vec2<u32>>(gate.zw);
++                }
++            }
++        }
++    }
++    workgroupBarrier();
++
++    if (bank == 1u) {
++        for (var tn = 0u; tn < outputs_per_lane; tn++) {
++            let column = output_col_base + tn;
++            if (column < columns) {
++                for (var tm = 0u; tm < 4u; tm++) {
++                    let cell = column * (ROW_TILE / 2u) + output_row_base / 2u + tm * 2u;
++                    let gate0 = bitcast<vec2<f32>>(weight_or_gate_words[cell]);
++                    let gate1 = bitcast<vec2<f32>>(weight_or_gate_words[cell + 1u]);
++                    let up = vec4<f32>(acc[tn][tm]);
++                    let base = gathered_dst_offset[column] + row_start + output_row_base + tm * 4u;
++                    write_results(base, gate0.x, up.x);
++                    write_results(base + 1u, gate0.y, up.y);
++                    write_results(base + 2u, gate1.x, up.z);
++                    write_results(base + 3u, gate1.y, up.w);
++                }
++            }
++        }
++    }
++}
++#endif

@@ -2007,6 +2007,29 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   established by software replay. Remove when upstream offers equivalent
   selection and validated device behavior.
 
+## Shared indexed IQ3_S prefill and SwiGLU
+
+- **Patch** `ggml-webgpu-iq3s-prefill.patch` against llama.cpp `7dca4a8daa`.
+- **Scope** Adjacent IQ3_S gate and up projections with K2560/M640, 512
+  experts per bank, ten routes and 128 input tokens, followed by split SwiGLU.
+  Each bank needs a single storage binding and the alignment used by the
+  ordinary M128 indexed kernel. The
+  projections share a packed F32 input and the same expert IDs. Honor extra
+  readers, tensor visibility, storage overlap and device limits.
+- **Execution** Gather once and partition the route tiles by live column count
+  on the GPU. Dispatch the two consumers indirectly on the same queue.
+  The short kernel handles one or two columns without shared staging. The dense
+  kernel shares X staging across projections. Both write the final SwiGLU
+  output. Routing uses about 18 KiB of reusable scratch at 256-byte alignment
+  and a 24-byte indirect argument buffer per eligible backend context.
+  Scope results are checked at graph boundaries. Pending or rejected
+  initialization keeps the ordinary sequence.
+- **Validation and removal** Check prepared normal and profile sources, native
+  graph admission and dispatch, and emitted shader outputs against the ordinary
+  sequence for mixed, short-only and masked routing. Measure model prefill
+  on physical devices before attributing a model-wide speedup. Remove when
+  equivalent upstream graph and routing support is available.
+
 ## Aligned shared byte-to-word loaders
 
 - **Patches:** `ggml-webgpu-aligned-word-load.patch` and `ggml-webgpu-aligned-word-load-integration.patch`. The integration file records the existing canonical include redirection for the corrected generated shader header.

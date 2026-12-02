@@ -71,6 +71,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
     'ggml-webgpu-indexed-vec-mask-shaders.hpp': edited({ names: ['indexed_vec_mask.wgsl', 'indexed_vec_mask_block.wgsl'] }),
     'ggml-webgpu-flash-attn-gqa-shaders.hpp': edited({ names: ['flash_attn_gqa.wgsl'] }),
     'ggml-webgpu-iq3s-coacc-shaders.hpp': edited({ names: ['iq3s_coacc.wgsl'] }),
+    'ggml-webgpu-iq3s-prefill-shaders.hpp': edited({ names: ['mul_mat_id_iq3s_hybrid_gather.wgsl', 'mul_mat_id_iq3s_hybrid_main.wgsl'] }),
     'ggml-webgpu-add-cast-f16-shaders.hpp': edited({ names: ['add_cast_f16.wgsl'] }),
     'ggml-webgpu-hc-shaders.hpp': edited({ names: ['hc_pre.wgsl', 'hc_post.wgsl'] }),
     'ggml-webgpu-moe-sum-shaders.hpp': edited({ names: ['moe_expert_sum.wgsl'] }),

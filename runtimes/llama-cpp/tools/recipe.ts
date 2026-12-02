@@ -1926,6 +1926,19 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-iq3s-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Share indexed prefill routing, activation loads and the SwiGLU epilogue across paired IQ3_S projections.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq3s_hybrid_gather.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq3s_hybrid_main.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
