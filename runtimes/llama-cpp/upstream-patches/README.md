@@ -2427,6 +2427,26 @@ transpose with equivalent precision and dispatch behavior.
   replay. Physical-device speed remains unmeasured. Remove this overlay when
   upstream uses equivalent aligned loads for the wide fusion.
 
+### Dense Q2_0 SwiGLU projection fusion
+
+- **Patch** `ggml-webgpu-dense-q2-swiglu.patch` against llama.cpp
+  `7dca4a8daa`. Apply after the Q2_0 scalar matvec and dense Q4_K SwiGLU
+  overlays. Reuse the existing dense SwiGLU shader embedding.
+- **Scope** Fuse two K5120/M17408 Q2_0 projections and split SwiGLU when
+  they share the same F32 input for one token and one batch. Require the
+  existing graph closure, disjoint physical ranges, and ordinary independent
+  matvec selection at fixed subgroup width 16 or 32.
+- **Contract** Use a separate optional cache per weight format. Retain
+  each projection's packed decoder and accumulation order and share the
+  F32 input across them. Keep the original buffers, bindings and uniforms.
+  Recheck the graph and weight format after cold pipeline creation.
+- **Validation and removal** Check graph, bounds and optional pipeline
+  lifetime in both provider modes. Compare each output and the whole fused
+  chain against the three ordinary dispatches on software Vulkan. Physical
+  full-width SG32 and model performance remain unmeasured. Remove when
+  upstream fuses equivalent Q2_0 projections. The ordinary three dispatches
+  remain available without the overlay.
+
 ## Indirect dispatch for indexed prefill
 
 - **Patches** `ggml-webgpu-indexed-live-grid.patch` and
