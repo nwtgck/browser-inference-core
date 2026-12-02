@@ -167,6 +167,12 @@ struct Future {
 };
 static std::map<std::uint64_t, Future> futures;
 static std::map<std::uint64_t, Future> spontaneous_scopes;
+#if defined(__EMSCRIPTEN__) || defined(GGML_WEBGPU_TEST_IQ3S_PREFILL_ASYNC)
+static std::map<std::uint64_t, std::function<void(WGPUCreatePipelineAsyncStatus)>> spontaneous_pipelines;
+static bool defer_compute_pipeline = false;
+enum class PipelineRegistrationFailure { none, return_zero, throw_after_registration };
+static PipelineRegistrationFailure fail_second_pipeline = PipelineRegistrationFailure::none;
+#endif
 static unsigned created = 0, pushes = 0, pops = 0, waits = 0;
 static std::uint64_t next_future = 1;
 static WGPUErrorType inject = WGPUErrorType_NoError;
@@ -637,6 +643,36 @@ WGPUComputePipeline wgpuDeviceCreateComputePipeline(WGPUDevice device,
     }
     return new WGPUComputePipelineImpl{1, ++created, descriptor->compute.module->code, std::move(label)};
 }
+#if defined(__EMSCRIPTEN__) || defined(GGML_WEBGPU_TEST_IQ3S_PREFILL_ASYNC)
+WGPUFuture wgpuDeviceCreateComputePipelineAsync(WGPUDevice, const WGPUComputePipelineDescriptor * descriptor,
+                                              WGPUCreateComputePipelineAsyncCallbackInfo info) {
+    BICORE_CHECK(info.mode == WGPUCallbackMode_AllowSpontaneous);
+    auto label = text(descriptor->label);
+    if (resources.before_compute_pipeline_create) {
+        resources.before_compute_pipeline_create(label);
+    }
+    const auto failure = spontaneous_pipelines.size() == 1 ? fail_second_pipeline : PipelineRegistrationFailure::none;
+    if (failure == PipelineRegistrationFailure::return_zero) { return {}; }
+    auto complete = [info, code = descriptor->compute.module->code, label = std::move(label)](
+                        WGPUCreatePipelineAsyncStatus status) mutable {
+        auto * result = status == WGPUCreatePipelineAsyncStatus_Success
+                            ? new WGPUComputePipelineImpl{1, ++created, std::move(code), std::move(label)}
+                            : nullptr;
+        const WGPUStringView message = {"recorded pipeline result", WGPU_STRLEN};
+        info.callback(status, result, message, info.userdata1, info.userdata2);
+    };
+    const auto id = next_future++;
+    if (defer_compute_pipeline) {
+        spontaneous_pipelines.emplace(id, std::move(complete));
+        if (failure == PipelineRegistrationFailure::throw_after_registration) {
+            throw std::runtime_error("pipeline registration threw after tracking");
+        }
+    } else {
+        complete(WGPUCreatePipelineAsyncStatus_Success);
+    }
+    return {id};
+}
+#endif
 void wgpuDevicePushErrorScope(WGPUDevice device, WGPUErrorFilter filter) {
     ++pushes;
     device->scopes.push_back({filter, WGPUErrorType_NoError});

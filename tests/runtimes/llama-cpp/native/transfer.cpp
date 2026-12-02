@@ -1,3 +1,4 @@
+#define GGML_WEBGPU_TEST_IQ3S_PREFILL_ASYNC
 #include "support/webgpu-recorder.hpp"
 #include "ggml-backend.cpp"
 #include "ggml-webgpu.cpp"

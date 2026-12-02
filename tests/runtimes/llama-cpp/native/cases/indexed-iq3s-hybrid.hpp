@@ -341,12 +341,136 @@ static void warm_batch_sizes() {
     BICORE_CHECK(pushes == before + 3 && spontaneous_scopes.empty());
 }
 
+static void complete_pipeline(bool last, WGPUCreatePipelineAsyncStatus status = WGPUCreatePipelineAsyncStatus_Success) {
+    BICORE_CHECK(!spontaneous_pipelines.empty());
+    const auto index = last ? std::prev(spontaneous_pipelines.end()) : spontaneous_pipelines.begin();
+    auto callback = spontaneous_pipelines.extract(index);
+    callback.mapped()(status);
+}
+
+static void asynchronous_lifecycle(bool reject) {
+    BICORE_CHECK(spontaneous_pipelines.empty() && spontaneous_scopes.empty());
+    Fixture fixture(Guard::none);
+    const auto before_pushes = pushes;
+    defer_compute_pipeline = true;
+    fixture.ordinary(5);
+    defer_compute_pipeline = false;
+    BICORE_CHECK(spontaneous_pipelines.size() == 3 && spontaneous_scopes.size() == 3);
+    complete_pipeline(true, reject ? WGPUCreatePipelineAsyncStatus_ValidationError : WGPUCreatePipelineAsyncStatus_Success);
+    complete_scope();
+    complete_pipeline(false);
+    fixture.ordinary(5);
+    complete_scope();
+    complete_scope();
+    // Error scopes are done. The remaining pipeline can still be pending.
+    fixture.ordinary(5);
+    const auto released = resources.pipelines_released;
+    complete_pipeline(false);
+    if (reject) {
+        fixture.ordinary(5);
+        BICORE_CHECK(resources.pipelines_released == released + 2);
+        fixture.ordinary(5);
+    } else {
+        fixture.hybrid();
+    }
+    BICORE_CHECK(pushes == before_pushes + 3 && spontaneous_pipelines.empty() && spontaneous_scopes.empty());
+}
+
+static void abandoned_asynchronous_lifecycle() {
+    BICORE_CHECK(spontaneous_pipelines.empty() && spontaneous_scopes.empty());
+    auto fixture = std::make_unique<Fixture>(Guard::none);
+    defer_compute_pipeline = true;
+    fixture->ordinary(5);
+    defer_compute_pipeline = false;
+    const std::weak_ptr first = fixture->gpu.context->iq3s_prefill->pipeline.pending[0];
+    complete_pipeline(false);
+    fixture.reset();
+    BICORE_CHECK(first.expired());
+    const auto released = resources.pipelines_released;
+    complete_scope();
+    complete_pipeline(true, WGPUCreatePipelineAsyncStatus_InternalError);
+    complete_scope();
+    complete_pipeline(false);
+    complete_scope();
+    BICORE_CHECK(resources.pipelines_released == released + 1);
+    BICORE_CHECK(spontaneous_pipelines.empty() && spontaneous_scopes.empty());
+}
+
+static void terminal_asynchronous_lifecycle(bool lost) {
+    Fixture fixture(Guard::none);
+    defer_compute_pipeline = true;
+    fixture.ordinary(5);
+    defer_compute_pipeline = false;
+    auto & ctx = fixture.gpu.context;
+    auto & control = ctx->global_ctx->optional_device->control;
+    control.lost.store(lost, std::memory_order_release);
+    complete_pipeline(true, WGPUCreatePipelineAsyncStatus_CallbackCancelled);
+    complete_pipeline(false);
+    complete_pipeline(false);
+    complete_scope();
+    complete_scope();
+    complete_scope();
+    bool aborted = false;
+    try {
+        webgpu_iq3s_prefill::snapshot(ctx);
+    } catch (const std::runtime_error & error) {
+        aborted = std::string_view(error.what()).starts_with("ggml_webgpu: IQ3_S prefill bundle completion failed");
+    }
+    using ggml_webgpu_optional::Fatal;
+    BICORE_CHECK(aborted && control.terminal && ctx->iq3s_prefill->outcome == ggml_webgpu_optional::Outcome::terminal);
+    BICORE_CHECK(ctx->iq3s_prefill->fatal == (lost ? Fatal::device_lost : Fatal::callback_failed));
+    BICORE_CHECK(spontaneous_pipelines.empty() && spontaneous_scopes.empty());
+}
+
+static void partial_registration_failure(PipelineRegistrationFailure failure) {
+    auto fixture = std::make_unique<Fixture>(Guard::none);
+    defer_compute_pipeline = true;
+    fail_second_pipeline = failure;
+    bool aborted = false;
+    try {
+        fixture->ordinary(5);
+    } catch (const std::runtime_error & error) {
+        aborted = std::string_view(error.what()).starts_with("ggml_webgpu: IQ3_S prefill bundle issue failed");
+    }
+    defer_compute_pipeline = false;
+    fail_second_pipeline = PipelineRegistrationFailure::none;
+    auto & ctx = fixture->gpu.context;
+    BICORE_CHECK(aborted && !ctx->iq3s_prefill && ctx->global_ctx->optional_device->control.terminal);
+    BICORE_CHECK(commands.submissions == 1 && commands.dispatches.size() == 5 && spontaneous_scopes.empty());
+    const bool second_registered = failure == PipelineRegistrationFailure::throw_after_registration;
+    BICORE_CHECK(spontaneous_pipelines.size() == (second_registered ? 2 : 1));
+    drain_queue(ctx->global_ctx->queue.Get());
+    // The terminal issue path stops making device calls. Discard the checked
+    // scope stack to model device shutdown in the recorder.
+    auto & scopes = ctx->global_ctx->device.Get()->scopes;
+    BICORE_CHECK(scopes.size() == 3 && scopes[0].first == WGPUErrorFilter_OutOfMemory &&
+                 scopes[1].first == WGPUErrorFilter_Internal && scopes[2].first == WGPUErrorFilter_Validation);
+    scopes.clear();
+    fixture.reset();
+    const auto released = resources.pipelines_released;
+    complete_pipeline(false);
+    // A callback that may still arrive for pipeline 2 must not hold pipeline 1.
+    BICORE_CHECK(resources.pipelines_released == released + 1);
+    if (second_registered) {
+        complete_pipeline(false);
+        BICORE_CHECK(resources.pipelines_released == released + 2);
+    }
+    BICORE_CHECK(spontaneous_pipelines.empty());
+}
+
 static void all() {
     // Exercise both the tail submit and an early batch submit.
     lifecycle(512, false, 64);
     lifecycle(10, false, 3);
     lifecycle(512, true, 64);
     warm_batch_sizes();
+    asynchronous_lifecycle(false);
+    asynchronous_lifecycle(true);
+    abandoned_asynchronous_lifecycle();
+    terminal_asynchronous_lifecycle(false);
+    terminal_asynchronous_lifecycle(true);
+    partial_registration_failure(PipelineRegistrationFailure::return_zero);
+    partial_registration_failure(PipelineRegistrationFailure::throw_after_registration);
     for (const auto tokens : {38, 39, 90, 109, 129}) {
         const auto original_pushes = pushes;
         Fixture fixture(Guard::none, 512, 1, tokens);

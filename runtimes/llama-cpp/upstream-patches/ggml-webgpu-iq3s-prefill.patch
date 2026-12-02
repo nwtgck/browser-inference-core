@@ -1,14 +1,21 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -461,6 +461,14 @@
+@@ -461,6 +461,21 @@
  
  typedef std::shared_ptr<webgpu_global_context_struct> webgpu_global_context;
  
++#if defined(__EMSCRIPTEN__) || defined(GGML_WEBGPU_TEST_IQ3S_PREFILL_ASYNC)
++namespace webgpu_iq3s_prefill { struct pipeline_completion; }
++#endif
++
 +struct webgpu_iq3s_prefill_resources {
 +    std::array<webgpu_pipeline, 3> pipelines;
 +    wgpu::Buffer routing;
 +    wgpu::Buffer dispatch_args;
++#if defined(__EMSCRIPTEN__) || defined(GGML_WEBGPU_TEST_IQ3S_PREFILL_ASYNC)
++    std::array<std::shared_ptr<webgpu_iq3s_prefill::pipeline_completion>, 3> pending;
++#endif
 +};
 +
 +enum class webgpu_iq3s_prefill_graph_state { cold, issue_after_submit, fallback, ready };
@@ -16,7 +23,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  // All the base objects needed to run operations on a WebGPU device
  struct webgpu_context_struct {
      // Points to global instances owned by ggml_backend_webgpu_reg_context
-@@ -468,6 +476,8 @@
+@@ -468,6 +483,8 @@
      // Stable for all indexed nodes in one graph encode.
      const wgpu::Buffer *     graph_indexed_live_grid_args = nullptr;
      bool                     graph_may_issue_indexed_live_grid = false;
@@ -25,7 +32,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  
      std::unique_ptr<ggml_webgpu_shader_lib> shader_lib;
  
-@@ -841,7 +851,7 @@
+@@ -841,7 +858,7 @@
      }
  };
  
@@ -34,7 +41,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  static webgpu_encoded_op ggml_backend_webgpu_build_impl(webgpu_context & ctx, const Dispatch * dispatches,
                                                          size_t dispatch_count, const Launch & launch = {}) {
      ctx->shader_lib->require_healthy_device();
-@@ -851,7 +861,7 @@
+@@ -851,7 +868,7 @@
          size_t offset;
      };
      // Keep single dispatches and two-dispatch batches (such as MMVQ) local.
@@ -43,7 +50,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      std::vector<dispatch_state> batch_states;
      result.num_kernels = dispatch_count;
      // Invalid oversized batches still fail at the existing arena guard without
-@@ -6499,6 +6509,7 @@
+@@ -6499,6 +6516,7 @@
  #include "ggml-webgpu-rms-scale-mul.hpp"
  #include "ggml-webgpu-dense-q4-swiglu.hpp"
  #include "ggml-webgpu-iq3s-coacc.hpp"
@@ -51,7 +58,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  #include "ggml-webgpu-q4-geglu.hpp"
  #include "ggml-webgpu-q4-prefill-geglu.hpp"
  #include "ggml-webgpu-q8-sigmoid-mul.hpp"
-@@ -6582,6 +6593,11 @@
+@@ -6582,6 +6600,11 @@
          return node && !ggml_is_empty(node) && (node->flags & GGML_TENSOR_FLAG_COMPUTE) != 0;
      };
      if (created && !refresh_after_pipeline()) { return std::nullopt; }
@@ -63,7 +70,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      if (node->op == GGML_OP_MUL_MAT && node->ne[1] == webgpu_q4_prefill_geglu::n) {
          bool prefill_created = false;
          if (auto fused = webgpu_q4_prefill_geglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, prefill_created)) {
-@@ -6858,11 +6874,16 @@
+@@ -6858,11 +6881,16 @@
  
      ctx->graph_indexed_live_grid_args = ggml_webgpu_snapshot_indexed_live_grid_args(
          *ctx->global_ctx, ctx->graph_may_issue_indexed_live_grid);
@@ -80,7 +87,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      bool     contains_set_rows    = false;
      int      num_encoded_ops      = 1;
      int      node_idx             = 0;
-@@ -6900,7 +6921,7 @@
+@@ -6900,7 +6928,7 @@
  #ifdef GGML_WEBGPU_BATCH_PARAM_UPLOADS
              ctx->param_arena.flush(ctx->global_ctx->queue);
  #endif
@@ -89,7 +96,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  
              // reset state for next batch
              ctx->shader_lib->require_healthy_device();
-@@ -6935,7 +6956,7 @@
+@@ -6935,7 +6963,7 @@
  #ifdef GGML_WEBGPU_BATCH_PARAM_UPLOADS
          ctx->param_arena.flush(ctx->global_ctx->queue);
  #endif
@@ -116,7 +123,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp b/ggml/src/ggml-w
 new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp
-@@ -0,0 +1,303 @@
+@@ -0,0 +1,397 @@
 +#pragma once
 +
 +#include "ggml-webgpu-checked-tensor-binding.hpp"
@@ -280,8 +287,82 @@ new file mode 100644
 +                       [](const auto & pipeline) { return bool(pipeline.pipeline); });
 +}
 +
++#if defined(__EMSCRIPTEN__) || defined(GGML_WEBGPU_TEST_IQ3S_PREFILL_ASYNC)
++struct pipeline_completion {
++    std::atomic<bool> done{false};
++    wgpu::CreatePipelineAsyncStatus status{};
++    wgpu::ComputePipeline pipeline;
++};
++
++static void finish_pipelines(ggml_webgpu_optional::Attempt<webgpu_iq3s_prefill_resources> & attempt,
++                             ggml_webgpu_optional::DeviceState & device) {
++    using ggml_webgpu_optional::Fatal;
++    using Status = wgpu::CreatePipelineAsyncStatus;
++    auto & bundle = attempt.pipeline;
++    bool rejected = false;
++    for (const auto & result : bundle.pending) {
++        auto fatal = Fatal::none;
++        if (result->status == Status::Success) {
++            if (!result->pipeline) { fatal = Fatal::null_pipeline; }
++        } else if ((result->status == Status::ValidationError || result->status == Status::InternalError) &&
++                   !result->pipeline) {
++            rejected = true;
++        } else {
++            fatal = Fatal::callback_failed;
++        }
++        if (fatal != Fatal::none) {
++            device.terminal.store(true, std::memory_order_release);
++            attempt.outcome = Outcome::terminal;
++            attempt.fatal = fatal;
++            return;
++        }
++    }
++    if (rejected) { attempt.outcome = Outcome::rejected; }
++    if (attempt.outcome == Outcome::ready) {
++        for (size_t i = 0; i < bundle.pending.size(); ++i) {
++            bundle.pipelines[i].pipeline = std::move(bundle.pending[i]->pipeline);
++        }
++    }
++}
++
++using pipeline_ticket = std::shared_ptr<pipeline_completion>;
++
++static void complete_pipeline(wgpu::CreatePipelineAsyncStatus status, wgpu::ComputePipeline result,
++                              wgpu::StringView, pipeline_ticket * ticket) noexcept {
++    // The callback's sole record can outlive the backend and release a late handle.
++    const std::unique_ptr<pipeline_ticket> owner(ticket);
++    auto & completion = **owner;
++    completion.status = status;
++    completion.pipeline = std::move(result);
++    completion.done.store(true, std::memory_order_release);
++}
++
++static std::shared_ptr<pipeline_completion> issue_pipeline(wgpu::Device & device, const char * source, const char * name) {
++    wgpu::ShaderSourceWGSL wgsl;
++    wgsl.code = source;
++    wgpu::ShaderModuleDescriptor module;
++    module.nextInChain = &wgsl;
++    wgpu::ComputePipelineDescriptor pipeline;
++    pipeline.label = name;
++    pipeline.compute.module = device.CreateShaderModule(&module);
++    pipeline.compute.entryPoint = "main";
++    auto completion = std::make_shared<pipeline_completion>();
++    auto * ticket = new pipeline_ticket(completion);
++    // If the API throws, registration is indeterminate. Only a callback can
++    // reclaim that ticket. It owns no sibling record or backend resources.
++    const auto future = device.CreateComputePipelineAsync(
++        &pipeline, wgpu::CallbackMode::AllowSpontaneous, &complete_pipeline, ticket);
++    if (future.id == 0) {
++        // The fixed Emdawn port returns zero before tracking an event.
++        delete ticket;
++        throw std::runtime_error("Invalid IQ3_S prefill pipeline future");
++    }
++    return completion;
++}
++#endif
++
 +// Snapshot availability once per graph. The first eligible graph uses its
-+// ordinary kernels even if all scope callbacks run during that encode.
++// ordinary kernels even if all callbacks run during that encode.
 +static graph_state snapshot(webgpu_context & ctx) {
 +    auto & attempt = ctx->iq3s_prefill;
 +    if (!attempt) { return graph_state::cold; }
@@ -289,9 +370,22 @@ new file mode 100644
 +        if (std::any_of(attempt->scopes.begin(), attempt->scopes.end(), [](const auto & scope) {
 +                return !scope->done.load(std::memory_order_acquire);
 +            })) { return graph_state::fallback; }
-+        ggml_webgpu_optional::finish_optional(*attempt, ctx->global_ctx->optional_device->control, valid);
++        auto & control = ctx->global_ctx->optional_device->control;
++#if defined(__EMSCRIPTEN__) || defined(GGML_WEBGPU_TEST_IQ3S_PREFILL_ASYNC)
++        auto & pending = attempt->pipeline.pending;
++        if (std::any_of(pending.begin(), pending.end(), [](const auto & result) {
++                return !result->done.load(std::memory_order_acquire);
++            })) { return graph_state::fallback; }
++        ggml_webgpu_optional::finish_optional(*attempt, control, [](const auto & bundle) {
++            return bundle.routing && bundle.dispatch_args;
++        });
++        if (attempt->outcome != Outcome::terminal) { finish_pipelines(*attempt, control); }
++        pending = {};
++#else
++        ggml_webgpu_optional::finish_optional(*attempt, control, valid);
++#endif
 +        if (attempt->outcome == Outcome::terminal) {
-+            GGML_ABORT("ggml_webgpu: IQ3_S prefill scope completion failed (reason %d)", int(attempt->fatal));
++            GGML_ABORT("ggml_webgpu: IQ3_S prefill bundle completion failed (reason %d)", int(attempt->fatal));
 +        }
 +        attempt->scopes = {};
 +        if (attempt->outcome == Outcome::rejected) {
@@ -303,7 +397,7 @@ new file mode 100644
 +
 +static void issue_after_submit(webgpu_context & ctx) {
 +    if (ctx->graph_iq3s_prefill != graph_state::issue_after_submit) { return; }
-+    // Queue ordinary work first so it can run during synchronous creation.
++    // Queue ordinary work first so it can run while the bundle is prepared.
 +    // Only a later graph can select the finished bundle.
 +    ctx->graph_iq3s_prefill = graph_state::fallback;
 +    auto & global = *ctx->global_ctx;
@@ -323,11 +417,18 @@ new file mode 100644
 +            const auto short_main = preprocessor.preprocess(wgsl_mul_mat_id_iq3s_hybrid_main, {"BICORE_IQ3S_HYBRID_SHORT"});
 +            const auto dense_main = preprocessor.preprocess(wgsl_mul_mat_id_iq3s_hybrid_main, {});
 +            Pipeline bundle;
-+            bundle.pipelines = {
-+                ggml_webgpu_create_pipeline(device, wgsl_mul_mat_id_iq3s_hybrid_gather, "mul_mat_id_iq3s_hybrid_gather"),
-+                ggml_webgpu_create_pipeline(device, short_main.c_str(), "mul_mat_id_iq3s_hybrid_short"),
-+                ggml_webgpu_create_pipeline(device, dense_main.c_str(), "mul_mat_id_iq3s_hybrid_dense"),
++            const char * sources[] = {wgsl_mul_mat_id_iq3s_hybrid_gather, short_main.c_str(), dense_main.c_str()};
++            const char * names[] = {
++                "mul_mat_id_iq3s_hybrid_gather", "mul_mat_id_iq3s_hybrid_short", "mul_mat_id_iq3s_hybrid_dense",
 +            };
++            for (size_t i = 0; i < bundle.pipelines.size(); ++i) {
++#if defined(__EMSCRIPTEN__) || defined(GGML_WEBGPU_TEST_IQ3S_PREFILL_ASYNC)
++                bundle.pipelines[i].name = names[i];
++                bundle.pending[i] = issue_pipeline(device, sources[i], names[i]);
++#else
++                bundle.pipelines[i] = ggml_webgpu_create_pipeline(device, sources[i], names[i]);
++#endif
++            }
 +            ggml_webgpu_create_buffer(device, bundle.routing, routing_bytes, wgpu::BufferUsage::Storage,
 +                                      "mul_mat_id IQ3_S prefill routing");
 +            ggml_webgpu_create_buffer(device, bundle.dispatch_args, dispatch_bytes,
@@ -347,7 +448,7 @@ new file mode 100644
 +    auto attempt = ggml_webgpu_optional::create_optional(api, global.optional_device->control, 0, true,
 +                                                        ggml_webgpu_optional::WaitBudget::after_issue);
 +    if (attempt.outcome != Outcome::pending) {
-+        GGML_ABORT("ggml_webgpu: IQ3_S prefill scope issue failed (reason %d)", int(attempt.fatal));
++        GGML_ABORT("ggml_webgpu: IQ3_S prefill bundle issue failed (reason %d)", int(attempt.fatal));
 +    }
 +    ctx->iq3s_prefill.emplace(std::move(attempt));
 +}

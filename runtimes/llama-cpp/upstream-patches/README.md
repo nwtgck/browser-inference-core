@@ -2070,10 +2070,15 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   and a 24-byte indirect argument buffer per eligible backend context.
   Create the bundle after the first eligible ordinary 128-token batch has
   been queued. Smaller batches use the ordinary sequence until the bundle
-  is ready. Check scope results at graph boundaries and keep the same
-  routing capacity across sizes.
+  is ready. Wasm issues the three pipeline compilations asynchronously after
+  the first submit. A later graph adopts the bundle once all three pipelines
+  and three error scopes have completed successfully. Callbacks own their
+  completion records so they can return handles after context destruction.
+  Native WebGPU keeps synchronous pipeline creation. Routing capacity is the
+  same across sizes.
 - **Validation and removal** Check prepared normal and profile sources, native
-  graph admission and dispatch, scratch reuse across batch sizes, and emitted
+  graph admission and dispatch, interleaved completions, rejection and context
+  destruction, scratch reuse across batch sizes, and emitted
   shader outputs against the ordinary sequence for mixed, short-only and
   masked routing. Measure model prefill
   on physical devices before attributing a model-wide speedup. Remove when
