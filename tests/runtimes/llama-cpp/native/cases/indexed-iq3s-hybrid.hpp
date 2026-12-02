@@ -8,7 +8,6 @@ enum class Guard {
     separate_input,
     separate_ids,
     per_expert_input,
-    short_batch,
     exposed,
     direct_reader,
     view_reader,
@@ -31,26 +30,24 @@ struct Fixture {
     static constexpr int64_t k = 2560, m = 640, experts = 512, used = 10;
     static constexpr uint64_t alignment = 256;
     static constexpr uint64_t weight_span = 360448000;
-    static constexpr uint64_t input_span = 1310720;
-    static constexpr uint64_t output_span = 3276800;
 
     transfer_cases::Backend gpu{transfer_cases::BackendKind::webgpu};
     transfer_cases::Memory memory{ggml_init({256 * 1024, nullptr, true}), ggml_free};
     ggml_cgraph * graph = ggml_new_graph_custom(memory.get(), 64, false);
     ggml_cgraph slice{};
-    std::array<ggml_backend_buffer, 20> wrappers{};
+    std::array<ggml_backend_buffer, 48> wrappers{};
     std::vector<ggml_backend_webgpu_buffer_context> storage;
     std::array<Projections, 2> projections{};
     const size_t triplet_count;
     const uint32_t stride_ids;
-    const int64_t tokens;
+    int64_t tokens;
     ggml_tensor * gate_weight;
     ggml_tensor * up_weight;
     ggml_tensor * input;
     ggml_tensor * ids;
 
-    explicit Fixture(Guard guard, uint32_t stride_ids = 512, size_t triplet_count = 1)
-        : triplet_count(triplet_count), stride_ids(stride_ids), tokens(guard == Guard::short_batch ? 127 : 128) {
+    explicit Fixture(Guard guard, uint32_t stride_ids = 512, size_t triplet_count = 1, int64_t tokens = 128)
+        : triplet_count(triplet_count), stride_ids(stride_ids), tokens(tokens) {
         BICORE_CHECK(memory && graph && triplet_count > 0 && triplet_count <= projections.size());
         auto & global = *gpu.context->global_ctx;
         global.vendor = "apple";
@@ -78,13 +75,7 @@ struct Fixture {
         ids = make_ids();
         auto * up_input = guard == Guard::separate_input ? place(ggml_dup_tensor(context, input)) : input;
         auto * up_ids = guard == Guard::separate_ids ? make_ids() : ids;
-        for (size_t i = 0; i < triplet_count; ++i) {
-            auto * gate = place(ggml_mul_mat_id(context, gate_weight, input, ids));
-            auto * up = place(ggml_mul_mat_id(context, up_weight, up_input, up_ids));
-            auto * dst = place(ggml_swiglu_split(context, gate, up));
-            projections[i] = {gate, up, dst};
-            ggml_build_forward_expand(graph, dst);
-        }
+        project(up_input, up_ids);
 
         auto * gate = projections[0].gate;
         if (guard == Guard::exposed) {
@@ -106,6 +97,24 @@ struct Fixture {
             slice = ggml_graph_view(graph, 0, graph->n_nodes - 1);
             graph = &slice;
         }
+    }
+
+    void project(ggml_tensor * up_input, ggml_tensor * up_ids) {
+        for (size_t i = 0; i < triplet_count; ++i) {
+            auto * gate = place(ggml_mul_mat_id(memory.get(), gate_weight, input, ids));
+            auto * up = place(ggml_mul_mat_id(memory.get(), up_weight, up_input, up_ids));
+            auto * dst = place(ggml_swiglu_split(memory.get(), gate, up));
+            projections[i] = {gate, up, dst};
+            ggml_build_forward_expand(graph, dst);
+        }
+    }
+
+    void rebuild_for_tokens(int64_t count) {
+        tokens = count;
+        input = place(ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, k, 1, tokens));
+        ids = make_ids();
+        graph = ggml_new_graph_custom(memory.get(), 64, false);
+        project(input, ids);
     }
 
     ggml_tensor * place(ggml_tensor * tensor) {
@@ -209,9 +218,12 @@ struct Fixture {
             BICORE_CHECK(gather.pipeline.Get() != short_main.pipeline.Get() &&
                          gather.pipeline.Get() != dense_main.pipeline.Get() &&
                          short_main.pipeline.Get() != dense_main.pipeline.Get());
-            operand(gather, 0, ids, uint64_t(127 * stride_ids + used) * sizeof(int32_t));
+            const auto batch = uint32_t(tokens);
+            const uint64_t input_span = uint64_t(batch) * k * sizeof(float);
+            const uint64_t output_span = uint64_t(batch) * m * used * sizeof(float);
+            operand(gather, 0, ids, uint64_t((batch - 1) * stride_ids + used) * sizeof(int32_t));
             operand(gather, 3, projected.dst, output_span);
-            params(gather, std::array<uint32_t, 8>{0, 0, 512, 10, 128, stride_ids, 640, 5});
+            params(gather, std::array<uint32_t, 8>{0, 0, 512, 10, batch, stride_ids, 640, 5});
             const auto & positions = gather.bindings[1];
             const auto & short_tiles = gather.bindings[2];
             const auto & args = gather.bindings[4];
@@ -243,8 +255,8 @@ struct Fixture {
                              main.bindings[5].offset == tiles.offset && main.bindings[5].size == tiles.size);
                 BICORE_CHECK(std::none_of(main.bindings.begin(), main.bindings.end(),
                                           [&](const auto & binding) { return binding.buffer.Get() == indirect; }));
-                params(main, std::array<uint32_t, 16>{0, 0, 0, 0, 2560, 640, 512, 10, 128, 1, 10, 10, 2560, 6400, 6400,
-                                                      2560});
+                params(main, std::array<uint32_t, 16>{0, 0, 0, 0, 2560, 640, 512, 10, batch, 1, 10, 10, 2560, 6400,
+                                                      6400, 2560});
                 grids.push_back({arguments[i][3 * branch], 1, 1});
             }
         }
@@ -308,15 +320,43 @@ static void lifecycle(uint32_t stride, bool reject, uint32_t cold_batch_size) {
     BICORE_CHECK(pushes == original_pushes + 3 && spontaneous_scopes.empty() && commands.buffers_created == 0);
 }
 
+static void warm_batch_sizes() {
+    Fixture fixture(Guard::none);
+    const auto before = pushes;
+    fixture.ordinary(5);
+    BICORE_CHECK(spontaneous_scopes.size() == 3 && pushes == before + 3);
+    complete_scope();
+    complete_scope();
+    complete_scope();
+    const auto handles = fixture.hybrid();
+    const auto pipelines = created;
+    for (const auto tokens : {39, 90, 109, 127}) {
+        fixture.rebuild_for_tokens(tokens);
+        BICORE_CHECK(fixture.hybrid() == handles && created == pipelines);
+    }
+    for (const auto tokens : {38, 129}) {
+        fixture.rebuild_for_tokens(tokens);
+        fixture.ordinary(5);
+    }
+    BICORE_CHECK(pushes == before + 3 && spontaneous_scopes.empty());
+}
+
 static void all() {
     // Exercise both the tail submit and an early batch submit.
     lifecycle(512, false, 64);
     lifecycle(10, false, 3);
     lifecycle(512, true, 64);
-    for (const auto guard : {Guard::mixed_quant, Guard::separate_input, Guard::separate_ids, Guard::per_expert_input,
-                             Guard::short_batch, Guard::exposed, Guard::direct_reader, Guard::view_reader,
-                             Guard::split_graph, Guard::shared_limit, Guard::invocation_limit, Guard::size_x_limit,
-                             Guard::grid_limit, Guard::storage_limit, Guard::binding_limit}) {
+    warm_batch_sizes();
+    for (const auto tokens : {38, 39, 90, 109, 129}) {
+        const auto original_pushes = pushes;
+        Fixture fixture(Guard::none, 512, 1, tokens);
+        fixture.ordinary(5);
+        BICORE_CHECK(pushes == original_pushes && spontaneous_scopes.empty() && commands.buffers_created == 0);
+    }
+    for (const auto guard :
+         {Guard::mixed_quant, Guard::separate_input, Guard::separate_ids, Guard::per_expert_input, Guard::exposed,
+          Guard::direct_reader, Guard::view_reader, Guard::split_graph, Guard::shared_limit, Guard::invocation_limit,
+          Guard::size_x_limit, Guard::grid_limit, Guard::storage_limit, Guard::binding_limit}) {
         const auto original_pushes = pushes;
         Fixture fixture(guard);
         const bool reader = guard == Guard::direct_reader || guard == Guard::view_reader;

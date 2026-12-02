@@ -2035,10 +2035,11 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 
 - **Patch** `ggml-webgpu-iq3s-prefill.patch` against llama.cpp `7dca4a8daa`.
 - **Scope** Adjacent IQ3_S gate and up projections with K2560/M640, 512
-  experts per bank, ten routes and 128 input tokens, followed by split SwiGLU.
+  experts per bank and ten routes, followed by split SwiGLU.
+  An available bundle handles 39 to 128 input tokens.
   Each bank needs a single storage binding and the alignment used by the
-  ordinary M128 indexed kernel. The
-  projections share a packed F32 input and the same expert IDs. Honor extra
+  ordinary M128 indexed kernel. The projections share a packed F32 input and
+  the same expert IDs. Honor extra
   readers, tensor visibility, storage overlap and device limits.
 - **Execution** Gather once and partition the route tiles by live column count
   on the GPU. Dispatch the two consumers indirectly on the same queue.
@@ -2046,12 +2047,14 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   kernel shares X staging across projections. Both write the final SwiGLU
   output. Routing uses about 18 KiB of reusable scratch at 256-byte alignment
   and a 24-byte indirect argument buffer per eligible backend context.
-  Create the bundle after the first eligible ordinary batch has been queued.
-  Check scope results at graph boundaries. The first graph and graphs with
-  pending or rejected initialization use the ordinary sequence.
+  Create the bundle after the first eligible ordinary 128-token batch has
+  been queued. Smaller batches use the ordinary sequence until the bundle
+  is ready. Check scope results at graph boundaries and keep the same
+  routing capacity across sizes.
 - **Validation and removal** Check prepared normal and profile sources, native
-  graph admission and dispatch, and emitted shader outputs against the ordinary
-  sequence for mixed, short-only and masked routing. Measure model prefill
+  graph admission and dispatch, scratch reuse across batch sizes, and emitted
+  shader outputs against the ordinary sequence for mixed, short-only and
+  masked routing. Measure model prefill
   on physical devices before attributing a model-wide speedup. Remove when
   equivalent upstream graph and routing support is available.
 

@@ -13,7 +13,7 @@ static int gate_index(const Fixture & fixture, const ggml_cgraph & graph) {
 }
 
 static void use_model_views(Fixture & fixture) {
-    BICORE_CHECK(fixture.triplet_count == 1 && fixture.tokens == 128);
+    BICORE_CHECK(fixture.triplet_count == 1);
     auto * context = fixture.memory.get();
     auto * input_2d = fixture.place(ggml_new_tensor_2d(context, GGML_TYPE_F32, Fixture::k, fixture.tokens));
     fixture.input = ggml_reshape_3d(context, input_2d, Fixture::k, 1, fixture.tokens);
@@ -25,7 +25,8 @@ static void use_model_views(Fixture & fixture) {
         fixture.ids = ggml_argsort_top_k(context, router, Fixture::used);
         BICORE_CHECK(fixture.ids->view_src && fixture.ids->view_src->op == GGML_OP_ARGSORT &&
                      fixture.ids->view_src->src[0] == router && fixture.ids->nb[1] == 512 * sizeof(int32_t) &&
-                     ggml_nbytes(fixture.ids) == 260136);
+                     ggml_nbytes(fixture.ids) ==
+                         size_t((fixture.tokens - 1) * Fixture::experts + Fixture::used) * sizeof(int32_t));
         fixture.place(fixture.ids->view_src);
         BICORE_CHECK(ggml_backend_view_init(fixture.ids) == GGML_STATUS_SUCCESS);
     }
@@ -44,7 +45,7 @@ static void use_model_views(Fixture & fixture) {
     fixture.graph = &fixture.slice;
 }
 
-static void model_views() {
+static void model_views(int64_t tokens) {
     Fixture fixture(Guard::none);
     use_model_views(fixture);
     const auto before = pushes;
@@ -52,6 +53,10 @@ static void model_views() {
     BICORE_CHECK(pushes == before + 3 && spontaneous_scopes.size() == 3);
     while (!spontaneous_scopes.empty()) {
         indexed_iq3s_hybrid_cases::complete_scope();
+    }
+    if (tokens != fixture.tokens) {
+        fixture.rebuild_for_tokens(tokens);
+        use_model_views(fixture);
     }
     fixture.hybrid();
     BICORE_CHECK(pushes == before + 3);
@@ -87,7 +92,8 @@ static void bank_ranges() {
 }
 
 static void all() {
-    model_views();
+    model_views(128);
+    model_views(90);
     bank_ranges();
 }
 

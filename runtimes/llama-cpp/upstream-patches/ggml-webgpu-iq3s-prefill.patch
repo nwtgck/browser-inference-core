@@ -55,7 +55,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
          return node && !ggml_is_empty(node) && (node->flags & GGML_TENSOR_FLAG_COMPUTE) != 0;
      };
      if (created && !refresh_after_pipeline()) { return std::nullopt; }
-+    if (node->op == GGML_OP_MUL_MAT_ID && node->ne[2] == webgpu_iq3s_prefill::tokens) {
++    if (node->op == GGML_OP_MUL_MAT_ID && webgpu_iq3s_prefill::should_try(ctx, *node)) {
 +        if (auto fused = webgpu_iq3s_prefill::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) {
 +            return fused;
 +        }
@@ -116,7 +116,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp b/ggml/src/ggml-w
 new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,303 @@
 +#pragma once
 +
 +#include "ggml-webgpu-checked-tensor-binding.hpp"
@@ -130,9 +130,10 @@ new file mode 100644
 +using ggml_webgpu_optional::Outcome;
 +using graph_state = webgpu_iq3s_prefill_graph_state;
 +
-+constexpr uint32_t k = 2560, m = 640, tokens = 128, experts = 512, routes = 10;
++constexpr uint32_t k = 2560, m = 640, experts = 512, routes = 10;
++constexpr uint32_t min_tokens = 39, max_tokens = 128;
 +constexpr uint32_t row_groups = m / 128;
-+constexpr uint32_t slots = routes * tokens;
++constexpr uint32_t slots = routes * max_tokens;
 +constexpr uint32_t max_tiles = experts + (slots - experts) / 32;
 +constexpr uint32_t positions_bytes = slots * sizeof(uint32_t);
 +constexpr uint32_t descriptor_bytes = (1 + 3 * max_tiles) * sizeof(uint32_t);
@@ -140,6 +141,16 @@ new file mode 100644
 +constexpr uint32_t shared_bytes = 18704;
 +constexpr uint32_t workgroup_size = 256;
 +constexpr int operations = 3;
++
++static bool supports_tokens(int64_t tokens) {
++    return tokens >= min_tokens && tokens <= max_tokens;
++}
++
++static bool should_try(const webgpu_context & ctx, const ggml_tensor & node) {
++    // Only a full batch bootstraps the pipeline bundle. Smaller graphs can reuse it.
++    return node.src[0] && node.src[0]->type == GGML_TYPE_IQ3_S && supports_tokens(node.ne[2]) &&
++           (node.ne[2] == max_tokens || ctx->graph_iq3s_prefill == graph_state::ready);
++}
 +
 +struct routing_layout {
 +    uint64_t short_offset;
@@ -194,6 +205,7 @@ new file mode 100644
 +    binding ids;
 +    binding output;
 +    uint32_t ids_stride;
++    uint32_t tokens;
 +};
 +
 +static std::optional<dispatch_plan> plan(webgpu_context & ctx, const ggml_cgraph & graph, int index,
@@ -211,6 +223,8 @@ new file mode 100644
 +    auto * gate = output->src[0];
 +    auto * up = output->src[1];
 +    if (!((gate == first && up == second) || (gate == second && up == first))) { return std::nullopt; }
++    if (!supports_tokens(output->ne[2])) { return std::nullopt; }
++    const uint32_t tokens = static_cast<uint32_t>(output->ne[2]);
 +    for (const auto * node : {gate, up, output}) {
 +        if (node->view_src || node->view_offs || !packed_shape(node, GGML_TYPE_F32, m, routes, tokens)) {
 +            return std::nullopt;
@@ -256,6 +270,7 @@ new file mode 100644
 +        return std::nullopt;
 +    }
 +    result.ids_stride = ids->nb[1] / sizeof(uint32_t);
++    result.tokens = tokens;
 +    return result;
 +}
 +
@@ -369,11 +384,11 @@ new file mode 100644
 +    const auto routing = layout(ctx->global_ctx->capabilities.limits.minStorageBufferOffsetAlignment);
 +    const uint32_t proj_stride = k / ggml_blck_size(GGML_TYPE_IQ3_S);
 +    const std::array<uint32_t, 8> gather_params{
-+        d.ids.element_offset, d.output.element_offset, experts, routes, tokens, d.ids_stride, m, row_groups,
++        d.ids.element_offset, d.output.element_offset, experts, routes, d.tokens, d.ids_stride, m, row_groups,
 +    };
 +    const std::array<uint32_t, 16> main_params{
 +        d.gate.element_offset, d.up.element_offset, d.input.element_offset, d.output.element_offset,
-+        k, m, experts, routes, tokens, 1, proj_stride, proj_stride, k, proj_stride * m, proj_stride * m, k,
++        k, m, experts, routes, d.tokens, 1, proj_stride, proj_stride, k, proj_stride * m, proj_stride * m, k,
 +    };
 +    const auto positions = [&](uint32_t index) {
 +        return ggml_webgpu_make_bind_group_entry(index, resources.routing, 0, positions_bytes);
