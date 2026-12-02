@@ -51,6 +51,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     ['short_conv_concat_state.wgsl', 'ggml-webgpu-short-conv-residual-shaders.hpp'],
     ['indexed_vec_mask.wgsl', 'ggml-webgpu-indexed-vec-mask-shaders.hpp'],
     ['indexed_vec_mask_block.wgsl', 'ggml-webgpu-indexed-vec-mask-shaders.hpp'],
+    ['flash_attn_gqa_kv23.wgsl', 'ggml-webgpu-flash-attn-gqa-shaders.hpp'],
     ['mul_mat_vec_acc.tmpl', 'ggml-webgpu-q8-subgroup-shaders.hpp'],
     ['q8_subgroup_matvec.wgsl', 'ggml-webgpu-q8-subgroup-shaders.hpp'],
     ['mul_mat_id_vec.wgsl', 'ggml-webgpu-aligned-word-load-shaders.hpp'],

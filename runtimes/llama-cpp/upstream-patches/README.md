@@ -2864,6 +2864,28 @@ transpose with equivalent precision and dispatch behavior.
   full-model timing remain unmeasured. Remove when upstream provides
   equivalent query reuse. The unpatched recipe keeps the ordinary score loop.
 
+### Shared K/V staging for grouped-query Flash Attention
+
+- **Patch** `ggml-webgpu-flash-attn-gqa-kv23.patch` against llama.cpp
+  `7dca4a8daa`. Apply after the scalar Flash tile and checked tensor binding
+  overlays.
+- **Scope** Scalar F32-query/F16-KV attention with D256, 128 queries, 24
+  query heads, two KV heads and 512 active keys in one stream. Require an
+  ordinary F16 mask, fixed advertised subgroup width 16, and checked
+  disjoint binding ranges, including key-major KV cache views.
+- **Contract** Stage each K/V tile once per pair of query heads. The two
+  heads keep separate scores, softmax and output. This reduces the grid from
+  768 to 384 workgroups without adding GPU buffers or changing the parameter
+  layout. The shader checks the actual subgroup geometry and uses an
+  equivalent workgroup-wide path when eight full 16-lane groups are absent.
+  Other layouts and recoverable pipeline rejection use ordinary Flash
+  Attention.
+- **Validation and removal** Exercise selection, permuted cache views,
+  physical aliases and rejection in both provider modes. Replay the same
+  geometry with nonzero binding offsets and validate every output on software
+  Vulkan. Remove the overlay and its generated shader registration when
+  upstream provides equivalent grouped-query staging.
+
 ## Affine RMS normalization with broadcast weights
 
 - **Patch** `ggml-webgpu-rms-scale-mul.patch` against llama.cpp `07ba74babd`.
