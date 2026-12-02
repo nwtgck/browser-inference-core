@@ -2347,9 +2347,9 @@ transpose with equivalent precision and dispatch behavior.
 - **Scope** Fuse two dense Q4_K × F32 matvecs with the same F32 input and
   their split SwiGLU into one dispatch. Admission covers K6656/M19968 and
   K2048/M10752, with one token, one batch, and ordinary independent matvecs
-  with fixed subgroup width 16 or 32. Both shapes use the same pipeline
-  and the encoder supplies their dimensions in the uniform block. The
-  four-row reduction and the activation approximation follow the
+  with fixed subgroup width 16 or 32. The encoder supplies the
+  dimensions in the uniform block. The four-row reduction and
+  the activation approximation follow the
   ordinary shaders. The input sums for Q4_K minimum offsets are shared across
   both projections without changing their accumulation order.
 - **Contract** Check the graph closure, raw view readers, GPUBuffer ownership,
@@ -2372,6 +2372,24 @@ transpose with equivalent precision and dispatch behavior.
   SwiGLU until upstream can fuse them with equivalent numerical and lifetime
   behavior. Review Q4_K packing, graph closure and the independent subgroup
   reduction when updating upstream.
+
+### Aligned headers for wide Q4_K SwiGLU
+
+- **Patch** `ggml-webgpu-dense-q4-swiglu-aligned-headers.patch` against
+  llama.cpp `7dca4a8daa`, applied after both dense Q4_K fusion overlays.
+- **Scope** Use an aligned-header variant for K6656/M19968 only. That
+  shape reuses the containing word for both half scales and reads the
+  three scale/minimum words directly. K2048/M10752 keeps the ordinary variant.
+- **Contract** Keep the converted half values, arithmetic order, bindings,
+  uniforms and buffer sizes. The variant has a separate optional cache entry
+  per fixed subgroup width. An attempt in progress uses the separate
+  operations without waiting. A definite validation rejection can reuse
+  the ordinary fused pipeline. Cold creation still invalidates the view
+  index and rechecks the shape and bindings.
+- **Validation and removal** Check cache selection and rejection in both
+  provider modes, and compare the generated WGSL with the guarded software
+  replay. Physical-device speed remains unmeasured. Remove this overlay when
+  upstream uses equivalent aligned loads for the wide fusion.
 
 ## Indirect dispatch for indexed prefill
 
