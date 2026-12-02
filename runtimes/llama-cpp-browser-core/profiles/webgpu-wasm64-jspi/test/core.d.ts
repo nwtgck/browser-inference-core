@@ -348,6 +348,13 @@ interface WasmModule {
   _bicore_file_backed_rows_version(): number;
   _bicore_model_file_backed_shard(_0: bigint): number;
   _malloc(_0: number): number;
+  _bicore_llama_get_webgpu_memory_v1(_0: bigint, _1: bigint, _2: bigint, _3: number): number;
+  _llama_get_model(_0: bigint): Promise<bigint>;
+  _ggml_backend_buft_is_host(_0: bigint): Promise<number>;
+  _ggml_backend_buft_get_device(_0: bigint): Promise<bigint>;
+  _ggml_backend_dev_backend_reg(_0: bigint): Promise<bigint>;
+  _ggml_backend_reg_name(_0: bigint): Promise<bigint>;
+  _llama_get_memory(_0: bigint): Promise<bigint>;
   _lcb_model_graph_version(): number;
   _lcb_model_graph_last_error(): bigint;
   _lcb_model_graph_architecture_known(_0: bigint): number;
@@ -383,7 +390,6 @@ interface WasmModule {
   _ggml_backend_dev_name(_0: bigint): bigint;
   _ggml_backend_dev_description(_0: bigint): Promise<bigint>;
   _llama_print_system_info(): Promise<bigint>;
-  _llama_get_model(_0: bigint): Promise<bigint>;
   _llama_model_meta_val_str(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<number>;
   _gguf_get_val_u32(_0: bigint, _1: bigint): Promise<number>;
   _llama_model_free(_0: bigint): Promise<void>;
@@ -396,13 +402,11 @@ interface WasmModule {
   _llama_vocab_is_eog(_0: bigint, _1: number): Promise<number>;
   _llama_token_to_piece(_0: bigint, _1: number, _2: bigint, _3: number, _4: number, _5: number): Promise<number>;
   _ggml_backend_dev_by_type(_0: number): Promise<bigint>;
-  _ggml_backend_dev_backend_reg(_0: bigint): Promise<bigint>;
   _ggml_backend_reg_get_proc_address(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_threadpool_params_init(_0: bigint, _1: number): Promise<void>;
   _ggml_threadpool_params_match(_0: bigint, _1: bigint): Promise<number>;
   _llama_attach_threadpool(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _llama_sampler_reset(_0: bigint): Promise<void>;
-  _llama_get_memory(_0: bigint): Promise<bigint>;
   _llama_memory_can_shift(_0: bigint): Promise<number>;
   _llama_model_n_layer(_0: bigint): Promise<number>;
   _llama_set_adapter_cvec(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: number, _5: number): Promise<number>;
@@ -450,8 +454,6 @@ interface WasmModule {
   _llama_log_get(_0: bigint, _1: bigint): Promise<void>;
   _llama_model_n_ctx_train(_0: bigint): Promise<number>;
   _ggml_backend_buft_name(_0: bigint): Promise<bigint>;
-  _ggml_backend_buft_is_host(_0: bigint): Promise<number>;
-  _ggml_backend_buft_get_device(_0: bigint): Promise<bigint>;
   _llama_model_n_layer_nextn(_0: bigint): Promise<number>;
   _ggml_backend_dev_type(_0: bigint): Promise<number>;
   _llama_time_us(): Promise<bigint>;
@@ -740,7 +742,6 @@ interface WasmModule {
   _llama_n_threads_batch(_0: bigint): Promise<number>;
   _llama_state_seq_get_size(_0: bigint, _1: number): Promise<bigint>;
   _llama_state_seq_get_data(_0: bigint, _1: bigint, _2: bigint, _3: number): Promise<bigint>;
-  _ggml_backend_reg_name(_0: bigint): Promise<bigint>;
   _gguf_get_version(_0: bigint): Promise<number>;
   _gguf_get_alignment(_0: bigint): Promise<bigint>;
   _gguf_get_n_kv(_0: bigint): Promise<bigint>;
@@ -815,7 +816,7 @@ interface WasmModule {
   _ggml_new_graph_custom(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
   _ggml_build_forward_order(_0: bigint, _1: bigint): Promise<void>;
   _ggml_flash_attn_ext(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: number, _6: number, _7: number): Promise<bigint>;
-  _ggml_flash_attn_ext_set_sinks(_0: bigint, _1: bigint): Promise<void>;
+  _ggml_flash_attn_ext_add_sinks(_0: bigint, _1: bigint): Promise<void>;
   _ggml_soft_max_add_sinks(_0: bigint, _1: bigint): Promise<void>;
   _ggml_mul_mat_id(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<bigint>;
   _ggml_swiglu_clamp(_0: bigint, _1: bigint, _2: bigint, _3: number): Promise<bigint>;
@@ -936,9 +937,7 @@ interface WasmModule {
   _ggml_tallocr_alloc(_0: bigint, _1: bigint): Promise<number>;
   _ggml_backend_tensor_copy_n(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _llama_max_parallel_sequences(): Promise<bigint>;
-  _ggml_mul_mat_ext(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<bigint>;
   _ggml_ceil(_0: bigint, _1: bigint): Promise<bigint>;
-  _ggml_mul_mat_id_ext(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint): Promise<bigint>;
   _ggml_group_norm(_0: bigint, _1: bigint, _2: number, _3: number): Promise<bigint>;
   _ggml_reglu_split(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
   _ggml_swiglu(_0: bigint, _1: bigint): Promise<bigint>;
@@ -950,10 +949,9 @@ interface WasmModule {
   _ggml_add_id(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<bigint>;
   _ggml_backend_dev_supports_buft(_0: bigint, _1: bigint): Promise<number>;
   _ggml_flash_attn_ext_rows(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: number, _7: number, _8: number): Promise<bigint>;
-  _ggml_flash_attn_ext_set_bias(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_flash_attn_ext_set_n_kv_max(_0: bigint, _1: number): Promise<void>;
   _ggml_backend_dev_supports_op(_0: bigint, _1: bigint): number;
-  _ggml_needs_scale(_0: number): Promise<number>;
+  _ggml_flash_attn_ext_add_indexed_bias(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_fill_inplace(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
   _ggml_get_no_alloc(_0: bigint): Promise<number>;
   _ggml_unary(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
@@ -973,8 +971,6 @@ interface WasmModule {
   _ggml_backend_tensor_copy_async(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<void>;
   _llama_ftype_name(_0: number): Promise<bigint>;
   _gguf_get_val_u16(_0: bigint, _1: bigint): Promise<number>;
-  _gguf_get_tensor_ne(_0: bigint, _1: bigint): Promise<bigint>;
-  _ggml_is_scalar(_0: bigint): Promise<number>;
   _ggml_validate_row_data(_0: number, _1: bigint, _2: bigint): Promise<number>;
   _ggml_backend_tensor_alloc(_0: bigint, _1: bigint, _2: bigint): Promise<number>;
   _ggml_ssm_scan(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint, _7: bigint, _8: bigint): Promise<bigint>;
@@ -1056,6 +1052,7 @@ interface WasmModule {
   _ggml_set_f32_1d(_0: bigint, _1: number, _2: number): Promise<void>;
   _ggml_set_f32_nd(_0: bigint, _1: number, _2: number, _3: number, _4: number, _5: number): Promise<void>;
   _ggml_cpu_fp16_to_fp32(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
+  _ggml_cpu_bf16_to_fp32(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_threadpool_free(_0: bigint): Promise<void>;
   _ggml_threadpool_pause(_0: bigint): Promise<void>;
   _ggml_threadpool_resume(_0: bigint): Promise<void>;
@@ -1072,7 +1069,6 @@ interface WasmModule {
   _ggml_cpu_fp32_to_fp16(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_cpu_fp32_to_bf16(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_cpu_fp32_to_i32(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
-  _ggml_cpu_bf16_to_fp32(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_cpu_has_avx(): Promise<number>;
   _ggml_cpu_has_avx_vnni(): Promise<number>;
   _ggml_cpu_has_avx2(): Promise<number>;
@@ -1109,9 +1105,11 @@ interface WasmModule {
   _ggml_backend_cpu_set_abort_callback(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_backend_cpu_set_use_ref(_0: bigint, _1: number): Promise<void>;
   _ggml_backend_cpu_buffer_from_ptr(_0: bigint, _1: bigint): Promise<bigint>;
+  _ggml_flash_attn_ext_has_indexed_bias(_0: bigint): Promise<number>;
   _ggml_can_repeat(_0: bigint, _1: bigint): Promise<number>;
   _ggml_is_contiguous_rows(_0: bigint): Promise<number>;
   _ggml_is_contiguous_1(_0: bigint): Promise<number>;
+  _ggml_is_scalar(_0: bigint): Promise<number>;
   _ggml_is_contiguous_channels(_0: bigint): Promise<number>;
   _ggml_prec_get_acc(_0: bigint): Promise<number>;
   _ggml_get_data_f32(_0: bigint): Promise<bigint>;
@@ -1227,9 +1225,6 @@ interface WasmModule {
   _ggml_pad_ext_circular(_0: bigint, _1: bigint, _2: number, _3: number, _4: number, _5: number, _6: number, _7: number, _8: number, _9: number): Promise<bigint>;
   _ggml_timestep_embedding(_0: bigint, _1: bigint, _2: number, _3: number): Promise<bigint>;
   _ggml_flash_attn_ext_get_prec(_0: bigint): Promise<number>;
-  _ggml_flash_attn_ext_add_sinks(_0: bigint, _1: bigint): Promise<void>;
-  _ggml_flash_attn_ext_has_indexed_bias(_0: bigint): Promise<number>;
-  _ggml_flash_attn_ext_add_indexed_bias(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_flash_attn_back(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: number): Promise<bigint>;
   _ggml_win_part(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
   _ggml_win_unpart(_0: bigint, _1: bigint, _2: number, _3: number, _4: number): Promise<bigint>;
@@ -1327,6 +1322,7 @@ interface WasmModule {
   _gguf_get_val_u64(_0: bigint, _1: bigint): Promise<bigint>;
   _gguf_get_val_i64(_0: bigint, _1: bigint): Promise<bigint>;
   _gguf_get_val_f64(_0: bigint, _1: bigint): Promise<number>;
+  _gguf_get_tensor_ne(_0: bigint, _1: bigint): Promise<bigint>;
   _gguf_set_val_u8(_0: bigint, _1: bigint, _2: number): Promise<void>;
   _gguf_set_val_i8(_0: bigint, _1: bigint, _2: number): Promise<void>;
   _gguf_set_val_i16(_0: bigint, _1: bigint, _2: number): Promise<void>;

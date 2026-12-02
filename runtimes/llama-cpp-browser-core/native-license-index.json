@@ -12,17 +12,6 @@
       ]
     },
     {
-      "id": "@ggml-org/llama-demo",
-      "name": "@ggml-org/llama-demo",
-      "version": null,
-      "license": null,
-      "notices": [
-        {
-          "path": "licenses/2/ui/lib/demo/LICENSE"
-        }
-      ]
-    },
-    {
       "id": "@ggml-org/llama-harness",
       "name": "@ggml-org/llama-harness",
       "version": null,
@@ -30,17 +19,6 @@
       "notices": [
         {
           "path": "licenses/2/ui/lib/harness/LICENSE"
-        }
-      ]
-    },
-    {
-      "id": "@ggml-org/llama-huggingface",
-      "name": "@ggml-org/llama-huggingface",
-      "version": null,
-      "license": null,
-      "notices": [
-        {
-          "path": "licenses/2/ui/lib/huggingface/LICENSE"
         }
       ]
     },
