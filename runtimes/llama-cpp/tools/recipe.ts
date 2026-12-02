@@ -1983,6 +1983,12 @@ export const modelPatches = {
     reason: 'Build dense causal decode masks from the existing KV cell bitmap and sequence bounds.',
     files: ['src/llama-kv-cache.cpp', 'src/llama-kv-cells.h'],
   },
+  kvOrderedPrefillMask: {
+    file: 'llama-kv-ordered-prefill-mask.patch',
+    target: 'llama',
+    reason: 'Build dense causal prefill masks by filling visible runs in ordered KV cells.',
+    files: ['src/llama-kv-cache.cpp', 'src/llama-kv-cells.h'],
+  },
   gemma4SingleOutputRow: {
     file: 'gemma4-single-output-row.patch',
     target: 'llama',

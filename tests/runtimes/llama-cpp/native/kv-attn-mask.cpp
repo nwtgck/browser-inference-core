@@ -263,6 +263,86 @@ template <typename T> void run_dense_decode() {
     check("dense-decode-snapshot-without-live-index");
 }
 
+template <typename T> void run_dense_prefill() {
+    constexpr uint32_t capacity = 512, kept = 317, window = 65, n_queries = 8;
+    constexpr llama_seq_id sequence = 1;
+    llama_hparams hparams{};
+    std::vector<llama_kv_cells> cells(1);
+    const std::vector<uint32_t> seq_to_stream{0, 0, 0};
+    std::array<llama_pos, n_queries> queries{-1, 65, 175, 129, 305, 408, 206, 375};
+    std::array<llama_seq_id, n_queries> sequences;
+    std::array<llama_seq_id *, n_queries> sequence_ptrs;
+    sequences.fill(sequence);
+    for (size_t i = 0; i < queries.size(); ++i) {
+        sequence_ptrs[i] = &sequences[i];
+    }
+    llama_ubatch ubatch{};
+    ubatch.n_tokens = n_queries;
+    ubatch.n_pos = 1;
+    ubatch.pos = queries.data();
+    ubatch.seq_id = sequence_ptrs.data();
+
+    const T sentinel = llama_cast<T>(73.0f);
+    const auto check = [&](const char * name, bool ordered_path) {
+        for (const uint32_t columns : {256, 512}) {
+            for (const auto type : {LLAMA_SWA_TYPE_NONE, LLAMA_SWA_TYPE_STANDARD}) {
+                const args_set_input_attn_mask args = {
+                    hparams, &ubatch, cells, seq_to_stream, window, type, columns, 1,
+                    n_queries, nullptr, false,
+                };
+                std::vector<T> output(queries.size() * columns + 2, sentinel);
+                allocation_fault::state = {};
+                allocation_fault::state.observing = true;
+                set_input_attn_mask_impl<T>(args, output.data() + 1, true);
+                allocation_fault::state.observing = false;
+                if (output.front() != sentinel || output.back() != sentinel) {
+                    fail(name, "output bounds guard changed");
+                }
+                if ((allocation_fault::state.allocations == 0) != ordered_path) {
+                    fail(name, "unexpected mask allocation path");
+                }
+                for (size_t i = 0; i < queries.size(); ++i) {
+                    for (uint32_t col = 0; col < columns; ++col) {
+                        bool visible = false;
+                        if (!cells[0].is_empty(col) && cells[0].seq_has(col, sequences[i])) {
+                            const auto distance = int64_t(queries[i]) - cells[0].pos_get(col);
+                            visible = distance >= 0 && (type == LLAMA_SWA_TYPE_NONE || distance < window);
+                        }
+                        const T expected = llama_cast<T>(visible ? 0.0f : -INFINITY);
+                        if (std::memcmp(&output[1 + i * columns + col], &expected, sizeof(T)) != 0) {
+                            fail(name, "wrong output bits", i, col);
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    auto & store = cells[0];
+    store.resize(capacity);
+    for (uint32_t c = 0; c < kept; ++c) {
+        store.pos_set(c, llama_pos(((c + 134) % kept) / 2 * 3));
+        store.seq_add(c, sequence);
+        if (c % 3 == 0) {
+            store.seq_add(c, 2);
+        }
+    }
+    check("prefill-wrapped-with-duplicates", true);
+    const auto snapshot = store.cp(0, capacity);
+    sequences[4] = 2;
+    check("prefill-mixed-queries", false);
+    sequences[4] = sequence;
+    store.pos_add(240, 25);
+    check("prefill-more-than-two-runs", false);
+    store.reset_shift();
+    store.set(0, snapshot);
+    check("prefill-restored", true);
+    store.rm(200);
+    check("prefill-gap", false);
+    store = snapshot;
+    check("prefill-snapshot-without-live-index", false);
+}
+
 } // namespace
 
 int main() {
@@ -272,4 +352,6 @@ int main() {
     }
     run_dense_decode<ggml_fp16_t>();
     run_dense_decode<float>();
+    run_dense_prefill<ggml_fp16_t>();
+    run_dense_prefill<float>();
 }

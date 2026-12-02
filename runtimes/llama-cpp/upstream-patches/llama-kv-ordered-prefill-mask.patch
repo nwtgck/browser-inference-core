@@ -1,0 +1,88 @@
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 29237e6..deeee46 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -1735,6 +1735,19 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T *
+     const T mask_drop = llama_cast<T>(-INFINITY);
+ 
+     if constexpr (causal && !is_2d && !alibi) {
++        if (n_tps >= 8 && n_stream == 1 && n_tps == ubatch->n_tokens &&
++            n_kv >= 256 && n_kv <= int64_t(INT32_MAX) + 1 && !rows_all && !args.block_uniform &&
++            n_swa <= uint32_t(INT32_MAX) - 32 &&
++            (!swa || (swa_type == LLAMA_SWA_TYPE_STANDARD && n_swa > 0))) {
++            const auto seq_id = ubatch->seq_id[0][0];
++            const auto same_sequence = [seq_id](const llama_seq_id * seq) { return seq[0] == seq_id; };
++            if (std::all_of(ubatch->seq_id, ubatch->seq_id + n_tps, same_sequence) &&
++                v_cells.at(seq_to_stream[seq_id]).fill_ordered_causal_mask(
++                    seq_id, uint32_t(n_kv), ubatch->pos, ubatch->n_tokens, swa ? n_swa : 0,
++                    mask_keep, mask_drop, data)) {
++                return;
++            }
++        }
+         if (n_tps == 1 && n_stream == 1 && n_kv >= 64 && n_kv <= int64_t(INT32_MAX) + 1 &&
+             !rows_all && !args.block_uniform &&
+             (!swa || (swa_type == LLAMA_SWA_TYPE_STANDARD && n_swa > 0 && n_swa <= INT32_MAX))) {
+diff --git a/src/llama-kv-cells.h b/src/llama-kv-cells.h
+index 3be4ad3..13fc634 100644
+--- a/src/llama-kv-cells.h
++++ b/src/llama-kv-cells.h
+@@ -434,6 +434,59 @@ public:
+         return true;
+     }
+ 
++    template<class T>
++    bool fill_ordered_causal_mask(llama_seq_id seq_id, uint32_t columns, const llama_pos * queries,
++                                  uint32_t n_queries, uint32_t window, T keep, T drop, T * dst) const {
++        assert(seq_id >= 0 && seq_id < LLAMA_MAX_SEQ);
++        const uint32_t populated = used_max_p1();
++        if (seq_bits[seq_id].empty() || columns > pos.size() || seq_pos[seq_id].size() != populated) {
++            return false;
++        }
++
++        // Full ownership of the live prefix rules out holes and foreign cells.
++        // A circular SWA cache can consist of two ordered runs in physical order.
++        const auto * begin = pos.data();
++        const auto * end = begin + std::min(columns, populated);
++        const auto sorted_run_end = [](const llama_pos * first, const llama_pos * last) {
++            constexpr int block = 64;
++            // Check independent adjacent pairs so the compiler can vectorize
++            // the long ordered spans. Locate the exact break in a failing block.
++            while (last - first > block) {
++                unsigned disorder = 0;
++                for (int i = 0; i < block; ++i) {
++                    disorder |= first[i + 1] < first[i];
++                }
++                if (disorder) {
++                    return std::is_sorted_until(first, first + block + 1);
++                }
++                first += block;
++            }
++            return std::is_sorted_until(first, last);
++        };
++        const auto * split = sorted_run_end(begin, end);
++        if (sorted_run_end(split, end) != end) {
++            return false;
++        }
++
++        for (uint32_t i = 0; i < n_queries; ++i, dst += columns) {
++            const llama_pos high = queries[i];
++            const auto low = window ? llama_pos(std::max<int64_t>(0, int64_t(high) - window + 1)) : 0;
++            const auto fill_run = [&](const llama_pos * start, const llama_pos * stop) {
++                const auto * first = low ? std::lower_bound(start, stop, low) : start;
++                const auto * last = std::upper_bound(first, stop, high);
++                std::fill(dst + (start - begin), dst + (first - begin), drop);
++                std::fill(dst + (first - begin), dst + (last - begin), keep);
++                std::fill(dst + (last - begin), dst + (stop - begin), drop);
++            };
++            fill_run(begin, split);
++            if (split != end) {
++                fill_run(split, end);
++            }
++            std::fill(dst + (end - begin), dst + columns, drop);
++        }
++        return true;
++    }
++
+     // the (pos, cell) pairs of sequence seq_id, ordered by position
+     const std::set<std::pair<llama_pos, uint32_t>> & seq_pos_get(llama_seq_id seq_id) const {
+         assert(seq_id >= 0);

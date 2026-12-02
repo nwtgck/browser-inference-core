@@ -3429,6 +3429,23 @@ transpose with equivalent precision and dispatch behavior.
   words. Compare native and Wasm mask creation separately from model timing.
   Remove when upstream uses equivalent live membership and position bounds.
 
+## Dense causal prefill masks from ordered KV cells
+
+- **Patch** `llama-kv-ordered-prefill-mask.patch` against llama.cpp
+  `7dca4a8daa`, after `llama-kv-causal-decode-bitmap.patch`.
+- **Scope** Cover a single stream and sequence, at least eight causal queries
+  and 256 dense columns, with no ALiBi or spatial position constraints. The
+  standard SWA mode and ordinary causal attention are supported.
+- **Execution** Check that the sequence owns every cell in the live prefix
+  and that the positions form at most two sorted physical runs, including a
+  wrapped cache. Find the visible intervals for each query by binary search
+  and fill the mask directly. Other layouts use the general mask writer.
+  There are no new allocations or changes to cache storage.
+- **Validation and removal** Check F16 and F32 masks, including padding,
+  wrapped and duplicate positions, sequence ownership, and fallback for
+  disordered cells. Remove when upstream can fill equivalent ordered spans
+  without per-column updates.
+
 ## Direct SG16 vector attention query pairs
 
 - **Patch** `ggml-webgpu-vec-pair-qk.patch` against llama.cpp `7dca4a8daa`.
