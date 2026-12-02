@@ -213,6 +213,7 @@ static void check_partial_iq4() {
     tail.max_tiles = 128;
     tail.row_tile = 128;
     check_activation(tail, "apple", 16384, true);
+    check_activation(tail, "intel", 20736, true);
     tail.row_tile = 80;
     check_activation(tail, "nvidia", 16384);
     tail.row_tile = 64;
@@ -428,31 +429,34 @@ static void check_iq4_stream_row_pairs() {
             Graph fixture(matrix, vendor);
             auto & global = *fixture.gpu.context->global_ctx;
             global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
-            const auto check_pipeline = [=](WGPUComputePipeline pipeline, bool streams) {
+            const auto check_pipeline = [](WGPUComputePipeline pipeline, bool k64, bool streams) {
                 const auto & name = pipeline->name;
-                BICORE_CHECK((name.find("_tk64") != std::string::npos) == wide_k);
-                BICORE_CHECK((name.find("_k_vec4") != std::string::npos) == (!wide_k || streams));
+                BICORE_CHECK((name.find("_tk64") != std::string::npos) == k64);
+                BICORE_CHECK(name.find("_k_vec4") != std::string::npos);
                 BICORE_CHECK((name.find("_iq4_stream_row_pairs") != std::string::npos) == streams);
             };
             const auto run = [&](uint32_t bytes, bool streams) {
                 global.capabilities.limits.maxComputeWorkgroupStorageSize = bytes;
                 const auto selected = fixture.run(Grid::direct);
-                check_pipeline(fixture.gpu.context->bind_group_cache.slots[1].pipeline.Get(), streams);
+                check_pipeline(fixture.gpu.context->bind_group_cache.slots[1].pipeline.Get(), wide_k, streams);
                 return selected;
             };
             const auto fast = run(limit, true);
             const auto base = run(limit - 1, false);
             BICORE_CHECK(fast != base && run(limit, true) == fast && run(limit - 1, false) == base);
 
-            auto partial = matrix;
-            partial.tokens = 127;
-            partial.max_tiles = 155;
-            Graph tail(partial, vendor);
-            auto & tail_global = *tail.gpu.context->global_ctx;
-            tail_global.capabilities.limits.maxComputeWorkgroupStorageSize = limit;
-            tail_global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
-            tail.run(Grid::direct);
-            check_pipeline(tail.gpu.context->bind_group_cache.slots[1].pipeline.Get(), false);
+            for (const auto [tokens, max_tiles] : {std::pair{11u, 88u}, std::pair{12u, 96u}, std::pair{127u, 155u}}) {
+                auto partial = matrix;
+                partial.tokens = tokens;
+                partial.max_tiles = max_tiles;
+                Graph tail(partial, vendor);
+                auto & tail_global = *tail.gpu.context->global_ctx;
+                tail_global.capabilities.limits.maxComputeWorkgroupStorageSize = limit;
+                tail_global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
+                tail.run(Grid::direct);
+                check_pipeline(tail.gpu.context->bind_group_cache.slots[1].pipeline.Get(),
+                               wide_k && tokens >= 12, !wide_k && tokens >= 12);
+            }
 
             if (wide_k) {
                 global.capabilities.limits.maxComputeWorkgroupStorageSize = limit;
@@ -463,7 +467,7 @@ static void check_iq4_stream_row_pairs() {
                 const auto & main = fixture.gpu.context->bind_group_cache.slots[1];
                 const bool three_windows = matrix.input_rows == 1;
                 BICORE_CHECK(main.bindings.size() == (three_windows ? 8 : 7));
-                check_pipeline(main.pipeline.Get(), true);
+                check_pipeline(main.pipeline.Get(), true, true);
                 BICORE_CHECK(main.pipeline.Get()->name.ends_with(three_windows ? "_split_weights3" : "_split_weights"));
             }
         }
@@ -492,7 +496,7 @@ static void all() {
         auto double_rows = matrix;
         double_rows.row_tile = 128;
         check_activation(double_rows, "apple", 32768, matrix.type == GGML_TYPE_IQ4_NL);
-        check_activation(double_rows, "nvidia", 20736);
+        check_activation(double_rows, "nvidia", 20736, matrix.type == GGML_TYPE_IQ4_NL);
         auto limited_rows = matrix;
         limited_rows.row_tile = 96;
         check_activation(limited_rows, "nvidia", 16640);

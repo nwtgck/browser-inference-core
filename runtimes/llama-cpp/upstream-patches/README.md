@@ -1486,18 +1486,20 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   `7dca4a8daa`, after the paired-half and packed shared-load overlays.
 - **Scope** Select the K32 or K64, 128-row paired-half IQ4_NL path for aligned,
   contiguous K1152/M2304 per-slot or K2304/M2304 broadcast projections.
-  Require 128 input tokens, 128 stored experts, eight selected experts,
-  aligned F32 input and F32 output, and 64 invocations. Require 10,512 bytes
+  Require 12 to 128 input tokens for K32 and 128 input tokens for K64, with
+  128 stored experts, eight selected experts, aligned F32 input and F32
+  output, and 64 invocations. Require 10,512 bytes
   of workgroup storage for K32 and 20,752 bytes for K64.
   Stream only tiles with seven or eight routed columns.
 - **Contract** Round each activation to half once per K chunk. Reuse the
   weight staging space for two activation panels and read each activation
   vector once per two output rows. Decode the original packed weights and
   retain half accumulation in ascending K order. Other tile populations
-  within these pipelines use shared vec4 staging. The uniform count adds 16 bytes
-  of shared storage. Buffer allocations, routing, grids and weight windows
-  keep their existing layout. Shader compile-time assertions bind the two
-  panels and output rows per invocation to the selected tile geometry.
+  within these pipelines use shared vec4 staging. Aligned K64/M128 IQ4_NL
+  tiles also use vec4 staging at the regular 20,736-byte limit. The uniform
+  count adds 16 bytes of shared storage. Buffer allocations, routing, grids
+  and weight windows keep their existing layout. Compile-time shader assertions
+  bind the two panels and output rows per invocation to the tile geometry.
 - **Validation and removal** Verify normal and profiling encoder selection,
   the token and shared-memory limits, and cache separation. Compare the
   emitted shader with the existing path on full expert banks, including mixed

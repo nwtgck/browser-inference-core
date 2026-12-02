@@ -26,7 +26,7 @@
          ggml_webgpu_hash_combine(seed, key.prefill_row_vectors);
          return seed;
      }
-@@ -4571,14 +4574,25 @@
+@@ -4571,14 +4574,27 @@
              ((tokens >= 2 && tokens <= 32) || wide_gate_prefill) &&
              context.wg_mem_limit_bytes >= stream_shared_bytes;
          // Four 1152-value activation columns fit in the existing 128-row staging area.
@@ -45,8 +45,10 @@
 +            context.dst->ne[0] == m && context.dst->ne[1] == 8 && context.dst->ne[3] == 1;
 +        // Two 512-value panels of four half activations reuse the existing
 +        // 128-row weight staging space. The uniform column count needs 16 bytes.
++        const bool iq4_stream_tokens = (key.tile_k == 32 && tokens >= 12 && tokens <= 128) ||
++                                       (key.tile_k == wide_tile_k && tokens == 128);
 +        key.iq4_stream_row_pairs = key.iq4_paired_half && key.activation_vec4 && !key.f32_accumulator &&
-+            (key.tile_k == 32 || key.tile_k == wide_tile_k) && tokens == 128 &&
++            iq4_stream_tokens &&
 +            context.max_wg_size >= grouped_threads && context.wg_mem_limit_bytes >= wide_stream_shared_bytes &&
 +            context.indexed_src0_aligned && !context.src0->view_src && ggml_is_contiguous(context.src0) &&
 +            ggml_webgpu_indexed_wide_prefill_shape(context.src0, context.src1, false, key.extra_weight_bindings) &&
@@ -54,16 +56,24 @@
              context.src1->ne[3] == 1 && ids && ids->type == GGML_TYPE_I32 && ids->ne[0] == 8 &&
              ids->ne[1] == tokens && ids->ne[2] == 1 && ids->ne[3] == 1 && context.dst->type == GGML_TYPE_F32 &&
              context.dst->ne[0] == m && context.dst->ne[1] == 8 && context.dst->ne[3] == 1;
-@@ -4731,6 +4745,14 @@
+@@ -4711,8 +4727,9 @@
+         }
+         // The wide IQ3 path uses full K2304 tiles. IQ4 checks both dimensions and activation alignment.
+         const bool iq4_aligned = key.iq4_paired_half && key.activation_vec4;
+-        if (!key.f32_accumulator && tile_k == 32 && key.tile_m == double_row_tile_m &&
+-            (iq3_type || iq4_aligned || key.prefill_row_vectors)) {
++        if (!key.f32_accumulator && key.tile_m == double_row_tile_m &&
++            ((tile_k == 32 && (iq3_type || iq4_aligned || key.prefill_row_vectors)) ||
++             (tile_k == wide_tile_k && iq4_aligned))) {
+             defines.push_back("BICORE_INDEXED_K_VEC4");
+             variant += "_k_vec4";
+         }
+@@ -4731,6 +4748,10 @@
          if (key.nvfp4_stream_columns) {
              defines.push_back("BICORE_NVFP4_STREAM_COLUMNS");
              variant += "_nvfp4_stream4";
 +        }
 +        if (key.iq4_stream_row_pairs) {
-+            if (tile_k == wide_tile_k) {
-+                defines.push_back("BICORE_INDEXED_K_VEC4");
-+                variant += "_k_vec4";
-+            }
 +            defines.push_back("BICORE_IQ4_STREAM_ROW_PAIRS");
 +            variant += "_iq4_stream_row_pairs";
          }
