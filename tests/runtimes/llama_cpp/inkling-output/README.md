@@ -7,7 +7,9 @@ logits, requested final-layer features, sequence state, and continuation after
 restore. A 97-token input with a microbatch size of 64 tests an output-free
 microbatch before and after a microbatch with a requested logit.
 
-Run from the repository root with the pinned llama.cpp source available. The
+The ordinary native contracts in CI run this fixture against the prepared
+llama.cpp source. To run it by itself, use these commands from the repository
+root with the pinned llama.cpp source available. The
 preparation step enables the WebGPU graph overlays. The fixture computes the
 graphs on the native CPU and uses a GNU-compatible linker.
 

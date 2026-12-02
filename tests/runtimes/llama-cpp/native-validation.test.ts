@@ -16,7 +16,7 @@ const dawn = resolve(READ_ENV_LCB_TEST_DAWN_PACKAGE() ?? join(sourceRoot, '.tool
 
 // Native declarations and deterministic external API doubles are not GPU or
 // browser execution. Required inputs must be explicit; never substitute history.
-test('current native contracts use the production TypeScript preparation', { timeout: 900_000 }, async context => {
+test('current native contracts use the production TypeScript preparation', { timeout: 1_200_000 }, async context => {
   await directory({ path: join(sourceRoot, 'runtimes/llama-cpp/vendor/llama.cpp') });
   await regularFile({ path: join(dawn, 'webgpu/include/webgpu/webgpu.h') });
   await using workspace = {
@@ -31,7 +31,7 @@ test('current native contracts use the production TypeScript preparation', { tim
     context: { checkoutRoot: sourceRoot, toolingRoot: join(sourceRoot, 'build/tooling'), outputRoot: work, toolchainRoot: join(sourceRoot, '.tools') },
     source,
     selection: { profile: 'webgpu-wasm32-jspi', variant: 'test', kind: 'native' },
-    additionalInputs: ['tests/runtimes/llama-cpp/native', 'tests/runtimes/llama_cpp/mtmd-overlay'],
+    additionalInputs: ['tests/runtimes/llama-cpp/native', 'tests/runtimes/llama_cpp/inkling-output', 'tests/runtimes/llama_cpp/mtmd-overlay'],
   });
   const { inputs } = captured;
   const upstream = inputs.upstreamRoots['llama'];
@@ -71,7 +71,8 @@ test('current native contracts use the production TypeScript preparation', { tim
         cwd: sourceRoot,
         timeoutMs: 60_000,
       });
-      await runProcess({ command: 'cmake', args: ['--build', build, '--parallel', '2'], cwd: sourceRoot, timeoutMs: 240_000 });
+      // The ordinary CPU contracts also build the full llama library for the Inkling model fixture.
+      await runProcess({ command: 'cmake', args: ['--build', build, '--parallel', '2'], cwd: sourceRoot, timeoutMs: gpuProfile ? 240_000 : 600_000 });
       const result = await runProcess({ command: 'ctest', args: ['--test-dir', build, '--output-on-failure'], cwd: sourceRoot, timeoutMs: 120_000 });
       assert.match(result.stdout.toString(), /100% tests passed/u);
       const shaderRoot = join(build, 'webgpu-provider-shaders');
