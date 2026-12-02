@@ -2471,13 +2471,18 @@ transpose with equivalent precision and dispatch behavior.
 - **Contract** Reuse the scheduler's expert assignments and Q8_0 activation
   storage. Respect both packed and strided activation layouts and scatter
   each result to its original slot and token. Share the unpack across a row
-  group while preserving each output's scale and accumulation order. The
-  result tile is at most 512 bytes on the stack.
+  group while preserving each output's scale and accumulation order. Keep
+  the sign-extended Q2_0 values shared across rows and sum four Q2_0 × Q8_0
+  products per signed 16-bit lane before widening. Each lane is within
+  [-1024, 1016]. The result tile is at most 512 bytes on the stack.
 - **Validation and removal** Run the indexed GGML graph with per-slot and
   broadcast input, strided Q8_0 views, skipped routes, uneven expert groups,
   and single-token inference. Compare complete outputs with the one-row
-  path in both Wasm widths. Remove when upstream provides equivalent
-  grouped Q2_0 CPU prefill with bounded workspace.
+  path in both Wasm widths. For the narrow integer sums, also compare full
+  output and workspace against the previous grouped implementation across
+  decode, short and long prefill, and eight routes to one expert. Remove
+  when upstream provides equivalent grouped Q2_0 CPU prefill with bounded
+  workspace.
 
 ## Indexed Q2_0 decode subgroups
 

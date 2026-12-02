@@ -16,7 +16,7 @@
      // Expand exactly eight packed bytes, interleaving their two-bit codes in element order.
      const v128_t bits = wasm_v128_load64_zero(packed);
      const v128_t adjacent01 = wasm_i8x16_shuffle(bits, wasm_u16x8_shr(bits, 2),
-@@ -193,17 +200,62 @@
+@@ -193,17 +200,76 @@
          wasm_i16x8_shuffle(adjacent01, adjacent23, 0, 8, 1, 9, 2, 10, 3, 11), mask), bias);
      const v128_t hi = wasm_i8x16_sub(wasm_v128_and(
          wasm_i16x8_shuffle(adjacent01, adjacent23, 4, 12, 5, 13, 6, 14, 7, 15), mask), bias);
@@ -48,6 +48,20 @@
 +    return ggml_q2_0_wasm_dot32(ggml_q2_0_wasm_unpack32(packed), q8);
 +}
 +
++static inline int ggml_q2_0_wasm_group_dot32(ggml_q2_0_wasm_weights x, const int8_t * q8) {
++    const v128_t qlo = wasm_v128_load(q8);
++    const v128_t qhi = wasm_v128_load(q8 + 16);
++    // Four products per i16 lane, each between -256 and 254.
++    const v128_t products = wasm_i16x8_add(
++        wasm_i16x8_add(wasm_i16x8_mul(x.v0, wasm_i16x8_extend_low_i8x16(qlo)),
++                       wasm_i16x8_mul(x.v1, wasm_i16x8_extend_high_i8x16(qlo))),
++        wasm_i16x8_add(wasm_i16x8_mul(x.v2, wasm_i16x8_extend_low_i8x16(qhi)),
++                       wasm_i16x8_mul(x.v3, wasm_i16x8_extend_high_i8x16(qhi))));
++    const v128_t sums = wasm_i32x4_extadd_pairwise_i16x8(products);
++    return wasm_i32x4_extract_lane(sums, 0) + wasm_i32x4_extract_lane(sums, 1) +
++           wasm_i32x4_extract_lane(sums, 2) + wasm_i32x4_extract_lane(sums, 3);
++}
++
 +static inline __attribute__((always_inline)) void ggml_q2_0_wasm_dot_rows(
 +        int n, float * sums, const block_q2_0 * x, const void * const * row_pointers, int rows) {
 +    float acc[8] = {0};
@@ -62,8 +76,8 @@
 +        for (int col = 0; col < rows; ++col) {
 +            const block_q8_0 * yl = &y[col][2 * i];
 +            const block_q8_0 * yh = &y[col][2 * i + 1];
-+            const float a = GGML_CPU_FP16_TO_FP32(yl->d) * ggml_q2_0_wasm_dot32(lo, yl->qs);
-+            const float b = GGML_CPU_FP16_TO_FP32(yh->d) * ggml_q2_0_wasm_dot32(hi, yh->qs);
++            const float a = GGML_CPU_FP16_TO_FP32(yl->d) * ggml_q2_0_wasm_group_dot32(lo, yl->qs);
++            const float b = GGML_CPU_FP16_TO_FP32(yh->d) * ggml_q2_0_wasm_group_dot32(hi, yh->qs);
 +            acc[col] += scale * ((0.0f + a) + b);
 +        }
 +    }
