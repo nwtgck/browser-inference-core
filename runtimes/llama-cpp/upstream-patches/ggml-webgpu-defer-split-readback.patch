@@ -233,7 +233,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-batch-readback.hpp b/ggml/src/ggml
          if ((source->buffer.GetUsage() & wgpu::BufferUsage::CopySrc) == wgpu::BufferUsage::None) return false;
          const auto * root = request.tensor->view_src ? request.tensor->view_src : request.tensor;
          const uintptr_t root_data = reinterpret_cast<uintptr_t>(root->data);
-@@ -49,7 +54,7 @@
+@@ -49,12 +54,13 @@
          sources[i] = source;
          destinations[i] = static_cast<uint8_t *>(request.data);
      }
@@ -242,7 +242,21 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-batch-readback.hpp b/ggml/src/ggml
      std::lock_guard<std::recursive_mutex> lock(global->mutex);
      cursor position;
      while (position.request < count) {
-@@ -112,12 +117,23 @@
+         const plan current = next(ranges.data(), count, position);
+         if (!current.count) break; // The remaining requests were empty.
++        WEBGPU_CPU_PROFILE_TOTAL_START(get_tensor);
+         ggml_webgpu_require_healthy_global_device(global);
+         GGML_ASSERT(current.bytes > 0 && current.bytes <= staging_cap && current.bytes % 4 == 0);
+         if (!global->get_tensor_staging_buf || global->get_tensor_staging_buf.GetSize() < current.bytes) {
+@@ -101,6 +107,7 @@
+         }
+         global->get_tensor_staging_buf.Unmap();
+         if (!okay) GGML_ABORT("ggml_webgpu: reading mapped batch data failed");
++        WEBGPU_CPU_PROFILE_TOTAL_END(get_tensor, global);
+     }
+     return true;
+ }
+@@ -112,12 +119,23 @@
  }
  #endif
  

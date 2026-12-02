@@ -2211,8 +2211,10 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   needed to defer the copy.
 - **Verification and removal** The native provider fixture checks the mixed
   run, a rejected check, source ownership, payloads, a copy callback that
-  updates the earlier source, and scheduler reuse. Remove this stage when
-  upstream supplies equivalent same-queue readback scheduling.
+  updates the earlier source, and scheduler reuse. The CPU profile includes
+  successful mapped transfers in `get_tensor`, including those from a single
+  split input. Remove this stage when upstream supplies equivalent same-queue
+  readback scheduling.
 
 
 ## Ordinary Q6 independent and requested subgroup matvecs

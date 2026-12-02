@@ -360,6 +360,9 @@ static void single_input(Offer offer) {
         }
         const unsigned scalar = !selected;
         verify_counts(f, scalar, unsigned(selected), 1, 2 * scalar + unsigned(attempted));
+#ifdef GGML_WEBGPU_CPU_PROFILE
+        BICORE_CHECK(f.gpu.context->global_ctx->cpu_time_ms.contains("get_tensor"));
+#endif
     };
     BICORE_CHECK(f.frame(17, true) == GGML_STATUS_ABORTED && f.resumed_gpu == 0);
     check_frame();
@@ -390,6 +393,9 @@ static void operational_failure() {
     BICORE_CHECK(f.cpu_calls == 0 && f.resumed_gpu == 0);
     BICORE_CHECK(commands.maps == profile_reads + 1 && commands.copies == profile_reads + 2);
     BICORE_CHECK(commands.queue_waits == 0);
+#ifdef GGML_WEBGPU_CPU_PROFILE
+    BICORE_CHECK(!f.gpu.context->global_ctx->cpu_time_ms.contains("get_tensor"));
+#endif
     readback = {};
     // The test intercepts the backend's terminal error. No graph retry is
     // allowed after this failure, and no mapped destination remains live.
@@ -419,14 +425,24 @@ static void source_queue_ownership() {
     BICORE_CHECK(output == initial && commands.maps == 0 && commands.copies == 0 && commands.submissions == 0 &&
                  commands.queue_waits == 0 && commands.buffers_created == 0);
     BICORE_CHECK(!get(&f.gpu.backend, requests.data(), requests.size()));
+    const ggml_backend_tensor_get_request_v1 empty{};
+    BICORE_CHECK(get(&f.other_gpu.backend, &empty, 1));
     BICORE_CHECK(output == initial && commands.maps == 0 && commands.copies == 0 && commands.submissions == 0 &&
                  commands.queue_waits == 0 && commands.buffers_created == 0);
+#ifdef GGML_WEBGPU_CPU_PROFILE
+    const auto & cpu_time_ms = f.other_gpu.context->global_ctx->cpu_time_ms;
+    BICORE_CHECK(!cpu_time_ms.contains("get_tensor"));
+    BICORE_CHECK(!f.gpu.context->global_ctx->cpu_time_ms.contains("get_tensor"));
+#endif
     BICORE_CHECK(get(&f.other_gpu.backend, requests.data(), requests.size()));
     auto expected = initial;
     std::memcpy(expected.data() + 4, f.weight_bytes.data(), 8);
     std::memcpy(expected.data() + 12, f.weight_bytes.data() + 12, 8);
     BICORE_CHECK(output == expected && commands.maps == 1 && commands.unmaps == 1 && commands.copies == 2 &&
                  commands.submissions == 1 && commands.queue_waits == 0);
+#ifdef GGML_WEBGPU_CPU_PROFILE
+    BICORE_CHECK(cpu_time_ms.contains("get_tensor"));
+#endif
 }
 
 static void all() {
