@@ -1639,6 +1639,25 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   GPU timing uses synthetic routing. Remove when upstream dispatches
   populated descriptors for these layouts with equivalent fallbacks.
 
+## Packed output rows for IQ1 expert prefill
+
+- **Patch** `ggml-webgpu-iq1-prefill-row-vectors.patch` against llama.cpp
+  `7dca4a8daa`. Apply after the grouped expert row-vector overlay.
+- **Scope** IQ1_S and IQ1_M on the single-weight-binding, 128-token grouped
+  K32/M128 path for K2304/M2304 expert projections with 128 experts and
+  eight routing slots. The existing layout and workgroup limits still
+  control selection.
+- **Contract** Use the existing packed row staging and vector accumulator.
+  Preserve the gathered routes, bindings, parameters, grid, and shared
+  memory capacity. Incomplete batches and other tile or binding layouts
+  retain their earlier selection.
+- **Alternative** Use the existing scalar row accumulators on the grouped tile.
+- **Validation and removal** Check selection and fallbacks in both provider
+  modes. Compare all outputs from emitted shaders with identical synthetic
+  routing and sample independent GGML-decoded values. Software GPU timing
+  covers a prefix of the grid. Remove when the upstream tile uses equivalent
+  staging for both formats.
+
 ## Narrow Q8_0 decode with one subgroup per workgroup
 
 - **Patch:** `ggml-webgpu-q8-narrow-decode-subgroup.patch`, against llama.cpp `7dca4a8daa`.

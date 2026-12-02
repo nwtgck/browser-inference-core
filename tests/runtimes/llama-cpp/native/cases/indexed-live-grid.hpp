@@ -193,7 +193,8 @@ static void check_activation(const Matrix & matrix, std::string_view vendor = {}
     const bool iq2 =
         matrix.type == GGML_TYPE_IQ2_XXS || matrix.type == GGML_TYPE_IQ2_XS || matrix.type == GGML_TYPE_IQ2_S;
     const bool iq3 = matrix.type == GGML_TYPE_IQ3_XXS || matrix.type == GGML_TYPE_IQ3_S;
-    const bool row_vectors = k_vec4 && (iq2 || (iq3 && (matrix.tokens == 128 || matrix.experts == 512)));
+    const bool iq1 = matrix.type == GGML_TYPE_IQ1_S || matrix.type == GGML_TYPE_IQ1_M;
+    const bool row_vectors = k_vec4 && (iq1 || iq2 || (iq3 && (matrix.tokens == 128 || matrix.experts == 512)));
     BICORE_CHECK((pipeline.Get()->name.find("_row_vectors") != std::string::npos) == row_vectors);
     BICORE_CHECK(capped == direct && spontaneous_scopes.size() == 3 && pushes == prior_pushes + 3);
     deliver_scope();
@@ -235,23 +236,21 @@ static void check_wider_quantized_prefill() {
     for (const auto type : {GGML_TYPE_IQ1_S, GGML_TYPE_IQ1_M, GGML_TYPE_IQ2_XXS, GGML_TYPE_IQ2_XS, GGML_TYPE_IQ2_S,
                             GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ3_S}) {
         const Matrix full{type, 2304, 2304, 128, 8, 1, 128, 156, GGML_PREC_UNDEFINED};
+        const bool iq1 = type == GGML_TYPE_IQ1_S || type == GGML_TYPE_IQ1_M;
         const bool iq3 = type == GGML_TYPE_IQ3_XXS || type == GGML_TYPE_IQ3_S;
-        const bool iq2 = type == GGML_TYPE_IQ2_XXS || type == GGML_TYPE_IQ2_XS || type == GGML_TYPE_IQ2_S;
-        check_activation(full, "apple", 10496, iq2 || iq3);
+        check_activation(full, "apple", 10496, true);
         auto tail = full;
         tail.tokens = 19;
         tail.max_tiles = 128;
         check_activation(tail, "nvidia", 16384, iq3, iq3);
-        if (iq2 || iq3) {
-            auto smaller = full;
-            smaller.row_tile = 64;
-            check_activation(smaller, "apple", 10495);
-        }
-        if (iq3) {
+        auto smaller = full;
+        smaller.row_tile = 64;
+        check_activation(smaller, "apple", 10495);
+        if (iq1 || iq3) {
             auto partial = full;
             partial.tokens = 127;
             partial.max_tiles = 155;
-            check_activation(partial, "apple", 10496, true);
+            check_activation(partial, "apple", 10496, iq3);
         }
     }
     Matrix short_nv = nvfp4_broadcast;
