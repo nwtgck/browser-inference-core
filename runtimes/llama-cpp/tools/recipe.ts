@@ -1780,6 +1780,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-q4-zero-prefill-shared-k4.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse four-value shared staging for full-column wide Q4_0 prefill.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/quant_half_pairs_inner_loops.tmpl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

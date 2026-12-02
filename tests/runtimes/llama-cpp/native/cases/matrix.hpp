@@ -92,6 +92,15 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         }
         if (selected) {
             BICORE_CHECK(d.tile_m == (selected >= 2 ? 8u : 4u) && d.tile_n == 4 && d.tile_k == 32 && d.wg_size == 64);
+            if (input.q4_shared_k4) {
+                BICORE_CHECK(pipeline.pipeline.Get()->code.find(
+                                 "array<vec4<f16>, (TILE_SRC0_SHMEM + TILE_SRC1_SHMEM) / 4u>") != std::string::npos);
+                if (input.left == GGML_TYPE_Q4_0) {
+                    BICORE_CHECK(pipeline.pipeline.Get()->code.find("shmem[dst_idx / 4u] = lo;") != std::string::npos);
+                    BICORE_CHECK(pipeline.pipeline.Get()->code.find("shmem[(dst_idx + 16u) / 4u] = hi;") !=
+                                 std::string::npos);
+                }
+            }
             if (!input.q4_shared_k4) {
                 BICORE_CHECK(pipeline.pipeline.Get()->code.find(
                                  "array<vec2<f16>, (TILE_SRC0_SHMEM + TILE_SRC1_SHMEM) / 2u>") != std::string::npos);
@@ -526,7 +535,27 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
     }
 }
 
+static void q4_zero_single_batch_axes() {
+    auto backend = recording_context();
+    q4_current::Fixture fixture(GGML_TYPE_Q4_0, 2560, 10240);
+    fixture.x.ne[1] = fixture.dst.ne[1] = 128;
+    auto context = fixture.context<ggml_webgpu_shader_lib_context>();
+    context.max_wg_size = 64;
+    context.wg_mem_limit_bytes = 6144;
+    const auto select = [&] { return backend->shader_lib->get_mul_mat_fast_pipeline(context, false, false); };
+    BICORE_CHECK(select().name.ends_with("_half_pairs_m8_k4"));
+    for (auto * tensor : {&fixture.a, &fixture.x, &fixture.dst}) {
+        for (int axis : {2, 3}) {
+            tensor->ne[axis] = 2;
+            BICORE_CHECK(!select().name.ends_with("_k4"));
+            tensor->ne[axis] = 1;
+        }
+    }
+    BICORE_CHECK(select().name.ends_with("_half_pairs_m8_k4"));
+}
+
 static void all(const std::filesystem::path & output) {
+    q4_zero_single_batch_axes();
     compact_bf16_matvec(output);
     quant_paired_prefill(output);
     std::vector<Case> cases;
@@ -554,6 +583,85 @@ static void all(const std::filesystem::path & output) {
         q4_wide.q4_shared_k4 = true;
         cases.push_back(q4_wide);
     }
+    // The Q4_0 gate/up prefill uses the same four-value tile only at the measured shape.
+    Case q4_zero{GGML_TYPE_Q4_0, GGML_TYPE_F32, GGML_TYPE_F32, 2560, 10240, 128, 1, 1, false, false, 2, 640};
+    q4_zero.shared_bytes = 6144;
+    q4_zero.max_wg_size = 64;
+    q4_zero.q4_shared_k4 = true;
+    cases.push_back(q4_zero);
+    auto offset_q4_zero = q4_zero;
+    offset_q4_zero.source_byte_offset = 36; // Two complete Q4_0 blocks inside the binding.
+    cases.push_back(offset_q4_zero);
+    for (int64_t columns : {127, 129}) {
+        auto other_n = q4_zero;
+        other_n.n = columns;
+        other_n.expected_grid_x = columns == 127 ? 640 : 800;
+        other_n.q4_shared_k4 = false;
+        cases.push_back(other_n);
+    }
+    for (int64_t width : {2528, 2592}) {
+        auto other_k = q4_zero;
+        other_k.k = width;
+        other_k.q4_shared_k4 = false;
+        cases.push_back(other_k);
+    }
+    for (int64_t rows : {10239, 10241}) {
+        auto other_m = q4_zero;
+        other_m.m = rows;
+        other_m.expected_mode = std::nullopt;
+        other_m.expected_grid_x = 0;
+        other_m.q4_shared_k4 = false;
+        cases.push_back(other_m);
+    }
+    auto q4_zero_batched = q4_zero;
+    q4_zero_batched.batch2 = 2;
+    q4_zero_batched.expected_grid_x = 1280;
+    q4_zero_batched.q4_shared_k4 = false;
+    cases.push_back(q4_zero_batched);
+    auto q4_zero_low_memory = q4_zero;
+    q4_zero_low_memory.shared_bytes = 6143;
+    q4_zero_low_memory.expected_grid_x = 0;
+    q4_zero_low_memory.q4_shared_k4 = false;
+    cases.push_back(q4_zero_low_memory);
+    auto q4_zero_low_lanes = q4_zero;
+    q4_zero_low_lanes.max_wg_size = 63;
+    q4_zero_low_lanes.expected_grid_x = 0;
+    q4_zero_low_lanes.q4_shared_k4 = false;
+    cases.push_back(q4_zero_low_lanes);
+    auto q4_zero_overlap = q4_zero;
+    q4_zero_overlap.overlap = true;
+    q4_zero_overlap.expected_mode = std::nullopt;
+    q4_zero_overlap.expected_grid_x = 0;
+    q4_zero_overlap.q4_shared_k4 = false;
+    cases.push_back(q4_zero_overlap);
+    auto q4_zero_subgroup = q4_zero;
+    q4_zero_subgroup.subgroup = true;
+    q4_zero_subgroup.expected_mode = std::nullopt;
+    q4_zero_subgroup.expected_grid_x = 0;
+    q4_zero_subgroup.q4_shared_k4 = false;
+    cases.push_back(q4_zero_subgroup);
+    auto q4_zero_other_type = q4_zero;
+    q4_zero_other_type.left = GGML_TYPE_Q4_K;
+    q4_zero_other_type.q4_shared_k4 = false;
+    cases.push_back(q4_zero_other_type);
+    auto q4_zero_other_input = q4_zero;
+    q4_zero_other_input.right = GGML_TYPE_F16;
+    q4_zero_other_input.expected_mode = std::nullopt;
+    q4_zero_other_input.expected_grid_x = 0;
+    q4_zero_other_input.q4_shared_k4 = false;
+    cases.push_back(q4_zero_other_input);
+    auto q4_zero_other_output = q4_zero;
+    q4_zero_other_output.output = GGML_TYPE_F16;
+    q4_zero_other_output.expected_mode = std::nullopt;
+    q4_zero_other_output.expected_grid_x = 0;
+    q4_zero_other_output.q4_shared_k4 = false;
+    cases.push_back(q4_zero_other_output);
+    auto q4_zero_partial_block = q4_zero;
+    q4_zero_partial_block.k = 2559;
+    q4_zero_partial_block.expected_mode = std::nullopt;
+    q4_zero_partial_block.expected_grid_x = 0;
+    q4_zero_partial_block.q4_shared_k4 = false;
+    cases.push_back(q4_zero_partial_block);
     Case q4_control{GGML_TYPE_Q4_K, GGML_TYPE_F32, GGML_TYPE_F32, 6656, 19968, 128};
     q4_control.shared_bytes = 6144;
     auto shorter = q4_control;
@@ -886,6 +994,15 @@ static void all(const std::filesystem::path & output) {
     paired.shared_mode = Key::quant_shared_mode::half_pairs;
     wide.shared_mode = Key::quant_shared_mode::half_pairs_m8;
     BICORE_CHECK(!(scalar == paired) && !(scalar == wide) && !(paired == wide));
+    Key q4_zero_key{}, q4_k_key{};
+    q4_zero_key.src0_type = GGML_TYPE_Q4_0;
+    q4_k_key.src0_type = GGML_TYPE_Q4_K;
+    q4_zero_key.shared_mode = q4_k_key.shared_mode = Key::quant_shared_mode::half_pairs_m8;
+    q4_zero_key.dense_q4_shared_k4 = q4_k_key.dense_q4_shared_k4 = true;
+    BICORE_CHECK(!(q4_zero_key == q4_k_key));
+    auto q4_zero_pairs = q4_zero_key;
+    q4_zero_pairs.dense_q4_shared_k4 = false;
+    BICORE_CHECK(!(q4_zero_key == q4_zero_pairs));
     std::cout << "matrix factory/dispatch cases passed: " << cases.size() << " in each order\n";
 }
 } // namespace matrix_cases

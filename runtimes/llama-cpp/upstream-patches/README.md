@@ -1880,6 +1880,24 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Validation:** The normal and profiled native provider tests cover actual selection, cache identity, four-row tiling, a partial final row group, host dispatch and fallback conditions. The ordinary WebGPU Wasm64 provider compiles with both patches. Generated WGSL produced bit-identical results in paired software WebGPU runs at reported subgroup widths 16 and 32 for K256/M1536, M1537 and M2560, and K512 and K1024/M1536. The short shapes took less GPU time in those runs. Device-level and full-model measurements remain outstanding.
 - **Removal:** Remove the stage and focused coverage when upstream chooses equivalent geometry for short Q4_0 operations.
 
+## Four-value shared staging for a full Q4_0 prefill
+
+- **Patch** `ggml-webgpu-q4-zero-prefill-shared-k4.patch` against llama.cpp
+  `7dca4a8daa`. Apply after `ggml-webgpu-q4-prefill-shared-k4.patch`.
+- **Scope** Use the existing paired-half m8 tile at K2560/M10240/N128
+  with Q4_0 weights, singleton batch axes, and F32 input and output. The
+  tile still requires 64 workgroup invocations, 6,144 bytes of shared
+  storage, and the existing layout, precision and overlap checks.
+- **Contract** Decode the low and high nibbles of each packed word into
+  separate groups of four half values. Preserve the F16 conversion,
+  ascending F32 accumulation, shared storage size, bindings, uniform and
+  grid. The cache distinguishes this route from pair staging and Q4_K.
+- **Validation and removal** Check the native selector, dispatch and cache
+  and replay the emitted shaders over the full grid with packed synthetic
+  inputs. Physical-device and model timing remain unmeasured. Remove when
+  upstream supplies equivalent Q4_0 staging. The unpatched recipe keeps
+  the two-value shared staging.
+
 ## Ordinary fixed-subgroup Q4 matvecs
 
 - **Patch:** `ggml-webgpu-q4-subgroup-matvec.patch`.

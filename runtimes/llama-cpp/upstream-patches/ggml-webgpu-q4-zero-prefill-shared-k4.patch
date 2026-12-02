@@ -1,0 +1,52 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4250,7 +4250,8 @@
+ 
+         // Keep the paired-half m8 geometry and activation tail behavior.
+         key.dense_q4_shared_k4 = key.shared_mode == shared_mode::half_pairs_m8 &&
+-            key.src0_type == GGML_TYPE_Q4_K && k == 6656 && m == 19968 && n >= 32 &&
++            ((key.src0_type == GGML_TYPE_Q4_K && k == 6656 && m == 19968 && n >= 32) ||
++             (key.src0_type == GGML_TYPE_Q4_0 && k == 2560 && m == 10240 && n == 128)) &&
+             context.src0->ne[1] == m && context.src1->ne[0] == k && context.src1->ne[1] == n &&
+             context.src0->ne[2] == 1 && context.src0->ne[3] == 1 &&
+             context.src1->ne[2] == 1 && context.src1->ne[3] == 1 &&
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
+@@ -6,7 +6,7 @@
+ #define SRC0 merged_src
+ #define SRC1 merged_src
+ #endif
+-#if defined(DENSE_Q4_SHARED_K4) && defined(INIT_SRC0_SHMEM_Q4_K) && defined(SCALAR) && !defined(SRC_OVERLAP) && !defined(PAIRED_PARTIAL_N_TILE)
++#if defined(DENSE_Q4_SHARED_K4) && (defined(INIT_SRC0_SHMEM_Q4_K) || defined(INIT_SRC0_SHMEM_Q4_0)) && defined(SCALAR) && !defined(SRC_OVERLAP) && !defined(PAIRED_PARTIAL_N_TILE)
+ #define DENSE_Q4_SHARED_K4_ENABLED
+ #endif
+ #include "common_decls.tmpl"
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/quant_half_pairs_inner_loops.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/quant_half_pairs_inner_loops.tmpl
+@@ -1,6 +1,18 @@
+ #ifdef U32_DEQUANT_HELPERS
+ #ifdef INIT_SRC0_SHMEM_Q4_0
+ fn dequant_q4_0_packed_to_shmem(q_packed: u32, d: f32, dst_idx: u32) {
++#ifdef DENSE_Q4_SHARED_K4_ENABLED
++    let q0 = get_byte(q_packed, 0u);
++    let q1 = get_byte(q_packed, 1u);
++    let q2 = get_byte(q_packed, 2u);
++    let q3 = get_byte(q_packed, 3u);
++    let lo = vec4<f16>(f16((f32(q0 & 15u) - 8.0) * d), f16((f32(q1 & 15u) - 8.0) * d),
++                       f16((f32(q2 & 15u) - 8.0) * d), f16((f32(q3 & 15u) - 8.0) * d));
++    let hi = vec4<f16>(f16((f32((q0 >> 4u) & 15u) - 8.0) * d), f16((f32((q1 >> 4u) & 15u) - 8.0) * d),
++                       f16((f32((q2 >> 4u) & 15u) - 8.0) * d), f16((f32((q3 >> 4u) & 15u) - 8.0) * d));
++    shmem[dst_idx / 4u] = lo;
++    shmem[(dst_idx + 16u) / 4u] = hi;
++#else
+     for (var k = 0u; k < 4u; k += 2u) {
+         let q_byte0 = get_byte(q_packed, k);
+         let q_byte1 = get_byte(q_packed, k + 1u);
+@@ -11,6 +23,7 @@
+         shmem[(dst_idx + k) / 2u] = vec2<f16>(f16(q_lo0), f16(q_lo1));
+         shmem[(dst_idx + k + 16u) / 2u] = vec2<f16>(f16(q_hi0), f16(q_hi1));
+     }
++#endif
+ }
+ #else
+ // Q4_0 helper unused in this Q4_K specialization
