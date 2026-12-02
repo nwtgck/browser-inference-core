@@ -109,7 +109,7 @@
 +    auto * residual = output->src[0] == mul ? output->src[1] : output->src[0];
 +    const int64_t rows = rms->ne[1];
 +    const int64_t width = rms->ne[0];
-+    if (width != 1536 && width != 2560 && width != 2816 && width != 6656) { return std::nullopt; }
++    if (width != 1536 && width != 2048 && width != 2560 && width != 2816 && width != 6656) { return std::nullopt; }
 +    if (!shape(source, GGML_TYPE_F32, width, rows) || !shape(weight, GGML_TYPE_F32, width, 1) ||
 +        !shape(residual, GGML_TYPE_F32, width, rows)) { return std::nullopt; }
 +    const ggml_tensor * chain[] = {rms, mul, output};
@@ -127,7 +127,7 @@
 +        !ggml_webgpu_can_fuse_rms_norm_mul(&graph, index, views)) { return std::nullopt; }
 +
 +    const auto & limits = ctx->global_ctx->capabilities.limits;
-+    // Keep the existing RMS+MUL workgroup and reduction tree.
++    // Use the RMS reduction tree with a workgroup supported by this device.
 +    const uint32_t wg = limits.maxComputeInvocationsPerWorkgroup;
 +    uint32_t grid_x, grid_y;
 +    if (wg < 32 || (wg & (wg - 1)) || wg > limits.maxComputeWorkgroupSizeX ||

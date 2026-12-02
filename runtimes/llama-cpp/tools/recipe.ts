@@ -2113,6 +2113,13 @@ export const modelPatches = {
   },
 } satisfies Record<string, Patch>;
 
+export const compactCpuRoutes: Patch = {
+  file: 'ggml-cpu-moe-compact-routes.patch',
+  target: 'llama',
+  reason: 'Store multi-token CPU expert routes in packed spans.',
+  files: ['ggml/src/ggml-cpu/ggml-cpu.c'],
+};
+
 export const wasmCpuPatches: readonly Patch[] = [{
   file: 'ggml-wasm-q2-dot-simd.patch',
   target: 'llama',

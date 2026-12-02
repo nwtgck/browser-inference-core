@@ -205,10 +205,10 @@ static void fused(int64_t rows, Output mode, uint32_t workgroup, bool swapped,
     }
 }
 
-static void graph_guards() {
+static void graph_guards(int64_t width) {
     for (const auto reader : {Reader::rms_output, Reader::mul_output, Reader::rms_consumer, Reader::mul_consumer,
                               Reader::raw_rms, Reader::raw_mul}) {
-        Graph test(1, Output::separate, reader);
+        Graph test(1, Output::separate, reader, false, width);
         test.reject();
         auto slice = ggml_graph_view(test.graph, test.first, test.stop);
         commands = {};
@@ -217,7 +217,7 @@ static void graph_guards() {
             reader == Reader::rms_output || reader == Reader::rms_consumer || reader == Reader::raw_rms;
         BICORE_CHECK(commands.dispatches.size() == (blocks_pair ? 3 : 2));
     }
-    Graph test(1, Output::separate);
+    Graph test(1, Output::separate, Reader::none, false, width);
     auto prefix = ggml_graph_view(test.graph, test.first, test.first + 2);
     auto remainder = ggml_graph_view(test.graph, test.first + 2, test.stop);
     commands = {};
@@ -226,9 +226,9 @@ static void graph_guards() {
     BICORE_CHECK(commands.dispatches.size() == 2);
 }
 
-static void binding_guards() {
-    const auto reject = [](const auto & alter) {
-        Graph test(1, Output::separate);
+static void binding_guards(int64_t width) {
+    const auto reject = [width](const auto & alter) {
+        Graph test(1, Output::separate, Reader::none, false, width);
         alter(test);
         test.reject();
     };
@@ -266,7 +266,7 @@ static void binding_guards() {
         test.residual->view_offs = test.source->view_offs;
     });
     for (const bool partial_mul : {false, true}) {
-        Graph test(1, Output::norm_input);
+        Graph test(1, Output::norm_input, Reader::none, false, width);
         // Use the larger persistent buffer, whose gap after the input fits
         // the shifted intermediate. This must exercise alias admission,
         // rather than fail early because a binding extends past capacity.
@@ -290,13 +290,18 @@ static void binding_guards() {
     reject([](Graph & test) { test.gpu.context->global_ctx->capabilities.limits.maxBindingsPerBindGroup = 4; });
     reject(
         [](Graph & test) { test.gpu.context->global_ctx->capabilities.limits.maxComputeWorkgroupStorageSize = 1023; });
-    reject([](Graph & test) { test.gpu.context->global_ctx->capabilities.limits.maxStorageBufferBindingSize = 26623; });
+    reject([](Graph & test) {
+        test.gpu.context->global_ctx->capabilities.limits.maxStorageBufferBindingSize =
+            test.source->ne[0] * sizeof(float) - 1;
+    });
     reject([](Graph & test) {
         auto & caps = test.gpu.context->global_ctx->capabilities.limits;
         caps.maxComputeInvocationsPerWorkgroup = 192;
     });
-    Graph wrong_width(1, Output::separate, Reader::none, false, 6652);
-    wrong_width.reject();
+    for (const int64_t neighbor : {width - 4, width + 4}) {
+        Graph wrong_width(1, Output::separate, Reader::none, false, neighbor);
+        wrong_width.reject();
+    }
 }
 
 static void pipeline_cache() {
@@ -367,8 +372,8 @@ static void muse_census(int64_t tokens) {
     std::cout << "RMS_POST_NORM_CENSUS tokens=" << tokens << " chains=104 fused=103 dispatches=211\n";
 }
 
-static void optional_failure_and_replan() {
-    Graph rejected(1, Output::separate);
+static void optional_failure_and_replan(int64_t width) {
+    Graph rejected(1, Output::separate, Reader::none, false, width);
     auto rejected_slice = ggml_graph_view(rejected.graph, rejected.first, rejected.stop);
     inject = WGPUErrorType_Validation;
     commands = {};
@@ -379,7 +384,7 @@ static void optional_failure_and_replan() {
     rejected.run(rejected_slice);
     BICORE_CHECK(commands.dispatches.size() == 2 && pushes == attempted);
 
-    Graph changed(1, Output::separate);
+    Graph changed(1, Output::separate, Reader::none, false, width);
     auto changed_slice = ggml_graph_view(changed.graph, changed.first, changed.stop);
     webgpu_fusion_view_sources views(changed_slice);
     const auto columns = changed.weight->ne[0];
@@ -403,9 +408,21 @@ static void all(const std::filesystem::path & shader_directory) {
     for (uint32_t width : {1536u, 2560u, 2816u}) {
         fused(1, Output::norm_input, 256, false, {}, width);
     }
-    optional_failure_and_replan();
-    graph_guards();
-    binding_guards();
+    for (const auto workgroup : {128u, 256u}) {
+        for (const auto mode : {Output::separate, Output::norm_input, Output::residual}) {
+            fused(1, mode, workgroup, false,
+                  shader_directory.empty() ? std::filesystem::path{} : shader_directory / "lfm-width-2048", 2048);
+        }
+    }
+    fused(1, Output::separate, 256, true, {}, 2048);
+    for (const int64_t rows : {4, 8, 112, 128, 129}) {
+        fused(rows, Output::norm_input, 256, false, {}, 2048);
+    }
+    for (const int64_t width : {2048, 6656}) {
+        optional_failure_and_replan(width);
+        graph_guards(width);
+        binding_guards(width);
+    }
     pipeline_cache();
     muse_census(1);
     muse_census(128);

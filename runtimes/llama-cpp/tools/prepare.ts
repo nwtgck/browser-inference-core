@@ -9,7 +9,7 @@ import { temporaryDirectory } from '#tools/shared/temporary-directory';
 import { applyPatch, type PatchReceipt } from '#tools/source/patches';
 import { generateWgsl } from '#tools/source/wgsl';
 import { loadConfiguration, runtimePath } from '#runtimes/llama-cpp/tools/config';
-import { modelPatches, mtmdPatches, patchDirectory, wasmCpuPatches, webgpuPatches, type SourceMode } from '#runtimes/llama-cpp/tools/recipe';
+import { compactCpuRoutes, modelPatches, mtmdPatches, patchDirectory, wasmCpuPatches, webgpuPatches, type SourceMode } from '#runtimes/llama-cpp/tools/recipe';
 
 const webgpuBase = 'ggml/src/ggml-webgpu';
 const shaderBase = `${webgpuBase}/wgsl-shaders`;
@@ -225,6 +225,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.gemma4SingleOutputRow }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.grammarCandidateStaging }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.kvMaskDecodeReuse }));
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: compactCpuRoutes }));
       switch (target) {
       case 'wasm':
         for (const patch of wasmCpuPatches) {

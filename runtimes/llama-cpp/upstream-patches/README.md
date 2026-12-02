@@ -47,6 +47,30 @@ limits and removal condition. Current compilation uses the final composition,
 not a chain of historical generated-header fixtures. Historical numerical
 comparisons, when retained by tests, own their reference inputs separately.
 
+## Compact CPU expert routes
+
+- `ggml-cpu-moe-compact-routes.patch` changes the CPU `MUL_MAT_ID` scratch
+  layout at `7dca4a8daa01d1c040332dddd2cd236eab494e86`. Multi-token graphs
+  with at least three experts and a nonempty selection reserve mappings in
+  proportion to the number of routes. The one-token and small expert paths
+  keep the fixed-width table.
+- The planner and worker share a layout calculation. Thread zero counts routes
+  and stages valid IDs in one walk, then scatters them in reverse to preserve
+  their original order within each expert. The existing barrier publishes the
+  table. Recheck scratch alignment, the tiled kernel's mapping layout, and the
+  Wasm indexed Q2 reader whenever the CPU operator changes.
+- Apply before `ggml-wasm-indexed-q2-multicol.patch`, which uses the same
+  per-expert spans. Quantization, masks, broadcast, scales, and `use_ref`
+  behavior are preserved.
+- Native contract tests check the plan's scratch bound, reuse, and numerical
+  results with padded, repeated and masked IDs. A synthetic Flash Next T128
+  CPU operation used 933,056 bytes of one-thread scratch versus 6,150,336 with
+  the old table. The saved workspace is per graph, shared across layers.
+  End-to-end browser latency and peak process memory are separate measurements.
+- The alternative is to retain the upstream fixed-width table. Remove this
+  patch when upstream has bounded expert routing scratch and adapt the Wasm
+  reader to the resulting layout.
+
 ## Paired quantized tiles for short prefill
 
 - `ggml-webgpu-quant-short-prefill.patch` extends the existing paired Q2_0 and
@@ -3084,17 +3108,18 @@ transpose with equivalent precision and dispatch behavior.
 
 ## Weighted RMS normalization with a residual
 
-- **Patch** `ggml-webgpu-rms-mul-add.patch` against llama.cpp `07ba74babd`.
+- **Patch** `ggml-webgpu-rms-mul-add.patch`, tested with llama.cpp `7dca4a8daa`.
 - **Scope** Fuse weighted F32 RMS normalization with the adjacent residual
-  addition for row widths 1536, 2560, 2816 and 6656, including the Gemma
-  and Muse graphs. The weighted reduction, multiplication and residual
-  addition retain their original operation order.
+  addition for row widths 1536, 2048, 2560, 2816 and 6656, including LFM, Gemma
+  and Muse shapes. The RMS, scale, and residual addition keep their order.
+  A different workgroup width can change the F32 reduction rounding.
 - **Contract** Guard the graph consumers and allocations, and allow
   disjoint bindings in a shared storage buffer. Preserve the individual
   dispatches for unsupported shapes, unsafe aliases or recoverable
   pipeline creation failures.
 - **Validation and removal** Check selection and lifetime in both native
   providers and compare the emitted shaders against separate dispatches.
+  Software WebGPU replay compared width 2048 at one, 112, and 128 rows.
   Retire the patch and tests when upstream implements the same fusion.
 
 ## WebGPU dispatch binding cache and small batches

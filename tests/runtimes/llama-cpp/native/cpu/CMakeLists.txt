@@ -61,6 +61,10 @@ target_link_options(kv-attn-mask PRIVATE -Wl,--gc-sections)
 target_link_libraries(kv-attn-mask PRIVATE ggml-base)
 add_test(NAME kv-attn-mask COMMAND kv-attn-mask)
 
+add_executable(moe-compact-routes "../moe-compact-routes.cpp")
+target_link_libraries(moe-compact-routes PRIVATE ggml ggml-cpu)
+add_test(NAME moe-compact-routes COMMAND moe-compact-routes)
+
 mtmd_contract(mtmd-entry "../mtmd-entry.cpp"
     $<TARGET_OBJECTS:native-mtmd> $<TARGET_OBJECTS:native-mtmd-model> $<TARGET_OBJECTS:native-mtmd-subcontext>
     $<TARGET_OBJECTS:native-mtmd-audio> $<TARGET_OBJECTS:native-mtmd-image>)
