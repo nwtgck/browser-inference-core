@@ -2976,6 +2976,27 @@ transpose with equivalent precision and dispatch behavior.
   outputs across shared and independent KV, embeddings, graph reuse, and
   state restore. Remove when upstream skips the equivalent identity work.
 
+## Gemma 4 per-layer projection for shared KV
+
+- **Patch** `gemma4-shared-ple-projection.patch` against llama.cpp
+  `7dca4a8daa`, after `gemma4-single-output-row.patch`.
+- **Scope** Project the KV-writing layers for the full text batch. For the
+  layers that reuse KV, project only the padded rows selected by the existing
+  shared-KV pruning when those rows cover at most half the batch. The split
+  uses contiguous, canonical F16 weights. Adapter weights, folded weights,
+  explicit input or weight scales, embedding input, evaluation callbacks,
+  training, and parallel pipelines use the full projection.
+- **Contract** Reuse the original per-layer embedding lookup and scaling
+  stage. Both weight ranges are views into the same weight tensor and retain
+  the original precision policy. Each RMS normalization still covers one
+  layer's embedding width. Preserve output selection, graph reuse, and all KV
+  writes. Matrix dimensions can select different backend kernels and rounding.
+- **Validation and removal** Compare logits and saved KV state with the full
+  projection, including empty and sparse output, unequal output counts across
+  sequences, and graph reuse. Check the selected projection shapes and fallback
+  when no useful rows can be removed. Remove when upstream projects equivalent
+  selected per-layer embeddings.
+
 ## Shared message bank for Inkling loop passes
 
 - **Patch** `inkling-loop-shared-mix-state.patch` against llama.cpp `07ba74babd`.

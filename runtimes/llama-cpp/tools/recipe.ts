@@ -2035,6 +2035,12 @@ export const modelPatches = {
     reason: 'Skip identity output gathers and mask repacking for one Gemma 4 input and output token.',
     files: ['src/models/gemma4.cpp'],
   },
+  gemma4SharedPleProjection: {
+    file: 'gemma4-shared-ple-projection.patch',
+    target: 'llama',
+    reason: 'Project Gemma 4 per-layer embeddings for only the requested rows in shared-KV layers.',
+    files: ['src/models/gemma4.cpp'],
+  },
   webgpuExpertStorageRetry: {
     file: 'ggml-webgpu-expert-storage-retry.patch',
     target: 'llama-webgpu',
