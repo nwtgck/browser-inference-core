@@ -206,7 +206,8 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     enum class Precision { automatic, accumulator, input };
     const auto run = [&](const Shape & shape, int64_t n, size_t prefix, bool overlap, bool paired, const char * capture,
                          Precision precision = Precision::automatic, uint32_t columns_per_group = 32,
-                         bool shared_k4 = false, size_t activation_prefix = 0, size_t output_prefix = 0) {
+                         bool shared_k4 = false, size_t activation_prefix = 0, size_t output_prefix = 0,
+                         bool overlap_output = false) {
         std::array<ggml_tensor, 3> tensors{};
         const std::array columns{shape.k, shape.k, shape.m};
         const std::array rows{shape.m, n, n};
@@ -234,6 +235,9 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
         }
         if (overlap) {
             tensors[1].buffer = tensors[0].buffer;
+        }
+        if (overlap_output) {
+            tensors[2].buffer = tensors[0].buffer;
         }
         tensors[2].op = GGML_OP_MUL_MAT;
         if (precision == Precision::accumulator) {
@@ -491,6 +495,35 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run({6144, 5120}, 128, 0, false, true, nullptr) == wide);
     BICORE_CHECK(run(gate, 128, 0, false, false, nullptr, Precision::accumulator) == scalar);
     BICORE_CHECK(run_m128_k4(gate_m128, 0, nullptr) == gate_wide);
+
+    constexpr Shape iq4_xs{2304, 3072, GGML_TYPE_IQ4_XS};
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 64;
+    limits.maxComputeWorkgroupStorageSize = 6143;
+    const auto iq4_scalar = run(iq4_xs, 128, 0, false, false, "iq4-xs-prefill-stock");
+    limits.maxComputeWorkgroupStorageSize = 6144;
+    const auto iq4_k4 = run(iq4_xs, 128, 0, false, true, "iq4-xs-prefill-k4", Precision::automatic, 32, true);
+    BICORE_CHECK(iq4_k4 != iq4_scalar && iq4_k4 != qkv_k4);
+    BICORE_CHECK(run(iq4_xs, 128, 136, false, true, "iq4-xs-prefill-k4-offset", Precision::automatic, 32, true, 4, 4) ==
+                 iq4_k4);
+    --limits.maxComputeWorkgroupSizeX;
+    BICORE_CHECK(run(iq4_xs, 128, 0, false, false, nullptr) == iq4_scalar);
+    ++limits.maxComputeWorkgroupSizeX;
+    --limits.maxComputeInvocationsPerWorkgroup;
+    BICORE_CHECK(run(iq4_xs, 128, 0, false, false, nullptr) == iq4_scalar);
+    ++limits.maxComputeInvocationsPerWorkgroup;
+    for (int64_t cols : {127, 129}) {
+        BICORE_CHECK(run(iq4_xs, cols, 0, false, false, nullptr) == iq4_scalar);
+    }
+    for (const Shape shape : {Shape{2304, 1024, GGML_TYPE_IQ4_XS}, Shape{3072, 2304, GGML_TYPE_IQ4_XS}}) {
+        BICORE_CHECK(run(shape, 128, 0, false, false, nullptr) == iq4_scalar);
+    }
+    BICORE_CHECK(run(iq4_xs, 128, 0, false, false, nullptr, Precision::accumulator) == iq4_scalar);
+    BICORE_CHECK(run(iq4_xs, 128, 0, false, false, nullptr, Precision::input) == iq4_scalar);
+    BICORE_CHECK(run(iq4_xs, 128, 0, true, false, nullptr) != iq4_k4);
+    BICORE_CHECK(run(iq4_xs, 128, 0, false, false, nullptr, Precision::automatic, 32, false, 0, 0, true) == iq4_scalar);
+    BICORE_CHECK(run(iq4_xs, 128, 0, false, true, nullptr, Precision::automatic, 32, true) == iq4_k4);
+    --limits.maxComputeWorkgroupStorageSize;
+    BICORE_CHECK(run(iq4_xs, 128, 0, false, false, nullptr) == iq4_scalar);
 }
 
 static void compact_bf16_matvec(const std::filesystem::path & output) {

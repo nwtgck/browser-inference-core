@@ -3226,3 +3226,23 @@ transpose with equivalent precision and dispatch behavior.
   selection, and split bindings. Compare the emitted shaders using mixed
   expert column counts and independent dequantization. Remove when upstream
   has equivalent IQ3 tiles.
+
+## Dense IQ4_XS prefill with four-value shared staging
+
+- **Patch** `ggml-webgpu-iq4-xs-prefill-k4.patch` against llama.cpp
+  `7dca4a8daa`. Both WebGPU recipes apply it after the quantized shared
+  staging overlays.
+- **Scope** Select 64-row by 32-column tiles for ordinary IQ4_XS × F32 to
+  F32 `MUL_MAT` at K2304/M3072/N128. Require contiguous singleton-batch
+  tensors, disjoint bindings, default precision, the register-tiled
+  path, 64 invocations in X, and 6 KiB of workgroup storage.
+- **Contract** Store four decoded F16 weights per shared-memory entry and
+  reuse the activation tile across 64 rows. Preserve the sixteen parameter
+  words, binding spans, and ascending K order of the F32 accumulation.
+  Cache this IQ4_XS shared mode separately from other paired quantized
+  modes. The dispatch uses the existing tensor buffers.
+- **Validation and removal** Exercise exact dispatch and adjacent fallback
+  boundaries in the native recorder. Compare complete output buffers in
+  software WebGPU with dense and sparse input. Physical-device and
+  full-model performance require separate measurement. Remove when upstream
+  provides an equivalent shared tile for the same layout.

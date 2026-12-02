@@ -1,0 +1,114 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2450,6 +2450,12 @@
+                 limits.maxComputeInvocationsPerWorkgroup >= WEBGPU_MUL_MAT_Q2_M128_INVOCATIONS &&
+                 limits.maxComputeWorkgroupSizeX >= WEBGPU_MUL_MAT_Q2_M128_INVOCATIONS &&
+                 limits.maxComputeWorkgroupStorageSize >= WEBGPU_MUL_MAT_Q2_M128_SHARED_BYTES;
++        } else if (src0->type == GGML_TYPE_IQ4_XS && src0->ne[0] == 2304 &&
++                   dst->ne[0] == 3072 && dst->ne[1] == 128) {
++            shader_lib_ctx.supports_iq4_xs_paired_prefill =
++                ctx->global_ctx->capabilities.limits.maxComputeWorkgroupSizeX >= 64 &&
++                !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, dst) &&
++                !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst);
+         }
+         selected_pipeline = &ctx->shader_lib->get_mul_mat_fast_pipeline(shader_lib_ctx, src_overlap,
+                                                                      vec4_aligned && offset_dst % 4 == 0);
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -126,6 +126,7 @@
+     uint64_t    max_storage_binding_bytes = 0;
+     bool        supports_q2_paired_prefill = false;
+     bool        supports_q2_paired_m128 = false;
++    bool        supports_iq4_xs_paired_prefill = false;
+     bool        dense_row_windows = false;
+     uint32_t    indexed_extra_weight_bindings = 0;
+     bool        indexed_src0_aligned = false;
+@@ -1971,6 +1972,7 @@
+         scalar, half_pairs, half_pairs_n8, half_pairs_n24,
+         half_pairs_m8, half_pairs_m8_partial_n, half_pairs_m8_n8, half_pairs_m8_n16, half_pairs_m16,
+         half_pairs_q2_m128,
++        half_pairs_iq4_xs_m8_k4,
+     };
+     quant_shared_mode shared_mode = quant_shared_mode::scalar;
+     // 0: existing geometry, 1/4: small-M register tiles.
+@@ -4287,14 +4289,27 @@
+                                     context.dst->ne[2] == 1 && context.dst->ne[3] == 1 &&
+                                     context.wg_mem_limit_bytes >= 4 * 1024 &&
+                                     (q8_extra_wide || q8_extra_narrow);
+-        if ((q4_blocks || q6_c8_groups >= 8 || q8_c8 || q8_c4 || q2_c8 || q8_extra_pairs || q8_short || short_n8) &&
++        // Complete 64 x 32 output tiles with 32 K elements in four-value groups.
++        const bool iq4_xs_k4 = key.src0_type == GGML_TYPE_IQ4_XS && context.supports_iq4_xs_paired_prefill &&
++            k == 2304 && m == 3072 && n == 128 &&
++            context.max_wg_size >= 64 && context.wg_mem_limit_bytes >= 6 * 1024 &&
++            ggml_prec_get_acc(context.dst) == GGML_PREC_UNDEFINED &&
++            ggml_prec_get_src(context.dst, 1) == GGML_PREC_UNDEFINED &&
++            context.src0->ne[1] == m && context.src1->ne[0] == k && context.src1->ne[1] == n &&
++            context.src0->ne[2] == 1 && context.src0->ne[3] == 1 &&
++            context.src1->ne[2] == 1 && context.src1->ne[3] == 1 &&
++            context.dst->ne[2] == 1 && context.dst->ne[3] == 1 &&
++            ggml_is_contiguous(context.src0) && ggml_is_contiguous(context.src1) && ggml_is_contiguous(context.dst);
++        if ((iq4_xs_k4 || q4_blocks || q6_c8_groups >= 8 || q8_c8 || q8_c4 || q2_c8 || q8_extra_pairs || q8_short || short_n8) &&
+             key.src1_type == GGML_TYPE_F32 && context.dst->type == GGML_TYPE_F32 &&
+             context.dst->ne[1] >= 5 && !key.use_subgroup_matrix && !key.src_overlap &&
+             !key.vectorized && !key.small_m_tile && WEBGPU_MUL_MAT_TILE_M == 4 &&
+             WEBGPU_MUL_MAT_TILE_N == 4 && WEBGPU_MUL_MAT_WG_SIZE_M == 8 &&
+             WEBGPU_MUL_MAT_WG_SIZE_N == 8 && WEBGPU_MUL_MAT_REG_TILE_K_QUANT == 32) {
+-            // Fewer columns per lane avoid accumulating unused outputs in very short batches.
+-            if (short_n8) {
++            if (iq4_xs_k4) {
++                key.shared_mode = shared_mode::half_pairs_iq4_xs_m8_k4;
++            } else if (short_n8) {
++                // Fewer columns per lane avoid accumulating unused outputs in very short batches.
+                 key.shared_mode = narrow_projection ? shared_mode::half_pairs_n8 : shared_mode::half_pairs_m8_n8;
+             } else if (short_n16) {
+                 key.shared_mode = shared_mode::half_pairs_m8_n16;
+@@ -4351,7 +4366,8 @@
+                                                 key.shared_mode == shared_mode::half_pairs_m8_n16 ? 2u :
+                                                 key.shared_mode == shared_mode::half_pairs_n24 ? 3u : 0u;
+         const bool q2_m128 = key.shared_mode == shared_mode::half_pairs_q2_m128;
+-        const bool wide_m = q2_m128 || key.shared_mode == shared_mode::half_pairs_m8 ||
++        const bool iq4_xs_m8_k4 = key.shared_mode == shared_mode::half_pairs_iq4_xs_m8_k4;
++        const bool wide_m = q2_m128 || iq4_xs_m8_k4 || key.shared_mode == shared_mode::half_pairs_m8 ||
+                             key.shared_mode == shared_mode::half_pairs_m8_partial_n ||
+                             key.shared_mode == shared_mode::half_pairs_m8_n8 ||
+                             key.shared_mode == shared_mode::half_pairs_m8_n16;
+@@ -4534,7 +4550,10 @@
+             defines.push_back("DENSE_ROW_WINDOWS");
+             variant += "_row_windows";
+         }
+-        if (key.dense_q4_shared_k4) {
++        if (iq4_xs_m8_k4) {
++            defines.push_back("DENSE_IQ4_XS_SHARED_K4");
++            variant += "_k4";
++        } else if (key.dense_q4_shared_k4) {
+             defines.push_back("DENSE_Q4_SHARED_K4");
+             variant += "_k4";
+         } else if (key.dense_q2_shared_k4) {
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
+@@ -6,7 +6,7 @@
+ #define SRC0 merged_src
+ #define SRC1 merged_src
+ #endif
+-#if defined(DENSE_Q4_SHARED_K4) && (defined(INIT_SRC0_SHMEM_Q4_K) || defined(INIT_SRC0_SHMEM_Q4_0)) && defined(SCALAR) && !defined(SRC_OVERLAP) && !defined(PAIRED_PARTIAL_N_TILE)
++#if ((defined(DENSE_Q4_SHARED_K4) && (defined(INIT_SRC0_SHMEM_Q4_K) || defined(INIT_SRC0_SHMEM_Q4_0))) || (defined(DENSE_IQ4_XS_SHARED_K4) && defined(INIT_SRC0_SHMEM_IQ4_XS))) && defined(SCALAR) && !defined(SRC_OVERLAP) && !defined(PAIRED_PARTIAL_N_TILE)
+ #define DENSE_Q4_SHARED_K4_ENABLED
+ #endif
+ #if defined(DENSE_Q2_SHARED_K4) && defined(INIT_SRC0_SHMEM_Q2_0) && defined(SCALAR) && !defined(SRC_OVERLAP) && !defined(PAIRED_PARTIAL_N_TILE)
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
+@@ -680,10 +680,14 @@
+ const NQ = 16u;
+ 
+ fn store_shmem_iquants(val: vec4<f16>, idx: u32) {
++#if defined(DENSE_Q4_SHARED_K4_ENABLED) && defined(DENSE_IQ4_XS_SHARED_K4)
++    shmem[idx / 4u] = val;
++#else
+     shmem[idx] = val.x;
+     shmem[idx + 1] = val.y;
+     shmem[idx + 2] = val.z;
+     shmem[idx + 3] = val.w;
++#endif
+ }
+ 
+ fn load_byte_at_src0_aligned(byte_offset: u32) -> u32 {
