@@ -153,7 +153,24 @@ static int run_q8_short_cases(int argc, char ** argv) {
             require(production_dispatch(c, 65535, false, true, 34) == grid, "short independent production grid");
             require(get(2560, 2560).pipeline.Get() == independent.pipeline.Get(), "reuse the existing long-K shader");
             require(get(640, 2561).pipeline.Get() == p128.pipeline.Get(), "other row counts keep the cooperative path");
-            require(get(320).pipeline.Get() == p64.pipeline.Get(), "K320 keeps the cooperative path");
+            const auto short_wide = get(320);
+            const auto & wide_decision =
+                *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(short_wide.context.get());
+            const uint32_t wide_rows = 8 * 128 / sg;
+            require(wide_decision.wg_size == 128 && wide_decision.logical_subgroup_size == sg &&
+                        wide_decision.outputs_per_wg == wide_rows && wide_decision.q8_rows_per_tile == 8 &&
+                        short_wide.pipeline.Get() != independent.pipeline.Get(),
+                    "short wide projection has its own eight-row subgroup pipeline");
+            const std::array<uint32_t, 2> wide_grid{10240 / wide_rows, 1};
+            require(production_dispatch(c, 65535, false, true, 34) == wide_grid, "short wide production grid");
+            c.min_subgroup_size = 8;
+            require(get(320).pipeline.Get() == short_wide.pipeline.Get() &&
+                        production_dispatch(c, 65535, false, true, 34) == wide_grid,
+                    "short wide projection accepts portable subgroup width");
+            c.min_subgroup_size = 4;
+            require(get(320).pipeline.Get() == p64.pipeline.Get(), "short wide subgroup lower bound");
+            c.min_subgroup_size = sg;
+            require(get(320, 10241).pipeline.Get() == p64.pipeline.Get(), "short wide output shape guard");
             c.max_subgroup_size = sg * 2;
             require(get(640, 2560).pipeline.Get() == p128.pipeline.Get(), "variable width keeps the cooperative path");
             c.max_subgroup_size = sg;

@@ -41,10 +41,16 @@ static void boundary() {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu), cpu(transfer_cases::BackendKind::host);
     gpu.backend.guid = ggml_backend_webgpu_guid();
     gpu.registry.iface.get_name = [](ggml_backend_reg_t) { return "WebGPU"; };
+    auto & capabilities = gpu.context->global_ctx->capabilities;
+    capabilities.supports_subgroups = true;
+    capabilities.min_subgroup_size = 32;
+    capabilities.max_subgroup_size = 32;
+    capabilities.limits.maxBufferSize = 4 * 1024 * 1024;
+    capabilities.limits.maxStorageBufferBindingSize = 4 * 1024 * 1024;
     const auto memory = transfer_cases::Memory(ggml_init({1024 * 1024, nullptr, true}), ggml_free);
     BICORE_CHECK(memory);
-    auto * a = ggml_new_tensor_2d(memory.get(), GGML_TYPE_Q8_0, 64, 16);
-    auto * x = ggml_new_tensor_1d(memory.get(), GGML_TYPE_F32, 64);
+    auto * a = ggml_new_tensor_2d(memory.get(), GGML_TYPE_Q8_0, 320, 10240);
+    auto * x = ggml_new_tensor_1d(memory.get(), GGML_TYPE_F32, 320);
     auto * dst = ggml_mul_mat(memory.get(), a, x);
     std::vector<transfer_cases::Buffer> buffers;
     for (auto * tensor : {a, x, dst}) {
@@ -120,6 +126,30 @@ static void boundary() {
     BICORE_CHECK(run() == GGML_WEBGPU_Q8_DIAGNOSTIC_OK_V1 && report.dispatches == 3);
     gpu.registry.iface.get_proc_address = actual_provider_lookup;
     caller = nullptr;
+
+    const auto check_layout = [&](ggml_webgpu_q8_diagnostic_variant_v1 variant, uint32_t rows) {
+        request = {1, sizeof(Request), variant, GGML_WEBGPU_Q8_DIAGNOSTIC_PREPARE_V1, 0, 0};
+        const auto outputs = rows * 4;
+        const auto grid_x = 10240 / outputs;
+        commands = {};
+        const auto before = created;
+        BICORE_CHECK(run() == GGML_WEBGPU_Q8_DIAGNOSTIC_OK_V1 && created == before + 1 && commands.dispatches.empty());
+        BICORE_CHECK(report.workgroup_size == 128 && report.logical_subgroup_size == 32 &&
+                     report.rows_per_tile == rows && report.outputs_per_workgroup == outputs &&
+                     report.grid_x == grid_x && report.grid_y == 1 && report.grid_z == 1);
+        request.phase = GGML_WEBGPU_Q8_DIAGNOSTIC_EXECUTE_V1;
+        request.repetitions = 1;
+        BICORE_CHECK(run() == GGML_WEBGPU_Q8_DIAGNOSTIC_OK_V1 && created == before + 1 && report.dispatches == 1 &&
+                     report.rows_per_tile == rows && report.outputs_per_workgroup == outputs &&
+                     report.grid_x == grid_x && commands.dispatches.size() == 1);
+        const auto & dispatch = commands.dispatches.front();
+        BICORE_CHECK(dispatch.x == grid_x && dispatch.y == 1 && dispatch.z == 1);
+        return dispatch.pipeline;
+    };
+    const auto automatic = check_layout(GGML_WEBGPU_Q8_DIAGNOSTIC_AUTO_V1, 8);
+    const auto forced = check_layout(GGML_WEBGPU_Q8_DIAGNOSTIC_INDEPENDENT_WG128_R1_V1, 1);
+    BICORE_CHECK(automatic != forced);
+
     request = {
         1, sizeof(Request), GGML_WEBGPU_Q8_DIAGNOSTIC_COOPERATIVE_WG256_R4_V1, GGML_WEBGPU_Q8_DIAGNOSTIC_EXECUTE_V1, 3,
         0};

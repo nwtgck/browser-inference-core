@@ -413,7 +413,7 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
     for (uint32_t subgroup : {16u, 32u, 0u}) {
         auto ctx = recording_context();
         const auto check = [&](q4_current::Fixture & fixture, bool overlap, bool compact, bool dispatch,
-                               uint32_t projection_wg = 0) {
+                               uint32_t projection_wg = 0, uint32_t independent_wg = 0) {
             auto input = fixture.context<ggml_webgpu_shader_lib_context>();
             const auto pipeline = ctx->shader_lib->get_mul_mat_vec_pipeline(input, overlap, false);
             BICORE_CHECK(pipeline.name.ends_with("_compact") == compact);
@@ -423,21 +423,26 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
             BICORE_CHECK(ctx->shader_lib->get_mul_mat_vec_pipeline(input, overlap, false).pipeline.Get() ==
                          pipeline.pipeline.Get());
             const auto aligned = ctx->shader_lib->get_mul_mat_vec_pipeline(input, overlap, true);
-            const bool paired = compact || projection_wg != 0;
+            const bool paired = compact || projection_wg != 0 || independent_wg != 0;
             BICORE_CHECK(aligned.name.ends_with("_compact_paired") == paired);
             BICORE_CHECK((pipeline.pipeline.Get() != aligned.pipeline.Get()) == paired);
             const auto & aligned_decisions =
                 *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(aligned.context.get());
-            const uint32_t expected_wg = projection_wg                       ? projection_wg
+            const uint32_t expected_wg = independent_wg                      ? independent_wg
+                                         : projection_wg                     ? projection_wg
                                          : compact && fixture.a.ne[0] == 320 ? 128u
                                                                              : 256u;
             BICORE_CHECK(aligned_decisions.wg_size == expected_wg);
-            BICORE_CHECK(aligned_decisions.outputs_per_wg == 4 && aligned_decisions.vec_size == 1);
+            const uint32_t logical_width = independent_wg ? fixture.max_sg : 0;
+            const uint32_t output_rows = logical_width ? 4 * independent_wg / logical_width : 4;
+            BICORE_CHECK(aligned_decisions.logical_subgroup_size == logical_width &&
+                         aligned_decisions.outputs_per_wg == output_rows && aligned_decisions.vec_size == 1);
             if (dispatch) {
-                const std::array<uint32_t, 2> groups{uint32_t((fixture.dst.ne[0] + 3) / 4), 1};
+                const std::array<uint32_t, 2> groups{uint32_t(CEIL_DIV(fixture.dst.ne[0], output_rows)), 1};
                 BICORE_CHECK(production_dispatch(input, 65535, overlap, true) == groups);
                 if (paired) {
-                    BICORE_CHECK(production_dispatch(input, 65535, false, true, 2) == groups);
+                    const std::array<uint32_t, 2> unaligned_groups{uint32_t(CEIL_DIV(fixture.dst.ne[0], 4)), 1};
+                    BICORE_CHECK(production_dispatch(input, 65535, false, true, 2) == unaligned_groups);
                 }
             }
             if (!output.empty() && !overlap && fixture.dst.ne[1] == 1) {
@@ -453,7 +458,8 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
         };
         for (auto [k, m] : {std::pair{320, 10240}, {10240, 4}, {10240, 320}, {2560, 48}, {2560, 128}, {2560, 512}}) {
             auto fixture = make_fixture(k, m, subgroup);
-            check(fixture, false, subgroup != 0, true);
+            const auto workgroup = k == 320 && subgroup ? 64u : m == 320 || m == 512 ? subgroup : 0;
+            check(fixture, false, subgroup != 0, true, 0, workgroup);
         }
         for (auto [m, aligned_wg] : {std::pair{24, 128u}, {32, 128u}, {384, 64u}, {23, 0u}, {388, 0u}}) {
             auto projection = make_fixture(2304, m, subgroup);
@@ -479,6 +485,8 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
         if (subgroup) {
             auto variable = make_fixture(320, 10240, subgroup);
             variable.min_sg = 8;
+            check(variable, false, false, true, 0, 64);
+            variable.min_sg = 4;
             check(variable, false, false, true);
         }
     }

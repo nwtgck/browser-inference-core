@@ -1593,6 +1593,33 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   the upstream register-tile implementation provides equivalent packing or
   a faster path with the same rounding and layout behavior.
 
+## Independent dense Q8_0 and BF16 decode groups
+
+- **Patch** `ggml-webgpu-dense-decode-groups.patch` against llama.cpp
+  `7dca4a8daa`. Apply after the independent subgroup and paired BF16
+  accumulator overlays. The normal build applies
+  `ggml-webgpu-q8-rows-context-normal.patch` first to share the profiling
+  build's Q8_0 pipeline key and row metadata.
+- **Scope** Use eight output rows per subgroup in the 128-lane Q8_0
+  K320/M10240 projection. For contiguous BF16 with aligned operand offsets,
+  use four rows per subgroup in K320/M10240, K10240/M320 and K2560/M512.
+  The first BF16 shape uses 64 invocations. The other two preserve their
+  four-row dispatch grid. Require a single token, F32 input and output,
+  and ordinary matvec without input overlap or a fused epilogue.
+- **Contract** Reuse packed Q8_0 and paired BF16 loads with F32
+  accumulation. A reported maximum subgroup width of 16 or 32 sets the
+  logical width. The minimum must be at least eight. Virtual lanes cover
+  shorter actual subgroups. F32 addition order can change. Dispatch decisions
+  include the output rows from every subgroup. The Q8_0 diagnostic reports
+  the selected layout in automatic mode and keeps each forced variant's row
+  count. Use the existing allocations and bindings.
+- **Alternative** Use the current cooperative reductions for these shapes.
+- **Validation and removal** Cover the exact row counts, subgroup and
+  alignment fallbacks in native provider tests. Compare the emitted code
+  with independent reference products and use software GPU timestamps for
+  comparison. Physical-device throughput requires measurement. Remove the
+  patch when upstream supplies equivalent kernels and dispatch geometry.
+
 ## Narrow Q8_0 decode with one subgroup per workgroup
 
 - **Patch:** `ggml-webgpu-q8-narrow-decode-subgroup.patch`, against llama.cpp `7dca4a8daa`.

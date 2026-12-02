@@ -1691,6 +1691,20 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-q8-rows-context-normal.patch',
+    target: 'llama-webgpu',
+    reason: 'Share Q8_0 row geometry with the profiling factory.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal'],
+  },
+  {
+    file: 'ggml-webgpu-dense-decode-groups.patch',
+    target: 'llama-webgpu',
+    reason: 'Distribute measured Q8_0 and BF16 single-token projections across independent output groups.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
