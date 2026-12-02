@@ -21,6 +21,7 @@ struct Fixture {
     Backend gpu{BackendKind::webgpu}, other_gpu{BackendKind::webgpu}, cpu{BackendKind::host};
     Memory memory{ggml_init({1024 * 1024, nullptr, true}), ggml_free};
     Buffer gpu_leaves{nullptr, ggml_backend_buffer_free}, weights{nullptr, ggml_backend_buffer_free};
+    Buffer cpu_ranking{nullptr, ggml_backend_buffer_free};
     Scheduler schedule{nullptr, ggml_backend_sched_free};
     ggml_tensor * act;
     ggml_tensor * ranking;
@@ -37,7 +38,8 @@ struct Fixture {
     std::vector<uint8_t> activation_bytes, ranking_bytes, weight_bytes;
     Counters at_cpu{};
 
-    Fixture(Weight placement, Offer offered, int n_tokens = 16, bool prefetch = false) : offer(offered) {
+    Fixture(Weight placement, Offer offered, int n_tokens = 16, bool prefetch = false, bool host_route = false)
+        : offer(offered) {
         BICORE_CHECK(memory && !observed);
         observed = this;
         if (!prefetch) {
@@ -69,7 +71,8 @@ struct Fixture {
         auto * act_root = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, k, top, n_tokens);
         auto * rank_root = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, rank_width, n_tokens);
         act = ggml_scale(memory.get(), act_root, 1.0f);
-        ranking = ggml_argsort(memory.get(), rank_root, GGML_SORT_ORDER_DESC);
+        ranking = host_route ? ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, rank_width, n_tokens)
+                             : ggml_argsort(memory.get(), rank_root, GGML_SORT_ORDER_DESC);
         route = ggml_view_2d(memory.get(), ranking, top, n_tokens, ranking->nb[1], sizeof(int32_t));
         weight = ggml_new_tensor_3d(memory.get(), GGML_TYPE_Q2_0, k, m, experts);
         projection = ggml_mul_mat_id(memory.get(), weight, act, route);
@@ -83,7 +86,15 @@ struct Fixture {
         ggml_backend_buffer_set_usage(gpu_leaves.get(), GGML_BACKEND_BUFFER_USAGE_COMPUTE);
         auto * const base = static_cast<uint8_t *>(ggml_backend_buffer_get_base(gpu_leaves.get()));
         BICORE_CHECK(ggml_backend_tensor_alloc(gpu_leaves.get(), act_root, base) == GGML_STATUS_SUCCESS);
-        BICORE_CHECK(ggml_backend_tensor_alloc(gpu_leaves.get(), rank_root, base + next) == GGML_STATUS_SUCCESS);
+        if (host_route) {
+            cpu_ranking.reset(ggml_backend_buft_alloc_buffer(&cpu.type, ggml_nbytes(ranking)));
+            BICORE_CHECK(cpu_ranking);
+            BICORE_CHECK(ggml_backend_tensor_alloc(cpu_ranking.get(), ranking,
+                                                   ggml_backend_buffer_get_base(cpu_ranking.get())) ==
+                         GGML_STATUS_SUCCESS);
+        } else {
+            BICORE_CHECK(ggml_backend_tensor_alloc(gpu_leaves.get(), rank_root, base + next) == GGML_STATUS_SUCCESS);
+        }
 
         auto & weight_device = placement == Weight::host ? cpu : placement == Weight::other_gpu ? other_gpu : gpu;
         weights.reset(ggml_backend_buft_alloc_buffer(&weight_device.type, ggml_nbytes(weight)));
@@ -97,8 +108,14 @@ struct Fixture {
         ggml_backend_buffer_type_t types[] = {&gpu.type, &other_gpu.type, &cpu.type};
         schedule.reset(ggml_backend_sched_new(backends, types, 3, 128, false, false));
         BICORE_CHECK(schedule);
-        for (auto * value : {act_root, rank_root, act, ranking, route, result}) {
+        for (auto * value : {act_root, act, result}) {
             ggml_backend_sched_set_tensor_backend(schedule.get(), value, &gpu.backend);
+        }
+        for (auto * value : {ranking, route}) {
+            ggml_backend_sched_set_tensor_backend(schedule.get(), value, host_route ? &cpu.backend : &gpu.backend);
+        }
+        if (!host_route) {
+            ggml_backend_sched_set_tensor_backend(schedule.get(), rank_root, &gpu.backend);
         }
         ggml_backend_sched_set_tensor_backend(schedule.get(), weight, &weight_device.backend);
         ggml_backend_sched_set_tensor_backend(schedule.get(), projection, &cpu.backend);
@@ -119,7 +136,7 @@ struct Fixture {
     }
 
     bool try_batch(ggml_backend_t source, const ggml_backend_tensor_get_request_v1 * requests, size_t count) {
-        BICORE_CHECK(source == &gpu.backend && count >= 2 && count <= 3);
+        BICORE_CHECK(source == &gpu.backend && count >= 1 && count <= 3);
         auto & tensors = attempts.emplace_back();
         size_t copy_bytes = 0;
         for (size_t index = 0; index < count; ++index) {
@@ -162,13 +179,16 @@ struct Fixture {
             return;
         }
         fill(activation_bytes, ggml_nbytes(act), seed);
-        fill(ranking_bytes, ggml_nbytes(ranking), seed + 31);
         ggml_backend_tensor_set(act, activation_bytes.data(), 0, activation_bytes.size());
-        ggml_backend_tensor_set(ranking, ranking_bytes.data(), 0, ranking_bytes.size());
+        if (!cpu_ranking) {
+            ggml_backend_tensor_set(ranking, ranking_bytes.data(), 0, ranking_bytes.size());
+        }
     }
 
     ggml_status consume(ggml_cgraph * current) {
-        BICORE_CHECK(current->n_nodes == 1 && current->nodes[0] == projection);
+        const int last = current->n_nodes - 1;
+        BICORE_CHECK((last == 0 || (last == 1 && cpu_ranking && current->nodes[0] == route)) &&
+                     current->nodes[last] == projection);
         const auto & src = projection->src;
         BICORE_CHECK(ggml_backend_buffer_is_host(src[0]->buffer) && ggml_backend_buffer_is_host(src[1]->buffer) &&
                      ggml_backend_buffer_is_host(src[2]->buffer));
@@ -192,6 +212,10 @@ struct Fixture {
         commands = {};
         readback = {};
         cpu.synchronizations = 0;
+        fill(ranking_bytes, ggml_nbytes(ranking), seed + 31);
+        if (cpu_ranking) {
+            ggml_backend_tensor_set(ranking, ranking_bytes.data(), 0, ranking_bytes.size());
+        }
         fill(weight_bytes, ggml_nbytes(weight), seed + 71);
         ggml_backend_tensor_set(weight, weight_bytes.data(), 0, weight_bytes.size());
         return ggml_backend_sched_graph_compute_async(schedule.get(), graph);
@@ -207,9 +231,11 @@ static constexpr unsigned profile_reads =
 
 static void verify_counts(const Fixture & f, unsigned scalar, unsigned groups, unsigned tensors,
                           unsigned destination_syncs) {
-    if (f.at_cpu.maps != profile_reads + scalar + groups) {
+    if (f.at_cpu.maps != profile_reads + scalar + groups || f.at_cpu.queue_waits != scalar ||
+        f.at_cpu.host_syncs != destination_syncs) {
         std::cerr << "split readback maps " << f.at_cpu.maps << ", scalar " << scalar << ", groups " << groups
-                  << ", copies " << f.at_cpu.copies << ", queue waits " << f.at_cpu.queue_waits << '\n';
+                  << ", copies " << f.at_cpu.copies << ", queue waits " << f.at_cpu.queue_waits << ", host syncs "
+                  << f.at_cpu.host_syncs << " (expected " << destination_syncs << ")\n";
     }
     BICORE_CHECK(f.at_cpu.maps == profile_reads + scalar + groups);
     BICORE_CHECK(f.at_cpu.copies == profile_reads + tensors);
@@ -237,10 +263,13 @@ static void single_group(Weight placement, Offer offer, int tokens = 16) {
         } else {
             BICORE_CHECK(f.attempts.empty());
         }
-        const unsigned scalar = tensors - (selected ? grouped : 0);
+        // The second GPU still offers its own provider. Its input orders
+        // independently on that queue and cannot join the main GPU run.
+        const unsigned separate = placement == Weight::other_gpu;
+        const unsigned scalar = tensors - (selected ? grouped : 0) - separate;
         // One wait for the CPU destination at the failed opt-in precedes the
         // ordinary per-input waits. Scalar GPU work is untouched by this probe.
-        verify_counts(f, scalar, unsigned(selected), tensors, 2 * scalar + unsigned(attempted));
+        verify_counts(f, scalar, unsigned(selected) + separate, tensors, 2 * scalar + unsigned(attempted) + separate);
     };
     check_frame();
     ggml_backend_sched_synchronize(f.schedule.get());
@@ -262,6 +291,26 @@ static void prefetch_preserved() {
     // One recorded source event for the prefetched input. The remaining
     // inputs share a map and do not need an explicit source wait.
     BICORE_CHECK(f.at_cpu.queue_waits == 1 && f.at_cpu.host_syncs == 1);
+    ggml_backend_sched_synchronize(f.schedule.get());
+}
+
+static void single_input(Offer offer) {
+    Fixture f(Weight::host, offer, 16, false, true);
+    const bool selected = offer == Offer::accepts;
+    const bool attempted = offer != Offer::absent;
+    auto check_frame = [&] {
+        BICORE_CHECK(f.attempts.size() == unsigned(attempted));
+        if (attempted) {
+            BICORE_CHECK(f.attempts[0] == (std::vector<const ggml_tensor *>{f.act}));
+        }
+        const unsigned scalar = !selected;
+        verify_counts(f, scalar, unsigned(selected), 1, 2 * scalar + unsigned(attempted));
+    };
+    BICORE_CHECK(f.frame(17, true) == GGML_STATUS_ABORTED && f.resumed_gpu == 0);
+    check_frame();
+    ggml_backend_sched_synchronize(f.schedule.get());
+    BICORE_CHECK(f.frame(88) == GGML_STATUS_SUCCESS && f.resumed_gpu == 1);
+    check_frame();
     ggml_backend_sched_synchronize(f.schedule.get());
 }
 
@@ -310,6 +359,9 @@ static void source_queue_ownership() {
 }
 
 static void all() {
+    single_input(Offer::accepts);
+    single_input(Offer::absent);
+    single_input(Offer::declines);
     single_group(Weight::host, Offer::accepts, 128);
     single_group(Weight::gpu, Offer::accepts);
     single_group(Weight::resident, Offer::accepts);

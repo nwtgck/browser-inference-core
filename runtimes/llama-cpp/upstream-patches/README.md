@@ -2156,14 +2156,15 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   checkpoint tests together. Preserve the shared batch provider while
   scheduler readback uses it.
 
-## Batched WebGPU readback for CPU split inputs
+## Ordered WebGPU readback for CPU split inputs
 
 - **Patch** `ggml-webgpu-split-batch-readback.patch`, after the shared
   checkpoint readback provider.
-- **Scope** Batch consecutive computed inputs from one WebGPU queue to a
-  CPU split using one copy slot. Require at least two compatible inputs
-  with matching tensor layouts and valid host destination ranges. Fit the
-  aligned transfers within the existing 4 MiB staging bound.
+- **Scope** Read one or more consecutive computed inputs from one WebGPU
+  queue to a CPU split using one copy slot. Require matching tensor
+  layouts and valid host destination ranges. Fit the aligned transfers
+  within the existing 4 MiB staging bound. A single input can skip the
+  separate source queue completion wait before its copy and map.
 - **Contract** Synchronize the CPU destination once. Check that each source
   belongs to the scheduled backend's actual device and queue, then perform
   the ordered copies and one blocking map. Preserve user inputs, prefetch,

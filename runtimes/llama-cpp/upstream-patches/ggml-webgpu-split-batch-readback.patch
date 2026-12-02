@@ -50,17 +50,14 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
      }
  
      // without pipeline parallelism the input copy has a single slot, so it can be written in order on the split backend
-@@ -2235,6 +2242,70 @@
+@@ -2235,6 +2242,67 @@
      return false;
  }
  
-+// Try an ordered run of computed inputs from one device. Do not cross other
-+// inputs: the allocator and the existing copy callbacks depend on copy order.
++// Read one or more computed inputs in source-queue order. Do not cross
++// other inputs: the allocator and copy callbacks depend on copy order.
 +static int ggml_backend_sched_readback_run(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split,
 +                                           int first) {
-+    if (first + 1 >= split->n_inputs) {
-+        return 0;
-+    }
 +    const int source_id = tensor_backend_id(split->inputs[first]);
 +    if (source_id < 0 || !sched->split_input_readback[source_id]) {
 +        return 0;
@@ -105,7 +102,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 +        staging_bytes += reserved;
 +        requests[count++] = {input, target->data, 0, bytes};
 +    }
-+    if (count < 2) {
++    if (count == 0) {
 +        return 0;
 +    }
 +
@@ -121,16 +118,16 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
  // the inputs of the next split that are computed on the backend of this split before it, and copied to host memory,
  // are copied before this split computes, so that the next split waits for these copies instead of this split
  // e.g. a CPU split runs while a GPU split computes, if it reads only the results of the earlier splits
-@@ -2319,8 +2390,18 @@
+@@ -2319,8 +2387,18 @@
  
          // copy the input tensors to the split backend
          // the weights in host memory are copied last, so that the copy callback can read the other inputs of the split
-+        const bool batch_readback = split->n_inputs >= 2 && sched->n_copies == 1 &&
++        const bool ordered_readback = split->n_inputs > 0 && sched->n_copies == 1 &&
 +            split_backend->iface.cpy_tensor_async == nullptr &&
 +            ggml_backend_dev_type(ggml_backend_get_device(split_backend)) == GGML_BACKEND_DEVICE_TYPE_CPU;
          bool host_read_pending = false;
          for (int input_id = 0; input_id < split->n_inputs; input_id++) {
-+            if (batch_readback) {
++            if (ordered_readback) {
 +                const int count = ggml_backend_sched_readback_run(sched, split, input_id);
 +                if (count) {
 +                    input_id += count - 1;
@@ -140,7 +137,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
              struct ggml_tensor * input = split->inputs[input_id];
              if (!ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
                  host_read_pending |= ggml_backend_sched_copy_input(sched, split, input);
-@@ -2458,6 +2539,8 @@
+@@ -2458,6 +2536,8 @@
              if (reg) {
                  sched->host_input_snapshot[b] = reinterpret_cast<ggml_backend_copy_host_input_snapshot_v1_t>(
                      ggml_backend_reg_get_proc_address(reg, GGML_BACKEND_HOST_INPUT_SNAPSHOT_V1));
