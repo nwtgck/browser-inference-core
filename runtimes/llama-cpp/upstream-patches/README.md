@@ -2176,6 +2176,27 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   WebGPU encoder. Validate actual model latency separately. Remove this
   stage when the upstream scheduler supplies equivalent ordered readback.
 
+## Defer blocking prefetch for one CPU split readback
+
+- **Patch** `ggml-webgpu-defer-split-readback.patch`, after ordered CPU
+  split readback. A WebGPU backend can offer a side-effect-free check for
+  the same source ownership, physical ranges, copy usage and destination
+  as its blocking readback.
+- **Scope** Defer prefetch only when all inputs of the next single-copy CPU
+  split form one eligible run from this queue. Require both an earlier
+  result and a result the current GPU split will write. The CPU already
+  depends on that submission. The allocation graph keeps the sources live
+  through the readback. Evaluation callbacks and pending host-weight copy
+  callbacks keep their existing ordering.
+- **Fallback** An absent or rejecting check leaves prefetch and the
+  later readback unchanged. The readback still validates at execution and
+  retains the existing failure semantics. No extra staging allocation is
+  needed to defer the copy.
+- **Verification and removal** The native provider fixture checks the mixed
+  run, a rejected check, source ownership, payloads, a copy callback that
+  updates the earlier source, and scheduler reuse. Remove this stage when
+  upstream supplies equivalent same-queue readback scheduling.
+
 
 ## Ordinary Q6 independent and requested subgroup matvecs
 

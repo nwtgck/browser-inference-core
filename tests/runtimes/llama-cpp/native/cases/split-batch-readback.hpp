@@ -6,6 +6,7 @@ using namespace transfer_cases;
 
 enum class Weight { host, gpu, resident, other_gpu, oversized };
 enum class Offer { absent, accepts, declines, map_failure };
+enum class Prefetch { disabled, legacy, check, reject, callback };
 
 struct Fixture;
 static Fixture * observed;
@@ -22,6 +23,7 @@ struct Fixture {
     Memory memory{ggml_init({1024 * 1024, nullptr, true}), ggml_free};
     Buffer gpu_leaves{nullptr, ggml_backend_buffer_free}, weights{nullptr, ggml_backend_buffer_free};
     Buffer cpu_ranking{nullptr, ggml_backend_buffer_free};
+    Buffer callback_weight{nullptr, ggml_backend_buffer_free};
     Scheduler schedule{nullptr, ggml_backend_sched_free};
     ggml_tensor * act;
     ggml_tensor * ranking;
@@ -31,18 +33,20 @@ struct Fixture {
     ggml_tensor * result;
     ggml_cgraph * graph;
     Offer offer;
+    Prefetch prefetch;
     int32_t seed = 0;
     bool abort_cpu = false;
-    unsigned cpu_calls = 0, resumed_gpu = 0, lookups = 0;
+    unsigned cpu_calls = 0, resumed_gpu = 0, lookups = 0, preflight_calls = 0, copy_callbacks = 0;
     std::vector<std::vector<const ggml_tensor *>> attempts;
     std::vector<uint8_t> activation_bytes, ranking_bytes, weight_bytes;
     Counters at_cpu{};
 
-    Fixture(Weight placement, Offer offered, int n_tokens = 16, bool prefetch = false, bool host_route = false)
-        : offer(offered) {
+    Fixture(Weight placement, Offer offered, int n_tokens = 16, Prefetch mode = Prefetch::disabled,
+            bool host_route = false)
+        : offer(offered), prefetch(mode) {
         BICORE_CHECK(memory && !observed);
         observed = this;
-        if (!prefetch) {
+        if (prefetch == Prefetch::disabled) {
             // Allow three ordinary GPU inputs even if the first is an already
             // available COMPUTE buffer. Test prefetch separately.
             gpu.backend.iface.get_tensor_async = nullptr;
@@ -55,6 +59,18 @@ struct Fixture {
             limits.maxBufferSize = limits.maxStorageBufferBindingSize = 32 * 1024 * 1024;
         }
         gpu.registry.iface.get_proc_address = [](ggml_backend_reg_t, const char * name) -> void * {
+            if (std::strcmp(name, GGML_BACKEND_CAN_DEFER_SPLIT_READBACK_V1) == 0 &&
+                observed->prefetch != Prefetch::disabled && observed->prefetch != Prefetch::legacy) {
+                const ggml_backend_can_defer_split_readback_v1_t check =
+                    [](ggml_backend_t source, const ggml_backend_tensor_get_request_v1 * requests, size_t count) {
+                        ++observed->preflight_calls;
+                        BICORE_CHECK(count == 3 && requests[0].tensor == observed->weight &&
+                                     requests[1].tensor == observed->act && requests[2].tensor == observed->route);
+                        return observed->prefetch != Prefetch::reject &&
+                               ggml_backend_webgpu_can_defer_split_readback_v1(source, requests, count);
+                    };
+                return reinterpret_cast<void *>(check);
+            }
             if (observed->offer == Offer::absent || std::strcmp(name, GGML_BACKEND_TENSOR_GET_SPLIT_BATCH_V1) != 0) {
                 return nullptr;
             }
@@ -79,6 +95,10 @@ struct Fixture {
         result = ggml_scale(memory.get(), projection, 2.0f);
         ggml_set_output(result);
         graph = ggml_new_graph_custom(memory.get(), 128, false);
+        if (prefetch == Prefetch::callback) {
+            // Place the host-weight consumer at the start of the GPU split.
+            ggml_build_forward_expand(graph, route);
+        }
         ggml_build_forward_expand(graph, result);
         const auto next = (ggml_nbytes(act_root) + 255) & ~size_t(255);
         gpu_leaves.reset(ggml_backend_buft_alloc_buffer(&gpu.type, next + ggml_nbytes(rank_root)));
@@ -91,6 +111,13 @@ struct Fixture {
             BICORE_CHECK(cpu_ranking);
             BICORE_CHECK(ggml_backend_tensor_alloc(cpu_ranking.get(), ranking,
                                                    ggml_backend_buffer_get_base(cpu_ranking.get())) ==
+                         GGML_STATUS_SUCCESS);
+        } else if (prefetch == Prefetch::callback) {
+            callback_weight.reset(ggml_backend_buft_alloc_buffer(&cpu.type, ggml_nbytes(rank_root)));
+            BICORE_CHECK(callback_weight);
+            ggml_backend_buffer_set_usage(callback_weight.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+            BICORE_CHECK(ggml_backend_tensor_alloc(callback_weight.get(), rank_root,
+                                                   ggml_backend_buffer_get_base(callback_weight.get())) ==
                          GGML_STATUS_SUCCESS);
         } else {
             BICORE_CHECK(ggml_backend_tensor_alloc(gpu_leaves.get(), rank_root, base + next) == GGML_STATUS_SUCCESS);
@@ -115,7 +142,23 @@ struct Fixture {
             ggml_backend_sched_set_tensor_backend(schedule.get(), value, host_route ? &cpu.backend : &gpu.backend);
         }
         if (!host_route) {
-            ggml_backend_sched_set_tensor_backend(schedule.get(), rank_root, &gpu.backend);
+            ggml_backend_sched_set_tensor_backend(schedule.get(), rank_root,
+                                                  callback_weight ? &cpu.backend : &gpu.backend);
+        }
+        if (callback_weight) {
+            ggml_backend_sched_set_copy_callback(
+                schedule.get(),
+                [](ggml_backend_t, const ggml_tensor *, ggml_tensor *, ggml_cgraph *, void * state) {
+                    auto & fixture = *static_cast<Fixture *>(state);
+                    ++fixture.copy_callbacks;
+                    // The CPU must see the old byte read before this callback.
+                    std::array<uint8_t, 4> changed;
+                    std::copy_n(fixture.weight_bytes.begin(), changed.size(), changed.begin());
+                    changed[0] ^= 0xff;
+                    ggml_backend_tensor_set(fixture.weight, changed.data(), 0, changed.size());
+                    return false;
+                },
+                this);
         }
         ggml_backend_sched_set_tensor_backend(schedule.get(), weight, &weight_device.backend);
         ggml_backend_sched_set_tensor_backend(schedule.get(), projection, &cpu.backend);
@@ -282,20 +325,32 @@ static void single_group(Weight placement, Offer offer, int tokens = 16) {
     BICORE_CHECK(f.lookups == unsigned(attempted));
 }
 
-static void prefetch_preserved() {
-    Fixture f(Weight::gpu, Offer::accepts, 16, true);
-    BICORE_CHECK(f.frame(41) == GGML_STATUS_SUCCESS);
-    BICORE_CHECK(f.cpu_calls == 1 && f.resumed_gpu == 1 && f.attempts.size() == 1);
-    BICORE_CHECK(f.attempts[0] == (std::vector<const ggml_tensor *>{f.act, f.route}));
-    BICORE_CHECK(f.at_cpu.maps == profile_reads + 2 && f.at_cpu.copies == profile_reads + 3);
-    // One recorded source event for the prefetched input. The remaining
-    // inputs share a map and do not need an explicit source wait.
-    BICORE_CHECK(f.at_cpu.queue_waits == 1 && f.at_cpu.host_syncs == 1);
+static void prefetch_order(Prefetch mode) {
+    Fixture f(Weight::gpu, Offer::accepts, 16, mode);
+    const bool deferred = mode == Prefetch::check;
+    auto check_frame = [&] {
+        BICORE_CHECK(f.attempts.size() == 1);
+        const std::vector<const ggml_tensor *> expected =
+            deferred ? std::vector<const ggml_tensor *>{f.weight, f.act, f.route}
+                     : std::vector<const ggml_tensor *>{f.act, f.route};
+        BICORE_CHECK(f.attempts[0] == expected);
+        BICORE_CHECK(f.at_cpu.maps == profile_reads + (deferred ? 1u : 2u) && f.at_cpu.copies == profile_reads + 3);
+        if (mode != Prefetch::callback) {
+            BICORE_CHECK(f.at_cpu.queue_waits == unsigned(!deferred) && f.at_cpu.host_syncs == 1);
+        }
+    };
+    BICORE_CHECK(f.frame(41, true) == GGML_STATUS_ABORTED && f.resumed_gpu == 0);
+    check_frame();
+    ggml_backend_sched_synchronize(f.schedule.get());
+    BICORE_CHECK(f.frame(73) == GGML_STATUS_SUCCESS && f.cpu_calls == 2 && f.resumed_gpu == 1);
+    check_frame();
+    BICORE_CHECK(f.preflight_calls == (mode == Prefetch::check || mode == Prefetch::reject ? 2u : 0u));
+    BICORE_CHECK(f.copy_callbacks == (mode == Prefetch::callback ? 2u : 0u));
     ggml_backend_sched_synchronize(f.schedule.get());
 }
 
 static void single_input(Offer offer) {
-    Fixture f(Weight::host, offer, 16, false, true);
+    Fixture f(Weight::host, offer, 16, Prefetch::disabled, true);
     const bool selected = offer == Offer::accepts;
     const bool attempted = offer != Offer::absent;
     auto check_frame = [&] {
@@ -311,6 +366,15 @@ static void single_input(Offer offer) {
     ggml_backend_sched_synchronize(f.schedule.get());
     BICORE_CHECK(f.frame(88) == GGML_STATUS_SUCCESS && f.resumed_gpu == 1);
     check_frame();
+    ggml_backend_sched_synchronize(f.schedule.get());
+}
+
+static void all_inputs_produced_here() {
+    Fixture f(Weight::host, Offer::accepts, 16, Prefetch::check);
+    BICORE_CHECK(f.frame(52) == GGML_STATUS_SUCCESS);
+    BICORE_CHECK(f.preflight_calls == 0 && f.attempts.size() == 1);
+    BICORE_CHECK(f.attempts[0] == (std::vector<const ggml_tensor *>{f.act, f.route}));
+    verify_counts(f, 0, 1, 2, 1);
     ggml_backend_sched_synchronize(f.schedule.get());
 }
 
@@ -333,10 +397,13 @@ static void operational_failure() {
 }
 
 static void source_queue_ownership() {
-    Fixture f(Weight::other_gpu, Offer::accepts);
+    Fixture f(Weight::other_gpu, Offer::accepts, 16, Prefetch::legacy);
     auto get = reinterpret_cast<ggml_backend_try_tensor_get_split_batch_v1_t>(
         ggml_backend_webgpu_reg_get_proc_address(nullptr, GGML_BACKEND_TENSOR_GET_SPLIT_BATCH_V1));
     BICORE_CHECK(get == ggml_backend_webgpu_try_tensor_get_split_batch_v1);
+    auto can_defer = reinterpret_cast<ggml_backend_can_defer_split_readback_v1_t>(
+        ggml_backend_webgpu_reg_get_proc_address(nullptr, GGML_BACKEND_CAN_DEFER_SPLIT_READBACK_V1));
+    BICORE_CHECK(can_defer == ggml_backend_webgpu_can_defer_split_readback_v1);
     std::array<uint8_t, 24> output, initial;
     output.fill(0xcd);
     initial = output;
@@ -347,6 +414,10 @@ static void source_queue_ownership() {
     Fixture::fill(f.weight_bytes, ggml_nbytes(f.weight), 99);
     ggml_backend_tensor_set(f.weight, f.weight_bytes.data(), 0, f.weight_bytes.size());
     commands = {};
+    BICORE_CHECK(!can_defer(&f.gpu.backend, requests.data(), requests.size()));
+    BICORE_CHECK(can_defer(&f.other_gpu.backend, requests.data(), requests.size()));
+    BICORE_CHECK(output == initial && commands.maps == 0 && commands.copies == 0 && commands.submissions == 0 &&
+                 commands.queue_waits == 0 && commands.buffers_created == 0);
     BICORE_CHECK(!get(&f.gpu.backend, requests.data(), requests.size()));
     BICORE_CHECK(output == initial && commands.maps == 0 && commands.copies == 0 && commands.submissions == 0 &&
                  commands.queue_waits == 0 && commands.buffers_created == 0);
@@ -372,7 +443,10 @@ static void all() {
     single_group(Weight::gpu, Offer::declines);
 
     operational_failure();
-    prefetch_preserved();
+    for (const auto mode : {Prefetch::legacy, Prefetch::check, Prefetch::reject, Prefetch::callback}) {
+        prefetch_order(mode);
+    }
+    all_inputs_produced_here();
     source_queue_ownership();
 }
 } // namespace split_batch_cases

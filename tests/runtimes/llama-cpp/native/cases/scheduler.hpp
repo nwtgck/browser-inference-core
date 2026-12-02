@@ -12,6 +12,8 @@ static void discovery() {
                  reinterpret_cast<void *>(ggml_backend_webgpu_copy_host_input_snapshot_v1));
     BICORE_CHECK(ggml_backend_webgpu_reg_get_proc_address(nullptr, GGML_BACKEND_TENSOR_GET_SPLIT_BATCH_V1) ==
                  reinterpret_cast<void *>(ggml_backend_webgpu_try_tensor_get_split_batch_v1));
+    BICORE_CHECK(ggml_backend_webgpu_reg_get_proc_address(nullptr, GGML_BACKEND_CAN_DEFER_SPLIT_READBACK_V1) ==
+                 reinterpret_cast<void *>(ggml_backend_webgpu_can_defer_split_readback_v1));
     BICORE_CHECK(ggml_backend_webgpu_reg_get_proc_address(nullptr, nullptr) == nullptr);
     BICORE_CHECK(ggml_backend_webgpu_reg_get_proc_address(nullptr, "ggml_backend_copy_host_input_snapshot_v2") ==
                  nullptr);
@@ -19,9 +21,12 @@ static void discovery() {
         Backend gpu(BackendKind::webgpu), cpu(BackendKind::host);
         gpu.offer_snapshot = offer;
         auto sched = scheduler(gpu, cpu);
-        BICORE_CHECK(sched && gpu.lookups == 2 && cpu.lookups == 2);
-        BICORE_CHECK((gpu.lookup_names == std::vector<std::string>{GGML_BACKEND_HOST_INPUT_SNAPSHOT_V1,
-                                                                   GGML_BACKEND_TENSOR_GET_SPLIT_BATCH_V1}));
+        BICORE_CHECK(sched && gpu.lookups == 2 + unsigned(offer) && cpu.lookups == 2);
+        std::vector<std::string> expected{GGML_BACKEND_HOST_INPUT_SNAPSHOT_V1, GGML_BACKEND_TENSOR_GET_SPLIT_BATCH_V1};
+        if (offer) {
+            expected.emplace_back(GGML_BACKEND_CAN_DEFER_SPLIT_READBACK_V1);
+        }
+        BICORE_CHECK(gpu.lookup_names == expected);
         BICORE_CHECK((sched->host_input_snapshot[0] != nullptr) == offer && sched->host_input_snapshot[1] == nullptr);
         const auto cached = sched->host_input_snapshot[0];
         gpu.offer_snapshot = !offer;
@@ -128,7 +133,7 @@ static void public_graph(bool offered, bool user_input, bool first_required = tr
     }
     const bool snapshot = offered && first_required && second_required;
     BICORE_CHECK(gpu.snapshots == (snapshot ? seeds.size() : 0));
-    BICORE_CHECK(gpu.lookups == 2 && cpu.lookups == 2);
+    BICORE_CHECK(gpu.lookups == 2 + unsigned(offered) && cpu.lookups == 2);
     const auto transfers = unsigned(first_required) + unsigned(second_required);
     BICORE_CHECK(commands.queue_waits == seeds.size() * (transfers - unsigned(snapshot)));
     BICORE_CHECK(cpu.synchronizations - cpu_syncs == seeds.size() * (user_input ? unsigned(snapshot) : transfers));

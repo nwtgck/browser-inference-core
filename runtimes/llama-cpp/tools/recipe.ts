@@ -1974,6 +1974,18 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-defer-split-readback.patch',
+    target: 'llama-webgpu',
+    reason: 'Combine blocking WebGPU readbacks once a required producer has submitted.',
+    files: [
+      'ggml/src/ggml-backend.cpp',
+      'ggml/src/ggml-backend-tensor-get-batch.h',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-batch-readback.hpp',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
