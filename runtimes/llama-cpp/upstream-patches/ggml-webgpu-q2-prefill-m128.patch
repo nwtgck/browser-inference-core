@@ -41,7 +41,7 @@
  
 +        // Reuse each activation panel across 128 rows while retaining 8 x 4 outputs per invocation.
 +        if (q2_c8 && key.shared_mode == shared_mode::half_pairs_m8 && context.supports_q2_paired_m128 &&
-+            k == 5120 && m == 17408 && n == 128) {
++            n == 128 && ((k == 5120 && m == 17408) || (k == 17408 && m == 5120))) {
 +            key.shared_mode = shared_mode::half_pairs_q2_m128;
 +        }
 +

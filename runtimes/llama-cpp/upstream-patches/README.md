@@ -1817,13 +1817,15 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 
 - **Patch** `ggml-webgpu-q2-prefill-m128.patch` against llama.cpp `7dca4a8daa`.
   Apply after the existing paired-half and partial-column GEMM patches.
-- **Scope** K5120/M17408/N128 Q2_0 with the existing ordinary F32 paired-half
-  selection. Require both X and total invocation limits of at least 128,
-  plus 10,240 bytes of workgroup storage and the existing layout checks.
+- **Scope** K5120/M17408 and K17408/M5120 Q2_0 at N128 with the existing
+  ordinary F32 paired-half selection. Require both X and total invocation
+  limits of at least 128, plus 10,240 bytes of workgroup storage and the
+  existing layout checks.
 - **Contract** Stage each activation panel for 128 rows with a 16 × 8
   logical tile. Preserve K32, 32 columns, the eight-by-four outputs per
   invocation, and the existing F16 conversion and ascending F32
-  accumulation. Use 544 workgroups with the same bindings and uniform.
+  accumulation. Dispatch 544 workgroups for K5120/M17408 and 160 for
+  K17408/M5120, with the same bindings and uniform.
   Keep the 64-row shader where it remains eligible and use the ordinary
   fallback below its capacity requirements.
 - **Alternative** Retain the previous 64-row paired-half tile.

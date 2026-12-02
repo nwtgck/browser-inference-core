@@ -193,6 +193,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
         uint32_t paired_rows = 64;
     };
     constexpr Shape gate{5120, 17408};
+    constexpr Shape down{17408, 5120};
     enum class Precision { automatic, accumulator, input };
     const auto run = [&](const Shape & shape, int64_t n, size_t prefix, bool overlap, bool paired, const char * capture,
                          Precision precision = Precision::automatic, uint32_t columns_per_group = 32) {
@@ -327,12 +328,12 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
         BICORE_CHECK(run(shape, 128, 0, false, false, scalar_capture) == scalar);
         ++limits.maxComputeWorkgroupStorageSize;
     };
-    check_shape({17408, 5120}, "q2-dense-down-wide", "q2-dense-down-stock");
+    check_shape(down, "q2-dense-down-wide", "q2-dense-down-stock");
     check_shape({6144, 5120}, "q2-dense-out-wide", "q2-dense-out-stock");
     check_shape({5120, 10240}, "q2-dense-qkv-wide", "q2-dense-qkv-stock");
     BICORE_CHECK(run({5120, 6144}, 128, 0, false, true, "q2-dense-ssm-gate128") == wide);
     BICORE_CHECK(run({5120, 12288}, 39, 0, false, true, "q2-dense-attn-q39") == partial);
-    BICORE_CHECK(run({17408, 5120}, 114, 0, false, true, "q2-dense-down114") == partial);
+    BICORE_CHECK(run(down, 114, 0, false, true, "q2-dense-down114") == partial);
     BICORE_CHECK(run({6144, 10240}, 128, 0, false, false, nullptr) == scalar);
 
     const auto run_short = [&](const Shape & shape, int64_t n, uint32_t columns, const char * capture = nullptr,
@@ -408,12 +409,15 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run_short({2560, 10240, GGML_TYPE_Q8_0}, 128, 32) == wide_q8_stock);
 
     constexpr Shape gate_m128{5120, 17408, GGML_TYPE_Q2_0, 128};
+    constexpr Shape down_m128{17408, 5120, GGML_TYPE_Q2_0, 128};
     limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 128;
     limits.maxComputeWorkgroupStorageSize = 10240;
     const auto gate_wide = run(gate_m128, 128, 0, false, true, "q2-dense-wide-m128");
     BICORE_CHECK(gate_wide != wide && run(gate_m128, 128, 18, false, true, nullptr) == gate_wide);
+    BICORE_CHECK(run(down_m128, 128, 18, false, true, "q2-dense-down-m128") == gate_wide);
     --limits.maxComputeWorkgroupStorageSize;
     BICORE_CHECK(run(gate, 128, 0, false, true, nullptr) == wide);
+    BICORE_CHECK(run(down, 128, 0, false, true, nullptr) == wide);
     ++limits.maxComputeWorkgroupStorageSize;
     --limits.maxComputeWorkgroupSizeX;
     BICORE_CHECK(run(gate, 128, 0, false, true, nullptr) == wide);
@@ -422,7 +426,10 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(gate, 128, 0, false, true, nullptr) == wide);
     ++limits.maxComputeInvocationsPerWorkgroup;
     BICORE_CHECK(run(gate, 95, 0, false, true, nullptr) == partial);
+    BICORE_CHECK(run(down, 127, 18, false, true, nullptr) == partial);
+    BICORE_CHECK(run(down, 129, 0, false, false, nullptr) == scalar);
     BICORE_CHECK(run({5120, 10240}, 128, 0, false, true, nullptr) == wide);
+    BICORE_CHECK(run({6144, 5120}, 128, 0, false, true, nullptr) == wide);
     BICORE_CHECK(run(gate, 128, 0, false, false, nullptr, Precision::accumulator) == scalar);
     BICORE_CHECK(run(gate_m128, 128, 0, false, true, nullptr) == gate_wide);
 }
