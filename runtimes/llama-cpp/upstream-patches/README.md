@@ -1143,6 +1143,14 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Validation and limits:** source-bound integer/extremal routing, real ggml allocator, recorded binding/grid and normal/profile syntax checks cover the shared contract. Reduced empty workgroups or descriptor bytes are not measured speed or peak-memory claims; target-device/model performance remains unestablished.
 - **Removal:** remove the stage, patch, preparation/build/provenance and related tests when upstream provides an equivalent bound or the owner drops it. Recheck gather descriptor emission and tensor/device arithmetic contracts on upstream updates.
 
+## Exact field loads for independent indexed IQ2_S decode
+
+- **Patch** `ggml-webgpu-indexed-iq2-s-field-loads.patch` for llama.cpp `7dca4a8daa`.
+- **Scope** Decode the lane’s two low-code and sign bytes and its high-code and scale bytes in the existing independent indexed IQ2_S accumulator. Reuse the decoded scale across the lane’s two grid entries. Retain the operation order, weights, binding windows, subgroup routing and dispatch geometry.
+- **Integration** Apply to the existing derived indexed accumulator after its IQ3_S patches in normal and profiling builds. The canonical ordinary and cooperative shaders use their existing accumulator. Review the 82-byte layout, alignment and binding-window loader when updating upstream.
+- **Validation and limits** Check each field against independent GGML references. Verify emitted shaders and binding metadata for independent, cooperative, and split-weight cases. Software timing covers reduced resident expert counts and requires a dynamic subgroup control before comparison.
+- **Removal** Keep the existing accumulator if the gain does not reproduce or retire this patch when upstream emits equivalent field loads.
+
 ## Independent IQ3 four-row loop splitting
 
 - **Patch:** `ggml-webgpu-iq3s-row-split.patch`.

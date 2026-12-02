@@ -164,6 +164,24 @@ static void check_provider(ggml_type quant, int64_t k, int64_t input_rows, uint3
     const auto & pipeline = *cached.pipeline.Get();
     BICORE_CHECK((pipeline.name.find("_independent_sg" + std::to_string(sg_max)) != std::string::npos) == independent);
     BICORE_CHECK(cached.bindings.size() == 5);
+    const bool exact_iq2 = quant == GGML_TYPE_IQ2_S && independent;
+    BICORE_CHECK((pipeline.code.find("let qs_pair = load_u16_at_src0(block_byte_base + 2u + half_offset);") !=
+                  std::string::npos) == exact_iq2);
+    if (quant == GGML_TYPE_IQ2_S) {
+        const auto & shader = pipeline.code;
+        BICORE_CHECK((shader.find("let qs_w = load_u32_at_src0(block_byte_base + 2u + sub_blk * 4u);") !=
+                      std::string::npos) == !independent);
+        if (independent) {
+            BICORE_CHECK(shader.find("let sign_pair = load_u16_at_src0(block_byte_base + 34u + half_offset);") !=
+                         std::string::npos);
+            BICORE_CHECK(shader.find("let qh_byte = get_byte(load_u32_at_src0_aligned(qh_at), qh_at & 3u);") !=
+                         std::string::npos);
+            BICORE_CHECK(
+                shader.find("let scales_byte = get_byte(load_u32_at_src0_aligned(scale_at), scale_at & 3u);") !=
+                std::string::npos);
+            BICORE_CHECK(shader.find("let sub_scale = (scales_byte >> (4u * half)) & 0xFu;") != std::string::npos);
+        }
+    }
     for (size_t i = 0; i < tensors.size(); ++i) {
         const auto & view = cached.bindings[i];
         BICORE_CHECK(view.offset == 0 && view.size == ggml_nbytes(tensors[i]) + prefixes[i]);

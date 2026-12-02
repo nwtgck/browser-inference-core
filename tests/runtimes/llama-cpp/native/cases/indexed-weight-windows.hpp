@@ -181,6 +181,9 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     }
     const auto & shader = *main.pipeline.Get();
     BICORE_CHECK(shader.name.find("_split_weights") != std::string::npos);
+    const bool exact_iq2 = shape.type == GGML_TYPE_IQ2_S && tokens == 1 && subgroups;
+    BICORE_CHECK((shader.code.find("let qs_pair = load_u16_at_src0(block_byte_base + 2u + half_offset);") !=
+                  std::string::npos) == exact_iq2);
     BICORE_CHECK((shader.name.find("_split_weights3") != std::string::npos) == (shape.extra_bindings == 2));
     const bool iq2 = shape.type == GGML_TYPE_IQ2_XXS || shape.type == GGML_TYPE_IQ2_XS || shape.type == GGML_TYPE_IQ2_S;
     const bool iq3 = shape.type == GGML_TYPE_IQ3_XXS || shape.type == GGML_TYPE_IQ3_S;

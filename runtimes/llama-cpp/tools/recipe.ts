@@ -1156,6 +1156,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-indexed-iq2-s-field-loads.patch',
+    target: 'iq3s',
+    reason: 'Read packed fields directly in independent indexed IQ2_S decode.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-indexed-iq4-paired-half.patch',
     target: 'llama-webgpu',
     reason: 'stage complete IQ4_NL expert tiles with paired nibbles and checked half arithmetic',

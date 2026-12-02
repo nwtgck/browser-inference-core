@@ -1,0 +1,92 @@
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -1337,78 +1337,79 @@
+ #ifdef MUL_ACC_IQ2_S
+ #define BLOCK_SIZE 256
+ #define BLOCK_SIZE_BYTES 82
+ #define THREADS_PER_BLOCK 16
+ fn accumulate_vec_dot(thread_id: u32, row_base: u32, src0_batch_offset: u32, src1_idx_base: u32) -> array<array<f32, OUTPUTS_PER_WG>, NUM_COLS> {
+     var acc: array<array<f32, OUTPUTS_PER_WG>, NUM_COLS>;
+ 
+     let tid = thread_id % THREADS_PER_BLOCK;
+     let block_group = thread_id / THREADS_PER_BLOCK;
+     let num_block_groups: u32 = WG_SIZE / THREADS_PER_BLOCK;
+ 
+     let sub_blk = tid / 2u;
+     let half    = tid % 2u;
+     let slot0   = half * 2u;
+     let y_offset = sub_blk * 32u + slot0 * 8u;
+ 
+     let num_blocks = params.k / BLOCK_SIZE;
+ 
+     for (var block = block_group; block < num_blocks; block += num_block_groups) {
+         let x_base = src1_idx_base + block * BLOCK_SIZE + y_offset;
+         var x_block: array<array<f32, 16>, NUM_COLS>;
+         for (var col = 0u; col < NUM_COLS;col += 1) {
+             for (var i = 0u; i < 16u; i++) {
+                 x_block[col][i] = f32(SRC1[x_base + col * params.stride_11 + i]);
+             }
+         }
+         for (var row = 0u; row < OUTPUTS_PER_WG; row++) {
+             let output_row = row_base + row;
+             if (output_row < params.m) {
+                 let block_byte_base = (src0_batch_offset + output_row * params.stride_01 + block) * BLOCK_SIZE_BYTES;
+                 let d = f32(load_f16_at_src0(block_byte_base));
+-                let qs_w = load_u32_at_src0(block_byte_base + 2u + sub_blk * 4u);
+-                let sg_w = load_u32_at_src0(block_byte_base + 34u + sub_blk * 4u);
+-                let qh_word = load_u32_at_src0(block_byte_base + 66u + (sub_blk / 4u) * 4u);
+-                let qh_byte = get_byte(qh_word, sub_blk % 4u);
+-                let sc_word = load_u32_at_src0(block_byte_base + 74u + (sub_blk / 4u) * 4u);
+-                let scales_byte = get_byte(sc_word, sub_blk % 4u);
++                let half_offset = sub_blk * 4u + half * 2u;
++                let qs_pair = load_u16_at_src0(block_byte_base + 2u + half_offset);
++                let sign_pair = load_u16_at_src0(block_byte_base + 34u + half_offset);
++                let qh_at = block_byte_base + 66u + sub_blk;
++                let qh_byte = get_byte(load_u32_at_src0_aligned(qh_at), qh_at & 3u);
++                let scale_at = block_byte_base + 74u + sub_blk;
++                let scales_byte = get_byte(load_u32_at_src0_aligned(scale_at), scale_at & 3u);
++                let sub_scale = (scales_byte >> (4u * half)) & 0xFu;
++                let db = d * (0.5 + f32(sub_scale)) * 0.25;
+ 
+                 for (var col = 0u;col < NUM_COLS;col += 1) {
+                     var row_sum = 0.0;
+                     for (var ll = 0u; ll < 2u; ll++) {
+                         let l = slot0 + ll;
+-                        let qs_byte = get_byte(qs_w, l);
+-                        let sign_byte = get_byte(sg_w, l);
++                        let qs_byte = get_byte(qs_pair, ll);
++                        let sign_byte = get_byte(sign_pair, ll);
+                         let grid_idx = qs_byte | (((qh_byte >> (2u * l)) & 3u) << 8u);
+-                        let sub_scale = (scales_byte >> (4u * (l / 2u))) & 0xFu;
+-                        let db = d * (0.5 + f32(sub_scale)) * 0.25;
+                         let gw_lo = iq2s_grid[grid_idx * 2u];
+                         let gw_hi = iq2s_grid[grid_idx * 2u + 1u];
+                         for (var j = 0u; j < 8u; j++) {
+                             let gw = select(gw_hi, gw_lo, j < 4u);
+                             let b = f32((gw >> ((j & 3u) * 8u)) & 0xFFu);
+                             let s = select(1.0, -1.0, ((sign_byte >> j) & 1u) != 0u);
+                             row_sum += db * b * s * x_block[col][ll * 8u + j];
+                         }
+                     }
+                     acc[col][row] += row_sum;
+                 }
+             }
+         }
+     }
+ 
+     return acc;
+ }
+ #endif
+ 
+ #ifdef MUL_ACC_IQ3_XXS
+ #define BLOCK_SIZE 256
+ #define BLOCK_SIZE_BYTES 98
+ #define THREADS_PER_BLOCK 16
+ fn accumulate_vec_dot(thread_id: u32, row_base: u32, src0_batch_offset: u32, src1_idx_base: u32) -> array<array<f32, OUTPUTS_PER_WG>, NUM_COLS> {
+     var acc: array<array<f32, OUTPUTS_PER_WG>, NUM_COLS>;
+ 
+     let tid = thread_id % THREADS_PER_BLOCK;
+     let block_group = thread_id / THREADS_PER_BLOCK;
+     let num_block_groups: u32 = WG_SIZE / THREADS_PER_BLOCK;
+ 
+     let sub_blk = tid / 2u;
