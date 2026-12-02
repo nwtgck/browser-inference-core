@@ -258,7 +258,9 @@ export interface LowLevelFunctions {
   ggml_flash_attn_ext_get_prec(arg0: bigint): Promise<number>;
   ggml_flash_attn_ext_has_indexed_bias(arg0: bigint): Promise<number>;
   ggml_flash_attn_ext_rows(arg0: bigint, arg1: bigint, arg2: bigint, arg3: bigint, arg4: bigint, arg5: bigint, arg6: number, arg7: number, arg8: number): Promise<bigint>;
+  ggml_flash_attn_ext_set_bias(arg0: bigint, arg1: bigint, arg2: bigint): Promise<void>;
   ggml_flash_attn_ext_set_n_kv_max(arg0: bigint, arg1: number): Promise<void>;
+  ggml_flash_attn_ext_set_sinks(arg0: bigint, arg1: bigint): Promise<void>;
   ggml_floor(arg0: bigint, arg1: bigint): Promise<bigint>;
   ggml_floor_inplace(arg0: bigint, arg1: bigint): Promise<bigint>;
   ggml_fopen(arg0: bigint, arg1: bigint): Promise<bigint>;
@@ -387,11 +389,14 @@ export interface LowLevelFunctions {
   ggml_mul(arg0: bigint, arg1: bigint, arg2: bigint): Promise<bigint>;
   ggml_mul_inplace(arg0: bigint, arg1: bigint, arg2: bigint): Promise<bigint>;
   ggml_mul_mat(arg0: bigint, arg1: bigint, arg2: bigint): Promise<bigint>;
+  ggml_mul_mat_ext(arg0: bigint, arg1: bigint, arg2: bigint, arg3: bigint, arg4: bigint): Promise<bigint>;
   ggml_mul_mat_id(arg0: bigint, arg1: bigint, arg2: bigint, arg3: bigint): Promise<bigint>;
+  ggml_mul_mat_id_ext(arg0: bigint, arg1: bigint, arg2: bigint, arg3: bigint, arg4: bigint, arg5: bigint): Promise<bigint>;
   ggml_mul_mat_set_hint(arg0: bigint, arg1: number): Promise<void>;
   ggml_n_dims(arg0: bigint): Promise<number>;
   ggml_nbytes(arg0: bigint): Promise<bigint>;
   ggml_nbytes_pad(arg0: bigint): Promise<bigint>;
+  ggml_needs_scale(arg0: number): Promise<number>;
   ggml_neg(arg0: bigint, arg1: bigint): Promise<bigint>;
   ggml_neg_inplace(arg0: bigint, arg1: bigint): Promise<bigint>;
   ggml_nelements(arg0: bigint): Promise<bigint>;
@@ -765,6 +770,7 @@ export interface LowLevelFunctions {
   llama_model_load_from_file(arg0: bigint, arg1: bigint): Promise<bigint>;
   llama_model_load_from_file_ptr(arg0: bigint, arg1: bigint): Promise<bigint>;
   llama_model_load_from_splits(arg0: bigint, arg1: bigint, arg2: bigint): Promise<bigint>;
+  llama_model_load_with_output_limit(arg0: bigint, arg1: bigint, arg2: bigint, arg3: number): Promise<bigint>;
   llama_model_load_without_optional_expert_storage(arg0: bigint, arg1: bigint, arg2: bigint): Promise<bigint>;
   llama_model_meta_arr_n(arg0: bigint, arg1: bigint): Promise<number>;
   llama_model_meta_arr_str(arg0: bigint, arg1: bigint, arg2: number): Promise<bigint>;

@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "f562ba71e22bc96bc22b15aa97900f4c3f5d0d209ac0237db0f98173efa1eb13",
+  "schemaSha256": "5c3bb4d406c289f23ee998c9a3aa1ac34c3479652c34d30421ad146388d8b0cf",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -9017,7 +9017,7 @@
           }
         },
         {
-          "name": "table",
+          "name": "bias",
           "cType": "struct ggml_tensor *",
           "kind": "pointer",
           "abiType": {
@@ -9026,7 +9026,7 @@
           }
         },
         {
-          "name": "indices",
+          "name": "bias_idxs",
           "cType": "struct ggml_tensor *",
           "kind": "pointer",
           "abiType": {
@@ -9208,6 +9208,45 @@
       "bridge": false
     },
     {
+      "name": "ggml_flash_attn_ext_set_bias",
+      "export": "_ggml_flash_attn_ext_set_bias",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "a",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "bias",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "bias_idxs",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
       "name": "ggml_flash_attn_ext_set_n_kv_max",
       "export": "_ggml_flash_attn_ext_set_n_kv_max",
       "returnType": "void",
@@ -9233,6 +9272,36 @@
             "kind": "integer",
             "bits": 32,
             "signed": true
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "ggml_flash_attn_ext_set_sinks",
+      "export": "_ggml_flash_attn_ext_set_sinks",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "a",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "sinks",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
           }
         }
       ],
@@ -13938,6 +14007,64 @@
       "bridge": false
     },
     {
+      "name": "ggml_mul_mat_ext",
+      "export": "_ggml_mul_mat_ext",
+      "returnType": "struct ggml_tensor *",
+      "returnKind": "pointer",
+      "abiType": {
+        "kind": "pointer",
+        "bits": 32
+      },
+      "parameters": [
+        {
+          "name": "ctx",
+          "cType": "struct ggml_context *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "a",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "b",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "scale_weight",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "scale_activations",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
       "name": "ggml_mul_mat_id",
       "export": "_ggml_mul_mat_id",
       "returnType": "struct ggml_tensor *",
@@ -13976,6 +14103,73 @@
         },
         {
           "name": "ids",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "ggml_mul_mat_id_ext",
+      "export": "_ggml_mul_mat_id_ext",
+      "returnType": "struct ggml_tensor *",
+      "returnKind": "pointer",
+      "abiType": {
+        "kind": "pointer",
+        "bits": 32
+      },
+      "parameters": [
+        {
+          "name": "ctx",
+          "cType": "struct ggml_context *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "as",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "b",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "ids",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "scale_weight",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "scale_activations",
           "cType": "struct ggml_tensor *",
           "kind": "pointer",
           "abiType": {
@@ -14083,6 +14277,30 @@
           "abiType": {
             "kind": "pointer",
             "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "ggml_needs_scale",
+      "export": "_ggml_needs_scale",
+      "returnType": "bool",
+      "returnKind": "boolean",
+      "abiType": {
+        "kind": "integer",
+        "bits": 8,
+        "signed": false
+      },
+      "parameters": [
+        {
+          "name": "type",
+          "cType": "enum ggml_type",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
           }
         }
       ],
@@ -28684,6 +28902,58 @@
         }
       ],
       "bridge": true
+    },
+    {
+      "name": "llama_model_load_with_output_limit",
+      "export": "_llama_model_load_with_output_limit",
+      "returnType": "struct llama_model *",
+      "returnKind": "pointer",
+      "abiType": {
+        "kind": "pointer",
+        "bits": 32
+      },
+      "parameters": [
+        {
+          "name": "paths",
+          "cType": "const char **",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "n_paths",
+          "cType": "size_t",
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false,
+            "pointerSized": true
+          }
+        },
+        {
+          "name": "params",
+          "cType": "const struct llama_model_params *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "maximum_output_columns",
+          "cType": "uint32_t",
+          "kind": "unsigned",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
+          }
+        }
+      ],
+      "bridge": false
     },
     {
       "name": "llama_model_load_without_optional_expert_storage",
@@ -45714,7 +45984,9 @@
     "_ggml_flash_attn_ext_get_prec",
     "_ggml_flash_attn_ext_has_indexed_bias",
     "_ggml_flash_attn_ext_rows",
+    "_ggml_flash_attn_ext_set_bias",
     "_ggml_flash_attn_ext_set_n_kv_max",
+    "_ggml_flash_attn_ext_set_sinks",
     "_ggml_floor",
     "_ggml_floor_inplace",
     "_ggml_fopen",
@@ -45840,11 +46112,14 @@
     "_ggml_mul",
     "_ggml_mul_inplace",
     "_ggml_mul_mat",
+    "_ggml_mul_mat_ext",
     "_ggml_mul_mat_id",
+    "_ggml_mul_mat_id_ext",
     "_ggml_mul_mat_set_hint",
     "_ggml_n_dims",
     "_ggml_nbytes",
     "_ggml_nbytes_pad",
+    "_ggml_needs_scale",
     "_ggml_neg",
     "_ggml_neg_inplace",
     "_ggml_nelements",
@@ -46203,6 +46478,7 @@
     "_llama_model_is_diffusion",
     "_llama_model_is_hybrid",
     "_llama_model_is_recurrent",
+    "_llama_model_load_with_output_limit",
     "_llama_model_load_without_optional_expert_storage",
     "_llama_model_meta_arr_n",
     "_llama_model_meta_arr_str",
@@ -46752,7 +47028,9 @@
     "ggml_flash_attn_ext_get_prec",
     "ggml_flash_attn_ext_has_indexed_bias",
     "ggml_flash_attn_ext_rows",
+    "ggml_flash_attn_ext_set_bias",
     "ggml_flash_attn_ext_set_n_kv_max",
+    "ggml_flash_attn_ext_set_sinks",
     "ggml_floor",
     "ggml_floor_inplace",
     "ggml_fopen",
@@ -46878,11 +47156,14 @@
     "ggml_mul",
     "ggml_mul_inplace",
     "ggml_mul_mat",
+    "ggml_mul_mat_ext",
     "ggml_mul_mat_id",
+    "ggml_mul_mat_id_ext",
     "ggml_mul_mat_set_hint",
     "ggml_n_dims",
     "ggml_nbytes",
     "ggml_nbytes_pad",
+    "ggml_needs_scale",
     "ggml_neg",
     "ggml_neg_inplace",
     "ggml_nelements",
@@ -47230,6 +47511,7 @@
     "llama_model_is_diffusion",
     "llama_model_is_hybrid",
     "llama_model_is_recurrent",
+    "llama_model_load_with_output_limit",
     "llama_model_load_without_optional_expert_storage",
     "llama_model_meta_arr_n",
     "llama_model_meta_arr_str",
