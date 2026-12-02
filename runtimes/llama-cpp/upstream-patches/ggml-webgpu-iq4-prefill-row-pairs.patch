@@ -46,7 +46,7 @@
 +        // Two 512-value panels of four half activations reuse the existing
 +        // 128-row weight staging space. The uniform column count needs 16 bytes.
 +        key.iq4_stream_row_pairs = key.iq4_paired_half && key.activation_vec4 && !key.f32_accumulator &&
-+            key.tile_k == 32 && tokens == 128 &&
++            (key.tile_k == 32 || key.tile_k == wide_tile_k) && tokens == 128 &&
 +            context.max_wg_size >= grouped_threads && context.wg_mem_limit_bytes >= wide_stream_shared_bytes &&
 +            context.indexed_src0_aligned && !context.src0->view_src && ggml_is_contiguous(context.src0) &&
 +            ggml_webgpu_indexed_wide_prefill_shape(context.src0, context.src1, false, key.extra_weight_bindings) &&
@@ -54,12 +54,16 @@
              context.src1->ne[3] == 1 && ids && ids->type == GGML_TYPE_I32 && ids->ne[0] == 8 &&
              ids->ne[1] == tokens && ids->ne[2] == 1 && ids->ne[3] == 1 && context.dst->type == GGML_TYPE_F32 &&
              context.dst->ne[0] == m && context.dst->ne[1] == 8 && context.dst->ne[3] == 1;
-@@ -4731,6 +4745,10 @@
+@@ -4731,6 +4745,14 @@
          if (key.nvfp4_stream_columns) {
              defines.push_back("BICORE_NVFP4_STREAM_COLUMNS");
              variant += "_nvfp4_stream4";
 +        }
 +        if (key.iq4_stream_row_pairs) {
++            if (tile_k == wide_tile_k) {
++                defines.push_back("BICORE_INDEXED_K_VEC4");
++                variant += "_k_vec4";
++            }
 +            defines.push_back("BICORE_IQ4_STREAM_ROW_PAIRS");
 +            variant += "_iq4_stream_row_pairs";
          }

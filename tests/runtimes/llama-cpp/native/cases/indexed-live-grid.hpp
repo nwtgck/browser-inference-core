@@ -423,28 +423,50 @@ static void check_nvfp4_stream_columns() {
 static void check_iq4_stream_row_pairs() {
     for (auto matrix : {iq4_broadcast, iq4_per_slot}) {
         matrix.row_tile = 128;
-        Graph fixture(matrix, "apple");
-        auto & global = *fixture.gpu.context->global_ctx;
-        global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
-        const auto run = [&](uint32_t bytes, bool streams) {
-            global.capabilities.limits.maxComputeWorkgroupStorageSize = bytes;
-            const auto selected = fixture.run(Grid::direct);
-            const auto & pipeline = fixture.gpu.context->bind_group_cache.slots[1].pipeline;
-            BICORE_CHECK((pipeline.Get()->name.find("_iq4_stream_row_pairs") != std::string::npos) == streams);
-            return selected;
-        };
-        const auto fast = run(10512, true);
-        const auto base = run(10511, false);
-        BICORE_CHECK(fast != base && run(10512, true) == fast && run(10511, false) == base);
+        for (const auto [vendor, limit] : {std::pair{"apple", 10512u}, std::pair{"intel", 20752u}}) {
+            const bool wide_k = limit == 20752;
+            Graph fixture(matrix, vendor);
+            auto & global = *fixture.gpu.context->global_ctx;
+            global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
+            const auto check_pipeline = [=](WGPUComputePipeline pipeline, bool streams) {
+                const auto & name = pipeline->name;
+                BICORE_CHECK((name.find("_tk64") != std::string::npos) == wide_k);
+                BICORE_CHECK((name.find("_k_vec4") != std::string::npos) == (!wide_k || streams));
+                BICORE_CHECK((name.find("_iq4_stream_row_pairs") != std::string::npos) == streams);
+            };
+            const auto run = [&](uint32_t bytes, bool streams) {
+                global.capabilities.limits.maxComputeWorkgroupStorageSize = bytes;
+                const auto selected = fixture.run(Grid::direct);
+                check_pipeline(fixture.gpu.context->bind_group_cache.slots[1].pipeline.Get(), streams);
+                return selected;
+            };
+            const auto fast = run(limit, true);
+            const auto base = run(limit - 1, false);
+            BICORE_CHECK(fast != base && run(limit, true) == fast && run(limit - 1, false) == base);
 
-        matrix.tokens = 127;
-        matrix.max_tiles = 155;
-        Graph tail(matrix, "apple");
-        auto & tail_global = *tail.gpu.context->global_ctx;
-        tail_global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
-        tail.run(Grid::direct);
-        const auto & tail_pipeline = tail.gpu.context->bind_group_cache.slots[1].pipeline;
-        BICORE_CHECK(tail_pipeline.Get()->name.ends_with("_iq4_half_k_vec4_activation_vec4_tm16"));
+            auto partial = matrix;
+            partial.tokens = 127;
+            partial.max_tiles = 155;
+            Graph tail(partial, vendor);
+            auto & tail_global = *tail.gpu.context->global_ctx;
+            tail_global.capabilities.limits.maxComputeWorkgroupStorageSize = limit;
+            tail_global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
+            tail.run(Grid::direct);
+            check_pipeline(tail.gpu.context->bind_group_cache.slots[1].pipeline.Get(), false);
+
+            if (wide_k) {
+                global.capabilities.limits.maxComputeWorkgroupStorageSize = limit;
+                global.capabilities.limits.maxStorageBufferBindingSize = 128 * 1024 * 1024;
+                commands = {};
+                BICORE_CHECK(ggml_backend_graph_compute_async(&fixture.gpu.backend, fixture.graph) == GGML_STATUS_SUCCESS);
+                drain_queue(global.queue.Get());
+                const auto & main = fixture.gpu.context->bind_group_cache.slots[1];
+                const bool three_windows = matrix.input_rows == 1;
+                BICORE_CHECK(main.bindings.size() == (three_windows ? 8 : 7));
+                check_pipeline(main.pipeline.Get(), true);
+                BICORE_CHECK(main.pipeline.Get()->name.ends_with(three_windows ? "_split_weights3" : "_split_weights"));
+            }
+        }
     }
 }
 
