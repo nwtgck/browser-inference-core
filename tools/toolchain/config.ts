@@ -5,7 +5,8 @@ import { containedPath, fileIdentity, type FileIdentity } from '#tools/shared/fi
 import config from '#source/toolchain.json' with { type: 'json' };
 
 export type SdkPatch = FileIdentity & { file: string };
-export type ToolchainConfiguration = Omit<typeof config, 'emscriptenTypeScriptPatch' | 'emscriptenAsyncifyBigIntPatch'> & { typescriptVersion: string; emscriptenTypeScriptPatch: SdkPatch; emscriptenAsyncifyBigIntPatch: SdkPatch };
+type PatchField = 'emscriptenTypeScriptPatch' | 'emscriptenAsyncifyBigIntPatch' | 'dawnCompletedFuturesPatch';
+export type ToolchainConfiguration = Omit<typeof config, PatchField> & Record<PatchField, SdkPatch> & { typescriptVersion: string };
 
 async function observePatch({ checkoutRoot, file }: { checkoutRoot: string; file: string }): Promise<SdkPatch> {
   return { file, ...await fileIdentity({ path: containedPath({ root: checkoutRoot, relative: file }) }) };
@@ -19,5 +20,6 @@ export async function loadToolchainConfiguration({ checkoutRoot }: { checkoutRoo
   }
   const emscriptenTypeScriptPatch = await observePatch({ checkoutRoot, file: config.emscriptenTypeScriptPatch });
   const emscriptenAsyncifyBigIntPatch = await observePatch({ checkoutRoot, file: config.emscriptenAsyncifyBigIntPatch });
-  return { ...config, typescriptVersion: ts.version, emscriptenTypeScriptPatch, emscriptenAsyncifyBigIntPatch };
+  const dawnCompletedFuturesPatch = await observePatch({ checkoutRoot, file: config.dawnCompletedFuturesPatch });
+  return { ...config, typescriptVersion: ts.version, emscriptenTypeScriptPatch, emscriptenAsyncifyBigIntPatch, dawnCompletedFuturesPatch };
 }

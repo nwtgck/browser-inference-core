@@ -307,6 +307,27 @@ correction remains separately reported.
 - **Removal:** retire the patch and preparation once upstream generates the
   matching signatures; keep the actual generated-type/runtime regression cases.
 
+### Dawn WebGPU future registry
+
+- **Patch:** repository-root `toolchain/patches/emdawnwebgpu-completed-futures.patch`
+  for the pinned Dawn WebGPU port, `v20260908.214631`.
+- **Scope:** release JavaScript registry entries after their completion callback
+  returns. An existing timed waiter owns its Promise, and a future waiter can
+  recognize the completed ID through the port's missing-entry branch.
+- **Coupling:** as part of the shared toolchain preparation, the verified Dawn
+  archive is patched in staging. Port JavaScript is a content-sensitive WebGPU
+  link input. The archive, patch and effective link source have separate
+  identities in the toolchain build path.
+- **Alternative:** retain synchronous creation for optional prefill pipelines
+  until spontaneous completion can be used without accumulating registry entries.
+- **Evidence and limits:** a small actual-port Node fixture exercises Asyncify
+  wasm32 and JSPI wasm32/64, including pipeline success and error, pending and
+  completed waits, map overlap, and repeated device creation. The fixture uses
+  controlled JavaScript promises and a software WebGPU adapter. Browser model
+  latency is outside its scope.
+- **Removal:** retire the patch and its preparation once the pinned port
+  reclaims completed future entries. Keep content-sensitive port relinking.
+
 ## Inventory and publication
 
 The runtime preparation recipe, CMake hooks and updater preflight select these

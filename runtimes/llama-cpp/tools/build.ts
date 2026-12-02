@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import type { LlamaProvenance } from '#dto/llama-cpp';
 import { decodeCompilationDatabase } from '#dto/shared';
-import { directory, fileIdentities, fileIdentity, optionalStat, treeIdentity } from '#tools/shared/files';
+import { directory, fileIdentities, fileIdentity, optionalStat, treeIdentity, type FileIdentity } from '#tools/shared/files';
 import { parseJson } from '#tools/shared/json';
 import { compileArguments, recordCompilerInputs, type CompileEntry } from '#tools/shared/compiler-inputs';
 import { withOutputDirectories } from '#tools/shared/output';
@@ -12,7 +12,7 @@ import { ProcessError, runProcess, type ChildEnvironment } from '#tools/shared/p
 import { READ_ENV_BIC_CACHE_ID, READ_ENV_CC, READ_ENV_CXX, READ_ENV_EM_COMPILER_WRAPPER, READ_ENV_PATH } from '#tools/shared/node-env';
 import { exportCommit, gitEnvironment, gitRead, observeSource, snapshotCompileInputs, type SourceMode, type SourceSnapshot, type SourceState } from '#tools/source/capture';
 import { stageProfile } from '#tools/package/stage';
-import { verifyAsyncifyBigIntPatch, verifyTypeScriptPatch } from '#tools/toolchain/prepare';
+import { verifyAsyncifyBigIntPatch, verifyDawnCompletedFuturesPatch, verifyDawnLinkInput, verifyTypeScriptPatch } from '#tools/toolchain/prepare';
 import { loadConfiguration, runtimePath, selectConfiguration, sourceCaptureSelection, upstreamCommit, upstreamPath, visionBf16StorageMetadata, type Configuration, type Profile, type Variant } from '#runtimes/llama-cpp/tools/config';
 import { prepareSources, verifyPreparedSources, type CompileInputs, type PreparedSources } from '#runtimes/llama-cpp/tools/prepare';
 
@@ -222,6 +222,7 @@ export async function buildPrepared({ context, source, prepared, selection, conf
     throw new Error('Threaded runtime profiles require a pthread build integration');
   }
   const { emscriptenRoot, dawnPackage } = toolchainPaths({ toolchainRoot: context.toolchainRoot });
+  let dawnLibrary: FileIdentity | undefined;
   let emccVersion = 'native';
   const cache = join(buildRoot, 'CMakeCache.txt');
   if (await optionalStat({ path: cache })) {
@@ -257,8 +258,7 @@ export async function buildPrepared({ context, source, prepared, selection, conf
       for (const name of ['emdawnwebgpu.port.py', 'webgpu/include/webgpu/webgpu.h', 'webgpu_cpp/include/webgpu/webgpu_cpp.h']) {
         await fileIdentity({ path: join(dawnPackage, name) });
       }
-    }
-    if (webgpu) {
+      dawnLibrary = await verifyDawnCompletedFuturesPatch({ checkoutRoot: context.checkoutRoot, dawnRoot: dawnPackage, patch: configuration.toolchain.dawnCompletedFuturesPatch });
       cmakeArgs.push(`-DEMDAWNWEBGPU_DIR=${dawnPackage}`);
     }
     command = selection.python;
@@ -296,6 +296,9 @@ export async function buildPrepared({ context, source, prepared, selection, conf
   }
   }
   await runBuildCommand({ command: 'cmake', args: ['--build', buildRoot, '--target', 'core', '-j', String(selection.jobs)], cwd: buildRoot, env, log: join(buildRoot, 'compile.log'), capture: 'tee' });
+  if (dawnLibrary !== undefined) {
+    await verifyDawnLinkInput({ buildRoot, dawnRoot: dawnPackage, expected: dawnLibrary });
+  }
   const runtimeDirectory = join(buildRoot, 'runtime');
   let browserModulePreparation: LlamaProvenance['browserModulePreparation'];
   if (selection.kind === 'wasm' && selection.variant === 'browser') {
@@ -343,7 +346,7 @@ export async function buildPrepared({ context, source, prepared, selection, conf
     sourceCommit: state.head,
     sourceDirty: !publishable,
     llamaCommit: source.llamaCommit,
-    toolchain: configuration.toolchain,
+    toolchain: { ...configuration.toolchain, ...(dawnLibrary === undefined ? {} : { dawnLibrary }) },
     emccVersion,
     nodeVersion: process.version,
     sourceInputs: { mode: state.mode, publishable, sourceCommit: state.head, files: source.snapshot.files },

@@ -10,7 +10,7 @@ import { observeSource, snapshotCompileInputs, type SourceMode, type SourceSnaps
 import { stageProfile } from '#tools/package/stage';
 import { recordCompilerInputs } from '#tools/shared/compiler-inputs';
 import { loadToolchainConfiguration } from '#tools/toolchain/config';
-import { verifyAsyncifyBigIntPatch } from '#tools/toolchain/prepare';
+import { verifyAsyncifyBigIntPatch, verifyDawnCompletedFuturesPatch, verifyDawnLinkInput } from '#tools/toolchain/prepare';
 import { loadConfiguration, runtimeDirectory, selectConfiguration, type Profile, type UpstreamDeclarations, type Variant } from './config.js';
 import { prepareRuntimeSources, verifyPreparedSources, type CompileInputs, type PreparedRuntime } from './prepare.js';
 
@@ -131,6 +131,7 @@ export async function buildPrepared({ context, selection, selected, snapshot, pr
   const dawnRoot = path.join(context.toolchainRoot, 'emdawnwebgpu_pkg');
   const emscriptenRoot = path.join(context.toolchainRoot, 'emsdk/upstream/emscripten');
   const nativeCheck = selection.kind === 'native';
+  const dawnLibrary = nativeCheck ? undefined : await verifyDawnCompletedFuturesPatch({ checkoutRoot: context.checkoutRoot, dawnRoot, patch: toolchain.dawnCompletedFuturesPatch });
   let emccVersion: string | undefined;
   if (!nativeCheck) {
     await regularFile({ path: path.join(dawnRoot, 'emdawnwebgpu.port.py') });
@@ -146,6 +147,9 @@ export async function buildPrepared({ context, selection, selected, snapshot, pr
   await resetCmakeSource({ buildRoot, compileRoot: snapshot.compileRoot });
   await runProcess({ command: nativeCheck ? 'cmake' : path.join(emscriptenRoot, 'emcmake'), args: nativeCheck ? command.slice(1) : command, cwd: buildRoot, capture: 'tee' });
   await runProcess({ command: 'cmake', args: ['--build', buildRoot, '--parallel', String(selection.jobs), ...(nativeCheck ? [] : ['--target', 'core'])], cwd: buildRoot, capture: 'tee' });
+  if (dawnLibrary !== undefined) {
+    await verifyDawnLinkInput({ buildRoot, dawnRoot, expected: dawnLibrary });
+  }
   await verifyPreparedSources({ preparedRoot: prepared.root, facts: prepared.facts });
   if (!isDeepStrictEqual(snapshot.files, await fileIdentities({ root: snapshot.compileRoot }))) {
     throw new Error('Speech-runtime compiler inputs changed during build');
@@ -168,7 +172,7 @@ export async function buildPrepared({ context, selection, selected, snapshot, pr
     preparedSources: prepared.facts.identity,
     compiledInputs,
     nativeCheck,
-    toolchain,
+    toolchain: { ...toolchain, ...(dawnLibrary === undefined ? {} : { dawnLibrary }) },
     ...(emccVersion === undefined ? {} : { emccVersion }),
     buildCache: { ...(cacheIdentity === undefined ? {} : { identity: cacheIdentity }), ...(compilerWrapper === undefined ? {} : { compilerWrapper }) },
     validation: { compiled: true, browserSmoke: false, realModelInference: false },

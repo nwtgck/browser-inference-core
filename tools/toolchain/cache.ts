@@ -40,6 +40,7 @@ export function cachePlan({ runtime, profile, variant, profileConfiguration, var
     emscriptenAsyncifyBigIntPatch: toolchain.emscriptenAsyncifyBigIntPatch,
     emscriptenTypeScriptPatch: toolchain.emscriptenTypeScriptPatch,
     dawnSha256: toolchain.dawnSha256,
+    dawnCompletedFuturesPatch: toolchain.dawnCompletedFuturesPatch,
     platform,
     workspace,
     runtime,

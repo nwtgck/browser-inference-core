@@ -1,0 +1,22 @@
+--- a/webgpu/src/library_webgpu.js
++++ b/webgpu/src/library_webgpu.js
+@@ -136,7 +136,10 @@
+       futureInsert: (futureId, promise) => {
+ #if ASYNCIFY
+         WebGPU.Internals.futures[futureId] =
+-          new Promise((resolve) => promise.finally(() => resolve(futureId)));
++          new Promise((resolve) => promise.finally(() => {
++            delete WebGPU.Internals.futures[futureId];
++            resolve(futureId);
++          }));
+ #endif
+       },
+     },
+@@ -734,6 +737,4 @@
+-    const firstResolvedFuture = await Promise.race(promises);
+-    delete WebGPU.Internals.futures[firstResolvedFuture];
+-    return firstResolvedFuture;
++    return await Promise.race(promises);
+   }),
+ #else
+   emwgpuWaitAny: (futurePtr, futureCount, timeoutMSPtr) => {

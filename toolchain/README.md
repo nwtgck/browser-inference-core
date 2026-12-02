@@ -1,7 +1,7 @@
 # Shared browser toolchain
 
 `config.json` selects the Emscripten release and Dawn WebGPU archive shared by
-both runtimes. Each runtime still owns its upstream Git links and produces its
+the runtimes. Each runtime owns its upstream Git links and produces its
 own Wasm instance. The TypeScript version used by project tooling belongs to the
 private root `package.json` and its lockfile, not this configuration. Tool metadata records
 the version of the TypeScript module actually loaded; dependency installation
@@ -37,6 +37,20 @@ p/P conversions, primitive i64, selected JSPI promises, and actual BigInt
 Asyncify rewind in Node. It does not require a browser or GPU. On an SDK update,
 review the wrapper/declaration generation boundary; remove the patch and its
 preparation when the SDK supplies these declarations itself.
+
+The Dawn correction in `patches/emdawnwebgpu-completed-futures.patch` removes
+entries from the JavaScript future registry when their callbacks finish. A
+`WaitAny` already in progress holds the Promise. A later `WaitAny` can report
+the completed future using the existing missing-entry path. This bounds the
+registry for spontaneous callbacks and callbacks consumed by `ProcessEvents`.
+
+Preparation verifies the pinned Dawn archive before applying the patch in staging.
+The archive cache keeps the unmodified archive. Builds verify the installed
+patch context, track its identity in the compiler cache and provenance, and
+record the verified port JavaScript identity in WebGPU build provenance. CMake
+tracks a private content copy of the link input so that restoring an older
+source timestamp still triggers a relink when bytes change. Remove the patch
+when the pinned Dawn release reclaims these entries on completion.
 
 ## Offline preparation
 

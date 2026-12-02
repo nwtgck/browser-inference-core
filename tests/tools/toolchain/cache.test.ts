@@ -14,6 +14,7 @@ const toolchain: ToolchainConfiguration = {
   emscriptenTypeScriptPatch: { file: 'toolchain/patches/emscripten-typescript-signatures.patch', bytes: 1, sha256: 'f'.repeat(64) },
   dawnTag: 'test',
   dawnSha256: 'd'.repeat(64),
+  dawnCompletedFuturesPatch: { file: 'toolchain/patches/emdawnwebgpu-completed-futures.patch', bytes: 1, sha256: '4'.repeat(64) },
   typescriptVersion: '6.0.3',
 };
 const options = {
@@ -65,6 +66,7 @@ test('SDK, compile image, workspace and selected configuration changes partition
     cachePlan({ ...options, toolchain: { ...toolchain, emscriptenRelease: '0'.repeat(40) } }),
     cachePlan({ ...options, toolchain: { ...toolchain, emscriptenAsyncifyBigIntPatch: { ...toolchain.emscriptenAsyncifyBigIntPatch, sha256: '0'.repeat(64) } } }),
     cachePlan({ ...options, toolchain: { ...toolchain, emscriptenTypeScriptPatch: { ...toolchain.emscriptenTypeScriptPatch, sha256: '0'.repeat(64) } } }),
+    cachePlan({ ...options, toolchain: { ...toolchain, dawnCompletedFuturesPatch: { ...toolchain.dawnCompletedFuturesPatch, sha256: '0'.repeat(64) } } }),
     cachePlan({ ...options, platform: { ...options.platform, environment: 'another-image' } }),
     cachePlan({ ...options, platform: { ...options.platform, arch: 'ARM64' } }),
     cachePlan({ ...options, platform: { ...options.platform, os: 'another-os' } }),

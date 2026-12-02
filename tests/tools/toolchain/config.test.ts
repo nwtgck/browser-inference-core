@@ -13,5 +13,6 @@ test('toolchain values belong to the executing checkout and report the loaded co
   assert.equal(actual.typescriptVersion, ts.version);
   assert.deepEqual(actual.emscriptenTypeScriptPatch, { file: config.emscriptenTypeScriptPatch, ...await fileIdentity({ path: resolve(checkoutRoot, config.emscriptenTypeScriptPatch) }) });
   assert.deepEqual(actual.emscriptenAsyncifyBigIntPatch, { file: config.emscriptenAsyncifyBigIntPatch, ...await fileIdentity({ path: resolve(checkoutRoot, config.emscriptenAsyncifyBigIntPatch) }) });
+  assert.deepEqual(actual.dawnCompletedFuturesPatch, { file: config.dawnCompletedFuturesPatch, ...await fileIdentity({ path: resolve(checkoutRoot, config.dawnCompletedFuturesPatch) }) });
   await assert.rejects(loadToolchainConfiguration({ checkoutRoot: resolve(checkoutRoot, 'other-checkout') }), /executing checkout/);
 });

@@ -134,6 +134,11 @@ else()
     set_property(TARGET core APPEND PROPERTY LINK_DEPENDS
         "${SDCB_GENERATED}/exports.json" "${SDCB_GENERATED}/jspi-exports.json"
         "${EMSCRIPTEN_ROOT_PATH}/src/lib/libasync.js")
+    if(SDCB_WEBGPU)
+        set(dawn_link_input "${CMAKE_CURRENT_BINARY_DIR}/emdawnwebgpu-library-link-input.js")
+        configure_file("${EMDAWNWEBGPU_DIR}/webgpu/src/library_webgpu.js" "${dawn_link_input}" COPYONLY)
+        set_property(TARGET core APPEND PROPERTY LINK_DEPENDS "${dawn_link_input}")
+    endif()
     target_link_options(core PRIVATE --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1
         -sEXPORT_NAME=createStableDiffusionCore "-sENVIRONMENT=${environment}"
         -sALLOW_MEMORY_GROWTH=1 "-sMAXIMUM_MEMORY=${SDCB_MAXIMUM_MEMORY}" -sINITIAL_HEAP=33554432
