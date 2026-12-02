@@ -1699,6 +1699,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-iq4-prefill-empty-tiles.patch',
+    target: 'llama-webgpu',
+    reason: 'Return from empty IQ4_NL prefill tiles before staging weights and activations.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-short-expert-subgroups.patch',
     target: 'llama-webgpu',
     reason: 'Use independent subgroups for short IQ4_NL and Q5_1 expert down projections.',

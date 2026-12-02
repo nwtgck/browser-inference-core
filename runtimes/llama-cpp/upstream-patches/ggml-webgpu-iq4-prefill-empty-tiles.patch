@@ -1,0 +1,22 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+index 2bb25c0..c7592d4 100644
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+@@ -491,6 +491,17 @@ fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
+             }
+         }
+         return;
++    } else if (columns == 0u) {
++        return;
++    }
++#elif defined(BICORE_IQ4_PAIRED_HALF) && defined(BICORE_INDEXED_ACTIVATION_VEC4) && defined(BICORE_INDEXED_K_VEC4)
++    // Every live vec4 activation offset is divisible by four.
++    const empty_offset = 1u;
++    if (thread_id == 0u && rest_token_n == 0u) {
++        gathered_src1_offset[0] = empty_offset;
++    }
++    if (workgroupUniformLoad(&gathered_src1_offset[0]) == empty_offset) {
++        return;
+     }
+ #else
+     workgroupBarrier();

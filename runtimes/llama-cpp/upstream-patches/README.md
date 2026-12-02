@@ -1506,6 +1506,21 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   tile populations. Remove when upstream supplies the same numerical and
   layout behavior and can process these tiles with comparable throughput.
 
+## Empty IQ4_NL prefill tiles
+
+- **Patch** `ggml-webgpu-iq4-prefill-empty-tiles.patch` against llama.cpp
+  `7dca4a8daa`, after the IQ4_NL row-pair overlay.
+- **Scope** Exit before the K loop when an IQ4_NL row-pair or aligned vec4
+  staging workgroup has no gathered slots. Direct dispatch can include these
+  workgroups when it uses the upper grid bound.
+- **Contract** The row-pair path already reads its column count uniformly.
+  The regular vec4 path replaces the existing staging barrier with a uniform
+  load of the first activation offset. Empty workgroups put a marker there.
+  Live offsets are divisible by four, and use the same storage and bindings.
+- **Validation and removal** Compare emitted normal and profiling shaders on
+  empty, partially populated, and compact grids. Remove when upstream omits
+  empty IQ4_NL workgroups with equivalent staging and buffer use.
+
 ## Fixed F32 projection for K2304 and M128
 
 - **Patch** `ggml-webgpu-f32-fixed-projection.patch` against llama.cpp
