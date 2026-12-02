@@ -1644,6 +1644,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-packed-direct-columns.patch',
+    target: 'llama-webgpu',
+    reason: 'Avoid tile synchronization in four-row prefill while retaining half rounding.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

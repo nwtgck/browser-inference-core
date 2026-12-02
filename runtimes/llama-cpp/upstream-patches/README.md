@@ -1548,6 +1548,14 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   the upstream register-tile implementation provides equivalent packing or
   a faster path with the same rounding and layout behavior.
 
+## Direct columns for four-row long-K prefill
+
+- **Patch:** `ggml-webgpu-packed-direct-columns.patch`, against llama.cpp `7dca4a8daa`.
+- **Scope:** Inside the aligned packed K10240/M4 route, use the direct shader for 97 to 128 columns. Both F32 and BF16 weights are supported. The host bindings, workgroup geometry, batch limits and fallback selection are shared with the packed path.
+- **Contract:** Each lane writes one four-row column after traversing K in order. The shader materializes the binary16 representation using the same conversion as the tiled path and widens it for F32 accumulation. The BF16 loader reuses values that are exactly representable as normal binary16.
+- **Memory and cost:** The direct path has no workgroup staging or barriers and adds no GPUBuffer, dispatch, or runtime probe. It trades shared reuse of weights for repeated reads. Physical-device throughput depends on caching and load coalescing.
+- **Validation and removal:** Verify cache separation across the 96/97-column boundary and CPU-referenced replay of the normal and profile shaders. Remove when upstream provides equivalent direct projections.
+
 ## Four-row F32 matvec scale/sigmoid epilogue
 
 - **Patches:** `ggml-webgpu-f32-matvec-epilogue.patch` and `ggml-webgpu-f32-matvec-epilogue-profile.patch`.

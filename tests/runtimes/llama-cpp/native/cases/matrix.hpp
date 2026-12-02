@@ -15,6 +15,7 @@ struct Case {
     uint32_t source_byte_offset = 0;
     uint32_t max_wg_size = 256;
     bool explicit_acc = false;
+    bool packed_direct = false;
 };
 static unsigned mode(const Case & c) {
     if (c.expected_mode)
@@ -36,7 +37,7 @@ static unsigned mode(const Case & c) {
 
 static void exercise(const std::vector<Case> & inputs, const std::filesystem::path & output) {
     auto ctx = recording_context();
-    std::map<std::tuple<ggml_type, ggml_type, bool, bool, bool, unsigned, uint32_t, uint32_t, uint32_t, uint32_t>,
+    std::map<std::tuple<ggml_type, ggml_type, bool, bool, bool, unsigned, uint32_t, uint32_t, uint32_t, uint32_t, bool>,
              unsigned>
         cache;
     for (const auto & input : inputs) {
@@ -73,7 +74,8 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         BICORE_CHECK((pipeline.name.find("_half_pairs_m8") != std::string::npos) == (selected >= 2));
         BICORE_CHECK(pipeline.name.ends_with("_half_pairs_m8_partial_n") == (selected == 3));
         BICORE_CHECK(d.use_subgroup_matrix == input.subgroup);
-        BICORE_CHECK(pipeline.name.ends_with("_packed_k64") == input.packed_half);
+        BICORE_CHECK(pipeline.name.ends_with("_packed_k64") == (input.packed_half && !input.packed_direct));
+        BICORE_CHECK(pipeline.name.ends_with("_packed_direct") == input.packed_direct);
         BICORE_CHECK(pipeline.name.ends_with("_n16_packed_k64") == input.packed_short_n);
         if (input.packed_half) {
             const bool one_column = input.expected_small_m == 4;
@@ -94,8 +96,8 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
             const auto expected = *input.expected_small_m;
             BICORE_CHECK((pipeline.name.find("_small_m") != std::string::npos) == (expected != 0));
             if (expected) {
-                BICORE_CHECK(pipeline.name.ends_with("_small_m" + std::to_string(expected) +
-                                                     (input.packed_half ? "_packed_k64" : "")));
+                const char * suffix = input.packed_direct ? "_packed_direct" : input.packed_half ? "_packed_k64" : "";
+                BICORE_CHECK(pipeline.name.ends_with("_small_m" + std::to_string(expected) + suffix));
                 BICORE_CHECK(d.tile_m == expected && d.tile_n == 1 && d.tile_k == (input.packed_half ? 64u : 8u));
                 BICORE_CHECK(d.wg_size_m == 1 && d.wg_size_n == 32 && d.wg_size == 32);
             } else if (input.n == 4) {
@@ -104,8 +106,8 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         }
         const bool vectorized = input.packed_half || (aligned && input.k % 4 == 0 && input.m % 4 == 0 &&
                                                       (input.left == GGML_TYPE_F32 || input.left == GGML_TYPE_F16));
-        const auto key = std::tuple{input.left, input.right, vectorized, input.subgroup, input.overlap,
-                                    selected,   d.tile_m,    d.tile_n,   d.tile_k,       d.wg_size};
+        const auto key = std::tuple{input.left, input.right, vectorized, input.subgroup, input.overlap,      selected,
+                                    d.tile_m,   d.tile_n,    d.tile_k,   d.wg_size,      input.packed_direct};
         const auto [position, inserted] = cache.emplace(key, pipeline.pipeline.Get()->id);
         BICORE_CHECK(inserted || position->second == pipeline.pipeline.Get()->id);
         for (const auto & item : cache)
@@ -119,6 +121,10 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
             const auto expected_matvec = verify_pipeline ? std::optional{input.n < 5} : std::nullopt;
             BICORE_CHECK((production_dispatch(c, 65535, input.overlap, expected_matvec, input.source_byte_offset) ==
                           std::array<uint32_t, 2>{input.expected_grid_x, 1}));
+            if (input.packed_direct) {
+                BICORE_CHECK((production_dispatch(c, 2, input.overlap, expected_matvec, input.source_byte_offset) ==
+                              std::array<uint32_t, 2>{2, 2}));
+            }
         } else if (valid_layout && input.n >= 5 && !input.subgroup && input.m < 1000 && input.n < 1000 &&
                    input.batch2 < 100 && input.batch3 < 100) {
             const uint64_t groups = ((input.m + d.tile_m * d.wg_size_m - 1) / (d.tile_m * d.wg_size_m)) *
@@ -712,11 +718,17 @@ static void all(const std::filesystem::path & output) {
     const auto four_rows = [&](int64_t k, int64_t n, uint32_t shared, bool packed) {
         auto test = f32(k, 4, n, shared, packed);
         test.expected_small_m = 4;
+        test.packed_direct = packed && n >= 97;
         return test;
     };
     cases.push_back(four_rows(10240, 19, 4607, false));
     cases.push_back(four_rows(10240, 19, 4608, true));
+    cases.push_back(four_rows(10240, 96, 4608, true));
+    cases.push_back(four_rows(10240, 97, 4608, true));
     cases.push_back(four_rows(10240, 128, 4608, true));
+    auto unaligned = four_rows(10240, 128, 4608, false);
+    unaligned.source_byte_offset = 4;
+    cases.push_back(unaligned);
     cases.push_back(four_rows(10240, 129, 4608, false));
     cases.push_back(four_rows(10236, 128, 4608, false));
     for (const auto rows : {2, 3}) {
@@ -734,6 +746,8 @@ static void all(const std::filesystem::path & output) {
     };
     cases.push_back(bf16_half(10240, 4, 19, 4607, false));
     cases.push_back(bf16_half(10240, 4, 19, 4608, true));
+    cases.push_back(bf16_half(10240, 4, 96, 4608, true));
+    cases.push_back(bf16_half(10240, 4, 97, 4608, true));
     cases.push_back(bf16_half(10240, 4, 128, 4608, true));
     cases.push_back(bf16_half(10240, 4, 15, 4608, false));
     cases.push_back(bf16_half(10240, 320, 128, 8191, false));
