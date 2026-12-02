@@ -1,0 +1,63 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -311,6 +311,11 @@
+ 
++inline bool ggml_webgpu_q8_narrow_matvec(const ggml_tensor & weight) {
++    return (weight.ne[0] == 10240 && weight.ne[1] == 320) ||
++           (weight.ne[0] == 2560 && (weight.ne[1] == 512 || weight.ne[1] == 640));
++}
++
+ // Each subgroup owns four output rows and reuses the upstream Q8_0 decoder.
+ // A fixed reported subgroup width is required: WG_SIZE specializes its stride.
+ inline uint32_t ggml_webgpu_q8_matvec_subgroup_size(const ggml_webgpu_shader_lib_context & context,
+                                                   bool use_mmvq, bool src_overlap) {
+     const auto * a = context.src0;
+@@ -322,9 +327,16 @@
+         sg != context.max_subgroup_size || sg < 4 || sg > 64 || (sg & (sg - 1)) != 0 ||
+         a->type != GGML_TYPE_Q8_0 || x->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 ||
+         a->ne[0] % 32 != 0 ||
+-        a->ne[1] < 1024 || a->ne[1] > UINT32_MAX - 127u ||
++        a->ne[1] > UINT32_MAX - 127u ||
+         x->ne[0] != a->ne[0] || dst->ne[0] != a->ne[1] || x->ne[1] != 1 || dst->ne[1] != 1) {
+         return 0;
++    }
++    if (a->ne[1] < 1024) {
++        // Keep four output rows per workgroup, with no cross-subgroup reduction.
++        return (sg == 16 || sg == 32) && ggml_webgpu_q8_narrow_matvec(*a) &&
++               context.matvec_epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&
++               a->ne[2] == 1 && a->ne[3] == 1 && x->ne[2] == 1 && x->ne[3] == 1 &&
++               dst->ne[2] == 1 && dst->ne[3] == 1 ? sg : 0;
+     }
+     if (a->ne[0] < 2048 || a->ne[0] > 8192) {
+         // In this short projection, independent subgroups cover more rows
+@@ -3602,7 +3614,10 @@
+             (key.subgroup_size || key.requested_subgroup_size) && context.src0->ne[0] <= 5120 &&
+             context.src0->ne[1] >= 8192;
+         if (key.subgroup_size || key.requested_subgroup_size) {
+-            key.workgroup_size = 128;
++            const bool one_subgroup = key.src0_type == GGML_TYPE_Q8_0 && key.subgroup_size &&
++                key.epilogue == post_op::none && context.src0->ne[1] < 1024 &&
++                ggml_webgpu_q8_narrow_matvec(*context.src0);
++            key.workgroup_size = one_subgroup ? key.subgroup_size : 128;
+         } else if (key.src0_type == GGML_TYPE_Q4_K || key.src0_type == GGML_TYPE_Q6_K) {
+             key.workgroup_size = ggml_webgpu_q4_short_workgroup(context, false, key.use_mmvq, src_overlap);
+         } else if (key.src0_type == GGML_TYPE_Q4_0) {
+@@ -3859,7 +3874,7 @@
+         defines.push_back(std::string("OUTPUTS_PER_WG=") + std::to_string(outputs_per_wg));
+         if (logical_subgroup_size) {
+             shader_src = wgsl_q8_subgroup_matvec;
+-            defines.push_back("Q8_SUBGROUP_WORKGROUP_SIZE=128");
++            defines.push_back("Q8_SUBGROUP_WORKGROUP_SIZE=" + std::to_string(wg_size));
+             if (key.q6_packed_vec4) {
+                 defines.push_back("Q6_PACKED_VEC4");
+                 variant += "_packed_vec4";
+@@ -3868,7 +3883,7 @@
+                 defines.push_back("REQUESTED_SUBGROUP_SIZE=" + std::to_string(key.requested_subgroup_size));
+                 variant += "_requested" + std::to_string(key.requested_subgroup_size);
+             }
+-            variant += "_independent_sg" + std::to_string(logical_subgroup_size) + "_wg128";
++            variant += "_independent_sg" + std::to_string(logical_subgroup_size) + "_wg" + std::to_string(wg_size);
+             // The accumulator macro describes rows per subgroup; dispatch decisions
+             // describe all output rows covered by the actual workgroup.
+             outputs_per_wg *= wg_size / logical_subgroup_size;

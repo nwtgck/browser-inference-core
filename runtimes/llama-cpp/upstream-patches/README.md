@@ -1548,6 +1548,13 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   the upstream register-tile implementation provides equivalent packing or
   a faster path with the same rounding and layout behavior.
 
+## Narrow Q8_0 decode with one subgroup per workgroup
+
+- **Patch:** `ggml-webgpu-q8-narrow-decode-subgroup.patch`, against llama.cpp `7dca4a8daa`.
+- **Scope:** Q8_0 × F32 to F32 for K10240/M320 or K2560/M512 and M640, with one output column, one batch, and fixed subgroup width 16 or 32. Use the existing independent accumulator and packed Q8_0 reads. Preserve the checks for source overlap, integer dot products and fused epilogues.
+- **Contract:** A single subgroup computes four rows, keeping the cooperative dispatch grid. The smaller group eliminates the workgroup reduction and shared scratch. Bindings, weights and uniforms keep their layout. The order of F32 reduction changes.
+- **Validation and removal:** Check fixed-width selection, adjacent shapes, dispatch geometry and cache reuse. Compare emitted shaders against an independent Q8_0 decode and F64 inner product. Physical device throughput needs a separate comparison. Remove when upstream provides equivalent narrow projection scheduling.
+
 ## Direct columns for four-row long-K prefill
 
 - **Patch:** `ggml-webgpu-packed-direct-columns.patch`, against llama.cpp `7dca4a8daa`.
