@@ -2846,6 +2846,26 @@ transpose with equivalent precision and dispatch behavior.
   and transfer cost when changing the scheduler or model layout. Remove the
   patch when upstream shares the same bank.
 
+## Final output selection for Inkling and Inkling Loop
+
+- **Patch** `inkling-output-row-selection.patch` against llama.cpp `7dca4a8daa`.
+  Apply after shared loop mix state and before the WebGPU packed row views.
+- **Scope** For ordinary inference, skip the final mix, normalization and head
+  when the batch requests zero outputs. For a nonempty selection of at most half
+  the rows, gather the selected states before mixing and reuse existing shared
+  block state. KV and recurrent updates still process every input row.
+- **Coupling** Preserve full-token graph outputs when the context requests final
+  layer features, embeddings, next-token state, training, evaluation callbacks,
+  or pipeline parallel execution. Keep the selection tensor live through both
+  gathers and use the actual depth bank shape when forming query batches.
+- **Validation** The [native output fixture](../../../tests/runtimes/llama_cpp/inkling-output/README.md)
+  compares synthetic Inkling2 and Inkling2 Loop logits and saved sequence state
+  across mixed output counts, append and restore. Compare the representative
+  WebGPU output subgraph against an independent reference. Its kernel timings
+  cover the isolated graph on software WebGPU.
+- **Removal** Remove when upstream avoids final mixing for unused output rows
+  while retaining the same context and state contracts.
+
 ## Packed row views in the Inkling graph
 
 - **Patch** `inkling-packed-row-views.patch` against llama.cpp `07ba74babd`.

@@ -2050,6 +2050,12 @@ export const modelPatches = {
     reason: 'Share the previous-pass state bank among Inkling loop layers.',
     files: ['src/models/inkling2.cpp', 'src/models/inkling2-loop.cpp', 'src/models/models.h'],
   },
+  inklingOutputRows: {
+    file: 'inkling-output-row-selection.patch',
+    target: 'llama',
+    reason: 'Skip final depth mixing when no output is requested and mix only selected rows for sparse outputs.',
+    files: ['src/models/inkling2.cpp', 'src/models/models.h'],
+  },
   fileRows: {
     file: 'qwen4exp-file-backed-rows.patch',
     target: 'llama',
