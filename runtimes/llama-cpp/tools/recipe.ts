@@ -1977,6 +1977,12 @@ export const modelPatches = {
     reason: 'Allocate attention mask row reuse state only when multiple queries in a stream can use it.',
     files: ['src/llama-kv-cache.cpp'],
   },
+  kvCausalDecodeBitmap: {
+    file: 'llama-kv-causal-decode-bitmap.patch',
+    target: 'llama',
+    reason: 'Build dense causal decode masks from the existing KV cell bitmap and sequence bounds.',
+    files: ['src/llama-kv-cache.cpp', 'src/llama-kv-cells.h'],
+  },
   gemma4SingleOutputRow: {
     file: 'gemma4-single-output-row.patch',
     target: 'llama',

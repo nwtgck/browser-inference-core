@@ -3411,6 +3411,24 @@ transpose with equivalent precision and dispatch behavior.
 - **Removal** Drop this overlay when upstream avoids bookkeeping where no query
   can reuse it.
 
+## Dense causal decode masks from KV cell membership
+
+- **Patch** `llama-kv-causal-decode-bitmap.patch` against llama.cpp
+  `7dca4a8daa`, after `llama-kv-mask-decode-reuse.patch`.
+- **Scope** Build the F16 or F32 mask for a single query in a single stream
+  over dense columns of at least 64 cells. Cover causal position bounds and
+  the standard sliding window. Indexed columns, spatial positions, ALiBi,
+  and other window modes use the general writer.
+- **Execution** Read the live sequence index and membership bitmap already
+  maintained by the cache. Fill complete runs when positions are all visible
+  and inspect individual positions for the remaining words. Temporary
+  snapshots without a live index use the general writer. The mask has the
+  same contents and no new persistent storage.
+- **Validation and removal** Compare complete masks and guard cells across
+  membership changes, shifts, restores, sliding windows and partial bitmap
+  words. Compare native and Wasm mask creation separately from model timing.
+  Remove when upstream uses equivalent live membership and position bounds.
+
 ## Direct SG16 vector attention query pairs
 
 - **Patch** `ggml-webgpu-vec-pair-qk.patch` against llama.cpp `7dca4a8daa`.

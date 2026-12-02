@@ -225,6 +225,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.gemma4SingleOutputRow }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.grammarCandidateStaging }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.kvMaskDecodeReuse }));
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.kvCausalDecodeBitmap }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: compactCpuRoutes }));
       switch (target) {
       case 'wasm':

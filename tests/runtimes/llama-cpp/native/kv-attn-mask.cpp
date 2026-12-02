@@ -191,6 +191,78 @@ template <typename T> void run(const Case & config) {
     }
 }
 
+template <typename T> void run_dense_decode() {
+    constexpr llama_seq_id sequence = 1;
+    constexpr uint32_t capacity = 256, window = 31;
+    std::vector<llama_kv_cells> cells(1);
+    std::vector<uint32_t> seq_to_stream{0, 0, 0};
+    auto token_sequence = sequence;
+    auto * sequence_ptr = &token_sequence;
+    llama_pos query = 0;
+    llama_ubatch ubatch{};
+    ubatch.n_tokens = 1;
+    ubatch.n_pos = 1;
+    ubatch.pos = &query;
+    ubatch.seq_id = &sequence_ptr;
+    llama_hparams hparams{};
+    const T sentinel = llama_cast<T>(73.0f);
+    const auto check = [&](const char * name) {
+        for (const uint32_t columns : {63, 64, 65, 129, 191, 256}) {
+            for (const llama_pos position : {0, 63, 127, 150, 255}) {
+                query = position;
+                for (const auto type : {LLAMA_SWA_TYPE_NONE, LLAMA_SWA_TYPE_STANDARD}) {
+                    const args_set_input_attn_mask args = {
+                        hparams, &ubatch, cells, seq_to_stream, window, type, columns, 1, 1, nullptr, false,
+                    };
+                    std::vector<T> output(columns + 2, sentinel);
+                    allocation_fault::state = {};
+                    allocation_fault::state.observing = true;
+                    set_input_attn_mask_impl<T>(args, output.data() + 1, true);
+                    allocation_fault::state.observing = false;
+                    if (output.front() != sentinel || output.back() != sentinel || allocation_fault::state.allocations) {
+                        fail(name, "mask bounds or allocation changed");
+                    }
+                    for (uint32_t column = 0; column < columns; ++column) {
+                        const auto & store = cells[0];
+                        bool visible = false;
+                        if (!store.is_empty(column) && store.seq_has(column, sequence)) {
+                            const auto distance = query - store.pos_get(column);
+                            visible = distance >= 0 && (type == LLAMA_SWA_TYPE_NONE || distance < int32_t(window));
+                        }
+                        const T expected = llama_cast<T>(visible ? 0.0f : -INFINITY);
+                        if (std::memcmp(&output[column + 1], &expected, sizeof(T)) != 0) {
+                            fail(name, "wrong output bits", query, column);
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    auto & store = cells[0];
+    store.resize(capacity);
+    for (uint32_t cell = 0; cell < 190; ++cell) {
+        store.pos_set(cell, cell);
+        store.seq_add(cell, sequence);
+    }
+    check("dense-decode-filled-span");
+    const auto original = store.cp(0, capacity);
+    store.seq_add(64, 2);
+    store.seq_rm(64, sequence);
+    store.rm(127);
+    store.pos_add(128, 50);
+    store.pos_set(216, 90);
+    store.seq_add(216, sequence);
+    check("dense-decode-altered-membership-and-positions");
+    store.reset_shift();
+    store.set(0, original);
+    check("dense-decode-restored-membership");
+    store.reset();
+    check("dense-decode-cleared-index");
+    store = original;
+    check("dense-decode-snapshot-without-live-index");
+}
+
 } // namespace
 
 int main() {
@@ -198,4 +270,6 @@ int main() {
         run<ggml_fp16_t>(config);
         run<float>(config);
     }
+    run_dense_decode<ggml_fp16_t>();
+    run_dense_decode<float>();
 }
