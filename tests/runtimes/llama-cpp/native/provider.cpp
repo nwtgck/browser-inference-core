@@ -298,6 +298,7 @@ static void encoding_and_upload() {
 #include "cases/copy.hpp"
 #include "cases/profile-query.hpp"
 #include "cases/subgroup.hpp"
+#include "cases/q4-narrow-encode.hpp"
 #include "cases/matrix.hpp"
 #include "cases/dense-q2-row-windows.hpp"
 #include "cases/argsort.hpp"
@@ -333,6 +334,7 @@ int main(int argc, char ** argv) {
     readback_cases::scalar();
     copy_cases::all();
     subgroup_cases::all(argv[1]);
+    q4_narrow_encoder_cases::all();
     matrix_cases::all(argv[1]);
     dense_q2_row_windows::all();
     argsort_cases::all(argv[1]);

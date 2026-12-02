@@ -326,10 +326,6 @@ size_t run(ggml_webgpu_shader_lib & library, ggml_webgpu_shader_lib & scalar, co
         require(!f.eligible() && f.select() == 0, "Q4_K below the old long-K M floor only admits M=2048");
     }
     {
-        Fixture q4_0(GGML_TYPE_Q4_0, 7680, 2048);
-        require(!q4_0.eligible() && q4_0.select() == 0, "The long-K Q4_0 row floor stays at M=2560");
-        factory(q4_0, false, false, {});
-
         Fixture f(GGML_TYPE_Q4_K, 7680, 2048);
         require(!f.eligible(true) && !f.eligible(false, true), "Q4_K at M=2048 rejects MMVQ and overlap");
         f.x.ne[1] = f.dst.ne[1] = 2;
@@ -340,6 +336,81 @@ size_t run(ggml_webgpu_shader_lib & library, ggml_webgpu_shader_lib & scalar, co
         f.a.ne[2] = f.x.ne[2] = f.dst.ne[2] = 1;
         f.post = 1;
         require(!f.eligible(), "Q4_K at M=2048 rejects epilogues");
+    }
+    // The newly admitted ordinary singleton-batch shapes use the existing
+    // independent shader and keep all unrelated guard and device policies.
+    for (const auto [type, k, m] : {std::tuple{GGML_TYPE_Q4_0, 7680, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 2048},
+                                    std::tuple{GGML_TYPE_Q4_K, 2048, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 1536},
+                                    std::tuple{GGML_TYPE_Q4_0, 4096, 1536}}) {
+        for (const uint32_t sg : {16u, 32u}) {
+            Fixture f(type, k, m);
+            f.min_sg = f.max_sg = sg;
+            require(f.eligible() && f.select() == sg, "Measured Q4 shape uses its fixed width");
+            factory(f, true, false, {});
+            require(!f.eligible(true) && !f.eligible(false, true), "Q4 shape rejects MMVQ and overlap");
+            for (int which = 0; which < 8; ++which) {
+                Fixture rejected(type, k, m);
+                switch (which) {
+                case 0:
+                    rejected.x.type = GGML_TYPE_F16;
+                    break;
+                case 1:
+                    rejected.dst.type = GGML_TYPE_F16;
+                    break;
+                case 2:
+                    rejected.indexed = true;
+                    break;
+                case 3:
+                    rejected.post = 1;
+                    break;
+                case 4:
+                    rejected.x.ne[1] = rejected.dst.ne[1] = 2;
+                    break;
+                case 5:
+                    rejected.max_wg = 127;
+                    break;
+                case 6:
+                    rejected.dst.ne[0] = m - 1;
+                    break;
+                case 7:
+                    rejected.x.ne[0]--;
+                    break;
+                }
+                require(!rejected.eligible(), "Measured Q4 shape preserves ordinary admission exclusions");
+            }
+            for (int axis = 2; axis < 4; ++axis) {
+                Fixture batched(type, k, m);
+                batched.a.ne[axis] = batched.x.ne[axis] = batched.dst.ne[axis] = 2;
+                require(!batched.eligible(), "New admission excludes otherwise valid broadcast/batches");
+            }
+        }
+        Fixture unsupported(type, k, m);
+        unsupported.subgroups = false;
+        require(unsupported.select() == 0, "New shape requires subgroup support");
+        for (const auto [min_sg, max_sg] : {std::pair{8u, 8u}, std::pair{64u, 64u}, std::pair{8u, 32u}}) {
+            Fixture variable(type, k, m);
+            variable.min_sg = min_sg;
+            variable.max_sg = max_sg;
+            require(variable.eligible() && variable.select() == 0, "Fixed selection never fabricates a width");
+        }
+        for (const int64_t adjacent_m : {m - 1, m + 1}) {
+            Fixture adjacent(type, k, adjacent_m);
+            require(!adjacent.eligible(), "New shape does not admit neighboring row counts");
+        }
+    }
+    for (const auto [type, k] :
+         {std::pair{GGML_TYPE_Q4_0, 2016}, std::pair{GGML_TYPE_Q4_0, 2080}, std::pair{GGML_TYPE_Q4_0, 7648},
+          std::pair{GGML_TYPE_Q4_0, 7712}, std::pair{GGML_TYPE_Q4_K, 1792}, std::pair{GGML_TYPE_Q4_K, 2304}}) {
+        Fixture adjacent(type, k, 2048);
+        require(!adjacent.eligible(), "New admission does not cover other complete K blocks");
+    }
+    for (const int64_t k : {2016, 2080, 4064, 4128}) {
+        Fixture adjacent(GGML_TYPE_Q4_0, k, 1536);
+        require(!adjacent.eligible(), "Narrow Q4_0 admission does not cover adjacent K blocks");
+    }
+    for (const int64_t k : {2048, 4096}) {
+        Fixture other_type(GGML_TYPE_Q4_K, k, 1536);
+        require(!other_type.eligible(), "Narrow M=1536 admission is specific to Q4_0");
     }
     for (const auto type : {GGML_TYPE_Q8_0, GGML_TYPE_Q6_K, GGML_TYPE_F32, GGML_TYPE_F16}) {
         for (const auto sg : {8u, 16u, 32u, 64u}) {

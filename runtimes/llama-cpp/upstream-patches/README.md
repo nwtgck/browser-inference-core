@@ -1871,6 +1871,28 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Removal:** remove the stage and associated build/provenance/tests when upstream supplies equivalent selection or the owner withdraws it. Re-review block lane stride, partial subgroup completion, shape arithmetic, factory keys and host grid coupling on updates.
 
 
+## Independent subgroups for compact Q4 output projections
+
+- **Patch** `ggml-webgpu-q4-compact-output-matvec.patch` against llama.cpp
+  `7dca4a8daa`. Apply after the ordinary Q4 subgroup and width-control patches
+  in both normal and profile modes. The existing selection thresholds exclude
+  these shapes, and the runtime has no shape-level selector setting. The
+  unpatched recipe keeps the cooperative shader.
+- **Scope** Admit Q4_0 at K2048 or K4096 with M1536 and at K2048 or K7680 with
+  M2048. Admit Q4_K at K2048 with M2048. Each addition requires a single column
+  and singleton batch axes in all three tensors. The existing F32, layout,
+  device capability and ordinary matvec checks still apply.
+- **Contract** Reuse the 128-invocation kernel, with four output rows per
+  independent subgroup. Keep the existing fixed and requested subgroup width
+  policy, canonical fallback, pipeline keys, bindings and uniforms. No new
+  buffers are needed. Reduction order can differ from the cooperative kernel.
+- **Validation and removal** Compare the emitted shaders with independent
+  references in mirrored software WebGPU runs at subgroup widths 16 and 32.
+  Exercise dispatch and optional-pipeline fallback with the native provider.
+  Physical GPU throughput and model timing need separate measurements.
+  Remove this stage when upstream admits these projections with equivalent
+  numerical behavior and device performance.
+
 ## Aligned shared byte-to-word loaders
 
 - **Patches:** `ggml-webgpu-aligned-word-load.patch` and `ggml-webgpu-aligned-word-load-integration.patch`. The integration file records the existing canonical include redirection for the corrected generated shader header.
