@@ -51,11 +51,11 @@
 +        return 0;
 +    }
 +    const uint32_t keys = params[8];
-+    if (keys != 512 && keys != 1280) {
++    if (keys < 256 || keys > 1280 || keys % 256 != 0) {
 +        return 0;
 +    }
 +    const uint64_t shared = limits.maxComputeWorkgroupStorageSize;
-+    const bool long_kv = keys == 1280;
++    const bool long_kv = keys >= 768;
 +    const uint32_t paired_tile = long_kv ? 46 : 23;
 +    const uint32_t stock_narrow = ggml_webgpu_flash_attn_max_kv_tile(shared, 4, 1, 256, 256, true, false);
 +    if (stock_narrow != 23 || (long_kv && shared != 32768) ||

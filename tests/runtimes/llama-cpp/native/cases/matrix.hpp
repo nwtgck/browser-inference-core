@@ -467,10 +467,12 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     constexpr Shape down_m128{17408, 5120, GGML_TYPE_Q2_0, 128};
     limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 128;
     limits.maxComputeWorkgroupStorageSize = 10240;
-    const auto gate_wide = run(gate_m128, 128, 0, false, true, "q2-dense-wide-m128");
-    BICORE_CHECK(gate_wide != wide && gate_wide != qkv_k4 &&
-                 run(gate_m128, 128, 18, false, true, nullptr) == gate_wide);
-    BICORE_CHECK(run(down_m128, 128, 18, false, true, "q2-dense-down-m128") == gate_wide);
+    const auto run_m128_k4 = [&](const Shape & shape, size_t prefix, const char * capture) {
+        return run(shape, 128, prefix, false, true, capture, Precision::automatic, 32, true);
+    };
+    const auto gate_wide = run_m128_k4(gate_m128, 0, "q2-prefill-k4-gate-m128");
+    BICORE_CHECK(gate_wide != wide && gate_wide != qkv_k4 && run_m128_k4(gate_m128, 18, nullptr) == gate_wide);
+    BICORE_CHECK(run_m128_k4(down_m128, 18, "q2-prefill-k4-down-m128") == gate_wide);
     --limits.maxComputeWorkgroupStorageSize;
     BICORE_CHECK(run(gate, 128, 0, false, true, nullptr) == wide);
     BICORE_CHECK(run(down, 128, 0, false, true, nullptr) == wide);
@@ -482,12 +484,13 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(gate, 128, 0, false, true, nullptr) == wide);
     ++limits.maxComputeInvocationsPerWorkgroup;
     BICORE_CHECK(run(gate, 95, 0, false, true, nullptr) == partial);
+    BICORE_CHECK(run(gate, 96, 18, false, true, nullptr) == wide);
     BICORE_CHECK(run(down, 127, 18, false, true, nullptr) == partial);
     BICORE_CHECK(run(down, 129, 0, false, false, nullptr) == scalar);
     BICORE_CHECK(run_k4(18, 4, 4, nullptr) == qkv_k4);
     BICORE_CHECK(run({6144, 5120}, 128, 0, false, true, nullptr) == wide);
     BICORE_CHECK(run(gate, 128, 0, false, false, nullptr, Precision::accumulator) == scalar);
-    BICORE_CHECK(run(gate_m128, 128, 0, false, true, nullptr) == gate_wide);
+    BICORE_CHECK(run_m128_k4(gate_m128, 0, nullptr) == gate_wide);
 }
 
 static void compact_bf16_matvec(const std::filesystem::path & output) {
@@ -1056,6 +1059,9 @@ static void all(const std::filesystem::path & output) {
     q2_m128.shared_mode = Key::quant_shared_mode::half_pairs_q2_m128;
     q2_k4.dense_q2_shared_k4 = true;
     BICORE_CHECK(!(q2_pairs == q2_k4) && !(q2_k4 == q2_m128) && !(q2_k4 == q4_zero_key));
+    auto q2_m128_k4 = q2_m128;
+    q2_m128_k4.dense_q2_shared_k4 = true;
+    BICORE_CHECK(!(q2_m128 == q2_m128_k4) && !(q2_k4 == q2_m128_k4));
     std::cout << "matrix factory/dispatch cases passed: " << cases.size() << " in each order\n";
 }
 } // namespace matrix_cases

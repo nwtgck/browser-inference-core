@@ -216,8 +216,8 @@ static void vector_mask_dispatch(const std::filesystem::path & output) {
     }
 }
 
-static void gqa_kv23_dispatch(const std::filesystem::path & output, bool reject_pipeline, uint32_t keys = 512) {
-    const uint32_t tile = keys == 512 ? 23 : keys == 1280 ? 46 : 0;
+static void gqa_paired_dispatch(const std::filesystem::path & output, uint32_t keys, uint32_t tile,
+                                bool reject_pipeline = false) {
     auto ctx = recording_context();
     auto & caps = ctx->global_ctx->capabilities;
     auto & limits = caps.limits;
@@ -421,11 +421,14 @@ static void gqa_cache_keys(uint32_t rejected_tile, uint32_t healthy_tile, bool r
 }
 
 static void all(const std::filesystem::path & output) {
-    gqa_kv23_dispatch(output, false);
-    gqa_kv23_dispatch(output, true);
-    gqa_kv23_dispatch(output, false, 768);
-    gqa_kv23_dispatch(output, false, 1280);
-    gqa_kv23_dispatch(output, true, 1280);
+    gqa_paired_dispatch(output, 256, 23);
+    gqa_paired_dispatch(output, 512, 23);
+    gqa_paired_dispatch(output, 512, 23, true);
+    gqa_paired_dispatch(output, 640, 0);
+    gqa_paired_dispatch(output, 768, 46);
+    gqa_paired_dispatch(output, 1024, 46);
+    gqa_paired_dispatch(output, 1280, 46);
+    gqa_paired_dispatch(output, 1280, 46, true);
     gqa_cache_keys(23, 46, true);
     gqa_cache_keys(46, 23, false);
     vector_mask_dispatch(output);

@@ -1,0 +1,33 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4304,8 +4304,9 @@
+             key.shared_mode = shared_mode::half_pairs_q2_m128;
+         }
+ 
+-        key.dense_q2_shared_k4 = q2_c8 && key.shared_mode == shared_mode::half_pairs_m8 &&
+-                                k == 5120 && m == 10240 && n == 128;
++        key.dense_q2_shared_k4 = q2_c8 && n == 128 &&
++            (key.shared_mode == shared_mode::half_pairs_q2_m128 ||
++             (key.shared_mode == shared_mode::half_pairs_m8 && k == 5120 && m == 10240));
+ 
+         auto it = mul_mat_fast_pipelines.find(key);
+         if (it != mul_mat_fast_pipelines.end()) {
+@@ -4506,6 +4507,7 @@
+             variant += "_k4";
+         } else if (key.dense_q2_shared_k4) {
+             defines.push_back("DENSE_Q2_SHARED_K4");
++            defines.push_back("DENSE_Q2_SHARED_K4_ROWS=" + std::to_string(wg_m * tile_m) + "u");
+             variant += "_k4";
+         }
+ 
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
+@@ -74,7 +74,7 @@
+ 
+ #ifdef DENSE_SHARED_K4_ENABLED
+ #ifdef DENSE_Q2_SHARED_K4_ENABLED
+-const_assert 64u * 32u == TILE_SRC0_SHMEM;
++const_assert DENSE_Q2_SHARED_K4_ROWS * 32u == TILE_SRC0_SHMEM;
+ const_assert 32u * 32u == TILE_SRC1_SHMEM;
+ const_assert NQ == 16u;
+ 
