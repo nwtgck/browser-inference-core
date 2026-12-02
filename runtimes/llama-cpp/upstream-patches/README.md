@@ -2997,6 +2997,25 @@ transpose with equivalent precision and dispatch behavior.
   when no useful rows can be removed. Remove when upstream projects equivalent
   selected per-layer embeddings.
 
+## Gemma 4 compact per-layer token lookup
+
+- **Patch** `gemma4-compact-ple-lookup.patch` against llama.cpp `7dca4a8daa`,
+  after `gemma4-shared-ple-projection.patch`.
+- **Scope** When selecting shared-layer projection rows, use a canonical
+  host-resident Q6_K token table whose layer boundary falls on a quantization
+  block boundary. Decode one prefix row per input token and one suffix row
+  per padded output position. Other tables and contexts keep the common lookup.
+- **Contract** Both table views retain the original vocabulary row stride.
+  Resolve the padded positions to token IDs on the CPU and keep the lookups
+  on the CPU so the device receives compact F32 rows. Preserve the existing
+  input prefetch, selection masks, and independent per-layer normalization.
+  An output-free batch reads only the prefix. The table stays in its original
+  allocation.
+- **Validation and removal** Compare logits, KV state, and transferred bytes
+  with the shared projection, including an unaligned layer boundary, empty
+  output, distributed sequence padding, and repeated graph reuse. Remove when
+  upstream limits host lookups for shared layers to the selected rows.
+
 ## Shared message bank for Inkling loop passes
 
 - **Patch** `inkling-loop-shared-mix-state.patch` against llama.cpp `07ba74babd`.

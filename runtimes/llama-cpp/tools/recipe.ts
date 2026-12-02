@@ -2041,6 +2041,12 @@ export const modelPatches = {
     reason: 'Project Gemma 4 per-layer embeddings for only the requested rows in shared-KV layers.',
     files: ['src/models/gemma4.cpp'],
   },
+  gemma4CompactPleLookup: {
+    file: 'gemma4-compact-ple-lookup.patch',
+    target: 'llama',
+    reason: 'Dequantize and upload only the Gemma 4 per-layer token embedding blocks used by the pruned graph.',
+    files: ['src/models/gemma4.cpp'],
+  },
   webgpuExpertStorageRetry: {
     file: 'ggml-webgpu-expert-storage-retry.patch',
     target: 'llama-webgpu',
