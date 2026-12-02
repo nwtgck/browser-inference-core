@@ -541,9 +541,8 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq3s_hybrid_main.wgsl 
 new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq3s_hybrid_main.wgsl
-@@ -0,0 +1,676 @@
+@@ -0,0 +1,645 @@
 +enable f16;
-+
 +
 +fn get_byte(value: u32, index: u32) -> u32 {
 +    return (value >> (index * 8)) & 0xFF;
@@ -553,12 +552,10 @@ new file mode 100644
 +    return bitcast<i32>(((value >> (index * 8)) & 0xFF) << 24) >> 24;
 +}
 +
-+
 +fn f16_from_u16(bits: u32) -> f16 {
 +    let packed = unpack2x16float(bits);
 +    return f16(packed[0]);
 +}
-+
 +
 +fn load_u16_at_src0(byte_offset: u32) -> u32 {
 +    let word = src0[byte_offset / 4u];
@@ -593,21 +590,6 @@ new file mode 100644
 +    return unpack2x16float(d_bits)[0];
 +}
 +
-+
-+
-+
-+// bf16 helpers
-+
-+
-+
-+
-+
-+
-+
-+
-+
-+
-+
 +const kmask_iq2xs : array<u32, 2> = array<u32, 2>(
 +    0x08040201u, // 1, 2, 4, 8
 +    0x80402010u  // 16, 32, 64, 128
@@ -623,10 +605,6 @@ new file mode 100644
 +    0x63e2e160,0xe76665e4,0xeb6a69e8,0x6feeed6c,
 +    0xf37271f0,0x77f6f574,0x7bfaf978,0xff7e7dfc
 +);
-+
-+
-+
-+
 +
 +const iq3s_grid = array<u32, 512>(
 +    0x01010101, 0x01010103, 0x01010105, 0x0101010b, 0x0101010f, 0x01010301, 0x01010303, 0x01010305,
@@ -701,12 +679,6 @@ new file mode 100644
 +    return get_byte(load_u32_at_src0_aligned(byte_offset), byte_offset % 4u);
 +}
 +
-+
-+
-+
-+
-+
-+
 +fn create_iq_gw4(ig: u32) -> vec4<f32> {
 +    return vec4<f32>(
 +            f32(get_byte(iq3s_grid[ig], 0)),
@@ -724,7 +696,6 @@ new file mode 100644
 +            select(1.0, -1.0, (get_byte(kmask_iq2xs[mask_phase], 3) & signs) != 0u),
 +        );
 +}
-+
 +
 +fn load_iq3_16(src0_idx: u32, k_in_block: u32) -> array<vec4<f16>, 4> {
 +    let block_byte_base  = src0_idx * 110u; // BLOCK_SIZE_BYTES = 110u;
@@ -934,7 +905,6 @@ new file mode 100644
 +    dst[index] = op(gate, up);
 +}
 +
-+
 +fn stream_one(row: u32, gate_base: u32, up_base: u32, source_offset: u32, destination_offset: u32) {
 +    var gate = 0.0h;
 +    var up = 0.0h;
@@ -1022,7 +992,6 @@ new file mode 100644
 +fn write_results(index: u32, gate: f32, up: f32) {
 +    dst[index] = op(gate, up);
 +}
-+
 +
 +fn stage_weight_tile(lane: u32, bank: u32, base: u32, row_stride: u32, row_start: u32, k_start: u32) {
 +    for (var elem = lane * 16u; elem < ROW_TILE * TILE_K; elem += 64u * 16u) {
