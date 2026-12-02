@@ -3,9 +3,10 @@
 namespace q4_narrow_encoder_cases {
 static void all() {
     for (const uint32_t subgroup : {16u, 32u}) {
-        for (const auto [type, k, m] : {std::tuple{GGML_TYPE_Q4_0, 7680, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 2048},
-                                        std::tuple{GGML_TYPE_Q4_K, 2048, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 1536},
-                                        std::tuple{GGML_TYPE_Q4_0, 4096, 1536}}) {
+        for (const auto [type, k, m] :
+             {std::tuple{GGML_TYPE_Q4_0, 7680, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 2048},
+              std::tuple{GGML_TYPE_Q4_K, 2048, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 1536},
+              std::tuple{GGML_TYPE_Q4_0, 4096, 1536}, std::tuple{GGML_TYPE_Q4_0, 2048, 512}}) {
             auto context = recording_context();
             context->batch_compute_passes = false;
             auto & caps = context->global_ctx->capabilities;

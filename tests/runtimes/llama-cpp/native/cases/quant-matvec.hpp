@@ -398,6 +398,40 @@ size_t run(ggml_webgpu_shader_lib & library, ggml_webgpu_shader_lib & scalar, co
             require(!adjacent.eligible(), "New shape does not admit neighboring row counts");
         }
     }
+    // Fixed-width 512-row admission is intentionally unavailable to requested16.
+    for (const uint32_t sg : {16u, 32u}) {
+        Fixture f(GGML_TYPE_Q4_0, 2048, 512);
+        f.min_sg = f.max_sg = sg;
+        require(!f.eligible() && f.select() == sg, "Q4_0 512 rows is fixed-width only");
+        factory(f, true, false, {});
+        require(!f.select(true, false) && !f.select(false, true), "MMVQ and source overlap fall back");
+        for (const int axis : {2, 3}) {
+            Fixture batched(GGML_TYPE_Q4_0, 2048, 512);
+            batched.min_sg = batched.max_sg = sg;
+            batched.a.ne[axis] = batched.x.ne[axis] = batched.dst.ne[axis] = 2;
+            require(!batched.select(), "Both batch axes remain excluded");
+        }
+        for (const int64_t rows : {511, 513}) {
+            Fixture other(GGML_TYPE_Q4_0, 2048, rows);
+            other.min_sg = other.max_sg = sg;
+            require(!other.select(), "Adjacent M stays on canonical path");
+        }
+        for (const int64_t k : {2016, 2080}) {
+            Fixture other(GGML_TYPE_Q4_0, k, 512);
+            other.min_sg = other.max_sg = sg;
+            require(!other.select(), "Adjacent complete-block K stays canonical");
+        }
+        Fixture other_type(GGML_TYPE_Q4_K, 2048, 512);
+        other_type.min_sg = other_type.max_sg = sg;
+        require(!other_type.select(), "Q4_K 512 rows stays canonical");
+        Fixture other_column(GGML_TYPE_Q4_0, 2048, 512);
+        other_column.min_sg = other_column.max_sg = sg;
+        other_column.x.ne[1] = other_column.dst.ne[1] = 2;
+        require(!other_column.select(), "Multiple columns stay canonical");
+        Fixture unsupported(GGML_TYPE_Q4_0, 2048, 512);
+        unsupported.subgroups = false;
+        require(!unsupported.select(), "Subgroup capability remains required");
+    }
     for (const auto [type, k] :
          {std::pair{GGML_TYPE_Q4_0, 2016}, std::pair{GGML_TYPE_Q4_0, 2080}, std::pair{GGML_TYPE_Q4_0, 7648},
           std::pair{GGML_TYPE_Q4_0, 7712}, std::pair{GGML_TYPE_Q4_K, 1792}, std::pair{GGML_TYPE_Q4_K, 2304}}) {

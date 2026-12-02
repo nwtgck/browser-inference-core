@@ -18,6 +18,7 @@ test('concrete normal/profile recipes preserve order and isolate dedicated templ
     assert.ok(patches.findIndex(patch => patch.file === 'llama-sampler-single-sync.patch') < patches.findIndex(patch => patch.file.includes('matmul-vec4-layout')));
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-iq3s-row-split.patch')?.target, 'iq3s');
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-indexed-iq2-s-field-loads.patch')?.target, 'iq3s');
+    assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-indexed-iq3-xxs-selected-code.patch')?.target, 'iq3s');
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-aligned-word-load.patch')?.target, 'word-template');
   }
   assert.equal(normal.some(patch => patch.file.endsWith('-profile.patch')), false);

@@ -1151,6 +1151,18 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Validation and limits** Check each field against independent GGML references. Verify emitted shaders and binding metadata for independent, cooperative, and split-weight cases. Software timing covers reduced resident expert counts and requires a dynamic subgroup control before comparison.
 - **Removal** Keep the existing accumulator if the gain does not reproduce or retire this patch when upstream emits equivalent field loads.
 
+## Selected code loads for independent indexed IQ3_XXS decode
+
+- **Patch** `ggml-webgpu-indexed-iq3-xxs-selected-code.patch` for llama.cpp `7dca4a8daa`.
+- **Scope** Read the four IQ3_XXS code bytes used by each lane of the independent indexed matvec. The lane still reads the full packed signs and scale word and accumulates its results in the original order.
+- **Integration** Apply to the derived indexed accumulator in normal and profiling modes. Review the 98-byte block layout, subgroup lane mapping, and indexed word loader on upstream updates.
+- **Validation and limits** Verify emitted shaders and binding metadata for single
+  and split weights. Compare output bits and guards in software WebGPU with a
+  compact synthetic bank and with selected experts at their original offsets
+  in a three-binding E512 bank. Real-weight and physical-device throughput
+  remain unmeasured.
+- **Removal** Retire when upstream emits the selected code load in the independent indexed accumulator.
+
 ## Independent IQ3 four-row loop splitting
 
 - **Patch:** `ggml-webgpu-iq3s-row-split.patch`.
@@ -1977,6 +1989,21 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   Physical GPU throughput and model timing need separate measurements.
   Remove this stage when upstream admits these projections with equivalent
   numerical behavior and device performance.
+
+## Independent subgroups for the Q4_0 512-row projection
+
+- **Patch** `ggml-webgpu-q4-zero-512-subgroup.patch` against llama.cpp
+  `7dca4a8daa`, after the existing Q4 selector and requested-width stages.
+- **Scope** Reuse the existing independent Q4_0 matvec for K2048/M512,
+  N1 and singleton batch, only for fixed advertised subgroup width 16 or 32.
+  Variable-width devices keep the cooperative path for this shape, including
+  devices with optional subgroup size control. Existing ordinary matvec,
+  layout, alias and resource checks apply.
+- **Validation and removal** Verify selector and encoded parameters in normal
+  and profile providers and compare actual emitted WGSL on a device with an
+  independent reference. Physical-device and full-model performance are not
+  established by software replay. Remove when upstream offers equivalent
+  selection and validated device behavior.
 
 ## Aligned shared byte-to-word loaders
 

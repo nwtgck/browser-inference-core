@@ -1163,6 +1163,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-indexed-iq3-xxs-selected-code.patch',
+    target: 'iq3s',
+    reason: 'Read the selected packed code word in independent indexed IQ3_XXS decode.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-indexed-iq4-paired-half.patch',
     target: 'llama-webgpu',
     reason: 'stage complete IQ4_NL expert tiles with paired nibbles and checked half arithmetic',
@@ -1896,6 +1903,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
       'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl',
       'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl',
     ],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-q4-zero-512-subgroup.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse fixed independent subgroups for the compact Q4_0 output projection.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
 ];

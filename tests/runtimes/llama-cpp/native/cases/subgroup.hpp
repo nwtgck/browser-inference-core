@@ -240,6 +240,24 @@ static void q4_narrow_requests() {
     }
 }
 
+static void q4_512_requested_fallback() {
+    Fixture f(GGML_TYPE_Q4_0);
+    f.a.ne[0] = f.x.ne[0] = 2048;
+    f.a.ne[1] = f.dst.ne[0] = 512;
+    auto context = f.context(8, 32, true);
+    BICORE_CHECK(!ggml_webgpu_q4_requested_subgroup_size(context, false, false));
+    const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(context, false, false);
+    BICORE_CHECK(!key.subgroup_size && !key.requested_subgroup_size);
+    auto ctx = recording_context();
+    const auto original = ctx->shader_lib->get_mul_mat_vec_pipeline(context, false, false);
+    context.subgroup_size_control_enabled = false;
+    const auto canonical = ctx->shader_lib->get_mul_mat_vec_pipeline(context, false, false);
+    BICORE_CHECK(original.pipeline.Get() == canonical.pipeline.Get());
+    BICORE_CHECK(decisions(original).logical_subgroup_size == 0 && decisions(original).requested_subgroup_size == 0 &&
+                 decisions(original).outputs_per_wg == 4);
+    BICORE_CHECK(futures.empty());
+}
+
 static void q6(const std::filesystem::path & output) {
     Fixture f(GGML_TYPE_Q6_K);
     f.a.ne[1] = f.dst.ne[0] = 2048;
@@ -380,6 +398,7 @@ static void q6(const std::filesystem::path & output) {
 static void all(const std::filesystem::path & output) {
     requests(output);
     q4_narrow_requests();
+    q4_512_requested_fallback();
     q6(output);
 }
 } // namespace subgroup_cases

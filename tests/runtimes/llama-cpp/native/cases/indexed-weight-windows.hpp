@@ -235,6 +235,7 @@ static void all() {
     check_encoded(iq3_xxs_two, 1);
     check_encoded(iq3_xxs_two, 14, true, true);
     check_encoded(iq3_xxs_two, 14, true, true, 10496);
+    check_encoded(iq3_xxs_three, 1, true, false, 32768, 96 * 1024 * 1024);
     check_encoded(iq3_xxs_three, 128, true, true, 32768, 96 * 1024 * 1024);
     check_encoded(iq3_s_three, 1);
     check_encoded(iq3_s_three, 1, false);
