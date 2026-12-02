@@ -259,17 +259,27 @@ static void complete_scope() {
     callback.mapped().complete();
 }
 
-static void lifecycle(uint32_t stride, bool reject) {
+static void lifecycle(uint32_t stride, bool reject, uint32_t cold_batch_size) {
     BICORE_CHECK(spontaneous_scopes.empty());
     Fixture fixture(Guard::none, stride, 2);
+    fixture.gpu.context->global_ctx->command_submit_batch_size = cold_batch_size;
     const auto original_pushes = pushes;
+    std::vector<unsigned> submissions_at_creation;
+    resources.before_compute_pipeline_create = [&](const std::string & label) {
+        if (label.starts_with("mul_mat_id_iq3s_hybrid_")) {
+            submissions_at_creation.push_back(commands.submissions);
+        }
+    };
     if (reject) {
         resources.buffer_error = [](uint64_t bytes) {
             return bytes == 24 ? WGPUErrorType_OutOfMemory : WGPUErrorType_NoError;
         };
     }
     fixture.ordinary(10);
+    resources.before_compute_pipeline_create = {};
     resources.buffer_error = {};
+    const std::vector<unsigned> expected_submissions{1, 1, 1};
+    BICORE_CHECK(submissions_at_creation == expected_submissions);
     BICORE_CHECK(pushes == original_pushes + 3 && spontaneous_scopes.size() == 3 && commands.buffers_created == 2);
     complete_scope();
     fixture.ordinary(10);
@@ -299,9 +309,10 @@ static void lifecycle(uint32_t stride, bool reject) {
 }
 
 static void all() {
-    lifecycle(512, false);
-    lifecycle(10, false);
-    lifecycle(512, true);
+    // Exercise both the tail submit and an early batch submit.
+    lifecycle(512, false, 64);
+    lifecycle(10, false, 3);
+    lifecycle(512, true, 64);
     for (const auto guard : {Guard::mixed_quant, Guard::separate_input, Guard::separate_ids, Guard::per_expert_input,
                              Guard::short_batch, Guard::exposed, Guard::direct_reader, Guard::view_reader,
                              Guard::split_graph, Guard::shared_limit, Guard::invocation_limit, Guard::size_x_limit,

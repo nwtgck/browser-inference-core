@@ -1,7 +1,7 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -461,6 +461,12 @@
+@@ -461,6 +461,14 @@
  
  typedef std::shared_ptr<webgpu_global_context_struct> webgpu_global_context;
  
@@ -11,28 +11,39 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    wgpu::Buffer dispatch_args;
 +};
 +
++enum class webgpu_iq3s_prefill_graph_state { cold, issue_after_submit, fallback, ready };
++
  // All the base objects needed to run operations on a WebGPU device
  struct webgpu_context_struct {
      // Points to global instances owned by ggml_backend_webgpu_reg_context
-@@ -468,6 +474,8 @@
+@@ -468,6 +476,8 @@
      // Stable for all indexed nodes in one graph encode.
      const wgpu::Buffer *     graph_indexed_live_grid_args = nullptr;
      bool                     graph_may_issue_indexed_live_grid = false;
 +    std::optional<ggml_webgpu_optional::Attempt<webgpu_iq3s_prefill_resources>> iq3s_prefill;
-+    bool graph_iq3s_prefill_ready = false;
++    webgpu_iq3s_prefill_graph_state graph_iq3s_prefill = webgpu_iq3s_prefill_graph_state::cold;
  
      std::unique_ptr<ggml_webgpu_shader_lib> shader_lib;
  
-@@ -851,7 +859,7 @@
+@@ -841,7 +851,7 @@
+     }
+ };
+ 
+-template<class Dispatch, class Launch = webgpu_dispatch_direct>
++template<size_t InlineCapacity = 2, class Dispatch, class Launch = webgpu_dispatch_direct>
+ static webgpu_encoded_op ggml_backend_webgpu_build_impl(webgpu_context & ctx, const Dispatch * dispatches,
+                                                         size_t dispatch_count, const Launch & launch = {}) {
+     ctx->shader_lib->require_healthy_device();
+@@ -851,7 +861,7 @@
          size_t offset;
      };
      // Keep single dispatches and two-dispatch batches (such as MMVQ) local.
 -    std::array<dispatch_state, 2> local_states;
-+    std::array<dispatch_state, 3> local_states;
++    std::array<dispatch_state, InlineCapacity> local_states;
      std::vector<dispatch_state> batch_states;
      result.num_kernels = dispatch_count;
      // Invalid oversized batches still fail at the existing arena guard without
-@@ -6499,6 +6507,7 @@
+@@ -6499,6 +6509,7 @@
  #include "ggml-webgpu-rms-scale-mul.hpp"
  #include "ggml-webgpu-dense-q4-swiglu.hpp"
  #include "ggml-webgpu-iq3s-coacc.hpp"
@@ -40,7 +51,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  #include "ggml-webgpu-q4-geglu.hpp"
  #include "ggml-webgpu-q4-prefill-geglu.hpp"
  #include "ggml-webgpu-q8-sigmoid-mul.hpp"
-@@ -6582,6 +6591,11 @@
+@@ -6582,6 +6593,11 @@
          return node && !ggml_is_empty(node) && (node->flags & GGML_TENSOR_FLAG_COMPUTE) != 0;
      };
      if (created && !refresh_after_pipeline()) { return std::nullopt; }
@@ -52,14 +63,41 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      if (node->op == GGML_OP_MUL_MAT && node->ne[1] == webgpu_q4_prefill_geglu::n) {
          bool prefill_created = false;
          if (auto fused = webgpu_q4_prefill_geglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, prefill_created)) {
-@@ -6858,6 +6872,7 @@
+@@ -6858,11 +6874,16 @@
  
      ctx->graph_indexed_live_grid_args = ggml_webgpu_snapshot_indexed_live_grid_args(
          *ctx->global_ctx, ctx->graph_may_issue_indexed_live_grid);
-+    ctx->graph_iq3s_prefill_ready = webgpu_iq3s_prefill::snapshot(ctx);
++    ctx->graph_iq3s_prefill = webgpu_iq3s_prefill::snapshot(ctx);
      WEBGPU_CPU_PROFILE_TOTAL_START(graph_compute);
      ctx->bind_group_cache.begin_graph(ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed));
  
+     uint32_t num_batched_kernels  = 0;
+     uint32_t num_inflight_batches = 0;
++    const auto submit_graph_batch = [&](const wgpu::CommandBuffer & commands) {
++        ggml_backend_webgpu_submit_commands(ctx, commands, num_inflight_batches);
++        webgpu_iq3s_prefill::issue_after_submit(ctx);
++    };
+     bool     contains_set_rows    = false;
+     int      num_encoded_ops      = 1;
+     int      node_idx             = 0;
+@@ -6900,7 +6921,7 @@
+ #ifdef GGML_WEBGPU_BATCH_PARAM_UPLOADS
+             ctx->param_arena.flush(ctx->global_ctx->queue);
+ #endif
+-            ggml_backend_webgpu_submit_commands(ctx, batch_commands, num_inflight_batches);
++            submit_graph_batch(batch_commands);
+ 
+             // reset state for next batch
+             ctx->shader_lib->require_healthy_device();
+@@ -6935,7 +6956,7 @@
+ #ifdef GGML_WEBGPU_BATCH_PARAM_UPLOADS
+         ctx->param_arena.flush(ctx->global_ctx->queue);
+ #endif
+-        ggml_backend_webgpu_submit_commands(ctx, batch_commands, num_inflight_batches);
++        submit_graph_batch(batch_commands);
+         ctx->param_arena.reset();
+     }
+     ctx->active_command_encoder = nullptr;
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
@@ -78,7 +116,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp b/ggml/src/ggml-w
 new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp
-@@ -0,0 +1,279 @@
+@@ -0,0 +1,288 @@
 +#pragma once
 +
 +#include "ggml-webgpu-checked-tensor-binding.hpp"
@@ -90,6 +128,7 @@ new file mode 100644
 +
 +using namespace webgpu_checked_tensor_binding;
 +using ggml_webgpu_optional::Outcome;
++using graph_state = webgpu_iq3s_prefill_graph_state;
 +
 +constexpr uint32_t k = 2560, m = 640, tokens = 128, experts = 512, routes = 10;
 +constexpr uint32_t row_groups = m / 128;
@@ -121,10 +160,11 @@ new file mode 100644
 +static bool supports(const webgpu_context & ctx) {
 +    const auto & limits = ctx->global_ctx->capabilities.limits;
 +    const uint32_t alignment = limits.minStorageBufferOffsetAlignment;
-+    return alignment >= sizeof(uint32_t) && std::has_single_bit(alignment) &&
-+           layout(alignment).bytes <= SIZE_MAX &&
-+           limits.maxBufferSize >= std::max<uint64_t>(layout(alignment).bytes, dispatch_bytes) &&
-+           limits.maxStorageBufferBindingSize >= descriptor_bytes &&
++    const uint64_t bank_bytes = uint64_t(ggml_row_size(GGML_TYPE_IQ3_S, k)) * m * experts;
++    if (alignment < sizeof(uint32_t) || !std::has_single_bit(alignment) ||
++        limits.maxStorageBufferBindingSize < bank_bytes) { return false; }
++    const uint64_t routing_bytes = layout(alignment).bytes;
++    return routing_bytes <= SIZE_MAX && limits.maxBufferSize >= std::max(bank_bytes, routing_bytes) &&
 +           limits.maxComputeInvocationsPerWorkgroup >= workgroup_size &&
 +           limits.maxComputeWorkgroupSizeX >= workgroup_size &&
 +           limits.maxComputeWorkgroupStorageSize >= shared_bytes &&
@@ -191,9 +231,7 @@ new file mode 100644
 +    const int indices[] = {index, index + 1, index + 2};
 +    const int outputs[] = {index + 2};
 +    const ggml_op ops[] = {GGML_OP_MUL_MAT_ID, GGML_OP_MUL_MAT_ID, GGML_OP_GLU};
-+    if (!ggml_can_fuse_subgraph_ext(&graph, indices, operations, ops, outputs, 1) ||
-+        views.contains(gate) || views.contains(up) ||
-+        views.has_other_matmul_consumer(gate, output) || views.has_other_matmul_consumer(up, output)) {
++    if (!ggml_can_fuse_subgraph_ext(&graph, indices, operations, ops, outputs, 1)) {
 +        return std::nullopt;
 +    }
 +
@@ -213,6 +251,10 @@ new file mode 100644
 +            if (bindings_overlap(**it, **prev)) { return std::nullopt; }
 +        }
 +    }
++    if (views.contains(gate) || views.contains(up) ||
++        views.has_other_matmul_consumer(gate, output) || views.has_other_matmul_consumer(up, output)) {
++        return std::nullopt;
++    }
 +    result.ids_stride = ids->nb[1] / sizeof(uint32_t);
 +    return result;
 +}
@@ -225,13 +267,13 @@ new file mode 100644
 +
 +// Snapshot availability once per graph. The first eligible graph uses its
 +// ordinary kernels even if all scope callbacks run during that encode.
-+static bool snapshot(webgpu_context & ctx) {
++static graph_state snapshot(webgpu_context & ctx) {
 +    auto & attempt = ctx->iq3s_prefill;
-+    if (!attempt) { return false; }
++    if (!attempt) { return graph_state::cold; }
 +    if (attempt->outcome == Outcome::pending) {
 +        if (std::any_of(attempt->scopes.begin(), attempt->scopes.end(), [](const auto & scope) {
 +                return !scope->done.load(std::memory_order_acquire);
-+            })) { return false; }
++            })) { return graph_state::fallback; }
 +        ggml_webgpu_optional::finish_optional(*attempt, ctx->global_ctx->optional_device->control, valid);
 +        if (attempt->outcome == Outcome::terminal) {
 +            GGML_ABORT("ggml_webgpu: IQ3_S prefill scope completion failed (reason %d)", int(attempt->fatal));
@@ -241,10 +283,14 @@ new file mode 100644
 +            attempt->pipeline = {};
 +        }
 +    }
-+    return attempt->outcome == Outcome::ready;
++    return attempt->outcome == Outcome::ready ? graph_state::ready : graph_state::fallback;
 +}
 +
-+static void issue(webgpu_context & ctx) {
++static void issue_after_submit(webgpu_context & ctx) {
++    if (ctx->graph_iq3s_prefill != graph_state::issue_after_submit) { return; }
++    // Queue ordinary work first so it can run during synchronous creation.
++    // Only a later graph can select the finished bundle.
++    ctx->graph_iq3s_prefill = graph_state::fallback;
 +    auto & global = *ctx->global_ctx;
 +    struct ops {
 +        using Pipeline = webgpu_iq3s_prefill_resources;
@@ -309,11 +355,12 @@ new file mode 100644
 +
 +static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
 +                                               webgpu_fusion_view_sources & views, int & consumed) {
-+    if (ctx->iq3s_prefill && !ctx->graph_iq3s_prefill_ready) { return std::nullopt; }
++    const auto state = ctx->graph_iq3s_prefill;
++    if (state == graph_state::fallback || state == graph_state::issue_after_submit) { return std::nullopt; }
 +    const auto dispatch = plan(ctx, graph, index, views);
 +    if (!dispatch) { return std::nullopt; }
-+    if (!ctx->graph_iq3s_prefill_ready) {
-+        issue(ctx);
++    if (state == graph_state::cold) {
++        ctx->graph_iq3s_prefill = graph_state::issue_after_submit;
 +        return std::nullopt;
 +    }
 +
@@ -350,7 +397,7 @@ new file mode 100644
 +        {resources.pipelines[1], main_params, short_entries, {0, 0}},
 +        {resources.pipelines[2], main_params, dense_entries, {0, 0}},
 +    }};
-+    auto encoded = ggml_backend_webgpu_build_impl(ctx, dispatches.data(), dispatches.size(),
++    auto encoded = ggml_backend_webgpu_build_impl<3>(ctx, dispatches.data(), dispatches.size(),
 +                                                  launch{resources.dispatch_args});
 +    GGML_ASSERT(encoded.num_kernels == dispatches.size());
 +    consumed = operations;

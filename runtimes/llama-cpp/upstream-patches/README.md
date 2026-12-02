@@ -2022,8 +2022,9 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   kernel shares X staging across projections. Both write the final SwiGLU
   output. Routing uses about 18 KiB of reusable scratch at 256-byte alignment
   and a 24-byte indirect argument buffer per eligible backend context.
-  Scope results are checked at graph boundaries. Pending or rejected
-  initialization keeps the ordinary sequence.
+  Create the bundle after the first eligible ordinary batch has been queued.
+  Check scope results at graph boundaries. The first graph and graphs with
+  pending or rejected initialization use the ordinary sequence.
 - **Validation and removal** Check prepared normal and profile sources, native
   graph admission and dispatch, and emitted shader outputs against the ordinary
   sequence for mixed, short-only and masked routing. Measure model prefill

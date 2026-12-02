@@ -156,6 +156,7 @@ struct ResourceObserver {
     unsigned buffers_released = 0, pipelines_released = 0;
     unsigned buffer_size_queries = 0, buffer_usage_queries = 0;
     std::function<void(WGPUBuffer)> before_buffer_destroy;
+    std::function<void(const std::string &)> before_compute_pipeline_create;
     GroupFailure group_failure = GroupFailure::none;
     bool reject_indirect_buffer = false;
     std::function<WGPUErrorType(uint64_t)> buffer_error;
@@ -625,12 +626,16 @@ WGPUShaderModule wgpuDeviceCreateShaderModule(WGPUDevice, const WGPUShaderModule
 }
 WGPUComputePipeline wgpuDeviceCreateComputePipeline(WGPUDevice device,
                                                     const WGPUComputePipelineDescriptor * descriptor) {
+    auto label = text(descriptor->label);
+    if (resources.before_compute_pipeline_create) {
+        resources.before_compute_pipeline_create(label);
+    }
     if (inject != WGPUErrorType_NoError) {
         BICORE_CHECK(!device->scopes.empty());
         device->scopes.back().second = inject;
         inject = WGPUErrorType_NoError;
     }
-    return new WGPUComputePipelineImpl{1, ++created, descriptor->compute.module->code, text(descriptor->label)};
+    return new WGPUComputePipelineImpl{1, ++created, descriptor->compute.module->code, std::move(label)};
 }
 void wgpuDevicePushErrorScope(WGPUDevice device, WGPUErrorFilter filter) {
     ++pushes;
