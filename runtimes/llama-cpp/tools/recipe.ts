@@ -1873,6 +1873,19 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-q4-prefill-geglu.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse prefill input tiles across paired Q4_0 projections and GEGLU.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/q4_prefill_geglu.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

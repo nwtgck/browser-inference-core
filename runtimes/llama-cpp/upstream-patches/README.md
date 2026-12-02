@@ -2423,6 +2423,30 @@ transpose with equivalent precision and dispatch behavior.
 - **Removal:** retire the extension when upstream supplies an equivalent BF16
   geometry. Review its conversion, accumulation order and dispatch on pin changes.
 
+## Q4_0 GEGLU prefill projection fusion
+
+- **Patch** `ggml-webgpu-q4-prefill-geglu.patch` against llama.cpp
+  `7dca4a8daa`, applied after the optional matvec fusion overlays in both
+  WebGPU recipes.
+- **Scope** Fuse two dense Q4_0 × F32 projections of the same input and
+  split GEGLU for K2560/M10240/N128, one batch and default precision. The
+  fused dispatch computes 64 × 32 output tiles with 64 invocations and
+  10,240 bytes of workgroup storage. It shares the F16 input tile and
+  accumulates each projection in F32 in ascending K order.
+- **Contract** Keep the separate operations when either projection has an
+  external reader, tensor storage overlaps, aligned weight prefixes differ,
+  the device uses subgroup matrix kernels, limits are insufficient, or the
+  optional pipeline is rejected. On cold creation, recheck the live graph,
+  input bindings and readers before using the selected pipeline. Index live
+  projection readers lazily for eligible graphs, including graphs with a
+  warm pipeline. The fused dispatch adds no persistent GPU allocation or
+  weight copy.
+- **Validation and removal** Check both provider modes for dispatch selection,
+  binding offsets and sizes, cold graph changes and fallback. Compare all
+  outputs and buffer guards against separate operations in software WebGPU.
+  Physical-device and full-model prefill time require separate measurement.
+  Remove when upstream supplies equivalent checked projection fusion.
+
 ## Dense Q4_K SwiGLU projection fusion
 
 - **Patches** `ggml-webgpu-dense-q4-swiglu.patch` against llama.cpp `c212d25ad`
