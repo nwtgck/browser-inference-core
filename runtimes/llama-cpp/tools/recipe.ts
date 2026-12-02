@@ -1971,6 +1971,12 @@ export const modelPatches = {
     reason: 'Stage grammar candidate codepoints together and reject impossible ASCII starts before decoding.',
     files: ['src/llama-grammar.cpp'],
   },
+  kvMaskDecodeReuse: {
+    file: 'llama-kv-mask-decode-reuse.patch',
+    target: 'llama',
+    reason: 'Allocate attention mask row reuse state only when multiple queries in a stream can use it.',
+    files: ['src/llama-kv-cache.cpp'],
+  },
   gemma4SingleOutputRow: {
     file: 'gemma4-single-output-row.patch',
     target: 'llama',

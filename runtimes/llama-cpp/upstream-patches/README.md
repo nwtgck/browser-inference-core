@@ -3320,6 +3320,18 @@ transpose with equivalent precision and dispatch behavior.
   full-model performance require separate measurement. Remove when upstream
   provides an equivalent shared tile for the same layout.
 
+## Attention mask row reuse on the host
+
+- **Patch** `llama-kv-mask-decode-reuse.patch` against llama.cpp `7dca4a8daa`.
+- **Scope** Single-query streams and ALiBi masks skip constructing the map and
+  column lists used to reuse mask rows. Multiple queries in the same stream
+  without ALiBi keep the existing reuse path. KV storage and mask values are unchanged.
+- **Validation** Compare F16 and F32 masks against a scalar reference and check
+  heap allocations for single-query and ALiBi cases. Cover sliding windows,
+  indexed columns, spatial positions, and an independent first row per sequence.
+- **Removal** Drop this overlay when upstream avoids bookkeeping where no query
+  can reuse it.
+
 ## Direct SG16 vector attention query pairs
 
 - **Patch** `ggml-webgpu-vec-pair-qk.patch` against llama.cpp `7dca4a8daa`.

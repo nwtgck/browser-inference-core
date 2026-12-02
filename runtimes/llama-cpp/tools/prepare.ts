@@ -223,6 +223,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.inklingLoopMix }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.gemma4SingleOutputRow }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.grammarCandidateStaging }));
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.kvMaskDecodeReuse }));
       switch (target) {
       case 'wasm':
         for (const patch of wasmCpuPatches) {

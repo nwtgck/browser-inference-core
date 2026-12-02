@@ -53,6 +53,14 @@ mtmd_contract(mtmd-borrowed "../mtmd-borrowed.cpp" "../support/allocation-fault.
     $<TARGET_OBJECTS:native-mtmd> $<TARGET_OBJECTS:native-mtmd-model> $<TARGET_OBJECTS:native-mtmd-subcontext>)
 add_test(NAME mtmd-borrowed COMMAND mtmd-borrowed)
 
+add_executable(kv-attn-mask "../kv-attn-mask.cpp" "../support/allocation-fault.cpp")
+target_include_directories(kv-attn-mask PRIVATE "${LCB_PREPARED_SOURCE}/src"
+    "${LCB_PREPARED_SOURCE}/include" "${LCB_PREPARED_SOURCE}/ggml/src")
+target_compile_options(kv-attn-mask PRIVATE -ffunction-sections -fdata-sections)
+target_link_options(kv-attn-mask PRIVATE -Wl,--gc-sections)
+target_link_libraries(kv-attn-mask PRIVATE ggml-base)
+add_test(NAME kv-attn-mask COMMAND kv-attn-mask)
+
 mtmd_contract(mtmd-entry "../mtmd-entry.cpp"
     $<TARGET_OBJECTS:native-mtmd> $<TARGET_OBJECTS:native-mtmd-model> $<TARGET_OBJECTS:native-mtmd-subcontext>
     $<TARGET_OBJECTS:native-mtmd-audio> $<TARGET_OBJECTS:native-mtmd-image>)

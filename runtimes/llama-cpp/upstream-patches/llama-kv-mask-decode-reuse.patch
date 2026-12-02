@@ -1,0 +1,97 @@
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -11,6 +11,7 @@
+ #include <cstring>
+ #include <limits>
+ #include <map>
++#include <optional>
+ #include <stdexcept>
+ #include <unordered_map>
+ 
+@@ -1748,10 +1749,19 @@
+         seq_first[seq_id]   = std::min(seq_first[seq_id],   i);
+     }
+ 
++    struct reuse_state {
++        std::unordered_map<llama_seq_id, uint32_t>              seq_srct;
++        std::unordered_map<llama_seq_id, std::vector<uint32_t>> seq_idxs;
++    };
++    // Reuse is scoped to one stream and ALiBi always needs a fresh mask.
++    const bool reuse_rows = !alibi && n_tps > 1;
++
+     for (uint32_t s = 0; s < n_stream; ++s) {
+         // bookkeeping of the KQ mask cells that could change for other tokens of the same sequence
+-        std::unordered_map<llama_seq_id, uint32_t>              seq_srct;
+-        std::unordered_map<llama_seq_id, std::vector<uint32_t>> seq_idxs;
++        std::optional<reuse_state> reuse;
++        if (reuse_rows) {
++            reuse.emplace();
++        }
+ 
+         const int32_t * rows = rows_all ? rows_all + s*n_kv : nullptr;
+ 
+@@ -1782,9 +1792,11 @@
+             // ref:  https://github.com/ggml-org/llama.cpp/pull/18842
+             bool prev = false;
+ 
+-            auto & idxs = seq_idxs[seq_id];
+-
+-            if (!alibi) {
++            std::vector<uint32_t> * idxs = nullptr;
++
++            if (reuse_rows) {
++                idxs = &reuse->seq_idxs[seq_id];
++                auto & seq_srct = reuse->seq_srct;
+                 if (seq_srct.find(seq_id) != seq_srct.end()) {
+                     const uint32_t srct = seq_srct[seq_id];
+ 
+@@ -1794,8 +1806,8 @@
+ 
+                     prev = true;
+                 } else {
+-                    idxs.clear();
+-                    idxs.reserve(ubatch->n_tokens + n_swa + 32);
++                    idxs->clear();
++                    idxs->reserve(ubatch->n_tokens + n_swa + 32);
+ 
+                     seq_srct[seq_id] = i;
+                 }
+@@ -1805,15 +1817,13 @@
+                 // column of the mask
+                 uint32_t c = jj;
+ 
+-                // we have an exiting mask for this sequence -> update just seq_idxs
+-                if (!alibi) {
+-                    if (prev) {
+-                        if (jj >= idxs.size()) {
+-                            break;
+-                        }
+-
+-                        c = idxs[jj];
++                // With an existing mask, update only columns that can change.
++                if (prev) {
++                    if (jj >= idxs->size()) {
++                        break;
+                     }
++
++                    c = (*idxs)[jj];
+                 }
+ 
+                 // cell of the column, negative for padding
+@@ -1830,12 +1840,10 @@
+ 
+                 p0 = cells.pos_get(j);
+ 
+-                if (!alibi) {
+-                    if (!prev) {
+-                        // record all cells for which: p0 >= seq_pos_min[seq_id] - n_swa - 32
+-                        if (p0 + (int32_t) (n_swa + 32) >= seq_pos_min[seq_id]) {
+-                            idxs.push_back(c);
+-                        }
++                if (reuse_rows && !prev) {
++                    // record all cells for which: p0 >= seq_pos_min[seq_id] - n_swa - 32
++                    if (p0 + (int32_t) (n_swa + 32) >= seq_pos_min[seq_id]) {
++                        idxs->push_back(c);
+                     }
+                 }
+ 
