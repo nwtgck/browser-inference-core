@@ -13,6 +13,9 @@ struct Case {
     bool subgroup_matrix = false;
     size_t shared_limit = 32768;
     MaskLayout mask_layout = MaskLayout::standard;
+    uint32_t min_subgroup_size = 16;
+    uint32_t max_subgroup_size = 16;
+    int32_t indexed_mode = 0;
 };
 
 static webgpu_pipeline select(const webgpu_context & context, const Case & input) {
@@ -32,10 +35,19 @@ static webgpu_pipeline select(const webgpu_context & context, const Case & input
         }
         shader.src3 = mask;
     }
+    if (input.indexed_mode != 0) {
+        shader.dst->src[3] = shader.src3;
+        shader.dst->src[6] = ggml_new_tensor_3d(metadata.get(), GGML_TYPE_F32, 1025, shader.src0->ne[2], input.queries);
+        shader.dst->src[7] = input.indexed_mode == GGML_WEBGPU_FLASH_INDEXED_HALF_POSITIONS
+                                 ? ggml_new_tensor_1d(metadata.get(), GGML_TYPE_I32, input.keys + input.queries)
+                                 : ggml_new_tensor_2d(metadata.get(), GGML_TYPE_I32, input.keys, input.queries);
+        ggml_set_op_params_i32(shader.dst, 5, input.indexed_mode);
+    }
     shader.supports_subgroups = true;
     shader.supports_subgroup_matrix = input.subgroup_matrix;
     shader.sg_mat_m = shader.sg_mat_n = shader.sg_mat_k = 8;
-    shader.min_subgroup_size = shader.max_subgroup_size = 16;
+    shader.min_subgroup_size = input.min_subgroup_size;
+    shader.max_subgroup_size = input.max_subgroup_size;
     shader.max_wg_size = 128;
     shader.wg_mem_limit_bytes = input.shared_limit;
     return context->shader_lib->get_flash_attn_pipeline(shader, input.overlap);
@@ -47,6 +59,40 @@ static bool skips_masked_tiles(const webgpu_pipeline & pipeline) {
 
 static uint32_t kv_tile(const webgpu_pipeline & pipeline) {
     return static_cast<const ggml_webgpu_flash_attn_decisions *>(pipeline.context.get())->kv_tile;
+}
+
+static void compact_flash_query_reuse() {
+    constexpr int32_t positions = GGML_WEBGPU_FLASH_INDEXED_HALF_POSITIONS;
+    auto context = recording_context();
+    const Case target{.indexed_mode = positions};
+    const Case fixed32{.min_subgroup_size = 32, .max_subgroup_size = 32, .indexed_mode = positions};
+    const auto baseline = select(context, fixed32);
+    const auto paired = select(context, target);
+    const auto uses_reuse = [](const webgpu_pipeline & pipeline) { return pipeline.name.ends_with("_reuse_q"); };
+    BICORE_CHECK(kv_tile(baseline) == 64 && kv_tile(paired) == 64);
+    BICORE_CHECK(uses_reuse(paired) && !uses_reuse(baseline));
+    BICORE_CHECK(paired.pipeline.Get() != baseline.pipeline.Get());
+    BICORE_CHECK(select(context, target).pipeline.Get() == paired.pipeline.Get());
+    BICORE_CHECK(select(context, fixed32).pipeline.Get() == baseline.pipeline.Get());
+    const auto & code = paired.pipeline.Get()->code;
+    BICORE_CHECK(code.find("kv_count == 64u && subgroup_size == 16u && score_slots == 4u && full_subgroup") !=
+                 std::string::npos);
+    BICORE_CHECK(code.find("dots.w += dot") != std::string::npos);
+    BICORE_CHECK(code.find("dot_val += dot(vec4<f32>(qv), vec4<f32>(kv))") != std::string::npos);
+    BICORE_CHECK(code.find("dot_val += slope * f32(mask_values[slot])") != std::string::npos);
+
+    const auto variable_context = recording_context();
+    const auto variable = select(variable_context, {.max_subgroup_size = 32, .indexed_mode = positions});
+    BICORE_CHECK(variable.name.find("_tile_sg16_32") != std::string::npos && !uses_reuse(variable));
+
+    for (const auto & input : std::array{
+             Case{}, Case{.indexed_mode = GGML_WEBGPU_FLASH_INDEXED_HALF_BIAS},
+             Case{.shared_limit = 21536, .indexed_mode = positions}, Case{.queries = 31, .indexed_mode = positions},
+             Case{.keys = 767, .indexed_mode = positions}, Case{.width = 256, .indexed_mode = positions}}) {
+        const auto stock = select(context, input);
+        BICORE_CHECK(!uses_reuse(stock));
+        BICORE_CHECK(stock.pipeline.Get()->code.find("dots.w += dot") == std::string::npos);
+    }
 }
 
 static void vector_mask_dispatch(const std::filesystem::path & output) {
@@ -172,6 +218,7 @@ static void vector_mask_dispatch(const std::filesystem::path & output) {
 
 static void all(const std::filesystem::path & output) {
     vector_mask_dispatch(output);
+    compact_flash_query_reuse();
     auto context = recording_context();
     const auto short_kv = select(context, {.keys = 767});
     const auto long_kv = select(context, {.keys = 768});

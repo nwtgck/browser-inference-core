@@ -1773,6 +1773,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-flash-attn-reuse-q.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse query chunks for four independent scores in fixed SG16 compact Flash Attention tiles.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

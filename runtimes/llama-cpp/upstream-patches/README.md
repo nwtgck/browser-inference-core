@@ -2808,6 +2808,24 @@ transpose with equivalent precision and dispatch behavior.
   their recipe entries when upstream supports an equivalent position input
   with bounded allocation.
 
+### Query reuse in compact Flash Attention
+
+- **Patch** `ggml-webgpu-flash-attn-reuse-q.patch` against llama.cpp
+  `7dca4a8daa`. Apply after the compact position and scalar Flash tile overlays.
+- **Scope** Packed-position scalar attention with the existing masked-tile
+  skip, D128 K/Q and V, fixed subgroup width 16, WG128 and a selected
+  64-row KV tile. The shader checks for a complete tile and 16 active lanes.
+- **Contract** Read each query chunk once for four independent scores while
+  retaining each score's accumulation order. Keep the same masking, softmax,
+  workgroup storage, dispatch, bindings and uniforms. The cached variant
+  includes a separate key flag. Incomplete tiles and other widths use the
+  ordinary score loop.
+- **Validation and removal** Exercise cache selection and nonmatching
+  shapes in both provider modes. Compare the emitted shader on software
+  Vulkan for windowed, dense and partial attention. Physical-device and
+  full-model timing remain unmeasured. Remove when upstream provides
+  equivalent query reuse. The unpatched recipe keeps the ordinary score loop.
+
 ## Affine RMS normalization with broadcast weights
 
 - **Patch** `ggml-webgpu-rms-scale-mul.patch` against llama.cpp `07ba74babd`.
