@@ -1853,6 +1853,23 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   full grid in both vector width configurations. Remove when upstream
   provides equivalent reuse and correct dispatch for this layout.
 
+## Four-value shared staging for a dense Q2_0 projection
+
+- **Patch** `ggml-webgpu-q2-qkv-shared-k4.patch` against llama.cpp
+  `7dca4a8daa`. Apply after the dense Q2_0 selector and four-value
+  paired-half staging for Q4.
+- **Scope** The 64-row paired-half path for Q2_0 K5120/M10240/N128,
+  with the existing device, precision, shape and binding checks.
+- **Contract** Stage four F16 values per shared-memory element, preserving
+  packed weights, F16 rounding, F32 accumulation in K order, the 640
+  workgroups, 6,144-byte shared allocation and 16-word uniform. Keep a
+  distinct pipeline key. Partial inputs and existing 128-row tiles use
+  their original staging.
+- **Validation and removal** Exercise the exact shape, adjacent shapes,
+  offsets, capacity and cache reuse in both provider modes. Verify all
+  output bits and independent decoded samples on the full replay. Remove
+  the patch when upstream provides equivalent staging.
+
 ## Four-value shared staging for dense Q4_K prefill
 
 - **Patch** `ggml-webgpu-q4-prefill-shared-k4.patch` against llama.cpp

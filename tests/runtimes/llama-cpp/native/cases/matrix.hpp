@@ -205,7 +205,8 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     constexpr Shape down{17408, 5120};
     enum class Precision { automatic, accumulator, input };
     const auto run = [&](const Shape & shape, int64_t n, size_t prefix, bool overlap, bool paired, const char * capture,
-                         Precision precision = Precision::automatic, uint32_t columns_per_group = 32) {
+                         Precision precision = Precision::automatic, uint32_t columns_per_group = 32,
+                         bool shared_k4 = false, size_t activation_prefix = 0, size_t output_prefix = 0) {
         std::array<ggml_tensor, 3> tensors{};
         const std::array columns{shape.k, shape.k, shape.m};
         const std::array rows{shape.m, n, n};
@@ -221,7 +222,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
             tensor.nb[0] = ggml_type_size(tensor.type);
             tensor.nb[1] = ggml_row_size(tensor.type, tensor.ne[0]);
             tensor.nb[2] = tensor.nb[3] = tensor.nb[1] * tensor.ne[1];
-            const size_t offset = i == 0 ? prefix : 0;
+            const size_t offset = std::array{prefix, activation_prefix, output_prefix}[i];
             auto * buffer = new WGPUBufferImpl;
             buffer->logical_size = ROUNDUP_POW2(offset + ggml_nbytes(&tensor), 4);
             buffer->usage = WGPUBufferUsage_Storage;
@@ -273,8 +274,11 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                 BICORE_CHECK(false);
             }
         }
-        BICORE_CHECK(pipeline.id == dispatch.pipeline &&
-                     pipeline.name == std::string("mul_mat_reg_tile_") + ggml_type_name(shape.type) + "_f32" + suffix);
+        BICORE_CHECK(pipeline.id == dispatch.pipeline && pipeline.name == std::string("mul_mat_reg_tile_") +
+                                                                              ggml_type_name(shape.type) + "_f32" +
+                                                                              suffix + (shared_k4 ? "_k4" : ""));
+        const bool four_shared = pipeline.code.find("var<workgroup> shmem: array<vec4<f16>,") != std::string::npos;
+        BICORE_CHECK(four_shared == shared_k4);
         const uint32_t groups = (shape.m / (paired ? shape.paired_rows : 32)) * CEIL_DIV(n, columns_per_group);
         BICORE_CHECK(dispatch.x <= limits.maxComputeWorkgroupsPerDimension && dispatch.z == 1);
         BICORE_CHECK(limits.maxComputeWorkgroupsPerDimension < groups ? dispatch.y > 1
@@ -289,9 +293,33 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
             const size_t weight_bytes = prefix + shape.m * blocks_per_row * block_bytes;
             BICORE_CHECK(slot.bindings.size() == 4 && slot.bindings[0].offset == 0 &&
                          slot.bindings[0].size == ROUNDUP_POW2(weight_bytes, 4));
-            BICORE_CHECK(slot.bindings[1].offset == 0 && slot.bindings[1].size == sizeof(float) * shape.k * n);
-            BICORE_CHECK(slot.bindings[2].offset == 0 && slot.bindings[2].size == sizeof(float) * shape.m * n);
-            BICORE_CHECK(params[0] == prefix / block_bytes && params[6] == blocks_per_row);
+            BICORE_CHECK(slot.bindings[1].offset == 0 &&
+                         slot.bindings[1].size == activation_prefix + sizeof(float) * shape.k * n);
+            BICORE_CHECK(slot.bindings[2].offset == 0 &&
+                         slot.bindings[2].size == output_prefix + sizeof(float) * shape.m * n);
+            const uint32_t k = static_cast<uint32_t>(shape.k);
+            const uint32_t m = static_cast<uint32_t>(shape.m);
+            const uint32_t cols = static_cast<uint32_t>(n);
+            const uint32_t stride = static_cast<uint32_t>(blocks_per_row);
+            const std::array<uint32_t, 16> expected{
+                static_cast<uint32_t>(prefix / block_bytes),
+                static_cast<uint32_t>(activation_prefix / sizeof(float)),
+                static_cast<uint32_t>(output_prefix / sizeof(float)),
+                m,
+                cols,
+                k,
+                stride,
+                k,
+                stride * m,
+                k * cols,
+                stride * m,
+                k * cols,
+                1,
+                1,
+                1,
+                1,
+            };
+            BICORE_CHECK(params == expected);
         }
         const auto command = ctx->active_command_encoder.Finish();
         ctx->global_ctx->queue.Submit(1, &command);
@@ -339,7 +367,25 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     };
     check_shape(down, "q2-dense-down-wide", "q2-dense-down-stock");
     check_shape({6144, 5120}, "q2-dense-out-wide", "q2-dense-out-stock");
-    check_shape({5120, 10240}, "q2-dense-qkv-wide", "q2-dense-qkv-stock");
+    constexpr Shape qkv{5120, 10240};
+    const auto run_k4 = [&](size_t weight_prefix, size_t activation_prefix, size_t output_prefix,
+                            const char * capture) {
+        return run(qkv, 128, weight_prefix, false, true, capture, Precision::automatic, 32, true, activation_prefix,
+                   output_prefix);
+    };
+    const auto qkv_k4 = run_k4(18, 16, 16, "q2-prefill-k4-qkv");
+    BICORE_CHECK(qkv_k4 != wide && run_k4(0, 4, 4, nullptr) == qkv_k4);
+    BICORE_CHECK(run(qkv, 96, 0, false, true, "q2-prefill-k2-qkv-n96") == wide);
+    BICORE_CHECK(run(qkv, 95, 18, false, true, nullptr) == partial);
+    BICORE_CHECK(run(qkv, 128, 0, true, false, nullptr) != qkv_k4);
+    BICORE_CHECK(run(qkv, 128, 0, false, false, nullptr, Precision::input) == scalar);
+    --limits.maxComputeWorkgroupStorageSize;
+    BICORE_CHECK(run(qkv, 128, 0, false, false, "q2-dense-qkv-stock") == scalar);
+    ++limits.maxComputeWorkgroupStorageSize;
+    --limits.maxComputeWorkgroupSizeX;
+    BICORE_CHECK(run(qkv, 128, 0, false, false, nullptr) == scalar);
+    ++limits.maxComputeWorkgroupSizeX;
+    BICORE_CHECK(run_k4(18, 4, 4, nullptr) == qkv_k4);
     BICORE_CHECK(run({5120, 6144}, 128, 0, false, true, "q2-dense-ssm-gate128") == wide);
     BICORE_CHECK(run({5120, 12288}, 39, 0, false, true, "q2-dense-attn-q39") == partial);
     BICORE_CHECK(run(down, 114, 0, false, true, "q2-dense-down114") == partial);
@@ -422,7 +468,8 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 128;
     limits.maxComputeWorkgroupStorageSize = 10240;
     const auto gate_wide = run(gate_m128, 128, 0, false, true, "q2-dense-wide-m128");
-    BICORE_CHECK(gate_wide != wide && run(gate_m128, 128, 18, false, true, nullptr) == gate_wide);
+    BICORE_CHECK(gate_wide != wide && gate_wide != qkv_k4 &&
+                 run(gate_m128, 128, 18, false, true, nullptr) == gate_wide);
     BICORE_CHECK(run(down_m128, 128, 18, false, true, "q2-dense-down-m128") == gate_wide);
     --limits.maxComputeWorkgroupStorageSize;
     BICORE_CHECK(run(gate, 128, 0, false, true, nullptr) == wide);
@@ -437,7 +484,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(gate, 95, 0, false, true, nullptr) == partial);
     BICORE_CHECK(run(down, 127, 18, false, true, nullptr) == partial);
     BICORE_CHECK(run(down, 129, 0, false, false, nullptr) == scalar);
-    BICORE_CHECK(run({5120, 10240}, 128, 0, false, true, nullptr) == wide);
+    BICORE_CHECK(run_k4(18, 4, 4, nullptr) == qkv_k4);
     BICORE_CHECK(run({6144, 5120}, 128, 0, false, true, nullptr) == wide);
     BICORE_CHECK(run(gate, 128, 0, false, false, nullptr, Precision::accumulator) == scalar);
     BICORE_CHECK(run(gate_m128, 128, 0, false, true, nullptr) == gate_wide);
@@ -1003,6 +1050,12 @@ static void all(const std::filesystem::path & output) {
     auto q4_zero_pairs = q4_zero_key;
     q4_zero_pairs.dense_q4_shared_k4 = false;
     BICORE_CHECK(!(q4_zero_key == q4_zero_pairs));
+    Key q2_pairs{}, q2_k4{}, q2_m128{};
+    q2_pairs.src0_type = q2_k4.src0_type = q2_m128.src0_type = GGML_TYPE_Q2_0;
+    q2_pairs.shared_mode = q2_k4.shared_mode = Key::quant_shared_mode::half_pairs_m8;
+    q2_m128.shared_mode = Key::quant_shared_mode::half_pairs_q2_m128;
+    q2_k4.dense_q2_shared_k4 = true;
+    BICORE_CHECK(!(q2_pairs == q2_k4) && !(q2_k4 == q2_m128) && !(q2_k4 == q4_zero_key));
     std::cout << "matrix factory/dispatch cases passed: " << cases.size() << " in each order\n";
 }
 } // namespace matrix_cases

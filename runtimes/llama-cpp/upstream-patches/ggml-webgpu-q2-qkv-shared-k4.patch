@@ -1,0 +1,130 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1984,6 +1984,7 @@
+     bool      packed_direct;
+     bool      dense_row_windows;
+     bool      dense_q4_shared_k4 = false;
++    bool      dense_q2_shared_k4 = false;
+ 
+     bool operator==(const ggml_webgpu_mul_mat_pipeline_key & other) const {
+         return src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
+@@ -1991,7 +1992,8 @@
+                small_m_tile == other.small_m_tile && shared_mode == other.shared_mode &&
+                packed_half == other.packed_half && packed_short_n == other.packed_short_n &&
+                packed_direct == other.packed_direct &&
+-               dense_row_windows == other.dense_row_windows && dense_q4_shared_k4 == other.dense_q4_shared_k4;
++               dense_row_windows == other.dense_row_windows && dense_q4_shared_k4 == other.dense_q4_shared_k4 &&
++               dense_q2_shared_k4 == other.dense_q2_shared_k4;
+     }
+ };
+ 
+@@ -2010,6 +2012,9 @@
+         }
+         if (key.dense_q4_shared_k4) {
+             ggml_webgpu_hash_combine(seed, key.dense_q4_shared_k4);
++        }
++        if (key.dense_q2_shared_k4) {
++            ggml_webgpu_hash_combine(seed, key.dense_q2_shared_k4);
+         }
+         ggml_webgpu_hash_combine(seed, key.src0_type);
+         ggml_webgpu_hash_combine(seed, key.src1_type);
+@@ -4299,6 +4304,9 @@
+             key.shared_mode = shared_mode::half_pairs_q2_m128;
+         }
+ 
++        key.dense_q2_shared_k4 = q2_c8 && key.shared_mode == shared_mode::half_pairs_m8 &&
++                                k == 5120 && m == 10240 && n == 128;
++
+         auto it = mul_mat_fast_pipelines.find(key);
+         if (it != mul_mat_fast_pipelines.end()) {
+             return it->second;
+@@ -4495,6 +4503,9 @@
+         }
+         if (key.dense_q4_shared_k4) {
+             defines.push_back("DENSE_Q4_SHARED_K4");
++            variant += "_k4";
++        } else if (key.dense_q2_shared_k4) {
++            defines.push_back("DENSE_Q2_SHARED_K4");
+             variant += "_k4";
+         }
+ 
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
+@@ -8,6 +8,12 @@
+ #endif
+ #if defined(DENSE_Q4_SHARED_K4) && (defined(INIT_SRC0_SHMEM_Q4_K) || defined(INIT_SRC0_SHMEM_Q4_0)) && defined(SCALAR) && !defined(SRC_OVERLAP) && !defined(PAIRED_PARTIAL_N_TILE)
+ #define DENSE_Q4_SHARED_K4_ENABLED
++#endif
++#if defined(DENSE_Q2_SHARED_K4) && defined(INIT_SRC0_SHMEM_Q2_0) && defined(SCALAR) && !defined(SRC_OVERLAP) && !defined(PAIRED_PARTIAL_N_TILE)
++#define DENSE_Q2_SHARED_K4_ENABLED
++#endif
++#if defined(DENSE_Q4_SHARED_K4_ENABLED) || defined(DENSE_Q2_SHARED_K4_ENABLED)
++#define DENSE_SHARED_K4_ENABLED
+ #endif
+ #include "common_decls.tmpl"
+ #include "mul_mat_half_pairs_decls.tmpl"
+@@ -66,12 +72,19 @@
+ const TILE_SRC0_SHMEM = TILE_K * WORKGROUP_SIZE_M * TILE_M;
+ const TILE_SRC1_SHMEM = TILE_K * WORKGROUP_SIZE_N * TILE_N;
+ 
+-#ifdef DENSE_Q4_SHARED_K4_ENABLED
++#ifdef DENSE_SHARED_K4_ENABLED
++#ifdef DENSE_Q2_SHARED_K4_ENABLED
++const_assert 64u * 32u == TILE_SRC0_SHMEM;
++const_assert 32u * 32u == TILE_SRC1_SHMEM;
++const_assert NQ == 16u;
++
++#else
+ const_assert TILE_K == 32u;
+ const_assert TILE_M == 8u;
+ const_assert TILE_N == 4u;
+ const_assert WORKGROUP_SIZE_M == 8u;
+ const_assert WORKGROUP_SIZE_N == 8u;
++#endif
+ var<workgroup> shmem: array<vec4<f16>, (TILE_SRC0_SHMEM + TILE_SRC1_SHMEM) / 4u>;
+ #else
+ var<workgroup> shmem: array<vec2<f16>, (TILE_SRC0_SHMEM + TILE_SRC1_SHMEM) / 2u>;
+@@ -134,8 +147,10 @@
+ 
+         let k_end = min(TILE_K, params.k - k_outer);
+ 
+-#ifdef DENSE_Q4_SHARED_K4_ENABLED
++#ifdef DENSE_SHARED_K4_ENABLED
++#ifndef DENSE_Q2_SHARED_K4_ENABLED
+         // Complete Q4_K blocks admit only full K32 tiles.
++#endif
+         for (var k_inner = 0u; k_inner < k_end; k_inner += 4u) {
+             var src0_vector: array<vec4<f16>, TILE_M>;
+             for (var tm = 0u; tm < TILE_M; tm++) {
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
+@@ -60,7 +60,7 @@
+ #ifndef MUL_MAT_ID
+ #ifdef INIT_SRC1_SHMEM_FLOAT
+ fn init_shmem_src1(thread_id: u32, batch_offset: u32, offset_n: u32, k_outer: u32) {
+-#ifdef DENSE_Q4_SHARED_K4_ENABLED
++#ifdef DENSE_SHARED_K4_ENABLED
+     for (var elem_idx = thread_id * 4u; elem_idx < TILE_SRC1_SHMEM; elem_idx += TOTAL_WORKGROUP_SIZE * 4u) {
+         let tile_n = elem_idx / TILE_K;
+         let tile_k = elem_idx % TILE_K;
+@@ -145,11 +145,20 @@
+             let block_byte_base = block_idx * BLOCK_SIZE_BYTES;
+             let d = load_f16_as_f32_at_src0(block_byte_base);
+             let q_packed = load_u32_at_src0(block_byte_base + 2u + (global_k % BLOCK_SIZE) / 4u);
++#ifdef DENSE_Q2_SHARED_K4_ENABLED
++            for (var k = 0u; k < NQ; k += 4u) {
++                let codes = (q_packed >> (2u * k)) & 255u;
++                let q = vec4<f32>(f32(codes & 3u), f32((codes >> 2u) & 3u),
++                                  f32((codes >> 4u) & 3u), f32(codes >> 6u));
++                shmem[(i + k) / 4u] = vec4<f16>((q - vec4<f32>(1.0)) * vec4<f32>(d));
++            }
++#else
+             for (var k = 0u; k < NQ; k += 2u) {
+                 let codes = (q_packed >> (2u * k)) & 15u;
+                 let q = vec2<f32>(f32(codes & 3u), f32(codes >> 2u));
+                 shmem[(i + k) / 2u] = vec2<f16>((q - vec2<f32>(1.0)) * vec2<f32>(d));
+             }
++#endif
+         }
+     }
+ }
