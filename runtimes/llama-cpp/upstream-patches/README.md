@@ -2866,12 +2866,13 @@ transpose with equivalent precision and dispatch behavior.
 
 ### Shared K/V staging for grouped-query Flash Attention
 
-- **Patch** `ggml-webgpu-flash-attn-gqa-kv23.patch` against llama.cpp
+- **Patch** `ggml-webgpu-flash-attn-gqa.patch` against llama.cpp
   `7dca4a8daa`. Apply after the scalar Flash tile and checked tensor binding
   overlays.
 - **Scope** Scalar F32-query/F16-KV attention with D256, 128 queries, 24
-  query heads, two KV heads and 512 active keys in one stream. Require an
-  ordinary F16 mask, fixed advertised subgroup width 16, and checked
+  query heads, two KV heads and 512 or 1280 active keys in one stream.
+  The latter uses mask skipping and requires 32 KiB of workgroup storage.
+  Require an ordinary F16 mask, fixed advertised subgroup width 16, and checked
   disjoint binding ranges, including key-major KV cache views.
 - **Contract** Stage each K/V tile once per pair of query heads. The two
   heads keep separate scores, softmax and output. This reduces the grid from

@@ -1803,14 +1803,14 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
-    file: 'ggml-webgpu-flash-attn-gqa-kv23.patch',
+    file: 'ggml-webgpu-flash-attn-gqa.patch',
     target: 'llama-webgpu',
     reason: 'Share K/V staging across two query heads in checked scalar Flash Attention.',
     files: [
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp',
-      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_gqa_kv23.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_gqa.wgsl',
     ],
     modes: ['normal', 'profile'],
   },

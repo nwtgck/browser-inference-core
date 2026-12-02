@@ -69,7 +69,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
   const upstream = ({ names }: { names: readonly string[] }): Record<string, string> => Object.fromEntries(names.map(name => [name, join(original, shaderBase, name)]));
   return {
     'ggml-webgpu-indexed-vec-mask-shaders.hpp': edited({ names: ['indexed_vec_mask.wgsl', 'indexed_vec_mask_block.wgsl'] }),
-    'ggml-webgpu-flash-attn-gqa-shaders.hpp': edited({ names: ['flash_attn_gqa_kv23.wgsl'] }),
+    'ggml-webgpu-flash-attn-gqa-shaders.hpp': edited({ names: ['flash_attn_gqa.wgsl'] }),
     'ggml-webgpu-add-cast-f16-shaders.hpp': edited({ names: ['add_cast_f16.wgsl'] }),
     'ggml-webgpu-hc-shaders.hpp': edited({ names: ['hc_pre.wgsl', 'hc_post.wgsl'] }),
     'ggml-webgpu-moe-sum-shaders.hpp': edited({ names: ['moe_expert_sum.wgsl'] }),
