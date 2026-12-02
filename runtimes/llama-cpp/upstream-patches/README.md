@@ -27,6 +27,26 @@ limits and removal condition. Current compilation uses the final composition,
 not a chain of historical generated-header fixtures. Historical numerical
 comparisons, when retained by tests, own their reference inputs separately.
 
+## WebGPU allocation snapshot
+
+- **Scope.** The synchronous `bicore_llama_get_webgpu_memory_v1` wrapper reads
+  existing allocation metadata on an idle, live model and context. The
+  implementation lives in a separate owned C++ translation unit.
+- **Coupling.** At upstream `07ba74babd586c6b5f558d196e3cf7cc1eea26f4`, the
+  wrapper reads the staging breakdown API, the model's owned buffer breakdown,
+  and the exact ordinary/iSWA KV cache types. Recheck the buffer and state
+  accounting on each pin update. Wasm32 returns unavailable because upstream
+  totals may overflow before conversion to 64 bits.
+- **Public API alternative.** Omit native allocation figures until upstream
+  exposes an equivalent stable query.
+- **Validation.** The generated ABI and linked Wasm64 browser profile were
+  checked with a synthetic CPU model under Node. This covers layout, the
+  synchronous export, and the absence of a new adapter acquisition during the
+  query. Physical WebGPU allocation measurements and inference performance
+  remain unverified.
+- **Removal.** Replace the private reads when a stable upstream API reports
+  the owned allocation breakdown with checked widths.
+
 ## Portable explicit subgroup matvec selection
 
 - **Patches:** `ggml-webgpu-subgroup-size-control.patch`,

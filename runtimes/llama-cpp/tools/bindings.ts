@@ -10,7 +10,7 @@ export const bindingPolicy: BindingPolicy = {
     prefixes: ['llama_', 'ggml_', 'gguf_', 'mtmd_', 'Bicore', 'lcb_', 'bicore_'],
     aliases: ['int8_t', 'int16_t', 'int32_t', 'int64_t', 'uint8_t', 'uint16_t', 'uint32_t', 'uint64_t', 'intptr_t', 'uintptr_t', 'size_t', 'ssize_t', 'ptrdiff_t', 'off_t'],
   },
-  publicFunction: ({ entry: { node, namespaces } }) => !namespaces.length && node.kind === 'FunctionDecl' && (/^(?:llama|ggml|gguf|mtmd)_/u.test(node.name ?? '') || ['bicore_file_backed_rows_version', 'bicore_model_file_backed_shard'].includes(node.name ?? '')) && (!node.mangledName || node.mangledName === node.name),
+  publicFunction: ({ entry: { node, namespaces } }) => !namespaces.length && node.kind === 'FunctionDecl' && (/^(?:llama|ggml|gguf|mtmd)_/u.test(node.name ?? '') || ['bicore_file_backed_rows_version', 'bicore_model_file_backed_shard', 'bicore_llama_get_webgpu_memory_v1'].includes(node.name ?? '')) && (!node.mangledName || node.mangledName === node.name),
   exclusions: {
     ggml_threadpool_get_n_threads: 'declared by upstream but not implemented in the pinned source set',
   },
@@ -20,7 +20,7 @@ export const bindingPolicy: BindingPolicy = {
     'mtmd_helper_model_can_chat', 'mtmd_helper_support_video',
     'llama_batch_get_one', 'llama_batch_init', 'llama_batch_free', 'llama_encode', 'llama_decode',
   ],
-  synchronous: ['ggml_op_desc', 'ggml_backend_buffer_name', 'ggml_backend_buffer_is_host', 'ggml_backend_dev_count', 'ggml_backend_dev_get', 'ggml_backend_dev_name', 'ggml_backend_dev_supports_op', 'bicore_file_backed_rows_version', 'bicore_model_file_backed_shard'],
+  synchronous: ['ggml_op_desc', 'ggml_backend_buffer_name', 'ggml_backend_buffer_is_host', 'ggml_backend_dev_count', 'ggml_backend_dev_get', 'ggml_backend_dev_name', 'ggml_backend_dev_supports_op', 'bicore_file_backed_rows_version', 'bicore_model_file_backed_shard', 'bicore_llama_get_webgpu_memory_v1'],
 };
 
 export function generateRuntimeBindings({ request }: { request: Omit<Parameters<typeof generateBindings>[0], 'policy'> }) {

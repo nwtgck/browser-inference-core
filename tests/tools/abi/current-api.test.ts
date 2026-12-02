@@ -127,6 +127,40 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   }
 });
 
+test('WebGPU memory report retains the synchronous 64-bit allocation ABI', { skip: llamaSchema === undefined }, async () => {
+  assert.ok(llamaSchema);
+  const schema = await readJson({ path: llamaSchema, decode: decodeAbiSchema });
+  const name = 'bicore_llama_get_webgpu_memory_v1';
+  const query = schema.functions.find(fn => fn.name === name);
+  assert.ok(query);
+  assert.equal(query.export, '_' + name);
+  assert.equal(query.returnKind, 'signed');
+  assert.deepEqual(query.parameters.map(parameter => parameter.kind), ['pointer', 'pointer', 'pointer', 'unsigned']);
+  assert.equal(query.parameters.at(-1)?.abiType.bits, 32);
+  assert.ok(schema.exports.includes(query.export));
+  assert.ok(!schema.suspendingExports.includes(name));
+  assert.ok(schema.callbackMetadata.getters.some(getter => getter.name === name && getter.export === query.export));
+  assert.equal(schema.constantValues.LLAMA_WEBGPU_MEMORY_WEIGHTS_V1, '1');
+  assert.equal(schema.constantValues.LLAMA_WEBGPU_MEMORY_STATE_V1, '2');
+  assert.equal(schema.constantValues.LLAMA_WEBGPU_MEMORY_COMPUTE_V1, '4');
+  assert.equal(schema.constantValues.LLAMA_WEBGPU_MEMORY_KV_CACHE_V1, '8');
+  assert.equal(schema.constantValues.LLAMA_WEBGPU_MEMORY_UNCLASSIFIED_BUFFERS_V1, '1');
+  const report = schema.records.find(record => record.name === 'llama_webgpu_memory_v1');
+  assert.ok(report);
+  for (const name of ['version', 'struct_size', 'available_bits', 'flags']) {
+    const field: AbiField | undefined = report.fields.find(field => field.name === name);
+    assert.ok(field, name);
+    assert.equal(field.kind, 'unsigned', name);
+    assert.equal(field.size, 4, name);
+  }
+  for (const name of ['weights_bytes', 'state_bytes', 'compute_bytes', 'kv_cache_bytes']) {
+    const field: AbiField | undefined = report.fields.find(field => field.name === name);
+    assert.ok(field, name);
+    assert.equal(field.kind, 'u64', name);
+    assert.equal(field.size, 8, name);
+  }
+});
+
 test('actual image metadata preserves generation results, progress width and public GGML records', { skip: imageSchema === undefined }, async () => {
   assert.ok(imageSchema);
   const schema = await readJson({ path: imageSchema, decode: decodeAbiSchema });

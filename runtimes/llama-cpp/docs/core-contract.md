@@ -59,6 +59,26 @@ helpers and Embind chat operations do not require suspension wrappers.
 
 Memory returned by `alloc`, `allocRecord`, or `utf8` belongs to the caller and must be released with `core.free`. Models, contexts, and samplers require their corresponding upstream destructors, such as `llama_model_free`, `llama_free`, and `llama_sampler_free`. Do not pass borrowed vocabulary, logits, or string pointers to `core.free`.
 
+The optional synchronous `bicore_llama_get_webgpu_memory_v1` function writes a
+`llama_webgpu_memory_v1` report into caller-owned storage. Use the selected core's
+ABI schema for the record layout. Pass an already-loaded model and its live
+context, or a null context to query the model alone. Call only while the core is
+idle. The report reads existing allocation metadata without synchronizing the
+GPU, reading tensor contents, or initializing another device. It returns 0
+without writing the report for unavailable measurements, including Wasm32 builds
+whose allocator totals may exceed `size_t`.
+
+In report version 1, `available_bits` uses bits 0 through 3 for weights, state,
+compute, and KV cache, respectively. Each present count is an unsigned 64-bit
+byte value. The KV count covers buffers owned by the recognized attention cache,
+including rotation buffers, and is already included in state. State may also
+include recurrent and expert cache buffers. Bit 0 of `flags` indicates that
+some buffers could not be assigned to a backend. Reported categories then cover
+the classified portion. The totals describe logical GGML allocations attributed
+to WebGPU. Driver allocation, overall device capacity, and GPU residency are
+outside the report. Test for the optional function and record together before
+calling, since older packages have neither.
+
 A structure's allocation and its pointed-to resources have separate lifetimes. Keep callbacks, model overrides, sampler arrays, and other referenced data alive for as long as the native owner can use them. Consult the pinned upstream header for ownership transfers.
 
 `bytes` returns a borrowed view of the current Wasm memory. Memory growth can invalidate earlier views. Reacquire the view after a native or asynchronous call that may grow memory. The helpers themselves reacquire `HEAPU8` on each access.

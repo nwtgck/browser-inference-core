@@ -122,6 +122,7 @@ enum class BicoreRecordLayouts : uint64_t {
     BICORE_RECORD(llama_sampler_seq_config),
     BICORE_RECORD(llama_token_data),
     BICORE_RECORD(llama_token_data_array),
+    BICORE_RECORD(llama_webgpu_memory_v1),
     BICORE_RECORD(mtmd_audio_stream_params),
     BICORE_RECORD(mtmd_caps),
     BICORE_RECORD(mtmd_context_params),

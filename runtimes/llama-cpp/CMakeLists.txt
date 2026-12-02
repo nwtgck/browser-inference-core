@@ -236,6 +236,7 @@ else()
         target_link_options(core PRIVATE -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=2097152)
     endif()
 endif()
+target_sources(core PRIVATE native/abi/webgpu-memory.cpp)
 target_include_directories(core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/native/vision" "${CMAKE_CURRENT_SOURCE_DIR}/native/io" "${LCB_LLAMA_SOURCE}"
     "${LCB_LLAMA_SOURCE}/include" "${LCB_LLAMA_SOURCE}/ggml/include")
 target_link_libraries(core PRIVATE llama-common mtmd llama)
