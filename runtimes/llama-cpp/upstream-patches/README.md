@@ -668,6 +668,27 @@ not establish target-device speed.
 - **No-patch alternative:** retain the existing cooperative indexed decode path.
 - **Removal:** upstream equivalent support or withdrawal of the optimization. Remove this stage, tests and provenance together.
 
+## Independent subgroups for short IQ4_NL and Q5_1 down projections
+
+- **Patch** `ggml-webgpu-short-expert-subgroups.patch` against llama.cpp
+  `7dca4a8daa`. Apply after the general indexed subgroup and binding overlays.
+- **Scope** Use independent logical subgroups of width 16 or 32 with K640,
+  M2560, 512 experts and ten per-slot F32 inputs and outputs for one token.
+  Reuse existing lower-bound, stride, binding and dispatch checks. The
+  single weight binding covers 450 MiB for IQ4_NL or 600 MiB for Q5_1,
+  plus its alignment prefix.
+- **Contract** Each subgroup computes four rows with the existing IQ4_NL or
+  Q5_1 packed decoder and F32 accumulation. It handles smaller actual
+  subgroups with the existing virtual-lane loop. The F32 reduction order
+  changes. Weight layout, buffer allocation and input/output offsets follow
+  the existing encoder contract.
+- **Alternative** Use the cooperative indexed matvec with a shared reduction.
+- **Validation and removal** Check full-bank selection and fallback on fixed
+  and variable widths and replay generated code with packed fixtures,
+  per-slot activations and two-dimensional grids. Physical-device throughput
+  requires measurement. Remove when upstream provides equivalent geometry
+  and binding checks.
+
 ## Packed coefficient decode for independent NVFP4 matvecs
 
 - **Patch** `ggml-webgpu-indexed-nvfp4-packed-decode.patch` against llama.cpp

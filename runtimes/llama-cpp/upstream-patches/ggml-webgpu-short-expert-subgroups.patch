@@ -1,0 +1,24 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -463,7 +463,7 @@
+                                   a->type == GGML_TYPE_IQ2_S || a->type == GGML_TYPE_IQ3_XXS;
+     const bool mxfp4_or_q4_0 = a->type == GGML_TYPE_MXFP4 || a->type == GGML_TYPE_Q4_0;
+     if ((!iq1 && !iq2_or_iq3_xxs && !mxfp4_or_q4_0 && a->type != GGML_TYPE_IQ3_S &&
+-         a->type != GGML_TYPE_IQ4_NL && a->type != GGML_TYPE_NVFP4 &&
++         a->type != GGML_TYPE_Q5_1 && a->type != GGML_TYPE_IQ4_NL && a->type != GGML_TYPE_NVFP4 &&
+          a->type != GGML_TYPE_Q8_0 && a->type != GGML_TYPE_Q5_K && a->type != GGML_TYPE_Q2_0) ||
+         x->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 || ids->type != GGML_TYPE_I32 ||
+         !context.supports_subgroups || context.max_wg_size < 128 ||
+@@ -501,6 +501,12 @@
+     if (a->type == GGML_TYPE_Q2_0) {
+         return !context.indexed_extra_weight_bindings && (sg == 16 || sg == 32) && a->ne[0] == 1152 &&
+                a->ne[1] == 2304 && dst->ne[1] == 8;
++    }
++    if (a->type == GGML_TYPE_Q5_1 || (a->type == GGML_TYPE_IQ4_NL && a->ne[0] == 640)) {
++        // Short per-slot down projections have enough independent row groups
++        // to use one subgroup per four outputs, avoiding a shared reduction.
++        return (sg == 16 || sg == 32) && a->ne[0] == 640 && a->ne[1] == 2560 &&
++               a->ne[2] == 512 && x->ne[1] == 10 && dst->ne[1] == 10;
+     }
+     const bool matched_k = a->ne[0] == 2304 || (a->ne[0] == 1152 && a->type != GGML_TYPE_Q5_K);
+     return (sg == 16 || sg == 32) && matched_k &&

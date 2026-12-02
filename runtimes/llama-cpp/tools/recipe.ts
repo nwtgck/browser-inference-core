@@ -1684,6 +1684,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-short-expert-subgroups.patch',
+    target: 'llama-webgpu',
+    reason: 'Use independent subgroups for short IQ4_NL and Q5_1 expert down projections.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

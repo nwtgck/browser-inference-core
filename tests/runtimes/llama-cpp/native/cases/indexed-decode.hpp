@@ -33,9 +33,16 @@ static void check_bounds(ggml_webgpu_shader_lib_context candidate) {
         return;
     invalid = candidate;
     copied = *candidate.src0;
+    const bool short_down = copied.ne[0] == 640 && copied.ne[1] == 2560 && copied.ne[2] == 512;
+    if (short_down) {
+        auto fewer_experts = copied;
+        fewer_experts.ne[2]--;
+        invalid.src0 = &fewer_experts;
+        BICORE_CHECK(!accepted(invalid));
+    }
     if (copied.type == GGML_TYPE_MXFP4) {
         copied.ne[2] = 32;
-    } else {
+    } else if (!short_down) {
         copied.ne[2] = copied.ne[0] == 2560 ? 512 : 128;
     }
     const size_t full_weights = ggml_nbytes(&copied);
@@ -53,19 +60,22 @@ static void check_bounds(ggml_webgpu_shader_lib_context candidate) {
 }
 
 static void check_provider(ggml_type quant, int64_t k, int64_t input_rows, uint32_t sg_min, uint32_t sg_max,
-                           bool independent, int64_t rows = 2304, int64_t selected = 8) {
+                           bool independent, int64_t rows = 2304, int64_t selected = 8, int64_t experts = 16) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
-    constexpr auto max_buffer = 128u * 1024 * 1024;
+    const bool full_bank = experts == 512;
+    const auto max_buffer = (full_bank ? 1024u : 128u) * 1024 * 1024;
     auto & caps = gpu.context->global_ctx->capabilities;
     caps.supports_subgroups = true;
     caps.min_subgroup_size = sg_min;
     caps.max_subgroup_size = sg_max;
     caps.limits.maxStorageBufferBindingSize = max_buffer;
     caps.limits.maxBufferSize = max_buffer;
-    gpu.type.iface.get_max_size = [](ggml_backend_buffer_type_t) -> size_t { return max_buffer; };
+    gpu.type.iface.get_max_size = [](ggml_backend_buffer_type_t type) -> size_t {
+        const auto & state = *static_cast<const transfer_cases::Backend *>(type->context);
+        return state.context->global_ctx->capabilities.limits.maxBufferSize;
+    };
     transfer_cases::Memory memory(ggml_init({256 * 1024, nullptr, true}), ggml_free);
     BICORE_CHECK(memory);
-    const int64_t experts = 16;
     auto * weights = ggml_new_tensor_3d(memory.get(), quant, k, rows, experts);
     auto * input = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, k, input_rows, 1);
     auto * ids = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, selected, 1);
@@ -73,6 +83,10 @@ static void check_provider(ggml_type quant, int64_t k, int64_t input_rows, uint3
     auto * result = ggml_mul_mat_id_ext(memory.get(), weights, input, ids, scale, nullptr);
     const std::array<ggml_tensor *, 4> tensors{weights, input, ids, result};
     std::vector<transfer_cases::Buffer> storage;
+    std::array<ggml_backend_buffer, 4> logical_buffers{};
+    std::vector<ggml_backend_webgpu_buffer_context> logical_contexts;
+    if (full_bank)
+        logical_contexts.reserve(tensors.size());
     ggml_webgpu_shader_lib_context decision{};
     decision.src0 = weights;
     decision.src1 = input;
@@ -87,12 +101,27 @@ static void check_provider(ggml_type quant, int64_t k, int64_t input_rows, uint3
     for (size_t i = 0; i < tensors.size(); ++i) {
         auto * tensor = tensors[i];
         const size_t bytes = ggml_nbytes(tensor);
-        const size_t allocation_bytes = ggml_backend_buft_get_alloc_size(&gpu.type, tensor);
-        storage.emplace_back(ggml_backend_buft_alloc_buffer(&gpu.type, allocation_bytes), ggml_backend_buffer_free);
-        BICORE_CHECK(storage.back());
-        BICORE_CHECK(ggml_backend_tensor_alloc(storage.back().get(), tensor,
-                                               ggml_backend_buffer_get_base(storage.back().get())) ==
-                     GGML_STATUS_SUCCESS);
+        if (full_bank) {
+            // The recorder checks bound ranges without allocating model weights.
+            auto * raw = new WGPUBufferImpl;
+            raw->logical_size = bytes;
+            raw->usage = WGPUBufferUsage_Storage;
+            logical_contexts.emplace_back(wgpu::Buffer::Acquire(raw), "full expert bank", gpu.context->global_ctx);
+            auto & logical = logical_buffers[i];
+            logical.buft = &gpu.type;
+            logical.iface.get_base = ggml_backend_webgpu_buffer_get_base;
+            logical.context = &logical_contexts.back();
+            logical.size = bytes;
+            tensor->data = webgpu_ptr_base;
+            tensor->buffer = &logical;
+        } else {
+            const size_t allocation_bytes = ggml_backend_buft_get_alloc_size(&gpu.type, tensor);
+            storage.emplace_back(ggml_backend_buft_alloc_buffer(&gpu.type, allocation_bytes), ggml_backend_buffer_free);
+            BICORE_CHECK(storage.back());
+            BICORE_CHECK(ggml_backend_tensor_alloc(storage.back().get(), tensor,
+                                                   ggml_backend_buffer_get_base(storage.back().get())) ==
+                         GGML_STATUS_SUCCESS);
+        }
         decision.indexed_binding_bytes[i] = bytes;
         decision.indexed_buffer_remaining[i] = bytes;
     }
@@ -112,6 +141,14 @@ static void check_provider(ggml_type quant, int64_t k, int64_t input_rows, uint3
     }
     auto * graph = ggml_new_graph_custom(memory.get(), 16, false);
     ggml_build_forward_expand(graph, result);
+    if (full_bank && independent) {
+        auto & limit = caps.limits.maxStorageBufferBindingSize;
+        limit = ggml_nbytes(weights);
+        BICORE_CHECK(ggml_backend_dev_supports_op(&gpu.device, result));
+        --limit;
+        BICORE_CHECK(!ggml_backend_dev_supports_op(&gpu.device, result));
+        limit = max_buffer;
+    }
     commands = {};
     BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
     ggml_backend_synchronize(&gpu.backend);
@@ -126,6 +163,18 @@ static void check_provider(ggml_type quant, int64_t k, int64_t input_rows, uint3
     for (size_t i = 0; i < tensors.size(); ++i) {
         const auto & view = cached.bindings[i];
         BICORE_CHECK(view.offset == 0 && view.size == ggml_nbytes(tensors[i]));
+    }
+    if (full_bank && independent) {
+        const auto pipeline_id = dispatch.pipeline;
+        const auto groups = dispatch.x;
+        caps.limits.maxComputeWorkgroupsPerDimension = 97;
+        commands = {};
+        BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
+        ggml_backend_synchronize(&gpu.backend);
+        BICORE_CHECK(commands.dispatches.size() == 1);
+        const auto & tiled = commands.dispatches.front();
+        BICORE_CHECK(tiled.pipeline == pipeline_id && tiled.x <= 97 && tiled.y > 1 && tiled.y <= 97 && tiled.z == 1 &&
+                     tiled.x * tiled.y > groups);
     }
 }
 
@@ -172,5 +221,14 @@ static void all() {
     check_provider(GGML_TYPE_Q4_0, 704, 8, 16, 16, true, 2816, 8);
     check_provider(GGML_TYPE_Q4_0, 704, 8, 8, 32, true, 2816, 8);
     check_provider(GGML_TYPE_Q4_0, 704, 1, 8, 32, false, 2816, 8);
+    for (const auto quant : {GGML_TYPE_IQ4_NL, GGML_TYPE_Q5_1}) {
+        check_provider(quant, 640, 10, 16, 16, true, 2560, 10, 512);
+        check_provider(quant, 640, 10, 32, 32, true, 2560, 10, 512);
+        check_provider(quant, 640, 10, 8, 32, true, 2560, 10, 512);
+        check_provider(quant, 640, 10, 4, 32, false, 2560, 10, 512);
+        check_provider(quant, 640, 10, 64, 64, false, 2560, 10, 512);
+        check_provider(quant, 640, 1, 32, 32, false, 2560, 10, 512);
+        check_provider(quant, 640, 10, 32, 32, false, 2560, 10);
+    }
 }
 } // namespace indexed_decode_cases
