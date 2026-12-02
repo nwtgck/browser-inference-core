@@ -176,8 +176,8 @@ static void deliver_scope() {
     callback.mapped().complete();
 }
 
-static void check_activation(const Matrix & matrix, std::string_view vendor = {}, uint32_t shared_bytes = 32768,
-                             bool k_vec4 = false, bool stream_columns = false) {
+static std::string check_activation(const Matrix & matrix, std::string_view vendor = {}, uint32_t shared_bytes = 32768,
+                                    bool k_vec4 = false, bool stream_columns = false) {
     Graph fixture(matrix, vendor);
     auto & limits = fixture.gpu.context->global_ctx->capabilities.limits;
     limits.maxComputeWorkgroupStorageSize = shared_bytes;
@@ -187,15 +187,15 @@ static void check_activation(const Matrix & matrix, std::string_view vendor = {}
     BICORE_CHECK(pushes == prior_pushes && spontaneous_scopes.empty());
     limits.maxComputeWorkgroupsPerDimension = fixture.full_grid;
     const auto direct = fixture.run(Grid::direct);
-    const auto & pipeline = fixture.gpu.context->bind_group_cache.slots[1].pipeline;
-    BICORE_CHECK((pipeline.Get()->name.find("_k_vec4") != std::string::npos) == k_vec4);
-    BICORE_CHECK((pipeline.Get()->name.find("_stream_columns") != std::string::npos) == stream_columns);
+    const auto name = fixture.gpu.context->bind_group_cache.slots[1].pipeline.Get()->name;
+    BICORE_CHECK((name.find("_k_vec4") != std::string::npos) == k_vec4);
+    BICORE_CHECK((name.find("_stream_columns") != std::string::npos) == stream_columns);
     const bool iq2 =
         matrix.type == GGML_TYPE_IQ2_XXS || matrix.type == GGML_TYPE_IQ2_XS || matrix.type == GGML_TYPE_IQ2_S;
     const bool iq3 = matrix.type == GGML_TYPE_IQ3_XXS || matrix.type == GGML_TYPE_IQ3_S;
     const bool iq1 = matrix.type == GGML_TYPE_IQ1_S || matrix.type == GGML_TYPE_IQ1_M;
     const bool row_vectors = k_vec4 && (iq1 || iq2 || (iq3 && (matrix.tokens == 128 || matrix.experts == 512)));
-    BICORE_CHECK((pipeline.Get()->name.find("_row_vectors") != std::string::npos) == row_vectors);
+    BICORE_CHECK((name.find("_row_vectors") != std::string::npos) == row_vectors);
     BICORE_CHECK(capped == direct && spontaneous_scopes.size() == 3 && pushes == prior_pushes + 3);
     deliver_scope();
     BICORE_CHECK(fixture.run(Grid::direct) == direct && spontaneous_scopes.size() == 2);
@@ -204,6 +204,7 @@ static void check_activation(const Matrix & matrix, std::string_view vendor = {}
     BICORE_CHECK(fixture.run(Grid::indirect) == direct);
     limits.maxComputeWorkgroupsPerDimension = fixture.full_grid - 1;
     BICORE_CHECK(fixture.run(Grid::capped) == direct && pushes == prior_pushes + 3 && spontaneous_scopes.empty());
+    return name;
 }
 
 static void check_partial_iq4() {
@@ -341,11 +342,8 @@ static void check_wider_expert_gate_projection() {
         for (const auto [tokens, tiles] : {std::pair{5, 50}, std::pair{14, 140}, std::pair{38, 380}, std::pair{39, 390},
                                            std::pair{90, 524}, std::pair{128, 536}}) {
             const Matrix matrix{type, 2560, 640, 512, 10, 1, 128, uint32_t(tiles), GGML_PREC_UNDEFINED, tokens};
-            if (tokens >= 39) {
-                check_activation(matrix, {}, 10512, true, true);
-            } else {
-                BICORE_CHECK(run(matrix, 10512).ends_with("_k_vec4_row_vectors_stream_columns_tm16"));
-            }
+            const auto label = tokens >= 39 ? check_activation(matrix, {}, 10512, true, true) : run(matrix, 10512);
+            BICORE_CHECK(label.ends_with("_k_vec4_row_vectors_stream_columns_tm16"));
         }
     }
     Matrix tail{GGML_TYPE_IQ3_S, 2560, 640, 512, 10, 1, 32, 50, GGML_PREC_UNDEFINED, 5};
@@ -359,7 +357,7 @@ static void check_wider_expert_gate_projection() {
     for (const auto [tokens, tiles] :
          {std::pair{39, 390}, std::pair{90, 524}, std::pair{109, 530}, std::pair{128, 536}}) {
         Matrix matrix{GGML_TYPE_IQ2_S, 2560, 640, 512, 10, 1, 128, uint32_t(tiles), GGML_PREC_UNDEFINED, tokens};
-        BICORE_CHECK(run(matrix, 10496) == "mul_mat_id_iq2_s_f32_k_vec4_row_vectors_tm16");
+        BICORE_CHECK(check_activation(matrix, {}, 10496, true) == "mul_mat_id_iq2_s_f32_k_vec4_row_vectors_tm16");
         matrix.row_tile = tokens == 128 ? 64 : 32;
         const std::string_view stock = tokens == 128 ? "mul_mat_id_iq2_s_f32_tm8" : "mul_mat_id_iq2_s_f32";
         BICORE_CHECK(run(matrix, 10495) == stock);
@@ -386,7 +384,7 @@ static void check_wider_iq4_down_projection() {
     };
     for (const auto [tokens, tiles] : {std::pair{39, 390}, std::pair{90, 524}, std::pair{128, 536}}) {
         Matrix matrix{GGML_TYPE_IQ4_NL, 640, 2560, 512, 10, 10, 128, uint32_t(tiles), GGML_PREC_UNDEFINED, tokens};
-        BICORE_CHECK(run(matrix, 10496).ends_with("_iq4_half_k_vec4_activation_vec4_tm16"));
+        BICORE_CHECK(check_activation(matrix, {}, 10496, true).ends_with("_iq4_half_k_vec4_activation_vec4_tm16"));
         matrix.row_tile = tokens == 128 ? 64 : 32;
         const std::string stock = tokens == 128 ? "mul_mat_id_iq4_nl_f32_tm8" : "mul_mat_id_iq4_nl_f32";
         BICORE_CHECK(run(matrix, 10495) == stock && run(matrix, 10496, true) == stock);

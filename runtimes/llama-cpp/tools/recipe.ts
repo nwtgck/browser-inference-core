@@ -1706,9 +1706,9 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
-    file: 'ggml-webgpu-iq3-gate-live-grid.patch',
+    file: 'ggml-webgpu-wide-expert-live-grid.patch',
     target: 'llama-webgpu',
-    reason: 'Dispatch only populated expert tiles for wide 512-expert IQ3 gate projections.',
+    reason: 'Dispatch populated tiles for wide 512-expert gate, up and down projections.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
     modes: ['normal', 'profile'],
   },

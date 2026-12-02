@@ -1620,13 +1620,15 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   comparison. Physical-device throughput requires measurement. Remove the
   patch when upstream supplies equivalent kernels and dispatch geometry.
 
-## Live grids for 512-expert IQ3 gate projections
+## Live grids for 512-expert prefill
 
-- **Patch** `ggml-webgpu-iq3-gate-live-grid.patch` against llama.cpp
+- **Patch** `ggml-webgpu-wide-expert-live-grid.patch` against llama.cpp
   `7dca4a8daa`. Apply after the grouped expert and indirect dispatch patches.
-- **Scope** IQ3_S or IQ3_XXS K2560/M640 gate and up projections with 512
-  experts, ten slots, 39–128 input tokens, and the existing 128-row K32
-  grouped tile. Require aligned contiguous weights in one binding.
+- **Scope** IQ2_S, IQ3_S and IQ3_XXS K2560/M640 gate and up projections,
+  plus IQ4_NL K640/M2560 down projections. Use 512 experts, ten slots,
+  39–128 input tokens and the existing 128-row K32 grouped tile. Require
+  aligned contiguous weights in one binding and vec4-aligned per-slot
+  activations for IQ4_NL.
 - **Contract** The existing gather counts populated descriptors and writes
   the indirect grid. Reuse the optional 12-byte argument buffer, main
   shader, weight placement, scratch, and dispatch ordering. Use direct
