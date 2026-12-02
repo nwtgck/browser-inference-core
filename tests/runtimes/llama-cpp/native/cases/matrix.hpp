@@ -241,7 +241,9 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                 suffix = "_half_pairs_n24";
                 break;
             case 32:
-                suffix = n % 32 ? "_half_pairs_m8_partial_n" : "_half_pairs_m8";
+                suffix = shape.paired_rows == 128 ? "_half_pairs_m16"
+                         : n % 32                 ? "_half_pairs_m8_partial_n"
+                                                  : "_half_pairs_m8";
                 break;
             default:
                 BICORE_CHECK(false);
@@ -379,6 +381,17 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(narrow_q8, 39, 0, false, false, nullptr) != narrow_n24);
     limits.maxComputeWorkgroupStorageSize = 6144;
     BICORE_CHECK(run(narrow_q8, 39, 0, true, false, nullptr) != narrow_n24);
+
+    constexpr Shape wide_q8{320, 10240, GGML_TYPE_Q8_0};
+    constexpr Shape extra_rows_q8{320, 10240, GGML_TYPE_Q8_0, 128};
+    limits.maxComputeWorkgroupStorageSize = 10239;
+    const auto wide_q8_stock = run_short(wide_q8, 128, 32, "q8-dense-wide-output-stock");
+    limits.maxComputeWorkgroupStorageSize = 10240;
+    const auto wide_q8_extra = run_short(extra_rows_q8, 128, 32, "q8-dense-wide-output-m128");
+    BICORE_CHECK(wide_q8_extra != wide_q8_stock);
+    BICORE_CHECK(run_short(extra_rows_q8, 128, 32, "q8-dense-wide-output-m128-offset", 34) == wide_q8_extra);
+    BICORE_CHECK(run_short(wide_q8, 96, 32) == wide_q8_stock);
+    BICORE_CHECK(run_short({2560, 10240, GGML_TYPE_Q8_0}, 128, 32) == wide_q8_stock);
 }
 
 static void compact_bf16_matvec(const std::filesystem::path & output) {

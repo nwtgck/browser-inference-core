@@ -1560,6 +1560,14 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Removal:** remove the stage and its provenance/build/tests when upstream supplies the equivalent fusion or the owner drops the specialization. Re-review graph fusion, allocator reuse, binding rebasing, parameter staging, factory keys and canonical shader arithmetic after upstream updates.
 
 
+## Wide short-K Q8_0 prefill rows
+
+- **Patch:** `ggml-webgpu-q8-wide-output-rows.patch`, against llama.cpp `7dca4a8daa`.
+- **Scope:** Contiguous Q8_0 × F32 to F32 with K320, M10240, N128 and one output batch inside the existing paired-tile selector. Require 10,240 bytes of workgroup storage and retain the existing subgroup-matrix and source-overlap exclusions.
+- **Contract:** The existing paired shader stages 128 output rows in place of 64, sharing each activation tile across more rows. The K32/N32 tiles, 64 invocations, arithmetic order, parameter layout and storage bindings stay the same. The 320-workgroup dispatch has its own pipeline cache mode and profile label.
+- **Alternative and removal:** The existing 64-row tile works through the same public interface. Remove this selector when upstream provides equivalent geometry. Recheck activation staging and geometry after upstream changes.
+- **Verification:** The provider tests cover the shared storage threshold, adjacent projection shapes, token count, offset and cache reuse. Synthetic Dawn/Vulkan comparisons with an independent scalar reference cover numerical behavior. Device and end-to-end model timings need separate measurement.
+
 ## Ordinary short-K Q6_K workgroups
 
 - **Patch:** `ggml-webgpu-q6-short-workgroup.patch`.
