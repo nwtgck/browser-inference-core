@@ -2182,6 +2182,11 @@ export const wasmCpuPatches: readonly Patch[] = [{
   target: 'llama',
   reason: 'Share the packed Q2_0 weight decode among routed rows in each indexed CPU chunk.',
   files: ['ggml/src/ggml-cpu/quants.c', 'ggml/src/ggml-cpu/quants.h', 'ggml/src/ggml-cpu/ggml-cpu.c'],
+}, {
+  file: 'ggml-wasm-q2-output-row-reuse.patch',
+  target: 'llama',
+  reason: 'Reuse one indexed Q8 activation across Q2_0 output rows with Wasm SIMD.',
+  files: ['ggml/src/ggml-cpu/quants.c', 'ggml/src/ggml-cpu/quants.h', 'ggml/src/ggml-cpu/ggml-cpu.c'],
 }];
 
 export function mtmdPatches({ mode }: { mode: 'cpu' | 'webgpu' }): Patch[] {

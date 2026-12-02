@@ -2561,8 +2561,8 @@ transpose with equivalent precision and dispatch behavior.
   `7dca4a8daa`, after `ggml-wasm-q2-dot-simd.patch`.
 - **Scope** In a CPU `MUL_MAT_ID` chunk with at least two input rows for the
   same expert, use groups of eight, four, three, or two to share the unpacked Q2_0
-  block. Requires standard Wasm SIMD128. Single input rows and reference
-  execution use the ordinary dot path.
+  block. Requires standard Wasm SIMD128. Reference execution uses the ordinary
+  dot path. The following overlay can specialize single input rows.
 - **Contract** Reuse the scheduler's expert assignments and Q8_0 activation
   storage. Respect both packed and strided activation layouts and scatter
   each result to its original slot and token. Share the unpack across a row
@@ -2578,6 +2578,27 @@ transpose with equivalent precision and dispatch behavior.
   decode, short and long prefill, and eight routes to one expert. Remove
   when upstream provides equivalent grouped Q2_0 CPU prefill with bounded
   workspace.
+
+## Wasm SIMD Q2_0 output-row reuse
+
+- **Patch** `ggml-wasm-q2-output-row-reuse.patch` against llama.cpp
+  `7dca4a8daa`, after `ggml-wasm-indexed-q2-multicol.patch`.
+- **Scope** Use standard Wasm SIMD128 for a CPU `MUL_MAT_ID` chunk with one
+  input column, including one-column remainders after grouped prefill. Require
+  at least 16 output rows and a dot width of at most 4096. Reference execution,
+  other layouts selected by the CPU dispatcher, and out-of-range shapes use
+  their existing paths.
+- **Contract** Read the selected Q8_0 input using the existing packed or
+  strided layout. Pack its bytes into bitplane order once per output tile and
+  use its integer sum to remove the Q2_0 code offset. Keep both Q8_0 scales,
+  the Q2_0 scale, and the original floating-point accumulation order. The
+  packing uses at most 6 KiB of fixed stack space and keeps the weight layout,
+  graph workspace, expert routing, and thread partitioning.
+- **Validation and removal** Compare complete `MUL_MAT_ID` output in Wasm32
+  and Wasm64 with the existing dot path, including per-slot and broadcast
+  input, strides, group tails, skipped routes, and the width and tile bounds.
+  Remove when upstream provides equivalent single-input Q2_0 reuse with
+  bounded workspace.
 
 ## Indexed Q2_0 decode subgroups
 

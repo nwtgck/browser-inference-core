@@ -1,0 +1,138 @@
+diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
+--- a/ggml/src/ggml-cpu/quants.c
++++ b/ggml/src/ggml-cpu/quants.c
+@@ -271,6 +271,71 @@
+         default: GGML_UNREACHABLE();
+     }
+ }
++
++typedef struct {
++    v128_t q01;
++    v128_t q23;
++    float scale;
++    int sum;
++} ggml_q2_0_wasm_input;
++
++static inline int ggml_q2_0_wasm_sum_i32x4(v128_t v) {
++    return wasm_i32x4_extract_lane(v, 0) + wasm_i32x4_extract_lane(v, 1) +
++           wasm_i32x4_extract_lane(v, 2) + wasm_i32x4_extract_lane(v, 3);
++}
++
++static inline void ggml_q2_0_wasm_prepare_input(ggml_q2_0_wasm_input * out, const block_q8_0 * src, int halves) {
++    for (int i = 0; i < halves; ++i) {
++        const v128_t lo = wasm_v128_load(&src[i].qs[0]);
++        const v128_t hi = wasm_v128_load(&src[i].qs[16]);
++        out[i].q01 = wasm_i8x16_shuffle(lo, hi, 0,4,8,12,16,20,24,28, 1,5,9,13,17,21,25,29);
++        out[i].q23 = wasm_i8x16_shuffle(lo, hi, 2,6,10,14,18,22,26,30, 3,7,11,15,19,23,27,31);
++        const v128_t pairs = wasm_i16x8_add(wasm_i16x8_extadd_pairwise_i8x16(lo),
++                                           wasm_i16x8_extadd_pairwise_i8x16(hi));
++        out[i].sum = ggml_q2_0_wasm_sum_i32x4(wasm_i32x4_extadd_pairwise_i16x8(pairs));
++        out[i].scale = GGML_CPU_FP16_TO_FP32(src[i].d);
++    }
++}
++
++static inline int ggml_q2_0_wasm_prepacked_dot32(const uint8_t * packed, const ggml_q2_0_wasm_input * input) {
++    const v128_t bits = wasm_v128_load64_zero(packed);
++    const v128_t codes01 = wasm_v128_and(wasm_i64x2_shuffle(bits, wasm_u16x8_shr(bits, 2), 0, 2),
++                                        wasm_i8x16_splat(3));
++    const v128_t codes23 = wasm_v128_and(wasm_i64x2_shuffle(wasm_u16x8_shr(bits, 4), wasm_u16x8_shr(bits, 6), 0, 2),
++                                        wasm_i8x16_splat(3));
++    // Four products of a code in [0,3] and a signed Q8 value fit in i16.
++    const v128_t products = wasm_i16x8_add(
++        wasm_i16x8_add(wasm_i16x8_extmul_low_i8x16(codes01, input->q01),
++                       wasm_i16x8_extmul_high_i8x16(codes01, input->q01)),
++        wasm_i16x8_add(wasm_i16x8_extmul_low_i8x16(codes23, input->q23),
++                       wasm_i16x8_extmul_high_i8x16(codes23, input->q23)));
++    return ggml_q2_0_wasm_sum_i32x4(wasm_i32x4_extadd_pairwise_i16x8(products)) - input->sum;
++}
++
++// One Q8 input can be read by thousands of output rows of the same
++// expert. Transpose its bytes once to match the four packed Q2 bitplanes.
++bool ggml_q2_0_wasm_vec_dot_output_rows(int64_t n, float * out, const void * x, size_t weight_stride,
++                                      const void * y, int64_t rows) {
++    enum { max_width = 4096 };
++    if (n <= 0 || n > max_width || n % QK2_0 != 0 || rows < 16) {
++        return false;
++    }
++    ggml_q2_0_wasm_input input[max_width / QK8_0];
++    const int blocks = (int) (n / QK2_0);
++    ggml_q2_0_wasm_prepare_input(input, y, 2 * blocks);
++    for (int64_t row = 0; row < rows; ++row) {
++        const block_q2_0 * weight = (const block_q2_0 *) ((const char *) x + row * weight_stride);
++        float accum = 0.0f;
++        for (int i = 0; i < blocks; ++i) {
++            const float a = input[2 * i].scale * ggml_q2_0_wasm_prepacked_dot32(weight[i].qs, &input[2 * i]);
++            const float b = input[2 * i + 1].scale * ggml_q2_0_wasm_prepacked_dot32(weight[i].qs + 8, &input[2 * i + 1]);
++            accum += GGML_CPU_FP16_TO_FP32(weight[i].d) * ((0.0f + a) + b);
++        }
++        out[row] = accum;
++    }
++    return true;
++}
++
+ #endif
+ 
+ void ggml_vec_dot_q2_0_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+diff --git a/ggml/src/ggml-cpu/quants.h b/ggml/src/ggml-cpu/quants.h
+--- a/ggml/src/ggml-cpu/quants.h
++++ b/ggml/src/ggml-cpu/quants.h
+@@ -43,6 +43,8 @@
+ void ggml_vec_dot_q2_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ #if defined(__wasm_simd128__)
+ void ggml_q2_0_wasm_vec_dot_rows(int n, float * out, const void * x, const void * const * ys, int rows);
++bool ggml_q2_0_wasm_vec_dot_output_rows(int64_t n, float * out, const void * x, size_t weight_stride,
++                                      const void * y, int64_t rows);
+ #endif
+ void ggml_vec_dot_f8_e4m3_f32(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_q4_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -1697,9 +1697,12 @@
+                     outputs[c] = (float *) ((char *) dst->data + mapping.i1 * dst->nb[1] + mapping.i2 * dst->nb[2]) + row;
+                 }
+                 if (group == 1) {
+-                    for (int r = 0; r < row_count; ++r) {
+-                        ggml_vec_dot_q2_0_q8_0(src0->ne[0], &outputs[0][r], 0,
+-                                             weights + (row + r) * src0->nb[1], 0, inputs[0], 0, 1);
++                    if (!ggml_q2_0_wasm_vec_dot_output_rows(src0->ne[0], outputs[0], weights + row * src0->nb[1],
++                                                          src0->nb[1], inputs[0], row_count)) {
++                        for (int r = 0; r < row_count; ++r) {
++                            ggml_vec_dot_q2_0_q8_0(src0->ne[0], &outputs[0][r], 0,
++                                                 weights + (row + r) * src0->nb[1], 0, inputs[0], 0, 1);
++                        }
+                     }
+                 } else {
+                     float tile[8][16];
+@@ -1742,11 +1745,26 @@
+     const enum ggml_type type = src0->type;
+ 
+ #if defined(__wasm_simd128__)
+-    if (type == GGML_TYPE_Q2_0 && !use_ref && ir1_end - ir1_start >= 2) {
+-        ggml_compute_forward_mul_mat_id_q2_0_chunk(
+-            dst, src0, src1, expert_rows + ir1_start, src0_cur,
+-            wdata, row_size, src1_cont, ir0_start, ir0_end, ir1_end - ir1_start);
+-        return;
++    if (type == GGML_TYPE_Q2_0 && !use_ref) {
++        if (ir1_end - ir1_start >= 2) {
++            ggml_compute_forward_mul_mat_id_q2_0_chunk(
++                dst, src0, src1, expert_rows + ir1_start, src0_cur,
++                wdata, row_size, src1_cont, ir0_start, ir0_end, ir1_end - ir1_start);
++            return;
++        }
++        if (ir1_end - ir1_start == 1 && ir0_start < ir0_end) {
++            const struct mmid_row_mapping mapping = expert_rows[ir1_start];
++            const int64_t slot = mapping.i1 % ne11;
++            const int64_t token = mapping.i2;
++            const bool packed = src1_cont || src1->type != GGML_TYPE_Q8_0;
++            const char * input = (const char *) wdata +
++                (packed ? (slot + token * ne11) * row_size : slot * nb11 + token * nb12);
++            float * out = (float *) ((char *) dst->data + mapping.i1 * nb1 + token * nb2) + ir0_start;
++            if (ggml_q2_0_wasm_vec_dot_output_rows(ne00, out, src0_cur + ir0_start * nb01, nb01,
++                                                 input, ir0_end - ir0_start)) {
++                return;
++            }
++        }
+     }
+ #else
+     GGML_UNUSED(use_ref);
