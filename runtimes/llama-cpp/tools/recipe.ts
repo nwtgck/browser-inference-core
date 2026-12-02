@@ -1946,6 +1946,18 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-split-batch-readback.patch',
+    target: 'llama-webgpu',
+    reason: 'Batch adjacent computed WebGPU inputs to a CPU split in one ordered readback.',
+    files: [
+      'ggml/src/ggml-backend.cpp',
+      'ggml/src/ggml-backend-tensor-get-batch.h',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-batch-readback.hpp',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

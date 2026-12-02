@@ -4,6 +4,7 @@
 #include "support/provider-context.hpp"
 #include "support/transfer-backend.hpp"
 #include "cases/scheduler.hpp"
+#include "cases/split-batch-readback.hpp"
 #include "cases/fusion.hpp"
 #include "cases/raw-view-fusions.hpp"
 #include "cases/indexed-decode.hpp"
@@ -35,6 +36,7 @@
 
 int main() {
     transfer_cases::all();
+    split_batch_cases::all();
     fusion_cases::all();
     raw_view_fusion_cases::all();
     indexed_decode_cases::all();

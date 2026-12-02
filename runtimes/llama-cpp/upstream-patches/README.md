@@ -2074,8 +2074,28 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **No-patch alternative:** keep upstream's per-tensor blocking getters or wait
   for a corresponding upstream batched state writer/backend contract.
 - **Removal:** equivalent upstream support or withdrawal of this optimization;
-  remove the checked patch, optional header/proc, context source replacement,
-  preparation, tests and provenance together, preserving published artifacts.
+  retire the checkpoint entry, context source replacement, preparation and
+  checkpoint tests together. Preserve the shared batch provider while
+  scheduler readback uses it.
+
+## Batched WebGPU readback for CPU split inputs
+
+- **Patch** `ggml-webgpu-split-batch-readback.patch`, after the shared
+  checkpoint readback provider.
+- **Scope** Batch consecutive computed inputs from one WebGPU queue to a
+  CPU split using one copy slot. Require at least two compatible inputs
+  with matching tensor layouts and valid host destination ranges. Fit the
+  aligned transfers within the existing 4 MiB staging bound.
+- **Contract** Synchronize the CPU destination once. Check that each source
+  belongs to the scheduled backend's actual device and queue, then perform
+  the ordered copies and one blocking map. Preserve user inputs, prefetch,
+  host-weight callbacks, and parallel copy paths. An unsupported run uses
+  the existing scalar copies in order. An operational failure after a
+  submit follows the existing fatal error path.
+- **Verification and removal** Check byte parity, queue and map counts,
+  fallback, source ownership and reuse with the actual native scheduler and
+  WebGPU encoder. Validate actual model latency separately. Remove this
+  stage when the upstream scheduler supplies equivalent ordered readback.
 
 
 ## Ordinary Q6 independent and requested subgroup matvecs
