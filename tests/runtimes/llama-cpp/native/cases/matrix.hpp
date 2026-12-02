@@ -16,6 +16,7 @@ struct Case {
     uint32_t max_wg_size = 256;
     bool explicit_acc = false;
     bool packed_direct = false;
+    bool q4_shared_k4 = false;
 };
 static unsigned mode(const Case & c) {
     if (c.expected_mode)
@@ -37,7 +38,8 @@ static unsigned mode(const Case & c) {
 
 static void exercise(const std::vector<Case> & inputs, const std::filesystem::path & output) {
     auto ctx = recording_context();
-    std::map<std::tuple<ggml_type, ggml_type, bool, bool, bool, unsigned, uint32_t, uint32_t, uint32_t, uint32_t, bool>,
+    std::map<std::tuple<ggml_type, ggml_type, bool, bool, bool, unsigned, uint32_t, uint32_t, uint32_t, uint32_t, bool,
+                        bool>,
              unsigned>
         cache;
     for (const auto & input : inputs) {
@@ -77,6 +79,7 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         BICORE_CHECK(pipeline.name.ends_with("_packed_k64") == (input.packed_half && !input.packed_direct));
         BICORE_CHECK(pipeline.name.ends_with("_packed_direct") == input.packed_direct);
         BICORE_CHECK(pipeline.name.ends_with("_n16_packed_k64") == input.packed_short_n);
+        BICORE_CHECK(pipeline.name.ends_with("_half_pairs_m8_k4") == input.q4_shared_k4);
         if (input.packed_half) {
             const bool one_column = input.expected_small_m == 4;
             const uint32_t columns = one_column ? 1u : input.packed_short_n ? 2u : 4u;
@@ -89,8 +92,10 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         }
         if (selected) {
             BICORE_CHECK(d.tile_m == (selected >= 2 ? 8u : 4u) && d.tile_n == 4 && d.tile_k == 32 && d.wg_size == 64);
-            BICORE_CHECK(pipeline.pipeline.Get()->code.find(
-                             "array<vec2<f16>, (TILE_SRC0_SHMEM + TILE_SRC1_SHMEM) / 2u>") != std::string::npos);
+            if (!input.q4_shared_k4) {
+                BICORE_CHECK(pipeline.pipeline.Get()->code.find(
+                                 "array<vec2<f16>, (TILE_SRC0_SHMEM + TILE_SRC1_SHMEM) / 2u>") != std::string::npos);
+            }
         }
         if (input.expected_small_m) {
             const auto expected = *input.expected_small_m;
@@ -106,8 +111,9 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         }
         const bool vectorized = input.packed_half || (aligned && input.k % 4 == 0 && input.m % 4 == 0 &&
                                                       (input.left == GGML_TYPE_F32 || input.left == GGML_TYPE_F16));
-        const auto key = std::tuple{input.left, input.right, vectorized, input.subgroup, input.overlap,      selected,
-                                    d.tile_m,   d.tile_n,    d.tile_k,   d.wg_size,      input.packed_direct};
+        const auto key =
+            std::tuple{input.left, input.right, vectorized, input.subgroup, input.overlap,       selected,
+                       d.tile_m,   d.tile_n,    d.tile_k,   d.wg_size,      input.packed_direct, input.q4_shared_k4};
         const auto [position, inserted] = cache.emplace(key, pipeline.pipeline.Get()->id);
         BICORE_CHECK(inserted || position->second == pipeline.pipeline.Get()->id);
         for (const auto & item : cache)
@@ -247,9 +253,11 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                 suffix = "_half_pairs_n24";
                 break;
             case 32:
-                suffix = shape.paired_rows == 128 ? "_half_pairs_m16"
-                         : n % 32                 ? "_half_pairs_m8_partial_n"
-                                                  : "_half_pairs_m8";
+                if (shape.paired_rows == 128) {
+                    suffix = shape.type == GGML_TYPE_Q2_0 ? "_half_pairs_m8_wg128" : "_half_pairs_m16";
+                } else {
+                    suffix = n % 32 ? "_half_pairs_m8_partial_n" : "_half_pairs_m8";
+                }
                 break;
             default:
                 BICORE_CHECK(false);
@@ -398,6 +406,25 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run_short(extra_rows_q8, 128, 32, "q8-dense-wide-output-m128-offset", 34) == wide_q8_extra);
     BICORE_CHECK(run_short(wide_q8, 96, 32) == wide_q8_stock);
     BICORE_CHECK(run_short({2560, 10240, GGML_TYPE_Q8_0}, 128, 32) == wide_q8_stock);
+
+    constexpr Shape gate_m128{5120, 17408, GGML_TYPE_Q2_0, 128};
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 128;
+    limits.maxComputeWorkgroupStorageSize = 10240;
+    const auto gate_wide = run(gate_m128, 128, 0, false, true, "q2-dense-wide-m128");
+    BICORE_CHECK(gate_wide != wide && run(gate_m128, 128, 18, false, true, nullptr) == gate_wide);
+    --limits.maxComputeWorkgroupStorageSize;
+    BICORE_CHECK(run(gate, 128, 0, false, true, nullptr) == wide);
+    ++limits.maxComputeWorkgroupStorageSize;
+    --limits.maxComputeWorkgroupSizeX;
+    BICORE_CHECK(run(gate, 128, 0, false, true, nullptr) == wide);
+    ++limits.maxComputeWorkgroupSizeX;
+    --limits.maxComputeInvocationsPerWorkgroup;
+    BICORE_CHECK(run(gate, 128, 0, false, true, nullptr) == wide);
+    ++limits.maxComputeInvocationsPerWorkgroup;
+    BICORE_CHECK(run(gate, 95, 0, false, true, nullptr) == partial);
+    BICORE_CHECK(run({5120, 10240}, 128, 0, false, true, nullptr) == wide);
+    BICORE_CHECK(run(gate, 128, 0, false, false, nullptr, Precision::accumulator) == scalar);
+    BICORE_CHECK(run(gate_m128, 128, 0, false, true, nullptr) == gate_wide);
 }
 
 static void compact_bf16_matvec(const std::filesystem::path & output) {
@@ -512,6 +539,37 @@ static void all(const std::filesystem::path & output) {
         for (int64_t batches : {1, 4})
             cases.push_back({type, GGML_TYPE_F32, GGML_TYPE_F32, 256, 33, 5, batches});
     }
+    for (const auto [n, grid] : {std::pair{32, 312}, {37, 624}, {98, 1248}, {102, 1248}, {128, 1248}}) {
+        Case q4_wide{GGML_TYPE_Q4_K, GGML_TYPE_F32, GGML_TYPE_F32, 6656, 19968, n, 1, 1, false, false, 2,
+                     uint32_t(grid)};
+        q4_wide.shared_bytes = 6144;
+        q4_wide.max_wg_size = 64;
+        q4_wide.q4_shared_k4 = true;
+        cases.push_back(q4_wide);
+    }
+    Case q4_control{GGML_TYPE_Q4_K, GGML_TYPE_F32, GGML_TYPE_F32, 6656, 19968, 128};
+    q4_control.shared_bytes = 6144;
+    auto shorter = q4_control;
+    shorter.n = 31;
+    cases.push_back(shorter);
+    auto different_weights = q4_control;
+    different_weights.k = 6400;
+    cases.push_back(different_weights);
+    auto batched_q4 = q4_control;
+    batched_q4.batch2 = 2;
+    cases.push_back(batched_q4);
+    auto insufficient_storage = q4_control;
+    insufficient_storage.shared_bytes = 6143;
+    cases.push_back(insufficient_storage);
+    auto insufficient_lanes = q4_control;
+    insufficient_lanes.max_wg_size = 63;
+    cases.push_back(insufficient_lanes);
+    auto overlapping_q4 = q4_control;
+    overlapping_q4.overlap = true;
+    cases.push_back(overlapping_q4);
+    auto subgroup_q4 = q4_control;
+    subgroup_q4.subgroup = true;
+    cases.push_back(subgroup_q4);
     for (int64_t k : {0, 255, 256, 257, 512, 10752})
         cases.push_back({GGML_TYPE_Q6_K, GGML_TYPE_F32, GGML_TYPE_F32, k, 512, 32});
     for (int64_t m : {0, 63, 64, 65, 448, 512, 576})

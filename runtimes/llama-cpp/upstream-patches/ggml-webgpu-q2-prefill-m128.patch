@@ -1,0 +1,78 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2446,4 +2446,9 @@
+                 limits.maxComputeInvocationsPerWorkgroup >= 64 && limits.maxComputeWorkgroupSizeX >= 64 &&
+                 limits.maxComputeWorkgroupStorageSize >= 6144 && limits.maxComputeWorkgroupsPerDimension >= 1088;
++            shader_lib_ctx.supports_q2_paired_m128 =
++                shader_lib_ctx.supports_q2_paired_prefill &&
++                limits.maxComputeInvocationsPerWorkgroup >= WEBGPU_MUL_MAT_Q2_M128_INVOCATIONS &&
++                limits.maxComputeWorkgroupSizeX >= WEBGPU_MUL_MAT_Q2_M128_INVOCATIONS &&
++                limits.maxComputeWorkgroupStorageSize >= WEBGPU_MUL_MAT_Q2_M128_SHARED_BYTES;
+         }
+         selected_pipeline = &ctx->shader_lib->get_mul_mat_fast_pipeline(shader_lib_ctx, src_overlap,
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -66,4 +66,11 @@
+ #define WEBGPU_MUL_MAT_REG_TILE_K_QUANT 32
+ 
++constexpr uint32_t WEBGPU_MUL_MAT_Q2_M128_WG_M = 16;
++constexpr uint32_t WEBGPU_MUL_MAT_HALF_PAIRS_TILE_M = 8;
++constexpr uint32_t WEBGPU_MUL_MAT_Q2_M128_INVOCATIONS = WEBGPU_MUL_MAT_Q2_M128_WG_M * WEBGPU_MUL_MAT_WG_SIZE_N;
++constexpr uint32_t WEBGPU_MUL_MAT_Q2_M128_SHARED_BYTES = WEBGPU_MUL_MAT_REG_TILE_K_QUANT *
++    GGML_WEBGPU_F16_SIZE_BYTES * (WEBGPU_MUL_MAT_Q2_M128_WG_M * WEBGPU_MUL_MAT_HALF_PAIRS_TILE_M +
++                                WEBGPU_MUL_MAT_WG_SIZE_N * WEBGPU_MUL_MAT_TILE_N);
++
+ // Subgroup matrix parameters
+ // The number of subgroups in the M dimension
+@@ -117,4 +124,5 @@
+     uint64_t    max_storage_binding_bytes = 0;
+     bool        supports_q2_paired_prefill = false;
++    bool        supports_q2_paired_m128 = false;
+     bool        dense_row_windows = false;
+     uint32_t    indexed_extra_weight_bindings = 0;
+@@ -1944,4 +1952,5 @@
+         scalar, half_pairs, half_pairs_n8, half_pairs_n24,
+         half_pairs_m8, half_pairs_m8_partial_n, half_pairs_m8_n8, half_pairs_m8_n16, half_pairs_m16,
++        half_pairs_q2_m128,
+     };
+     quant_shared_mode shared_mode = quant_shared_mode::scalar;
+@@ -4205,4 +4214,10 @@
+         }
+ 
++        // Reuse each activation panel across 128 rows while retaining 8 x 4 outputs per invocation.
++        if (q2_c8 && key.shared_mode == shared_mode::half_pairs_m8 && context.supports_q2_paired_m128 &&
++            k == 5120 && m == 17408 && n == 128) {
++            key.shared_mode = shared_mode::half_pairs_q2_m128;
++        }
++
+         auto it = mul_mat_fast_pipelines.find(key);
+         if (it != mul_mat_fast_pipelines.end()) {
+@@ -4215,15 +4230,17 @@
+                                                 key.shared_mode == shared_mode::half_pairs_m8_n16 ? 2u :
+                                                 key.shared_mode == shared_mode::half_pairs_n24 ? 3u : 0u;
+-        const bool wide_m = key.shared_mode == shared_mode::half_pairs_m8 ||
++        const bool q2_m128 = key.shared_mode == shared_mode::half_pairs_q2_m128;
++        const bool wide_m = q2_m128 || key.shared_mode == shared_mode::half_pairs_m8 ||
+                             key.shared_mode == shared_mode::half_pairs_m8_partial_n ||
+                             key.shared_mode == shared_mode::half_pairs_m8_n8 ||
+                             key.shared_mode == shared_mode::half_pairs_m8_n16;
+         const bool extra_rows = key.shared_mode == shared_mode::half_pairs_m16;
+-        const uint32_t tile_m = extra_rows ? 16u : wide_m ? 8u :
++        const uint32_t tile_m = extra_rows ? 16u : wide_m ? WEBGPU_MUL_MAT_HALF_PAIRS_TILE_M :
+                                 (key.small_m_tile ? key.small_m_tile : WEBGPU_MUL_MAT_TILE_M);
+         const uint32_t tile_n = key.small_m_tile ? 1u :
+                                 short_columns_per_lane ? short_columns_per_lane :
+                                 key.packed_short_n ? packed_short_tile_n : WEBGPU_MUL_MAT_TILE_N;
+-        const uint32_t wg_m   = key.small_m_tile ? 1u : WEBGPU_MUL_MAT_WG_SIZE_M;
++        const uint32_t wg_m   = q2_m128 ? WEBGPU_MUL_MAT_Q2_M128_WG_M :
++                                key.small_m_tile ? 1u : WEBGPU_MUL_MAT_WG_SIZE_M;
+         const uint32_t wg_n   = key.small_m_tile ? 32u : WEBGPU_MUL_MAT_WG_SIZE_N;
+         const char * shader_src = key.use_subgroup_matrix ? wgsl_mul_mat_subgroup_matrix : wgsl_mul_mat_reg_tile;
+@@ -4384,4 +4401,7 @@
+         if (key.shared_mode != shared_mode::scalar) {
+             variant += extra_rows ? "_half_pairs_m16" : wide_m ? "_half_pairs_m8" : "_half_pairs";
++        }
++        if (q2_m128) {
++            variant += "_wg128";
+         }
+         if (key.shared_mode == shared_mode::half_pairs_m8_partial_n || short_columns_per_lane) {

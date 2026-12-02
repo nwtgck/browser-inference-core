@@ -1813,6 +1813,45 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Validation:** Cover ordinary and profiling provider selection, cache and limit fallbacks, and binding sizes that end after an 18-byte block. Replayed provider shaders agree with an independent arithmetic reference at full dispatch dimensions using sampled weight rows and a guarded fixture with all four codes. The 64-row tile won in both orders of mirrored software WebGPU comparisons for all four shape pairs. Physical-adapter performance and ordinary first-token latency remain unmeasured.
 - **Removal:** Retire the patch, recipe entry and focused tests when upstream provides equivalent Q2_0 prefill behavior and device performance.
 
+## Activation reuse across 128 dense Q2_0 rows
+
+- **Patch** `ggml-webgpu-q2-prefill-m128.patch` against llama.cpp `7dca4a8daa`.
+  Apply after the existing paired-half and partial-column GEMM patches.
+- **Scope** K5120/M17408/N128 Q2_0 with the existing ordinary F32 paired-half
+  selection. Require both X and total invocation limits of at least 128,
+  plus 10,240 bytes of workgroup storage and the existing layout checks.
+- **Contract** Stage each activation panel for 128 rows with a 16 × 8
+  logical tile. Preserve K32, 32 columns, the eight-by-four outputs per
+  invocation, and the existing F16 conversion and ascending F32
+  accumulation. Use 544 workgroups with the same bindings and uniform.
+  Keep the 64-row shader where it remains eligible and use the ordinary
+  fallback below its capacity requirements.
+- **Alternative** Retain the previous 64-row paired-half tile.
+- **Validation and removal** Check limits, layout, dispatch and cache reuse
+  in both provider modes. Compare the full output and independent F64
+  samples using the generated shaders. Software GPU timestamps compare the
+  full grid in both vector width configurations. Remove when upstream
+  provides equivalent reuse and correct dispatch for this layout.
+
+## Four-value shared staging for dense Q4_K prefill
+
+- **Patch** `ggml-webgpu-q4-prefill-shared-k4.patch` against llama.cpp
+  `7dca4a8daa`. Apply after the paired-half templates and dense tile selectors.
+- **Scope** The existing Q4_K paired-half m8 tile for K6656/M19968 and at
+  least 32 input columns, with unbatched F32 activations and outputs. Require
+  64 invocations and 6,144 bytes of workgroup storage. The previous shape
+  and overlap checks still apply.
+- **Contract** Read and write four F16 staging values together. Keep the
+  ascending F32 accumulation, F16 conversion, tail zeroing, bindings,
+  uniform, grid and total shared memory. Distinguish the new shader in the
+  cache and profiling label.
+- **Alternative** Keep the existing two-value shared staging.
+- **Validation and removal** Check cache and shape boundaries in both
+  provider modes. Match generated shaders to numerical replay, including
+  complete and partial column tiles, nonzero offsets and guard values.
+  Compare full grids using software GPU timestamps. Remove when upstream
+  stages equivalent four-value tiles with the same arithmetic.
+
 ## Short cooperative Q4_0 matvecs
 
 - **Patches:** `ggml-webgpu-q4-zero-short-workgroup.patch` and `ggml-webgpu-q4-zero-single-block.patch`.
