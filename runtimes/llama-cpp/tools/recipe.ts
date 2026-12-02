@@ -1939,6 +1939,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-vec-pair-qk.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse direct vector attention queries across two keys for the checked SG16 tile.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

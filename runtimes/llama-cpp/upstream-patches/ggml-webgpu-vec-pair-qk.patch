@@ -1,0 +1,128 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1479,9 +1479,10 @@
+ struct ggml_webgpu_flash_attn_vec_pipeline_key {
+     ggml_webgpu_flash_attn_common_pipeline_key common;
+     bool mask_block_bitset = false;
++    bool pair_qk = false;
+ 
+     bool operator==(const ggml_webgpu_flash_attn_vec_pipeline_key & other) const {
+-        return common == other.common && mask_block_bitset == other.mask_block_bitset;
++        return common == other.common && mask_block_bitset == other.mask_block_bitset && pair_qk == other.pair_qk;
+     }
+ };
+ 
+@@ -1489,7 +1490,8 @@
+     size_t operator()(const ggml_webgpu_flash_attn_vec_pipeline_key & key) const {
+         size_t seed = 0;
+         ggml_webgpu_flash_attn_hash_common_pipeline_key(seed, key.common);
+-        ggml_webgpu_hash_combine(seed, key.mask_block_bitset);
++        const auto variants = uint32_t(key.mask_block_bitset) | (uint32_t(key.pair_qk) << 1u);
++        ggml_webgpu_hash_combine(seed, variants);
+         return seed;
+     }
+ };
+@@ -5700,6 +5702,23 @@
+             context.wg_mem_limit_bytes >= 16u + ggml_webgpu_flash_attn_wg_mem_bytes(
+                 1u, GGML_WEBGPU_FLASH_ATTN_VEC_MAX_KV_TILE, key.common.head_dim_qk, key.common.head_dim_v, true, true);
+ 
++        // The indexed mask ABI describes the layout, independently of mask content.
++        const auto * q = context.src0;
++        const auto * k = context.src1;
++        const auto * v = context.src2;
++        key.pair_qk = k->ne[1] == 1280 && context.supports_subgroups &&
++            context.min_subgroup_size == 16 && context.max_subgroup_size == 16 &&
++            q->ne[0] == 128 && q->ne[1] == 1 && q->ne[2] == 24 && q->ne[3] == 1 &&
++            k->ne[0] == 128 && k->ne[2] == 8 && k->ne[3] == 1 &&
++            v->ne[0] == 128 && v->ne[1] == k->ne[1] && v->ne[2] == 8 && v->ne[3] == 1 &&
++            !key.common.kv_overlap &&
++            key.common.q_type == GGML_TYPE_F32 && key.common.dst_type == GGML_TYPE_F32 &&
++            key.common.k_type == GGML_TYPE_F16 && key.common.v_type == GGML_TYPE_F16 &&
++            key.common.k_direct && key.common.v_direct && key.common.has_mask && key.common.has_sinks &&
++            !key.common.uses_logit_softcap && ggml_get_op_params_f32(context.dst, 1) == 0.0f &&
++            ggml_webgpu_flash_indexed_half_bias(context.dst) && !ggml_webgpu_flash_indexed_half_positions(context.dst) &&
++            ggml_webgpu_flash_attn_get_vec_kv_tile(context.wg_mem_limit_bytes, 128, 128, true, true, true) == 32;
++
+         auto it = flash_attn_vec_pipelines.find(key);
+         if (it != flash_attn_vec_pipelines.end()) {
+             return it->second;
+@@ -5730,6 +5749,10 @@
+         if (key.mask_block_bitset) {
+             defines.push_back("BICORE_MASK_BLOCK_BITSET");
+             variant += "_block_bitset";
++        }
++        if (key.pair_qk) {
++            defines.push_back("BICORE_VEC_PAIR_QK");
++            variant += "_pair_qk";
+         }
+ 
+         auto            pipeline_decisions = std::make_shared<ggml_webgpu_flash_attn_vec_decisions>(decisions);
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+@@ -71,6 +71,9 @@
+     @builtin(subgroup_size) subgroup_size: u32,
+     @builtin(num_subgroups) num_subgroups: u32,
+     @builtin(subgroup_invocation_id) sg_inv_id: u32) {
++#ifdef BICORE_VEC_PAIR_QK
++    let pair_qk_full_width = subgroup_size == 16u && subgroupAdd(1u) == 16u;
++#endif
+     // Vec path processes exactly one query row per workgroup, so subgroup 0 can
+     // keep the running softmax state in private storage.
+     var row_max = FLOAT_MIN;
+@@ -207,6 +210,46 @@
+         let tx = sg_inv_id % num_of_threads;
+         let ty = sg_inv_id / num_of_threads;
+           if (subgroup_id == 0u && q_row_start < params.seq_len_q) {
++#ifdef BICORE_VEC_PAIR_QK
++              if (kv_count == KV_TILE && pair_qk_full_width) {
++                  // Reuse each Q packet across consecutive rows owned by the same lane stripe.
++                  let stripe = subgroup_size / D_SPLIT;
++                  for (var kv_base = 0u; kv_base < KV_TILE; kv_base += 2u * stripe) {
++                      let kv_first = kv_base + ty;
++                      let kv_second = kv_first + stripe;
++                      let first_base = k_head_offset + (kv_tile + kv_first) * params.stride_k1;
++                      let second_base = k_head_offset + (kv_tile + kv_second) * params.stride_k1;
++                      var first = 0.0;
++                      var second = 0.0;
++                      for (var i = tx; i < HEAD_DIM_QK / 4u; i += num_of_threads) {
++                          let q_off = i * 4u;
++                          let qv = vec4<f32>(q_shmem[q_off + 0u], q_shmem[q_off + 1u],
++                                              q_shmem[q_off + 2u], q_shmem[q_off + 3u]);
++                          first += dot(qv, vec4<f32>(K[(first_base + q_off) >> 2u]));
++                          second += dot(qv, vec4<f32>(K[(second_base + q_off) >> 2u]));
++                      }
++                      var tx_delta = num_of_threads >> 1u;
++                      loop {
++                          if (tx_delta == 0u) {
++                              break;
++                          }
++                          let first_peer = subgroupShuffleDown(first, tx_delta);
++                          let second_peer = subgroupShuffleDown(second, tx_delta);
++                          if (tx < tx_delta) {
++                              first += first_peer;
++                              second += second_peer;
++                          }
++                          tx_delta >>= 1u;
++                      }
++                      let first_bcast = subgroupShuffle(first, num_of_threads * ty);
++                      let second_bcast = subgroupShuffle(second, num_of_threads * ty);
++                      if (tx == 0u) {
++                          inter_shmem[kv_first] = first_bcast;
++                          inter_shmem[kv_second] = second_bcast;
++                      }
++                  }
++              } else {
++#endif
+               for (var kv_base : u32 = 0u; kv_base < KV_TILE; kv_base += subgroup_size / D_SPLIT) {
+                   let kv_idx = kv_base + ty;
+                   var partial_sum: f32 = 0.0;
+@@ -284,6 +327,9 @@
+                       inter_shmem[kv_idx] = sum_bcast;
+                   }
+               }
++#ifdef BICORE_VEC_PAIR_QK
++              }
++#endif
+           }
+       }
+ 

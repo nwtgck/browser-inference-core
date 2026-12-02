@@ -3299,3 +3299,23 @@ transpose with equivalent precision and dispatch behavior.
   software WebGPU with dense and sparse input. Physical-device and
   full-model performance require separate measurement. Remove when upstream
   provides an equivalent shared tile for the same layout.
+
+## Direct SG16 vector attention query pairs
+
+- **Patch** `ggml-webgpu-vec-pair-qk.patch` against llama.cpp `7dca4a8daa`.
+  Apply it in both WebGPU recipes after the prior attention overlays.
+- **Scope** Select complete KV32 tiles for Q1, D128, 24 query heads,
+  8 K/V heads, 1,280 cache slots, and a single stream on fixed SG16.
+  The indexed F16 mask path uses direct, separate F16 K/V bindings,
+  F32 queries and output, sinks, and zero ALiBi and logit soft cap.
+- **Contract** Reuse one query packet for two keys and retain each dot
+  product's arithmetic order. The shader checks for 16 participating lanes
+  and falls back to the existing loop for partial participation or a partial
+  tile. The mask, softmax, value loops, bindings, parameters, and storage
+  requirements follow the existing pipeline.
+- **Validation and removal** The native recorder checks factory cache
+  identity, adjacent fallback cases, emitted shader, dispatch order and
+  buffer slices. Guarded shader comparisons on llvmpipe cover dense,
+  tail-masked and wrapped sliding-window masks. Physical-device and
+  full-model performance require separate measurement. Remove when
+  upstream provides an equivalent direct vector kernel.
