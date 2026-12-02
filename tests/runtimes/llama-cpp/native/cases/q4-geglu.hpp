@@ -10,6 +10,9 @@ enum class Guard {
     final_view,
     live_alias,
     shape,
+    shape_k_below,
+    shape_m_below,
+    shape_m_above,
     mixed_quant,
     prefill,
     activation,
@@ -38,7 +41,7 @@ enum class Guard {
 
 // Protect actual graph dispatch and binding ownership. A future kernel or
 // matcher change must preserve the ordinary fallback for each rejected case.
-static void graph(uint32_t subgroup, int64_t k, int64_t m, Guard guard, bool requested = false) {
+static void graph(uint32_t subgroup, int64_t k, int64_t m, Guard guard, bool requested = false, bool swiglu = false) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     auto & global = *gpu.context->global_ctx;
     auto & caps = global.capabilities;
@@ -63,7 +66,13 @@ static void graph(uint32_t subgroup, int64_t k, int64_t m, Guard guard, bool req
     arena.init(global.device, WEBGPU_PARAMS_BUF_SIZE_BYTES, 74, 256);
 
     if (guard == Guard::shape) {
-        k = 2048;
+        k = swiglu ? 2080 : 2048;
+    } else if (guard == Guard::shape_k_below) {
+        k = 2016;
+    } else if (guard == Guard::shape_m_below) {
+        m = 7679;
+    } else if (guard == Guard::shape_m_above) {
+        m = 7681;
     }
     const int64_t tokens = guard == Guard::prefill ? 2 : 1;
     const bool live_alias = guard == Guard::live_alias;
@@ -90,7 +99,8 @@ static void graph(uint32_t subgroup, int64_t k, int64_t m, Guard guard, bool req
     auto * x = live_alias ? ggml_view_1d(ctx, producer, k, 0) : producer;
     auto * gate = ggml_mul_mat(ctx, gate_weight, x);
     auto * up = ggml_mul_mat(ctx, up_weight, x);
-    auto * y = guard == Guard::activation ? ggml_swiglu_split(ctx, gate, up) : ggml_geglu_split(ctx, gate, up);
+    const bool actual_swiglu = swiglu != (guard == Guard::activation);
+    auto * y = actual_swiglu ? ggml_swiglu_split(ctx, gate, up) : ggml_geglu_split(ctx, gate, up);
     if (guard == Guard::glu_swapped) {
         y->op_params[1] = 1;
     }
@@ -175,8 +185,9 @@ static void graph(uint32_t subgroup, int64_t k, int64_t m, Guard guard, bool req
         const auto & first = pipeline_at(0);
         if (!fused) {
             BICORE_CHECK(!first.pipeline.Get()->name.starts_with("q4_0_geglu_") &&
+                         !first.pipeline.Get()->name.starts_with("q4_0_swiglu_") &&
                          pipeline_at(packed_dot ? 4 : 2).pipeline.Get()->name ==
-                             (guard == Guard::activation ? "glu_swiglu_f32_split" : "glu_geglu_f32_split"));
+                             (actual_swiglu ? "glu_swiglu_f32_split" : "glu_geglu_f32_split"));
             if (requested && (guard == Guard::rejection || guard == Guard::rejection_both)) {
                 auto * projection = slice.nodes[0];
                 auto ordinary =
@@ -195,10 +206,10 @@ static void graph(uint32_t subgroup, int64_t k, int64_t m, Guard guard, bool req
         }
         const auto & dispatch = commands.dispatches.front();
         const uint32_t rows_per_workgroup = 128 / subgroup * 4;
-        BICORE_CHECK(first.pipeline.Get()->name ==
-                         "q4_0_geglu_r4_sg" + std::to_string(subgroup) + (requested_variant ? "_requested16" : "") &&
-                     dispatch.x == (m + rows_per_workgroup - 1) / rows_per_workgroup && dispatch.y == 1 &&
-                     dispatch.z == 1);
+        BICORE_CHECK(
+            first.pipeline.Get()->name == std::string(swiglu ? "q4_0_swiglu_r4_sg" : "q4_0_geglu_r4_sg") +
+                                              std::to_string(subgroup) + (requested_variant ? "_requested16" : "") &&
+            dispatch.x == (m + rows_per_workgroup - 1) / rows_per_workgroup && dispatch.y == 1 && dispatch.z == 1);
         BICORE_CHECK(first.bindings.size() == 5);
         const ggml_tensor * tensors[] = {gate_weight, x, up_weight, y};
         uint32_t offsets[4] = {};
@@ -400,8 +411,53 @@ static void lifecycle() {
     }
 }
 
+// A different activation and an explicit requested width must never reuse
+// each other's ready or rejected optional cache entries.
+static void activation_cache() {
+    auto context = recording_context();
+    auto & library = *context->shader_lib;
+    using Key = ggml_webgpu_q4_geglu_pipeline_key;
+    const std::array keys{Key{16, false, false}, Key{16, false, true}, Key{16, true, false}, Key{16, true, true}};
+    std::array<webgpu_pipeline, 4> pipelines{};
+    for (size_t i = 0; i < keys.size(); ++i) {
+        bool made = false;
+        pipelines[i] = library.get_q4_geglu_pipeline(keys[i], made);
+        BICORE_CHECK(made && pipelines[i].pipeline);
+        const std::string expected = std::string(keys[i].swiglu ? "q4_0_swiglu_r4_sg16" : "q4_0_geglu_r4_sg16") +
+                                     (keys[i].requested ? "_requested16" : "");
+        BICORE_CHECK(pipelines[i].name == expected);
+        for (size_t j = 0; j < i; ++j) {
+            BICORE_CHECK(!(keys[i] == keys[j]) && pipelines[i].pipeline.Get() != pipelines[j].pipeline.Get());
+        }
+    }
+    const auto warm = std::tuple{created, pushes, waits};
+    for (size_t i = 0; i < keys.size(); ++i) {
+        bool made = true;
+        BICORE_CHECK(library.get_q4_geglu_pipeline(keys[i], made).pipeline.Get() == pipelines[i].pipeline.Get() &&
+                     !made);
+    }
+    BICORE_CHECK((std::tuple{created, pushes, waits} == warm));
+
+    auto rejected_context = recording_context();
+    auto & rejected = *rejected_context->shader_lib;
+    bool made = false;
+    const auto geglu = rejected.get_q4_geglu_pipeline(keys[2], made);
+    BICORE_CHECK(made && geglu.pipeline);
+    inject = WGPUErrorType_Validation;
+    const auto refused = rejected.get_q4_geglu_pipeline(keys[3], made);
+    BICORE_CHECK(made && !refused.pipeline && inject == WGPUErrorType_NoError);
+    const auto rejected_warm = std::tuple{created, pushes, waits};
+    BICORE_CHECK(!rejected.get_q4_geglu_pipeline(keys[3], made).pipeline && !made);
+    BICORE_CHECK(rejected.get_q4_geglu_pipeline(keys[2], made).pipeline.Get() == geglu.pipeline.Get() && !made);
+    BICORE_CHECK((std::tuple{created, pushes, waits} == rejected_warm));
+    const auto fixed = rejected.get_q4_geglu_pipeline(keys[1], made);
+    BICORE_CHECK(made && fixed.pipeline && fixed.pipeline.Get() != geglu.pipeline.Get());
+    BICORE_CHECK(futures.empty());
+}
+
 static void all() {
     lifecycle();
+    activation_cache();
     for (uint32_t subgroup : {16u, 32u}) {
         graph(subgroup, 1536, 6144, Guard::ordinary);
         graph(subgroup, 1536, 12288, Guard::ordinary);
@@ -414,6 +470,45 @@ static void all() {
          {Guard::reversed, Guard::final_view, Guard::no_subgroups, Guard::requested_feature, Guard::requested_range,
           Guard::cold_raw_view, Guard::cold_mode, Guard::cold_buffer, Guard::rejection, Guard::rejection_both}) {
         graph(16, 1536, 6144, guard, true);
+    }
+    for (const uint32_t subgroup : {16u, 32u}) {
+        graph(subgroup, 2048, 7680, Guard::ordinary, false, true);
+    }
+    graph(16, 2048, 7680, Guard::ordinary, true, true);
+    for (const auto guard :
+         {Guard::reversed, Guard::final_view, Guard::no_subgroups, Guard::requested_feature, Guard::requested_range,
+          Guard::cold_raw_view, Guard::cold_mode, Guard::cold_buffer, Guard::rejection, Guard::rejection_both}) {
+        graph(16, 2048, 7680, guard, true, true);
+    }
+    for (const auto guard : {Guard::reversed,
+                             Guard::observed_projection,
+                             Guard::raw_view,
+                             Guard::final_view,
+                             Guard::live_alias,
+                             Guard::shape,
+                             Guard::shape_k_below,
+                             Guard::shape_m_below,
+                             Guard::shape_m_above,
+                             Guard::mixed_quant,
+                             Guard::prefill,
+                             Guard::activation,
+                             Guard::glu_swapped,
+                             Guard::glu_params,
+                             Guard::gate_precision,
+                             Guard::up_precision,
+                             Guard::packed_dot,
+                             Guard::no_subgroups,
+                             Guard::subgroup_range,
+                             Guard::storage_limit,
+                             Guard::binding_limit,
+                             Guard::uniform_count,
+                             Guard::uniform_size,
+                             Guard::workgroup_size,
+                             Guard::workgroup_invocations,
+                             Guard::workgroups_limit,
+                             Guard::cold_raw_view,
+                             Guard::rejection}) {
+        graph(32, 2048, 7680, guard, false, true);
     }
     for (const auto guard : {Guard::reversed,         Guard::observed_projection,
                              Guard::raw_view,         Guard::final_view,

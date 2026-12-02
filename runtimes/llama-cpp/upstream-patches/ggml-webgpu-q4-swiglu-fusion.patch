@@ -1,0 +1,146 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2271,21 +2271,23 @@
+ }
+ 
+ struct ggml_webgpu_q4_geglu_pipeline_key {
+     uint32_t subgroup;
+     bool requested;
++    bool swiglu = false;
+ 
+     bool operator==(const ggml_webgpu_q4_geglu_pipeline_key & other) const {
+-        return subgroup == other.subgroup && requested == other.requested;
++        return subgroup == other.subgroup && requested == other.requested && swiglu == other.swiglu;
+     }
+ };
+ 
+ struct ggml_webgpu_q4_geglu_pipeline_key_hash {
+     size_t operator()(const ggml_webgpu_q4_geglu_pipeline_key & key) const {
+         size_t seed = 0;
+         ggml_webgpu_hash_combine(seed, key.subgroup);
+         ggml_webgpu_hash_combine(seed, key.requested);
++        ggml_webgpu_hash_combine(seed, key.swiglu);
+         return seed;
+     }
+ };
+ 
+ class ggml_webgpu_shader_lib {
+@@ -3199,11 +3201,13 @@
+         try {
+             return optional_q4_geglu->select(key, true,
+                 [&] {
+                     created = true;
+                     std::vector<std::string> defines = {"LOGICAL_SUBGROUP_WIDTH=" + std::to_string(key.subgroup)};
+-                    std::string variant = "q4_0_geglu_r4_sg" + std::to_string(key.subgroup);
++                    std::string variant = std::string(key.swiglu ? "q4_0_swiglu_r4_sg" : "q4_0_geglu_r4_sg") +
++                                          std::to_string(key.subgroup);
++                    if (key.swiglu) { defines.push_back("Q4_SWIGLU"); }
+                     if (key.requested) {
+                         defines.push_back("REQUESTED_SUBGROUP_SIZE=" + std::to_string(key.subgroup));
+                         variant += "_requested" + std::to_string(key.subgroup);
+                     }
+                     const auto source = preprocessor.preprocess(wgsl_q4_geglu, defines);
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-q4-geglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-q4-geglu.hpp
+@@ -11,12 +11,16 @@
+ constexpr uint32_t rows_per_subgroup = 4;
+ constexpr int operations = 3;
+ 
+ // These projections already select the ordinary Q4_0 independent-subgroup
+ // matvec. Do not change that selection policy as a side effect of fusion.
+-static bool projection_shape(const ggml_tensor * weight) {
+-    return weight && weight->type == GGML_TYPE_Q4_0 &&
++static bool projection_shape(const ggml_tensor * weight, ggml_glu_op activation) {
++    if (!weight || weight->type != GGML_TYPE_Q4_0) { return false; }
++    if (activation == GGML_GLU_OP_SWIGLU) {
++        return weight->ne[0] == 2048 && weight->ne[1] == 7680;
++    }
++    return activation == GGML_GLU_OP_GEGLU &&
+         ((weight->ne[0] == 1536 && (weight->ne[1] == 6144 || weight->ne[1] == 12288)) ||
+          (weight->ne[0] == 2560 && weight->ne[1] == 10240));
+ }
+ 
+ static bool default_params(const ggml_tensor * tensor, size_t skip) {
+@@ -28,25 +32,27 @@
+     ggml_tensor * gate;
+     ggml_tensor * up;
+     ggml_tensor * output;
+     uint32_t k;
+     uint32_t m;
++    bool swiglu;
+ };
+ 
+ static std::optional<pattern> match(const ggml_cgraph & graph, int index) {
+     if (index < 0 || index >= graph.n_nodes || graph.n_nodes - index < operations) {
+         return std::nullopt;
+     }
+     const auto * first = graph.nodes[index];
+     const auto * second = graph.nodes[index + 1];
+     auto * output = graph.nodes[index + 2];
+-    if (first->op != GGML_OP_MUL_MAT || !projection_shape(first->src[0]) ||
+-        second->op != GGML_OP_MUL_MAT || ggml_get_src_scale(first, 0) || ggml_get_src_scale(second, 0) ||
+-        output->op != GGML_OP_GLU ||
+-        ggml_get_glu_op(output) != GGML_GLU_OP_GEGLU || !default_params(output, 1)) {
++    if (first->op != GGML_OP_MUL_MAT || second->op != GGML_OP_MUL_MAT ||
++        ggml_get_src_scale(first, 0) || ggml_get_src_scale(second, 0) ||
++        output->op != GGML_OP_GLU || !default_params(output, 1)) {
+         return std::nullopt;
+     }
++    const auto activation = ggml_get_glu_op(output);
++    if (!projection_shape(first->src[0], activation)) { return std::nullopt; }
+     auto * gate = output->src[0];
+     auto * up = output->src[1];
+     if (first == second || !((gate == first && up == second) || (gate == second && up == first))) {
+         return std::nullopt;
+     }
+@@ -68,11 +74,11 @@
+     const int outputs[] = {index + 2};
+     const ggml_op ops[] = {GGML_OP_MUL_MAT, GGML_OP_MUL_MAT, GGML_OP_GLU};
+     if (!ggml_can_fuse_subgraph_ext(&graph, indices, operations, ops, outputs, 1)) {
+         return std::nullopt;
+     }
+-    return pattern{gate, up, output, uint32_t(k), uint32_t(m)};
++    return pattern{gate, up, output, uint32_t(k), uint32_t(m), activation == GGML_GLU_OP_SWIGLU};
+ }
+ 
+ struct dispatch_plan {
+     std::array<binding, 4> bindings;
+     ggml_webgpu_q4_geglu_pipeline_key pipeline_key;
+@@ -100,11 +106,11 @@
+     for (auto * projection : {matched->gate, matched->up}) {
+         const auto ordinary = ggml_webgpu_mat_context(ctx, projection->src[0], projection->src[1], projection);
+         const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(ordinary, false, false);
+         const bool requested = key.requested_subgroup_size != 0;
+         const ggml_webgpu_q4_geglu_pipeline_key pipeline_key = {
+-            requested ? key.requested_subgroup_size : key.subgroup_size, requested,
++            requested ? key.requested_subgroup_size : key.subgroup_size, requested, matched->swiglu,
+         };
+         // Consume the ordinary selector's admission, including its real width16
+         // request. Do not reinterpret a variable advertised range as fixed.
+         if (key.use_mmvq || key.num_cols != 1 || key.workgroup_size != workgroup ||
+             (requested ? key.requested_subgroup_size != 16 || key.subgroup_size != 0 :
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/q4_geglu.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/q4_geglu.wgsl
+@@ -91,15 +91,22 @@
+         }
+     }
+     return acc;
+ }
+ 
++#ifdef Q4_SWIGLU
++// Same expression and operation order as glu.wgsl's OP_SWIGLU.
++fn geglu(gate: f32, up: f32) -> f32 {
++    return gate / (1.0 + exp(-gate)) * up;
++}
++#else
+ // Same expression and F32 constants as upstream glu.wgsl's OP_GEGLU.
+ fn geglu(gate: f32, up: f32) -> f32 {
+     let value = 0.79788456080286535587989211986876 * gate * (1.0 + 0.044715 * gate * gate);
+     return 0.5 * gate * (2.0 - 2.0 / (exp(2 * value) + 1)) * up;
+ }
++#endif
+ 
+ @compute @workgroup_size(128)
+ #ifdef REQUESTED_SUBGROUP_SIZE
+ @subgroup_size(REQUESTED_SUBGROUP_SIZE)
+ #endif

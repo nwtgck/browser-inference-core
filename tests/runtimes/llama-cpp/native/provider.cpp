@@ -317,6 +317,13 @@ static void export_q4_geglu_shaders(const std::filesystem::path & output) {
         shader << pipeline.pipeline.Get()->code;
         shader.close();
         BICORE_CHECK(shader.good());
+        created = false;
+        const auto swiglu = backend->shader_lib->get_q4_geglu_pipeline({width, false, true}, created);
+        BICORE_CHECK(created && swiglu.pipeline && swiglu.pipeline.Get() != pipeline.pipeline.Get());
+        std::ofstream swiglu_shader(output / ("q4-swiglu-sg" + std::to_string(width) + ".wgsl"));
+        swiglu_shader << swiglu.pipeline.Get()->code;
+        swiglu_shader.close();
+        BICORE_CHECK(swiglu_shader.good());
     }
 }
 

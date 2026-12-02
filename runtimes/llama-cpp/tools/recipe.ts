@@ -1762,6 +1762,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-q4-swiglu-fusion.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse the Q4_0 dual projection kernel for single-token split SwiGLU.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-q4-geglu.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/q4_geglu.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

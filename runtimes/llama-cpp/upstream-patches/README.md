@@ -2604,6 +2604,26 @@ transpose with equivalent precision and dispatch behavior.
   submits the emitted shader with shared and separate buffers.
   Remove once upstream provides equivalent checked GEGLU fusion.
 
+### Single-token WebGPU Q4_0 SwiGLU
+
+- **Patch** `ggml-webgpu-q4-swiglu-fusion.patch` against llama.cpp
+  `7dca4a8daa`. Apply after the existing Q4_0 fusion recipe.
+- **Scope** Admit K2048/M7680 for split SwiGLU when both projections
+  share a single F32 input and meet the existing graph, binding and
+  independent-subgroup checks.
+- **Contract** Use the ordinary SwiGLU expression and keep the same
+  Q4_0 decoder, reduction, bindings and final output allocation. Include
+  the activation in the pipeline key alongside fixed or requested width.
+  The existing closure, replan, and optional rejection rules still apply.
+- **Validation and removal** Exercise both activations and pipeline modes
+  in the native graph tests. Compare the fused output and time with the
+  three ordinary dispatches using the emitted shaders and synthetic data
+  on software Vulkan. Native recording covers requested width 16.
+  Physical-device and full-model throughput remain unmeasured.
+  Remove when upstream provides equivalent checked SwiGLU fusion.
+- **Alternative** Keep the two independent projections and the ordinary
+  split SwiGLU dispatch.
+
 ## Single-output row selection in Gemma 4
 
 - **Patch** `gemma4-single-output-row.patch` against llama.cpp `07ba74babd`.
