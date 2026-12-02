@@ -1898,8 +1898,9 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Patch** `ggml-webgpu-q2-qkv-shared-k4.patch` against llama.cpp
   `7dca4a8daa`. Apply after the dense Q2_0 selector and four-value
   paired-half staging for Q4. Apply `ggml-webgpu-q2-prefill-m128-shared-k4.patch`
-  after this stage.
-- **Scope** The 64-row paired-half path for Q2_0 K5120/M10240/N128,
+  after this stage. Apply `ggml-webgpu-q2-k4-ssm-gate.patch` after both.
+- **Scope** The 64-row paired-half paths for Q2_0 K5120/M10240/N128 and
+  K5120/M6144/N128,
   and the 128-row path for K5120/M17408/N128 and K17408/M5120/N128.
   Keep the existing device, precision, shape and binding checks.
 - **Contract** Stage four F16 values per shared-memory element, preserving
