@@ -473,7 +473,17 @@ static void vector_qk_pair_factory(const std::filesystem::path & output) {
         BICORE_CHECK(selected.name.ends_with("_pair_qk"));
         BICORE_CHECK(selected.pipeline.Get() != stock.pipeline.Get());
         BICORE_CHECK(select_vec(ctx, matched).pipeline.Get() == selected.pipeline.Get());
-        BICORE_CHECK(select_vec(ctx, {.keys = 1536}).pipeline.Get() == stock.pipeline.Get());
+        for (int64_t keys : {3072, 4096}) {
+            BICORE_CHECK(select_vec(ctx, {.keys = keys}).pipeline.Get() == selected.pipeline.Get());
+        }
+        for (int64_t keys : {1536, 2816, 3328, 3840, 4352}) {
+            BICORE_CHECK(select_vec(ctx, {.keys = keys}).pipeline.Get() == stock.pipeline.Get());
+        }
+        const auto bitset = select_vec(ctx, {.keys = 16384});
+        BICORE_CHECK(bitset.name.ends_with("_block_bitset") && bitset.pipeline.Get() != stock.pipeline.Get() &&
+                     bitset.pipeline.Get() != selected.pipeline.Get());
+        BICORE_CHECK(select_vec(ctx, {.keys = 3072}).pipeline.Get() == selected.pipeline.Get() &&
+                     select_vec(ctx, {.keys = 1536}).pipeline.Get() == stock.pipeline.Get());
         const auto & emitted = selected.pipeline.Get()->code;
         BICORE_CHECK(emitted.find("subgroupAdd(1u) == 16u") != std::string::npos);
         BICORE_CHECK(emitted.find("let kv_second = kv_first + stripe;") != std::string::npos);
@@ -497,7 +507,7 @@ static void vector_qk_pair_factory(const std::filesystem::path & output) {
     }
 }
 
-static void vector_qk_pair_dispatch(const std::filesystem::path & output) {
+static void vector_qk_pair_dispatch(const std::filesystem::path & output, uint32_t keys, bool paired) {
     auto ctx = recording_context();
     auto & caps = ctx->global_ctx->capabilities;
     auto & limits = caps.limits;
@@ -507,7 +517,7 @@ static void vector_qk_pair_dispatch(const std::filesystem::path & output) {
     limits.maxComputeWorkgroupsPerDimension = 65535;
     limits.maxComputeWorkgroupStorageSize = 32768;
     limits.minStorageBufferOffsetAlignment = 256;
-    limits.maxStorageBufferBindingSize = limits.maxBufferSize = 16 * 1024 * 1024;
+    limits.maxStorageBufferBindingSize = limits.maxBufferSize = 32 * 1024 * 1024;
     limits.maxStorageBuffersPerShaderStage = 8;
     limits.maxBindingsPerBindGroup = 9;
     limits.maxUniformBuffersPerShaderStage = 1;
@@ -517,7 +527,7 @@ static void vector_qk_pair_dispatch(const std::filesystem::path & output) {
 
     std::unique_ptr<ggml_context, decltype(&ggml_free)> meta(ggml_init({32768, nullptr, true}), ggml_free);
     BICORE_CHECK(bool(meta));
-    constexpr uint32_t keys = 1280, heads = 24, kv_heads = 8, dim = 128, splits = 16, buckets = 1025;
+    constexpr uint32_t heads = 24, kv_heads = 8, dim = 128, splits = 16, buckets = 1025;
     constexpr float scale = 0.08838835f;
     auto * q = ggml_new_tensor_4d(meta.get(), GGML_TYPE_F32, dim, 1, heads, 1);
     auto * k_root = ggml_new_tensor_3d(meta.get(), GGML_TYPE_F16, dim, kv_heads, keys);
@@ -544,9 +554,11 @@ static void vector_qk_pair_dispatch(const std::filesystem::path & output) {
     arena.size = limits.maxBufferSize;
     const std::array roots{q, k_root, v_root, raw_mask, sinks, table, ids, dst};
     constexpr size_t mib = 1024 * 1024;
-    constexpr std::array<size_t, roots.size()> offsets{0, mib, 4 * mib, 7 * mib, 8 * mib, 9 * mib, 10 * mib, 11 * mib};
+    constexpr std::array<size_t, roots.size()> offsets{0,        mib,      10 * mib, 19 * mib,
+                                                       20 * mib, 21 * mib, 22 * mib, 23 * mib};
     for (size_t i = 0; i < roots.size(); ++i) {
-        BICORE_CHECK(offsets[i] + ggml_nbytes(roots[i]) <= arena.size);
+        const auto end = offsets[i] + ggml_nbytes(roots[i]);
+        BICORE_CHECK(end <= arena.size && (i + 1 == roots.size() || end <= offsets[i + 1]));
         roots[i]->buffer = &arena;
         roots[i]->data = reinterpret_cast<void *>(uintptr_t(webgpu_ptr_base) + offsets[i]);
     }
@@ -555,17 +567,18 @@ static void vector_qk_pair_dispatch(const std::filesystem::path & output) {
     }
     BICORE_CHECK(ggml_webgpu_flash_supports_indexed_half_bias(ctx->global_ctx, dst));
 
-    constexpr uint32_t block_count = keys / 32, stats_base = heads * dim * splits;
+    const uint32_t block_count = keys / 32;
+    constexpr uint32_t stats_base = heads * dim * splits;
     constexpr size_t dst_bytes = heads * dim * sizeof(float);
     constexpr size_t tmp_bytes = (stats_base + heads * splits * 2) * sizeof(float);
-    constexpr size_t block_bytes = heads * block_count * sizeof(uint32_t);
-    constexpr size_t mask_bytes = heads * keys * sizeof(uint16_t);
+    const size_t block_bytes = heads * block_count * sizeof(uint32_t);
+    const size_t mask_bytes = heads * keys * sizeof(uint16_t);
     constexpr size_t tmp_offset = offsets[7] + dst_bytes;
     constexpr size_t block_offset = tmp_offset + tmp_bytes;
-    constexpr size_t mask_offset = block_offset + block_bytes;
+    const size_t mask_offset = block_offset + block_bytes;
     const auto layout = ggml_webgpu_flash_indexed_vec_layout(ctx->global_ctx, dst, 1);
     BICORE_CHECK(layout && layout->mask_offset == mask_offset - offsets[7] &&
-                 layout->bytes == layout->mask_offset + mask_bytes);
+                 layout->bytes == layout->mask_offset + mask_bytes && offsets[7] + layout->bytes <= arena.size);
 
     using Region = std::pair<size_t, size_t>;
     const Region tmp{tmp_offset, tmp_bytes}, blocks{block_offset, block_bytes}, mask{mask_offset, mask_bytes};
@@ -616,10 +629,12 @@ static void vector_qk_pair_dispatch(const std::filesystem::path & output) {
                               splits},
         std::vector<uint32_t>{heads, 1, heads, 0, splits, 0, stats_base},
     };
-    const std::array<uint32_t, 3> expected_x{120, 384, 24};
-    const std::array<const char *, 3> expected_labels{
+    const std::array<uint32_t, 3> expected_x{keys * heads / 256, heads * splits, heads};
+    const auto main_label =
+        std::string("flash_attn_vec_kf16_vf16_qf32_dstf32_mask_sinks_k_direct_v_direct_hsqk128_h_mask_blk_dsplit4");
+    const std::array<std::string, 3> expected_labels{
         "indexed_vec_mask_block",
-        "flash_attn_vec_kf16_vf16_qf32_dstf32_mask_sinks_k_direct_v_direct_hsqk128_h_mask_blk_dsplit4_pair_qk",
+        main_label + (paired ? "_pair_qk" : ""),
         "flash_attn_vec_reduce_dstf32_hsv128_wg256",
     };
 
@@ -665,7 +680,8 @@ static void vector_qk_pair_dispatch(const std::filesystem::path & output) {
         const auto param_bytes = expected_params[i].size() * sizeof(uint32_t);
         BICORE_CHECK(std::memcmp(data.data() + uniform.offset, expected_params[i].data(), param_bytes) == 0);
         if (!output.empty()) {
-            const auto stem = "vec-qk-pair-dispatch-" + std::to_string(i);
+            const auto prefix = keys == 1280 ? "vec-qk-pair" : "vec-qk-pair-" + std::to_string(keys);
+            const auto stem = prefix + "-dispatch-" + std::to_string(i);
             std::ofstream shader_file(output / (stem + ".wgsl"));
             std::ofstream params_file(output / (stem + ".params"), std::ios::binary);
             shader_file << pipeline.code;
@@ -677,7 +693,10 @@ static void vector_qk_pair_dispatch(const std::filesystem::path & output) {
 
 static void all(const std::filesystem::path & output) {
     vector_qk_pair_factory(output);
-    vector_qk_pair_dispatch(output);
+    vector_qk_pair_dispatch(output, 1280, true);
+    vector_qk_pair_dispatch(output, 1536, false);
+    vector_qk_pair_dispatch(output, 3072, true);
+    vector_qk_pair_dispatch(output, 4096, true);
     gqa_paired_dispatch(output, 256, 23);
     gqa_paired_dispatch(output, 512, 23);
     gqa_paired_dispatch(output, 512, 23, true);

@@ -16,7 +16,7 @@
      // Expand exactly eight packed bytes, interleaving their two-bit codes in element order.
      const v128_t bits = wasm_v128_load64_zero(packed);
      const v128_t adjacent01 = wasm_i8x16_shuffle(bits, wasm_u16x8_shr(bits, 2),
-@@ -193,17 +200,61 @@
+@@ -193,17 +200,62 @@
          wasm_i16x8_shuffle(adjacent01, adjacent23, 0, 8, 1, 9, 2, 10, 3, 11), mask), bias);
      const v128_t hi = wasm_i8x16_sub(wasm_v128_and(
          wasm_i16x8_shuffle(adjacent01, adjacent23, 4, 12, 5, 13, 6, 14, 7, 15), mask), bias);
@@ -76,6 +76,7 @@
 +    switch (rows) {
 +        case 8: ggml_q2_0_wasm_dot_rows(n, out, x, ys, 8); break;
 +        case 4: ggml_q2_0_wasm_dot_rows(n, out, x, ys, 4); break;
++        case 3: ggml_q2_0_wasm_dot_rows(n, out, x, ys, 3); break;
 +        case 2: ggml_q2_0_wasm_dot_rows(n, out, x, ys, 2); break;
 +        default: GGML_UNREACHABLE();
 +    }
@@ -126,7 +127,7 @@
 +            const int row_count = MIN(tile_rows, out_end - row);
 +            for (int64_t col = start; col < stop;) {
 +                const int64_t remaining = stop - col;
-+                const int group = remaining >= 8 ? 8 : remaining >= 4 ? 4 : remaining >= 2 ? 2 : 1;
++                const int group = remaining >= 8 ? 8 : remaining >= 4 ? 4 : (int) remaining;
 +                const void * inputs[8];
 +                float * outputs[8];
 +                for (int c = 0; c < group; ++c) {

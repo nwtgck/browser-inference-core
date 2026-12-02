@@ -30,7 +30,7 @@
 +        const auto * q = context.src0;
 +        const auto * k = context.src1;
 +        const auto * v = context.src2;
-+        key.pair_qk = k->ne[1] == 1280 && context.supports_subgroups &&
++        key.pair_qk = (k->ne[1] == 1280 || k->ne[1] == 3072 || k->ne[1] == 4096) && context.supports_subgroups &&
 +            context.min_subgroup_size == 16 && context.max_subgroup_size == 16 &&
 +            q->ne[0] == 128 && q->ne[1] == 1 && q->ne[2] == 24 && q->ne[3] == 1 &&
 +            k->ne[0] == 128 && k->ne[2] == 8 && k->ne[3] == 1 &&

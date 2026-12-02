@@ -2439,9 +2439,9 @@ transpose with equivalent precision and dispatch behavior.
 ## Wasm SIMD Q2_0 indexed CPU prefill
 
 - **Patch** `ggml-wasm-indexed-q2-multicol.patch` against llama.cpp
-  `07ba74babd`, after `ggml-wasm-q2-dot-simd.patch`.
+  `7dca4a8daa`, after `ggml-wasm-q2-dot-simd.patch`.
 - **Scope** In a CPU `MUL_MAT_ID` chunk with at least two input rows for the
-  same expert, use groups of eight, four, or two to share the unpacked Q2_0
+  same expert, use groups of eight, four, three, or two to share the unpacked Q2_0
   block. Requires standard Wasm SIMD128. Single input rows and reference
   execution use the ordinary dot path.
 - **Contract** Reuse the scheduler's expert assignments and Q8_0 activation
@@ -3325,7 +3325,8 @@ transpose with equivalent precision and dispatch behavior.
 - **Patch** `ggml-webgpu-vec-pair-qk.patch` against llama.cpp `7dca4a8daa`.
   Apply it in both WebGPU recipes after the prior attention overlays.
 - **Scope** Select complete KV32 tiles for Q1, D128, 24 query heads,
-  8 K/V heads, 1,280 cache slots, and a single stream on fixed SG16.
+  8 K/V heads, 1,280, 3,072, or 4,096 cache slots, and a single stream
+  on fixed SG16.
   The indexed F16 mask path uses direct, separate F16 K/V bindings,
   F32 queries and output, sinks, and zero ALiBi and logit soft cap.
 - **Contract** Reuse one query packet for two keys and retain each dot
