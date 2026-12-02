@@ -647,6 +647,23 @@ not establish target-device speed.
 - Maintenance: pinned graph, allocator, fusion, scheduler and shader contracts.
 - Tests, limits and removal: [ordered sums](../docs/webgpu-moe-expert-sum.md).
 
+## Weighted expert-output sums
+
+- **Patch** `ggml-webgpu-weighted-moe-sum.patch` extends ordered expert sums.
+- **Scope** Fuse a complete packed F32 broadcast multiply, expert views and
+  ordered ADD chain in one WebGPU dispatch. Each F32 product passes through
+  workgroup memory to a different invocation before the slot-ordered sum.
+  This keeps the rounded products observable across invocations and avoids
+  relying on a shader compiler to leave an expression uncontracted.
+- **Placement** The complete slice must produce only the final output.
+  The checks cover direct and raw-view readers, storage ownership, workgroup
+  limits and aligned binding overlap. Exact allocator reuse of the expert
+  input stores the products back in the original range. Unsupported cases
+  keep the usual multiply and the independent ordered-sum fusion.
+- **Validation and removal** Check dispatch selection and fallback with the
+  native provider and compare captured WGSL outputs, including cancellation.
+  Remove when upstream provides equivalent fusion.
+
 ## Short Q4_K matvec workgroups
 
 - **Patch:** `ggml-webgpu-q4-short-workgroup.patch`.

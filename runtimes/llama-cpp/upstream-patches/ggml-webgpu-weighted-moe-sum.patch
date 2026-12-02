@@ -1,0 +1,241 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-moe-sum.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-moe-sum.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-moe-sum.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-moe-sum.hpp
+@@ -64,18 +64,63 @@
+     return true;
+ }
+ 
++inline bool plan_weighted_moe_sum(const ggml_cgraph * graph, int index, webgpu_fusion_view_sources & views,
++                                  moe_sum_plan & result) {
++    result = {};
++    if (index < 0 || index >= graph->n_nodes) { return false; }
++    const ggml_tensor * weighted = graph->nodes[index];
++    if (weighted->op != GGML_OP_MUL || !moe_sum_dense(weighted) || weighted->view_src ||
++        weighted->ne[1] < 3 || weighted->ne[1] > 32) { return false; }
++    const auto * input = weighted->src[0];
++    const auto * weights = weighted->src[1];
++    if (!moe_sum_dense(input) || !ggml_are_same_shape(input, weighted) ||
++        !moe_sum_dense(weights) || weights->ne[0] != 1 || weights->ne[1] != weighted->ne[1] ||
++        weights->ne[2] != weighted->ne[2] || weights->ne[3] != 1) { return false; }
++    for (int i = 2; i < GGML_MAX_SRC; ++i) {
++        if (weighted->src[i]) { return false; }
++    }
++    const int experts = int(weighted->ne[1]);
++    const int operations = 2 * experts;
++    if (operations > graph->n_nodes - index ||
++        !plan_moe_sum(graph, index + experts + 1, views, result) ||
++        result.source != weighted) { return false; }
++
++    int indices[64];
++    ggml_op ops[64];
++    indices[0] = index;
++    ops[0] = GGML_OP_MUL;
++    for (int slot = 0; slot < experts; ++slot) {
++        const int v = index + 1 + slot;
++        const auto * view = graph->nodes[v];
++        if (!moe_sum_slice(view, weighted, slot) || views.contains(view)) { return false; }
++        indices[slot + 1] = v;
++        ops[slot + 1] = GGML_OP_VIEW;
++    }
++    for (int i = experts + 1; i < operations; ++i) {
++        indices[i] = index + i;
++        ops[i] = GGML_OP_ADD;
++    }
++    const int output = index + operations - 1;
++    if (views.contains(weighted) ||
++        !ggml_can_fuse_subgraph_ext(graph, indices, operations, ops, &output, 1)) { return false; }
++
++    result.operations = operations;
++    return true;
++}
++
+ // Must be applied to full aligned GPU binding ranges before integration.
+ inline bool moe_sum_disjoint(uint64_t a, uint64_t an, uint64_t b, uint64_t bn) {
+     return an && bn && (a <= b ? an <= b - a : bn <= a - b);
+ }
+ 
+ // Keep all flattened invocation arithmetic representable even in padding groups.
+-inline bool moe_sum_grid(uint64_t elements, uint32_t limit, uint32_t & x, uint32_t & y) {
++inline bool moe_sum_grid(uint64_t elements, uint32_t limit, uint32_t & x, uint32_t & y,
++                         uint32_t tile = 128) {
+     x = y = 0;
+     if (!elements || !limit || elements > UINT32_MAX) { return false; }
+-    const uint64_t groups = (elements + 127) / 128;
++    const uint64_t groups = (elements + tile - 1) / tile;
+     const uint64_t gy = (groups + limit - 1) / limit;
+     const uint64_t gx = (groups + gy - 1) / gy;
+-    if (gx > limit || gy > limit || gx * gy > UINT32_MAX / 128u) { return false; }
++    if (gx > limit || gy > limit || gx * gy > UINT32_MAX / tile) { return false; }
+     x = uint32_t(gx); y = uint32_t(gy); return true;
+ }
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/moe_expert_sum.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/moe_expert_sum.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/moe_expert_sum.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/moe_expert_sum.wgsl
+@@ -1,8 +1,54 @@
+ // Ordered expert-output sum. Slot order matches the original left-associated ADDs.
+ // No tree reduction, selection change, weight change, or reduced precision.
+-struct Params { offset_src: u32, offset_dst: u32, width_vec4: u32, tokens: u32, };
++struct Params {
++    offset_src: u32, offset_dst: u32, width_vec4: u32, tokens: u32,
++#ifdef WEIGHTED
++    offset_weights: u32,
++#endif
++};
+ @group(0) @binding(0) var<storage, read_write> src: array<vec4<f32>>;
+ @group(0) @binding(1) var<storage, read_write> dst: array<vec4<f32>>;
++#ifdef WEIGHTED
++@group(0) @binding(2) var<storage, read_write> gates: array<f32>;
++@group(0) @binding(3) var<uniform> params: Params;
++var<workgroup> products: array<vec4<f32>, 64u * N_EXPERTS>;
++
++@compute @workgroup_size(128)
++fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>,
++        @builtin(num_workgroups) num_wg: vec3<u32>) {
++    let wg_start = (wid.y * num_wg.x + wid.x) * 64u;
++    let lane = lid.x % 64u;
++    let first_slot = lid.x / 64u;
++    let i = wg_start + lane;
++    let total = params.width_vec4 * params.tokens;
++    if (i < total) {
++        let token = i / params.width_vec4;
++        let col = i % params.width_vec4;
++        let base = params.offset_src + token * params.width_vec4 * N_EXPERTS + col;
++        for (var slot = first_slot; slot < N_EXPERTS; slot += 2u) {
++            let index = base + slot * params.width_vec4;
++            let value = src[index] * gates[params.offset_weights + token * N_EXPERTS + slot];
++            products[slot * 64u + lane] = value;
++#ifdef WRITE_PRODUCTS
++            src[index] = value;
++#endif
++        }
++    }
++    workgroupBarrier();
++
++    // A different invocation reads the rounded products. An expression
++    // combining the multiply and add could contract to an FMA in WGSL.
++    let source_lane = lane ^ 1u;
++    let result_idx = wg_start + source_lane;
++    if (lid.x < 64u && result_idx < total) {
++        var sum = products[source_lane];
++        for (var slot = 1u; slot < N_EXPERTS; slot++) {
++            sum = sum + products[slot * 64u + source_lane];
++        }
++        dst[params.offset_dst + result_idx] = sum;
++    }
++}
++#else
+ @group(0) @binding(2) var<uniform> params: Params;
+ @compute @workgroup_size(128)
+ fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>,
+@@ -18,3 +64,4 @@
+     }
+     dst[params.offset_dst + i] = sum;
+ }
++#endif
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -3497,14 +3497,23 @@
+         return pipeline;
+     }
+ 
+-    webgpu_pipeline get_moe_sum_pipeline(uint32_t experts) {
+-        auto it = moe_sum_pipelines.find(experts);
++    webgpu_pipeline get_moe_sum_pipeline(uint32_t experts, bool weighted = false, bool write_products = false) {
++        const int key = int(experts * 4) + int(weighted) + 2 * int(write_products);
++        auto it = moe_sum_pipelines.find(key);
+         if (it != moe_sum_pipelines.end()) { return it->second; }
+-        const std::string label = "moe_expert_sum_" + std::to_string(experts);
+-        const auto code = preprocessor.preprocess(wgsl_moe_expert_sum,
+-                                                   {"N_EXPERTS=" + std::to_string(experts) + "u"});
++        std::string label = "moe_expert_sum_" + std::to_string(experts);
++        std::vector<std::string> defines = {"N_EXPERTS=" + std::to_string(experts) + "u"};
++        if (weighted) {
++            defines.push_back("WEIGHTED");
++            label += "_weighted";
++        }
++        if (write_products) {
++            defines.push_back("WRITE_PRODUCTS");
++            label += "_inplace";
++        }
++        const auto code = preprocessor.preprocess(wgsl_moe_expert_sum, defines);
+         auto pipeline = ggml_webgpu_create_pipeline(device, code, label);
+-        moe_sum_pipelines[experts] = pipeline;
++        moe_sum_pipelines[key] = pipeline;
+         return pipeline;
+     }
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -5090,6 +5090,62 @@
+     return encoded;
+ }
+ 
++static std::optional<webgpu_encoded_op> ggml_webgpu_weighted_moe_sum(webgpu_context & ctx,
++        ggml_cgraph * graph, int node_idx, webgpu_fusion_view_sources & views, int & num_encoded_ops) {
++    moe_sum_plan plan;
++    if (!plan_weighted_moe_sum(graph, node_idx, views, plan)) { return std::nullopt; }
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    if (limits.maxComputeInvocationsPerWorkgroup < 128 || limits.maxComputeWorkgroupSizeX < 128 ||
++        limits.maxStorageBuffersPerShaderStage < 3 || limits.maxBindingsPerBindGroup < 4 ||
++        !limits.maxUniformBuffersPerShaderStage || limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES ||
++        limits.maxComputeWorkgroupStorageSize < 64 * 16 * plan.experts) {
++        return std::nullopt;
++    }
++    uint32_t x, y;
++    if (!moe_sum_grid(uint64_t(plan.width_vec4) * plan.tokens,
++                      limits.maxComputeWorkgroupsPerDimension, x, y, 64)) { return std::nullopt; }
++
++    using namespace webgpu_checked_tensor_binding;
++    std::array<buffer_facts, 64> facts{};
++    binding src, weighted, weights, dst;
++    if (!get_binding(ctx, plan.source->src[0], facts, src) || src.element_offset % 4 != 0 ||
++        !get_binding(ctx, plan.source, facts, weighted) ||
++        !get_binding(ctx, plan.source->src[1], facts, weights) ||
++        !get_binding(ctx, plan.output, facts, dst) || dst.element_offset % 4 != 0 ||
++        bindings_overlap(src, weights) || bindings_overlap(src, dst) || bindings_overlap(weights, dst) ||
++        bindings_overlap(weighted, weights) || bindings_overlap(weighted, dst)) {
++        return std::nullopt;
++    }
++    const bool write_products = bindings_overlap(src, weighted);
++    if (write_products && (src.offset != weighted.offset || src.size != weighted.size ||
++                           src.element_offset != weighted.element_offset)) {
++        return std::nullopt;
++    }
++    // Omit an intermediate ADD only when it cannot modify a later ADD input.
++    const int last = node_idx + plan.operations - 1;
++    for (int i = node_idx + int(plan.experts) + 1; i < last; ++i) {
++        binding intermediate;
++        if (!get_binding(ctx, graph->nodes[i], facts, intermediate) ||
++            bindings_overlap(intermediate, src) || bindings_overlap(intermediate, weights) ||
++            bindings_overlap(intermediate, weighted)) {
++            return std::nullopt;
++        }
++    }
++
++    const auto pipeline = ctx->shader_lib->get_moe_sum_pipeline(plan.experts, true, write_products);
++    const std::vector<uint32_t> params = {
++        src.element_offset / 4, dst.element_offset / 4, plan.width_vec4, plan.tokens, weights.element_offset,
++    };
++    const std::vector<wgpu::BindGroupEntry> entries = {
++        ggml_webgpu_make_bind_group_entry(0, src.buffer, src.offset, src.size),
++        ggml_webgpu_make_bind_group_entry(1, dst.buffer, dst.offset, dst.size),
++        ggml_webgpu_make_bind_group_entry(2, weights.buffer, weights.offset, weights.size),
++    };
++    auto encoded = ggml_backend_webgpu_build(ctx, pipeline, params, entries, x, y);
++    num_encoded_ops = plan.operations;
++    return encoded;
++}
++
+ static webgpu_encoded_op ggml_webgpu_hc(webgpu_context & ctx, ggml_tensor * dst) {
+     const bool pre = dst->op == GGML_OP_DSV4_HC_PRE;
+     ggml_tensor * x = dst->src[0];
+@@ -6687,6 +6743,7 @@
+             return ggml_webgpu_binary_op(ctx, src0, src1, node);
+         case GGML_OP_MUL:
+             if (auto fused = ggml_webgpu_short_conv_dynamic(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
++            if (auto fused = ggml_webgpu_weighted_moe_sum(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+             return ggml_webgpu_binary_op(ctx, src0, src1, node);
+         case GGML_OP_SUB:
+         case GGML_OP_DIV:
