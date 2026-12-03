@@ -1,0 +1,549 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -846,15 +846,18 @@
+     }
+ };
+ 
+-struct webgpu_dispatch_second_indirect {
++static constexpr uint64_t WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES = 3 * sizeof(uint32_t);
++static constexpr uint64_t WEBGPU_INDEXED_BINNED_GRID_ARGS_BYTES = 2 * WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES;
++
++struct webgpu_dispatch_indexed_indirect {
+     const wgpu::Buffer & args;
+ 
+     void operator()(wgpu::ComputePassEncoder & pass, const std::pair<uint32_t, uint32_t> & groups, size_t index) const {
+-        if (index == 1) {
+-            pass.DispatchWorkgroupsIndirect(args, 0);
+-            return;
+-        }
+-        webgpu_dispatch_direct{}(pass, groups, index);
++        if (index == 0) {
++            webgpu_dispatch_direct{}(pass, groups, index);
++        } else {
++            pass.DispatchWorkgroupsIndirect(args, (index - 1) * WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES);
++        }
+     }
+ };
+ 
+@@ -2791,8 +2794,6 @@
+     return (1 + 3 * (size_t) ggml_webgpu_mul_mat_id_max_tiles(dst)) * sizeof(uint32_t);
+ }
+ 
+-static constexpr uint64_t WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES = 3 * sizeof(uint32_t);
+-
+ static bool ggml_webgpu_indexed_live_grid_binding_fits(const wgpu::Limits & limits) {
+     return limits.maxStorageBuffersPerShaderStage >= 5 && limits.maxBindingsPerBindGroup >= 6 &&
+            limits.maxBufferSize >= WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES &&
+@@ -2821,6 +2822,7 @@
+         using Pipeline = wgpu::Buffer;
+         wgpu::Device & device;
+         wgpu::Instance & instance;
++        uint64_t args_bytes;
+ 
+         uint64_t now_ns() const noexcept {
+             return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+@@ -2829,7 +2831,7 @@
+         void push(wgpu::ErrorFilter filter) { device.PushErrorScope(filter); }
+         Pipeline create() {
+             Pipeline buffer;
+-            ggml_webgpu_create_buffer(device, buffer, WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES,
++            ggml_webgpu_create_buffer(device, buffer, args_bytes,
+                                       wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect,
+                                       "mul_mat_id indirect dispatch");
+             return buffer;
+@@ -2842,7 +2844,9 @@
+         }
+         wgpu::WaitStatus wait(wgpu::Future future, uint64_t timeout) { return instance.WaitAny(future, timeout); }
+         bool valid(const Pipeline & buffer) { return static_cast<bool>(buffer); }
+-    } api{global.device, global.instance};
++    } api{global.device, global.instance,
++          std::min(limits.maxBufferSize, limits.maxStorageBufferBindingSize) >= WEBGPU_INDEXED_BINNED_GRID_ARGS_BYTES
++              ? WEBGPU_INDEXED_BINNED_GRID_ARGS_BYTES : WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES};
+     auto attempt = ggml_webgpu_optional::create_optional(api, global.optional_device->control, 0, true);
+     if (attempt.outcome != ggml_webgpu_optional::Outcome::pending) {
+         GGML_ABORT("ggml_webgpu: indexed indirect buffer scope issue failed (reason %d)", int(attempt.fatal));
+@@ -2947,7 +2951,8 @@
+                                                 ggml_tensor *    src0,
+                                                 ggml_tensor *    src1,
+                                                 ggml_tensor *    src2,
+-                                                ggml_tensor *    dst) {
++                                                ggml_tensor *    dst,
++                                                bool *           cold_attempt = nullptr) {
+     // we can use mat-vec fast path
+     if (dst->ne[2] == 1) {
+         return ggml_webgpu_mul_mat_id_vec(ctx, src0, src1, src2, dst);
+@@ -2970,9 +2975,6 @@
+     // Get or create pipeline
+     webgpu_pipeline gather_pipeline;
+     webgpu_pipeline main_pipeline;
+-
+-    std::vector<webgpu_dispatch_desc> dispatches;
+-    dispatches.reserve(2);
+ 
+     const size_t src0_misalignment = ggml_webgpu_tensor_misalignment(ctx, src0);
+     shader_lib_ctx.indexed_src0_aligned = src0_misalignment == 0;
+@@ -3005,9 +3007,31 @@
+         ggml_webgpu_issue_indexed_live_grid_args(*ctx->global_ctx);
+     }
+     const bool live_grid = eligible && indirect_args;
++    ggml_webgpu_iq4_binned_pipelines binned_pipelines;
++    bool has_room_for_three = ctx->param_arena.slot_count - ctx->param_arena.next_slot >= 3;
++#ifdef GGML_WEBGPU_GPU_PROFILE
++    has_room_for_three = has_room_for_three &&
++                         ctx->profile_timestamp_query_count + 6 <= WEBGPU_MAX_PROFILE_QUERY_COUNT;
++#endif
++    if (cold_attempt && live_grid && has_room_for_three && indirect_args->GetSize() >= WEBGPU_INDEXED_BINNED_GRID_ARGS_BYTES &&
++        src0->type == GGML_TYPE_IQ4_NL && src0->ne[0] == 640 && src0->ne[1] == 2560 && src0->ne[2] == 512 &&
++        src1->ne[1] == 10 && dst->ne[2] >= 39 && dst->ne[2] <= 90 &&
++        tile_m_s == 128 && main_decisions.tile_k == 32 && shader_lib_ctx.indexed_src1_vec4_aligned &&
++        !weight_windows && !ggml_webgpu_indexed_f32_accumulator(dst, src0->type)) {
++        binned_pipelines = ctx->shader_lib->get_iq4_binned_pipelines(shader_lib_ctx.max_wg_size, *cold_attempt);
++        if (*cold_attempt) {
++            // Scoped creation can yield even on failure. The caller re-reads
++            // the graph node before encoding with the ordinary path.
++            return {};
++        }
++    }
++    const bool binned = binned_pipelines.gather.pipeline && binned_pipelines.sparse.pipeline;
+     if (indirect_args) {
+-        gather_pipeline = ctx->shader_lib->get_mul_mat_id_gather_pipeline(shader_lib_ctx, live_grid);
+-    }
++        gather_pipeline = binned ? std::move(binned_pipelines.gather)
++                                 : ctx->shader_lib->get_mul_mat_id_gather_pipeline(shader_lib_ctx, live_grid);
++    }
++    std::vector<webgpu_dispatch_desc> dispatches;
++    dispatches.reserve(binned ? 3 : 2);
+ 
+     const uint32_t param_n_expert      = (uint32_t) src0->ne[2];
+     const uint32_t param_n_expert_used = (uint32_t) dst->ne[1];
+@@ -3052,8 +3076,8 @@
+     };
+ 
+     if (live_grid) {
+-        gather_entries.push_back(ggml_webgpu_make_bind_group_entry(4, *indirect_args, 0,
+-                                                                   WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES));
++        const auto args_bytes = binned ? WEBGPU_INDEXED_BINNED_GRID_ARGS_BYTES : WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES;
++        gather_entries.push_back(ggml_webgpu_make_bind_group_entry(4, *indirect_args, 0, args_bytes));
+     }
+ 
+     dispatches.push_back({
+@@ -3105,11 +3129,17 @@
+         std::move(main_pipeline), std::move(main_params), std::move(main_entries), { wg_x, wg_y }
+     });
+ 
++    // Keep the gather and all its consumers together on the ordered device queue.
++    if (binned) {
++        dispatches.push_back({
++            std::move(binned_pipelines.sparse), dispatches[1].params, dispatches[1].bind_group_entries, {1, 1}
++        });
++        return ggml_backend_webgpu_build_impl<3>(ctx, dispatches.data(), dispatches.size(),
++                                                 webgpu_dispatch_indexed_indirect{*indirect_args});
++    }
+     if (live_grid) {
+-        // Each batch contains complete gather/consumer pairs. All backends
+-        // for this logical device submit to the same ordered queue.
+         return ggml_backend_webgpu_build_impl(ctx, dispatches.data(), dispatches.size(),
+-                                               webgpu_dispatch_second_indirect{*indirect_args});
++                                               webgpu_dispatch_indexed_indirect{*indirect_args});
+     }
+     return ggml_backend_webgpu_build_multi(ctx, dispatches);
+ }
+@@ -6629,7 +6659,8 @@
+                                                            ggml_cgraph *  cgraph,
+                                                            int            node_idx,
+                                                            webgpu_fusion_view_sources & fusion_views,
+-                                                           int &          num_encoded_ops) {
++                                                           int &          num_encoded_ops,
++                                                           bool           allow_iq4_binned = true) {
+     ggml_tensor ** nodes = cgraph->nodes;
+     ggml_tensor *  node  = nodes[node_idx];
+ 
+@@ -6724,8 +6755,19 @@
+                 }
+             }
+             return ggml_webgpu_apply_mul_mat_scale(ctx, node, ggml_webgpu_mul_mat(ctx, src0, src1, node));
+-        case GGML_OP_MUL_MAT_ID:
+-            return ggml_webgpu_apply_mul_mat_scale(ctx, node, ggml_webgpu_mul_mat_id(ctx, src0, src1, src2, node));
++        case GGML_OP_MUL_MAT_ID: {
++            bool cold_attempt = false;
++            auto encoded = ggml_webgpu_mul_mat_id(ctx, src0, src1, src2, node,
++                                                 allow_iq4_binned ? &cold_attempt : nullptr);
++            if (cold_attempt) {
++                fusion_views.invalidate();
++                if (!refresh_after_pipeline()) {
++                    return std::nullopt;
++                }
++                return ggml_webgpu_encode(ctx, cgraph, node_idx, fusion_views, num_encoded_ops, false);
++            }
++            return ggml_webgpu_apply_mul_mat_scale(ctx, node, std::move(encoded));
++        }
+         case GGML_OP_FLASH_ATTN_EXT: {
+             bool cold_attempt = false;
+             const auto encoded = ggml_webgpu_flash_attn(
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2054,6 +2054,11 @@
+ };
+ 
+ /** MUL_MAT_ID **/
++
++struct ggml_webgpu_iq4_binned_pipelines {
++    webgpu_pipeline gather;
++    webgpu_pipeline sparse;
++};
+ 
+ struct ggml_webgpu_mul_mat_id_gather_pipeline_key {
+     uint32_t n_experts;
+@@ -2348,6 +2353,8 @@
+     std::unique_ptr<dense_swiglu_cache_type> optional_dense_swiglu;
+     std::unique_ptr<dense_swiglu_cache_type> optional_dense_q2_swiglu;
+     std::unique_ptr<dense_swiglu_cache_type> optional_iq3s_coacc;
++    using iq4_binned_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
++    std::unique_ptr<iq4_binned_cache_type> optional_iq4_binned;
+     std::unique_ptr<dense_swiglu_cache_type> optional_q4_prefill_geglu;
+     using flash_gqa_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+     std::unique_ptr<flash_gqa_cache_type> optional_flash_gqa;
+@@ -4621,6 +4628,46 @@
+         return mul_mat_fast_pipelines[key];
+     }
+ 
++    ggml_webgpu_iq4_binned_pipelines get_iq4_binned_pipelines(uint32_t gather_width, bool & created) {
++        created = false;
++        require_healthy_device();
++        GGML_ASSERT(gather_width != 0);
++        if (!optional_iq4_binned) {
++            optional_iq4_binned = std::make_unique<iq4_binned_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            // Zero is the fixed sparse pipeline; gather is keyed by workgroup width.
++            auto sparse = optional_iq4_binned->select(0u, true,
++                [&] {
++                    created = true;
++                    const auto source = preprocessor.preprocess(wgsl_mul_mat_id_iq4_nl_sparse, {});
++                    return create_scoped_pipeline(source, "mul_mat_id_iq4_nl_sparse");
++                },
++                [] { return webgpu_pipeline{}; }).pipeline;
++            if (!sparse.pipeline) {
++                return {};
++            }
++            auto gather = optional_iq4_binned->select(gather_width, true,
++                [&] {
++                    created = true;
++                    const std::vector<std::string> defines = {
++                        "WG_SIZE=" + std::to_string(gather_width) + "u",
++                        "N_EXPERT=512u",
++                        "TILE_N_SLOTS=" + std::to_string(WEBGPU_MUL_MAT_TILE_N * WEBGPU_MUL_MAT_WG_SIZE_N) + "u",
++                        "BICORE_INDEXED_LIVE_GRID",
++                        "BICORE_INDEXED_IQ4_BINNED",
++                    };
++                    const auto source = preprocessor.preprocess(wgsl_mul_mat_id_gather_logical32, defines);
++                    return create_scoped_pipeline(source, "mul_mat_id_gather_iq4_binned");
++                },
++                [] { return webgpu_pipeline{}; }).pipeline;
++            return {std::move(gather), std::move(sparse)};
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional IQ4 binned prefill pipeline is terminal: %s", error.what());
++        }
++    }
++
+     webgpu_pipeline get_mul_mat_id_gather_pipeline(const ggml_webgpu_shader_lib_context & context, bool live_grid = false) {
+         ggml_webgpu_mul_mat_id_gather_pipeline_key key = {};
+         key.n_experts = (uint32_t) context.src0->ne[2];
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/accumulate_k_packet_f16.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/accumulate_k_packet_f16.tmpl
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/accumulate_k_packet_f16.tmpl
+@@ -0,0 +1,9 @@
++fn accumulate_k_packet(weight: vec4<f16>, activation: vec4<f16>, acc: f16) -> f16 {
++    // Keep the scalar K order and the original half accumulator.
++    var result = acc;
++    result += weight.x * activation.x;
++    result += weight.y * activation.y;
++    result += weight.z * activation.z;
++    result += weight.w * activation.w;
++    return result;
++}
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/iq4_pair_codes.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/iq4_pair_codes.tmpl
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/iq4_pair_codes.tmpl
+@@ -0,0 +1,5 @@
++fn iq4_pair_codes(word: u32, shift: u32) -> vec4<f32> {
++    let codes = (vec4<u32>(word) >> (vec4<u32>(0u, 8u, 16u, 24u) + vec4<u32>(shift))) & vec4<u32>(15u);
++    return vec4<f32>(f32(kvalues_iq4nl[codes.x]), f32(kvalues_iq4nl[codes.y]),
++                     f32(kvalues_iq4nl[codes.z]), f32(kvalues_iq4nl[codes.w]));
++}
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_gather_logical32.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_gather_logical32.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_gather_logical32.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_gather_logical32.wgsl
+@@ -23,7 +23,11 @@
+ @group(0) @binding(3) var<storage, read_write> dst: array<f32>; // [m, n_expert_used, n_tokens]
+ 
+ #ifdef BICORE_INDEXED_LIVE_GRID
++#ifdef BICORE_INDEXED_IQ4_BINNED
++@group(0) @binding(4) var<storage, read_write> dispatch_args: array<u32, 6>;
++#else
+ @group(0) @binding(4) var<storage, read_write> dispatch_args: array<u32, 3>;
++#endif
+ @group(0) @binding(5) var<uniform> params: MulMatIdGatherParams;
+ #else
+ @group(0) @binding(4) var<uniform> params: MulMatIdGatherParams;
+@@ -61,6 +65,9 @@
+     if (thread_id == 0u) {
+         var base: u32 = 0;
+         var tile: u32 = 0;
++#ifdef BICORE_INDEXED_IQ4_BINNED
++        var sparse: u32 = 0;
++#endif
+ 
+         for (var e: u32 = 0; e < N_EXPERT; e += 1) {
+             let n = atomicLoad(&ids_count[e]);
+@@ -68,10 +75,26 @@
+             atomicStore(&ids_count[e], base);
+ 
+             for (var k: u32 = 0; k < n; k += TILE_N_SLOTS) {
++#ifdef BICORE_INDEXED_IQ4_BINNED
++                let count = min(n - k, TILE_N_SLOTS);
++                var descriptor: u32;
++                // Both partitions share the original descriptor capacity.
++                if (count <= 2u) {
++                    descriptor = arrayLength(&ids_tiles) - 3u * (sparse + 1u);
++                    sparse += 1u;
++                } else {
++                    descriptor = 1u + 3u * tile;
++                    tile += 1u;
++                }
++                ids_tiles[descriptor] = e;
++                ids_tiles[descriptor + 1u] = base + k;
++                ids_tiles[descriptor + 2u] = count;
++#else
+                 ids_tiles[1 + 3 * tile]     = e;
+                 ids_tiles[1 + 3 * tile + 1] = base + k;
+                 ids_tiles[1 + 3 * tile + 2] = min(n - k, TILE_N_SLOTS);
+                 tile += 1;
++#endif
+             }
+ 
+             base += n;
+@@ -82,6 +105,11 @@
+         dispatch_args[0] = params.rows_per_tile * tile;
+         dispatch_args[1] = 1u;
+         dispatch_args[2] = 1u;
++#ifdef BICORE_INDEXED_IQ4_BINNED
++        dispatch_args[3] = params.rows_per_tile * sparse;
++        dispatch_args[4] = 1u;
++        dispatch_args[5] = 1u;
++#endif
+ #endif
+     }
+ 
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+@@ -88,15 +88,7 @@
+ var<workgroup> weight_vectors: array<vec4<f16>, TILE_SRC0_SHMEM / 4u>;
+ var<workgroup> activation_vectors: array<vec4<f16>, TILE_SRC1_SHMEM / 4u>;
+ 
+-fn accumulate_k_packet(weight: vec4<f16>, activation: vec4<f16>, acc: f16) -> f16 {
+-    // Keep the scalar K order and the original half accumulator.
+-    var result = acc;
+-    result += weight.x * activation.x;
+-    result += weight.y * activation.y;
+-    result += weight.z * activation.z;
+-    result += weight.w * activation.w;
+-    return result;
+-}
++#include "accumulate_k_packet_f16.tmpl"
+ #else
+ var<workgroup> shmem: array<f16, TILE_SRC0_SHMEM + TILE_SRC1_SHMEM>;
+ #endif
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
+@@ -753,12 +753,7 @@
+ const NQ = 4u;
+ 
+ #ifdef BICORE_IQ4_PAIRED_HALF
+-fn iq4_pair_codes(word: u32, shift: u32) -> vec4<f32> {
+-    let codes = (vec4<u32>(word) >> (vec4<u32>(0u, 8u, 16u, 24u) + vec4<u32>(shift))) & vec4<u32>(15u);
+-    return vec4<f32>(f32(kvalues_iq4nl[codes.x]), f32(kvalues_iq4nl[codes.y]),
+-                     f32(kvalues_iq4nl[codes.z]), f32(kvalues_iq4nl[codes.w]));
+-}
+-
++#include "iq4_pair_codes.tmpl"
+ fn iq4_write_half4(at: u32, values: vec4<f16>) {
+ #ifdef BICORE_INDEXED_K_VEC4
+     weight_vectors[at / 4u] = values;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq4_nl_sparse.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq4_nl_sparse.wgsl
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq4_nl_sparse.wgsl
+@@ -0,0 +1,165 @@
++enable f16;
++
++#define IQ4_NL_GRID
++#include "common_decls.tmpl"
++#include "iq4_pair_codes.tmpl"
++#include "accumulate_k_packet_f16.tmpl"
++
++struct MulMatIdParams {
++    offset_src0: u32,
++    offset_src1: u32,
++    offset_dst: u32,
++
++    k: u32,
++    m: u32,
++    n_expert: u32,
++    n_expert_used: u32,
++    n_tokens: u32,
++    b_ne1: u32,
++
++    stride_01: u32,
++    stride_11: u32,
++    stride_02: u32,
++    stride_12: u32,
++};
++
++@group(0) @binding(0) var<storage, read_write> src0: array<u32>; // [cols, rows, n_expert]
++@group(0) @binding(1) var<storage, read_write> src1: array<vec4<f32>>; // [cols / 4, b_ne1, n_tokens]
++@group(0) @binding(2) var<storage, read_write> dst: array<f32>;   // [rows, n_expert_used, n_tokens]
++
++@group(0) @binding(3) var<storage, read_write> ids_slot_pos: array<u32>; // [n_expert_used * n_tokens]
++@group(0) @binding(4) var<storage, read_write> ids_tiles: array<u32>; // [n_tiles, (expert, first slot, n slots) * n_tiles]
++
++@group(0) @binding(5) var<uniform> params: MulMatIdParams;
++
++// A tile covers 128 output rows. Its one or two columns share staged activations.
++const WORKGROUP_SIZE = 64u;
++const ROWS_PER_TILE = 2u * WORKGROUP_SIZE;
++const PACKETS_PER_COLUMN = 640u / 4u;
++const BLOCKS_PER_WEIGHT_ROW = 640u / 32u;
++
++var<workgroup> gathered_dst_offset: array<u32, 2u>;
++var<workgroup> gathered_src1_offset: array<u32, 2u>;
++var<workgroup> activation_vectors: array<vec4<f16>, 2u * PACKETS_PER_COLUMN>;
++
++fn stage_sparse_activations(thread_id: u32, columns: u32) {
++    for (var packet = thread_id; packet < PACKETS_PER_COLUMN * columns; packet += WORKGROUP_SIZE) {
++        let slot = packet / PACKETS_PER_COLUMN;
++        let packet_in_row = packet % PACKETS_PER_COLUMN;
++        activation_vectors[packet] = vec4<f16>(src1[gathered_src1_offset[slot] / 4u + packet_in_row]);
++    }
++}
++
++fn unpack_sparse_iq4(word: u32, shift: u32, scale: f32, half_scale: bool) -> vec4<f16> {
++    let values = iq4_pair_codes(word, shift);
++    if (half_scale) {
++        return f16(scale) * vec4<f16>(values);
++    }
++    return vec4<f16>(scale * values);
++}
++
++fn add_sparse_pair(w: vec4<f16>, packet: u32, sum: vec2<f16>) -> vec2<f16> {
++    return vec2<f16>(accumulate_k_packet(w, activation_vectors[packet], sum.x),
++                     accumulate_k_packet(w, activation_vectors[PACKETS_PER_COLUMN + packet], sum.y));
++}
++
++struct Iq4Block {
++    codes: vec4<u32>,
++    scale: f32,
++    half_scale: bool,
++}
++
++fn load_iq4_block(bytes: u32) -> Iq4Block {
++    // The scale and codes occupy five words at either halfword alignment.
++    let start = bytes / 4u;
++    let first = src0[start];
++    let next0 = src0[start + 1u];
++    let next1 = src0[start + 2u];
++    let next2 = src0[start + 3u];
++    let next3 = src0[start + 4u];
++    let aligned_codes = (bytes & 2u) != 0u;
++    let scales = unpack2x16float(first);
++    let scale = select(scales.x, scales.y, aligned_codes);
++    let magnitude = abs(scale);
++    let half_scale = magnitude >= 0.00006103515625 && magnitude <= 512.0;
++    let w0 = select((first >> 16u) | (next0 << 16u), next0, aligned_codes);
++    let w1 = select((next0 >> 16u) | (next1 << 16u), next1, aligned_codes);
++    let w2 = select((next1 >> 16u) | (next2 << 16u), next2, aligned_codes);
++    let w3 = select((next2 >> 16u) | (next3 << 16u), next3, aligned_codes);
++
++    return Iq4Block(vec4<u32>(w0, w1, w2, w3), scale, half_scale);
++}
++
++fn dot_sparse_iq4_1(row: u32, batch: u32) -> f16 {
++    var sum = f16(0.0h);
++    for (var block = 0u; block < BLOCKS_PER_WEIGHT_ROW; block++) {
++        let bytes = (batch + row * params.stride_01 + block) * 18u;
++        let weights = load_iq4_block(bytes);
++        for (var half_block = 0u; half_block < 2u; half_block++) {
++            let shift = 4u * half_block;
++            let packet = block * 8u + half_block * 4u;
++            sum = accumulate_k_packet(unpack_sparse_iq4(weights.codes.x, shift, weights.scale, weights.half_scale), activation_vectors[packet], sum);
++            sum = accumulate_k_packet(unpack_sparse_iq4(weights.codes.y, shift, weights.scale, weights.half_scale), activation_vectors[packet + 1u], sum);
++            sum = accumulate_k_packet(unpack_sparse_iq4(weights.codes.z, shift, weights.scale, weights.half_scale), activation_vectors[packet + 2u], sum);
++            sum = accumulate_k_packet(unpack_sparse_iq4(weights.codes.w, shift, weights.scale, weights.half_scale), activation_vectors[packet + 3u], sum);
++        }
++    }
++    return sum;
++}
++
++fn dot_sparse_iq4_2(row: u32, batch: u32) -> vec2<f16> {
++    var sum = vec2<f16>(0.0h);
++    for (var block = 0u; block < BLOCKS_PER_WEIGHT_ROW; block++) {
++        let bytes = (batch + row * params.stride_01 + block) * 18u;
++        let weights = load_iq4_block(bytes);
++        for (var half_block = 0u; half_block < 2u; half_block++) {
++            let shift = 4u * half_block;
++            let packet = block * 8u + half_block * 4u;
++            sum = add_sparse_pair(unpack_sparse_iq4(weights.codes.x, shift, weights.scale, weights.half_scale), packet, sum);
++            sum = add_sparse_pair(unpack_sparse_iq4(weights.codes.y, shift, weights.scale, weights.half_scale), packet + 1u, sum);
++            sum = add_sparse_pair(unpack_sparse_iq4(weights.codes.z, shift, weights.scale, weights.half_scale), packet + 2u, sum);
++            sum = add_sparse_pair(unpack_sparse_iq4(weights.codes.w, shift, weights.scale, weights.half_scale), packet + 3u, sum);
++        }
++    }
++    return sum;
++}
++
++@compute @workgroup_size(WORKGROUP_SIZE)
++fn main(@builtin(workgroup_id) wg_id: vec3<u32>, @builtin(local_invocation_id) local_id: vec3<u32>) {
++    let groups_per_tile = params.m / ROWS_PER_TILE;
++    let tile = wg_id.x / groups_per_tile;
++    // The gather emits sparse descriptors from the end and dispatches their exact count.
++    let descriptor = arrayLength(&ids_tiles) - 3u * (tile + 1u);
++    let expert = ids_tiles[descriptor];
++    let slot_base = ids_tiles[descriptor + 1u];
++    let columns = ids_tiles[descriptor + 2u];
++    let packed_expert = params.offset_src0 + expert * params.stride_02;
++
++    for (var i = local_id.x; i < columns; i += WORKGROUP_SIZE) {
++        let pos = ids_slot_pos[slot_base + i];
++        let token = pos / params.n_expert_used;
++        let slot = pos % params.n_expert_used;
++        gathered_src1_offset[i] = params.offset_src1 + token * params.stride_12 +
++                                 (slot % params.b_ne1) * params.stride_11;
++        gathered_dst_offset[i] = params.offset_dst + pos * params.m;
++    }
++    workgroupBarrier();
++    stage_sparse_activations(local_id.x, columns);
++    workgroupBarrier();
++
++    let first_row = (wg_id.x % groups_per_tile) * ROWS_PER_TILE + local_id.x;
++    let second_row = first_row + WORKGROUP_SIZE;
++    let dst0 = gathered_dst_offset[0];
++    if (columns == 1u) {
++        dst[dst0 + first_row] = f32(dot_sparse_iq4_1(first_row, packed_expert));
++        dst[dst0 + second_row] = f32(dot_sparse_iq4_1(second_row, packed_expert));
++    } else {
++        let first = dot_sparse_iq4_2(first_row, packed_expert);
++        let second = dot_sparse_iq4_2(second_row, packed_expert);
++        let dst1 = gathered_dst_offset[1];
++        dst[dst0 + first_row] = f32(first.x);
++        dst[dst0 + second_row] = f32(second.x);
++        dst[dst1 + first_row] = f32(first.y);
++        dst[dst1 + second_row] = f32(second.y);
++    }
++}

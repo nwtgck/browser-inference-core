@@ -2,7 +2,7 @@
 
 namespace indexed_live_grid_cases {
 
-enum class Grid { direct, capped, indirect };
+enum class Grid { direct, capped, indirect, binned };
 using MainPipelines = std::array<unsigned, 2>;
 
 struct Matrix {
@@ -82,42 +82,46 @@ struct Graph {
         BICORE_CHECK(ggml_backend_dev_supports_op(&gpu.device, out_b));
     }
 
-    MainPipelines run(Grid expected) {
+    MainPipelines run(Grid expected, unsigned pipeline_waits = 0) {
         commands = {};
-        const bool indirect = expected == Grid::indirect;
+        const bool binned = expected == Grid::binned;
+        const bool indirect = expected == Grid::indirect || binned;
         if (indirect) {
             // Model only the two producer writes. The indirect API recorder
             // reads each buffer at execution time, so reordering or reusing a
             // stale grid breaks the nonzero-to-zero transition.
-            commands.on_direct_dispatch = [rows = row_groups, writes = 0](const WGPUBindGroupImpl & group) mutable {
+            commands.on_direct_dispatch = [rows = row_groups, binned,
+                                           writes = 0](const WGPUBindGroupImpl & group) mutable {
                 if (group.bindings.size() == 4) {
                     return; // scale epilogue
                 }
                 BICORE_CHECK(group.bindings.size() == 6 && writes < 2);
                 const auto & args = group.bindings[4];
                 const auto & params = group.bindings[5];
-                BICORE_CHECK(args.binding == 4 && params.binding == 5 && args.offset == 0 && args.size == 12);
+                BICORE_CHECK(args.binding == 4 && params.binding == 5 && args.offset == 0 &&
+                             args.size == (binned ? 24 : 12));
                 BICORE_CHECK(args.buffer->usage == (WGPUBufferUsage_Storage | WGPUBufferUsage_Indirect));
                 uint32_t recorded_rows = 0;
                 std::memcpy(&recorded_rows, params.buffer->bytes.data() + params.offset + 7 * sizeof(uint32_t),
                             sizeof(recorded_rows));
                 BICORE_CHECK(recorded_rows == rows);
-                const std::array<uint32_t, 3> grid{writes++ == 0 ? 3 * rows : 0, 1, 1};
-                std::memcpy(args.buffer->bytes.data(), grid.data(), sizeof(grid));
+                const bool first = writes++ == 0;
+                const std::array<uint32_t, 6> grid{first ? 3 * rows : 0, 1, 1, first ? 2 * rows : 0, 1, 1};
+                std::memcpy(args.buffer->bytes.data(), grid.data(), args.size);
             };
         }
 
         const auto prior_waits = waits;
-        const uint32_t kernels_per_op = scaled ? 3 : 2;
+        const uint32_t kernels_per_op = 2 + binned + scaled;
         const uint32_t kernels = 2 * kernels_per_op;
         BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
         BICORE_CHECK(commands.queue_waits == 0);
 #ifdef GGML_WEBGPU_GPU_PROFILE
-        BICORE_CHECK(waits == prior_waits + 1 && commands.passes == kernels);
+        BICORE_CHECK(waits == prior_waits + 1 + pipeline_waits && commands.passes == kernels);
         BICORE_CHECK(commands.timestamp_pairs.size() == kernels &&
                      commands.resolved_queries == std::vector<uint32_t>{2 * kernels});
 #else
-        BICORE_CHECK(waits == prior_waits && commands.passes == 1 && commands.executed == 0);
+        BICORE_CHECK(waits == prior_waits + pipeline_waits && commands.passes == 1 && commands.executed == 0);
 #endif
         drain_queue(gpu.context->global_ctx->queue.Get());
         commands.on_direct_dispatch = {};
@@ -156,15 +160,32 @@ struct Graph {
                              bindings[0].offset + window == bindings[5].offset);
             }
             main_pipelines[op] = main.pipeline;
+            if (binned) {
+                const auto & sparse = commands.dispatches[first + 2];
+                const auto & sparse_slot = slots[first + 2];
+                BICORE_CHECK(sparse.arguments == arguments && sparse.argument_offset == 12);
+                BICORE_CHECK(slots[first].pipeline.Get()->name == "mul_mat_id_gather_iq4_binned");
+                BICORE_CHECK(sparse_slot.pipeline.Get()->name == "mul_mat_id_iq4_nl_sparse");
+                BICORE_CHECK(sparse_slot.bindings.size() == bindings.size());
+                for (size_t binding = 0; binding < bindings.size() - 1; ++binding) {
+                    const auto & a = bindings[binding];
+                    const auto & b = sparse_slot.bindings[binding];
+                    BICORE_CHECK(a.buffer.Get() == b.buffer.Get() && a.offset == b.offset && a.size == b.size);
+                }
+            }
             if (scaled) {
                 BICORE_CHECK(slots[first + 1].pipeline.Get()->name.find("_acc_f32") != std::string::npos);
-                const auto & scale = slots[first + 2];
+                const auto & scale = slots[first + 2 + binned];
                 BICORE_CHECK(scale.pipeline.Get()->name.starts_with("mul_mat_scale") && scale.bindings.size() == 4);
             }
         }
         const std::vector<std::array<uint32_t, 3>> grids =
-            indirect ? std::vector<std::array<uint32_t, 3>>{{3 * row_groups, 1, 1}, {0, 1, 1}}
-                     : std::vector<std::array<uint32_t, 3>>{};
+            binned     ? std::vector<std::array<uint32_t, 3>>{{3 * row_groups, 1, 1},
+                                                              {2 * row_groups, 1, 1},
+                                                              {0, 1, 1},
+                                                              {0, 1, 1}}
+            : indirect ? std::vector<std::array<uint32_t, 3>>{{3 * row_groups, 1, 1}, {0, 1, 1}}
+                       : std::vector<std::array<uint32_t, 3>>{};
         BICORE_CHECK(commands.indirect_grids == grids);
         return main_pipelines;
     }
@@ -177,7 +198,7 @@ static void deliver_scope() {
 }
 
 static std::string check_activation(const Matrix & matrix, std::string_view vendor = {}, uint32_t shared_bytes = 32768,
-                                    bool k_vec4 = false, bool stream_columns = false) {
+                                    bool k_vec4 = false, bool stream_columns = false, bool binned = false) {
     Graph fixture(matrix, vendor);
     auto & limits = fixture.gpu.context->global_ctx->capabilities.limits;
     limits.maxComputeWorkgroupStorageSize = shared_bytes;
@@ -201,9 +222,16 @@ static std::string check_activation(const Matrix & matrix, std::string_view vend
     BICORE_CHECK(fixture.run(Grid::direct) == direct && spontaneous_scopes.size() == 2);
     deliver_scope();
     deliver_scope();
-    BICORE_CHECK(fixture.run(Grid::indirect) == direct);
+    if (binned) {
+        bool created = false;
+        const auto pipelines =
+            fixture.gpu.context->shader_lib->get_iq4_binned_pipelines(limits.maxComputeWorkgroupSizeX, created);
+        BICORE_CHECK(created && pipelines.gather.pipeline && pipelines.sparse.pipeline);
+    }
+    BICORE_CHECK(fixture.run(binned ? Grid::binned : Grid::indirect) == direct);
     limits.maxComputeWorkgroupsPerDimension = fixture.full_grid - 1;
-    BICORE_CHECK(fixture.run(Grid::capped) == direct && pushes == prior_pushes + 3 && spontaneous_scopes.empty());
+    BICORE_CHECK(fixture.run(Grid::capped) == direct && pushes == prior_pushes + (binned ? 9 : 3) &&
+                 spontaneous_scopes.empty());
     return name;
 }
 
@@ -383,15 +411,74 @@ static void check_wider_iq4_down_projection() {
         BICORE_CHECK(fixture.run(Grid::capped) == direct && spontaneous_scopes.empty());
         return label;
     };
-    for (const auto [tokens, tiles] : {std::pair{39, 390}, std::pair{90, 524}, std::pair{128, 536}}) {
+    for (const auto [tokens, tiles] :
+         {std::pair{39, 390}, std::pair{90, 524}, std::pair{91, 524}, std::pair{128, 536}}) {
         Matrix matrix{GGML_TYPE_IQ4_NL, 640, 2560, 512, 10, 10, 128, uint32_t(tiles), GGML_PREC_UNDEFINED, tokens};
-        BICORE_CHECK(check_activation(matrix, {}, 10496, true).ends_with("_iq4_half_k_vec4_activation_vec4_tm16"));
+        BICORE_CHECK(check_activation(matrix, {}, 10496, true, false, tokens <= 90)
+                         .ends_with("_iq4_half_k_vec4_activation_vec4_tm16"));
+        if (tokens == 91) {
+            continue;
+        }
         matrix.row_tile = tokens == 128 ? 64 : 32;
         const std::string stock = tokens == 128 ? "mul_mat_id_iq4_nl_f32_tm8" : "mul_mat_id_iq4_nl_f32";
         BICORE_CHECK(run(matrix, 10495) == stock && run(matrix, 10496, true) == stock);
     }
     const Matrix short_batch{GGML_TYPE_IQ4_NL, 640, 2560, 512, 10, 10, 32, 380, GGML_PREC_UNDEFINED, 38};
     BICORE_CHECK(run(short_batch, 10496) == "mul_mat_id_iq4_nl_f32");
+}
+
+static void check_binned_iq4_fallback() {
+    constexpr Matrix matrix{GGML_TYPE_IQ4_NL, 640, 2560, 512, 10, 10, 128, 390, GGML_PREC_UNDEFINED, 39};
+    for (const bool reject_pipeline : {false, true}) {
+        Graph fixture(matrix);
+        auto & global = *fixture.gpu.context->global_ctx;
+        wgpu::BufferDescriptor desc{};
+        desc.size = reject_pipeline ? 24 : 12;
+        desc.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect;
+        global.indexed_live_grid_args = global.device.CreateBuffer(&desc);
+        global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::ready);
+        const auto before = pushes;
+        if (reject_pipeline) {
+            inject = WGPUErrorType_Validation;
+            bool created = false;
+            const auto pipelines = fixture.gpu.context->shader_lib->get_iq4_binned_pipelines(
+                global.capabilities.limits.maxComputeWorkgroupSizeX, created);
+            BICORE_CHECK(created && !pipelines.gather.pipeline && !pipelines.sparse.pipeline);
+        }
+        const auto fallback = fixture.run(Grid::indirect);
+        BICORE_CHECK(inject == WGPUErrorType_NoError && pushes == before + (reject_pipeline ? 3 : 0));
+        BICORE_CHECK(fixture.run(Grid::indirect) == fallback && pushes == before + (reject_pipeline ? 3 : 0));
+    }
+}
+
+static void check_binned_iq4_replan() {
+    constexpr Matrix matrix{GGML_TYPE_IQ4_NL, 640, 2560, 512, 10, 10, 128, 390, GGML_PREC_UNDEFINED, 39};
+    Graph fixture(matrix);
+    auto & global = *fixture.gpu.context->global_ctx;
+    wgpu::BufferDescriptor desc{};
+    desc.size = 24;
+    desc.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect;
+    global.indexed_live_grid_args = global.device.CreateBuffer(&desc);
+    global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::ready);
+    auto * node = ggml_graph_node(fixture.graph, 0);
+    auto * prior = node->src[1];
+    auto * replacement = ggml_new_tensor_3d(fixture.memory.get(), prior->type, prior->ne[0], prior->ne[1], prior->ne[2]);
+    replacement->buffer = prior->buffer;
+    replacement->data = reinterpret_cast<void *>(uintptr_t(prior->data) + 16);
+    replacement->buffer->size += 16;
+    ggml_webgpu_tensor_buf(replacement).Get()->logical_size = replacement->buffer->size;
+    on_wait_once = [&] {
+        node->src[1] = replacement;
+        // The previous live-grid snapshot must not determine either binding.
+        desc.size = 12;
+        global.indexed_live_grid_args = global.device.CreateBuffer(&desc);
+    };
+    fixture.run(Grid::indirect, 6);
+    const auto & uniform = fixture.gpu.context->bind_group_cache.slots[1].bindings.back();
+    uint32_t input_offset = 0;
+    std::memcpy(&input_offset, uniform.buffer.Get()->bytes.data() + uniform.offset + sizeof(uint32_t),
+                sizeof(input_offset));
+    BICORE_CHECK(node->src[1] == replacement && input_offset == 4);
 }
 
 static void check_nvfp4_stream_columns() {
@@ -516,6 +603,8 @@ static void all() {
     check_iq3_stream_columns();
     check_wider_expert_gate_projection();
     check_wider_iq4_down_projection();
+    check_binned_iq4_fallback();
+    check_binned_iq4_replan();
     check_nvfp4_stream_columns();
     check_iq4_stream_row_pairs();
     check_rejection();

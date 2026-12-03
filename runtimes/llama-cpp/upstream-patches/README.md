@@ -2600,6 +2600,26 @@ transpose with equivalent precision and dispatch behavior.
   Remove when upstream provides equivalent single-input Q2_0 reuse with
   bounded workspace.
 
+## IQ4_NL indexed prefill with one or two columns
+
+- **Patch** `ggml-webgpu-iq4-binned-prefill.patch` against llama.cpp
+  `7dca4a8daa`, after the wide expert live grid and paired half staging.
+- **Scope** Select the existing K32/M128 live-grid IQ4_NL path for K640,
+  M2560, 512 experts, 10 per-slot inputs and 39–90 tokens. Require a single
+  weight binding, aligned inputs, half accumulation, and both scoped pipelines
+  and indirect records. Other invocations retain the ordinary indexed path.
+- **Contract** Write one- and two-column descriptors from the end of the
+  existing tile arena, leaving the other descriptors at the start. The same
+  queue executes the gather before both consumers through offsets 0 and 12
+  of one 24-byte buffer. Preserve the output layout, half conversion and
+  ascending-K accumulation. The sparse consumer stages at most two
+  activations, with 2,592 bytes of workgroup storage after WebGPU rounding.
+  Refresh the graph and use the ordinary path if scoped creation waits.
+- **Validation and removal** Check emitted pipelines, independent indirect
+  counts, resource and shape fallbacks, and arena reuse. Replay the product
+  WGSL for sparse, dense and mixed routes, including empty and skipped slots.
+  Remove when upstream handles equivalent sparse indexed tiles.
+
 ## Wasm SIMD Q8 activation conversion
 
 - **Patch** `ggml-wasm-q8-quantize.patch` against llama.cpp `7dca4a8daa`.

@@ -1998,6 +1998,22 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-iq4-binned-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Dispatch one- and two-column IQ4_NL expert tiles separately with direct packed weight loads.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/accumulate_k_packet_f16.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/iq4_pair_codes.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_gather_logical32.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq4_nl_sparse.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
