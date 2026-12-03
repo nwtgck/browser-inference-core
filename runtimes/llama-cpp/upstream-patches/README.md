@@ -3516,6 +3516,22 @@ transpose with equivalent precision and dispatch behavior.
   alignment fallback and small inputs. Remove when upstream supplies an
   equivalent short-input path.
 
+## Packed BF16 down projection for short prefill
+
+- `ggml-webgpu-bf16-short-prefill.patch` extends the packed dense selector at
+  `7dca4a8daa` in normal and GPU profile builds. The BF16 K10240/M320
+  projection uses eight columns per workgroup at N5–8 and sixteen at
+  N9–16. Both variants retain 32 rows, 64 invocations and the K64 loop.
+- The two widths require 5,120 and 6,144 bytes of workgroup storage.
+  Single-batch layout, F32 inputs and output, vec4 alignment and separate
+  weight and activation bindings are required. The existing shader keeps
+  half staging and F32 accumulation in K order, and guards partial tile
+  loads and stores. There are no additional GPU buffers.
+- The native provider checks both widths and their cache identities,
+  resource thresholds, fallback, and dispatch. The emitted shaders are
+  compared against an independent CPU dot product and timed with Dawn
+  and llvmpipe. Remove the selector when upstream covers this layout.
+
 ## Short Q6_K prefill with paired shared loads
 
 - **Patch** `ggml-webgpu-q6-short-prefill.patch` against llama.cpp

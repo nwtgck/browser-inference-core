@@ -11,7 +11,7 @@ struct Case {
     std::optional<unsigned> expected_small_m = std::nullopt;
     uint32_t shared_bytes = 0;
     bool packed_half = false;
-    bool packed_short_n = false;
+    uint32_t packed_short_columns_per_lane = 0;
     uint32_t source_byte_offset = 0;
     uint32_t max_wg_size = 256;
     bool explicit_acc = false;
@@ -78,15 +78,20 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         BICORE_CHECK(d.use_subgroup_matrix == input.subgroup);
         BICORE_CHECK(pipeline.name.ends_with("_packed_k64") == (input.packed_half && !input.packed_direct));
         BICORE_CHECK(pipeline.name.ends_with("_packed_direct") == input.packed_direct);
-        BICORE_CHECK(pipeline.name.ends_with("_n16_packed_k64") == input.packed_short_n);
+        BICORE_CHECK(pipeline.name.ends_with("_n8_packed_k64") == (input.packed_short_columns_per_lane == 1));
+        BICORE_CHECK(pipeline.name.ends_with("_n16_packed_k64") == (input.packed_short_columns_per_lane == 2));
         BICORE_CHECK(pipeline.name.ends_with("_half_pairs_m8_k4") == input.q4_shared_k4);
         if (input.packed_half) {
             const bool one_column = input.expected_small_m == 4;
-            const uint32_t columns = one_column ? 1u : input.packed_short_n ? 2u : 4u;
+            const uint32_t regular_columns =
+                input.packed_short_columns_per_lane ? input.packed_short_columns_per_lane : 4u;
+            const uint32_t columns = one_column ? 1u : regular_columns;
             BICORE_CHECK(d.tile_m == 4 && d.tile_n == columns && d.tile_k == 64 &&
                          d.wg_size == (one_column ? 32u : 64u));
-            if (input.packed_short_n) {
-                BICORE_CHECK(pipeline.pipeline.Get()->code.find("var acc1: vec4<f32>") != std::string::npos);
+            if (input.packed_short_columns_per_lane) {
+                const bool has_second_column =
+                    pipeline.pipeline.Get()->code.find("var acc1: vec4<f32>") != std::string::npos;
+                BICORE_CHECK(has_second_column == (input.packed_short_columns_per_lane == 2));
                 BICORE_CHECK(pipeline.pipeline.Get()->code.find("var acc2: vec4<f32>") == std::string::npos);
             }
         }
@@ -1049,10 +1054,34 @@ static void all(const std::filesystem::path & output) {
     cases.push_back(bf16_half(2304, 384, 128, 8192, true));
     cases.push_back(bf16_half(2304, 384, 127, 8192, false));
     cases.push_back(bf16_half(2304, 32, 128, 8192, false));
+    const auto bf16_tail = [&](int64_t n, uint32_t shared, uint32_t columns_per_lane) {
+        auto test = bf16_half(10240, 320, n, shared, columns_per_lane != 0);
+        test.packed_short_columns_per_lane = columns_per_lane;
+        return test;
+    };
+    cases.push_back(bf16_tail(5, 5119, 0));
+    cases.push_back(bf16_tail(5, 5120, 1));
+    cases.push_back(bf16_tail(8, 5120, 1));
+    cases.push_back(bf16_tail(9, 6143, 0));
+    cases.push_back(bf16_tail(9, 6144, 2));
+    cases.push_back(bf16_tail(15, 6144, 2));
+    cases.push_back(bf16_tail(16, 6144, 2));
+    cases.push_back(bf16_half(10240, 320, 17, 8192, true));
+    auto unaligned_tail = bf16_tail(5, 5120, 0);
+    unaligned_tail.source_byte_offset = 4;
+    cases.push_back(unaligned_tail);
+    auto overlapping_tail = bf16_tail(5, 5120, 0);
+    overlapping_tail.overlap = true;
+    cases.push_back(overlapping_tail);
+    auto batched_tail = bf16_tail(5, 5120, 0);
+    batched_tail.batch2 = 2;
+    batched_tail.expected_grid_x = 20;
+    cases.push_back(batched_tail);
+    cases.push_back(bf16_half(10240, 316, 5, 6144, false));
     const auto short_dense = [&](ggml_type type, int64_t k, int64_t m, int64_t n, uint32_t shared, bool packed) {
         auto test = f32(k, m, n, shared, packed);
         test.left = type;
-        test.packed_short_n = packed;
+        test.packed_short_columns_per_lane = packed ? 2 : 0;
         return test;
     };
     cases.push_back(short_dense(GGML_TYPE_F32, 4608, 64, 5, 6144, true));

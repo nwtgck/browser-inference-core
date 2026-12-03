@@ -1,0 +1,118 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1987,7 +1987,7 @@
+     int       use_subgroup_matrix;
+     bool      src_overlap;
+     bool      packed_half;
+-    bool      packed_short_n;
++    uint32_t  packed_short_columns_per_lane;
+     bool      packed_direct;
+     bool      dense_row_windows;
+     bool      dense_q4_shared_k4 = false;
+@@ -1997,7 +1997,8 @@
+         return src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
+                use_subgroup_matrix == other.use_subgroup_matrix && src_overlap == other.src_overlap &&
+                small_m_tile == other.small_m_tile && shared_mode == other.shared_mode &&
+-               packed_half == other.packed_half && packed_short_n == other.packed_short_n &&
++               packed_half == other.packed_half &&
++               packed_short_columns_per_lane == other.packed_short_columns_per_lane &&
+                packed_direct == other.packed_direct &&
+                dense_row_windows == other.dense_row_windows && dense_q4_shared_k4 == other.dense_q4_shared_k4 &&
+                dense_q2_shared_k4 == other.dense_q2_shared_k4;
+@@ -2010,7 +2011,7 @@
+         ggml_webgpu_hash_combine(seed, static_cast<uint32_t>(key.shared_mode));
+         ggml_webgpu_hash_combine(seed, key.small_m_tile);
+         ggml_webgpu_hash_combine(seed, key.packed_half);
+-        ggml_webgpu_hash_combine(seed, key.packed_short_n);
++        ggml_webgpu_hash_combine(seed, key.packed_short_columns_per_lane);
+         if (key.packed_direct) {
+             ggml_webgpu_hash_combine(seed, key.packed_direct);
+         }
+@@ -4256,12 +4257,14 @@
+             (k == 2304 && m == 384 && (n == 64 || n == 128));
+         const bool packed_shape = (key.src0_type == GGML_TYPE_F32 && (packed_small_shape || packed_standard_shape)) ||
+                                   (key.src0_type == GGML_TYPE_BF16 && (packed_small_shape || packed_bf16_shape));
+-        const bool packed_short_shape = (key.src0_type == GGML_TYPE_F32 && k == 4608 && m == 64) ||
++        const bool packed_bf16_tail = key.src0_type == GGML_TYPE_BF16 && k == 10240 && m == 320;
++        const bool packed_short_shape = packed_bf16_tail ||
++            (key.src0_type == GGML_TYPE_F32 && k == 4608 && m == 64) ||
+             (k == 2304 && ((key.src0_type == GGML_TYPE_F32 && m == 128) ||
+                            (key.src0_type == GGML_TYPE_BF16 && (m == 24 || m == 32 || m == 384))));
+-        constexpr uint32_t packed_short_tile_n = 2;
++        const uint32_t packed_short_tile_n = packed_bf16_tail && n <= WEBGPU_MUL_MAT_WG_SIZE_N ? 1u : 2u;
+         constexpr uint32_t packed_tile_rows = WEBGPU_MUL_MAT_WG_SIZE_M * WEBGPU_MUL_MAT_TILE_M;
+-        constexpr uint32_t packed_short_bytes = packed_tile_k * GGML_WEBGPU_F16_SIZE_BYTES *
++        const uint32_t packed_short_bytes = packed_tile_k * GGML_WEBGPU_F16_SIZE_BYTES *
+             (packed_tile_rows + WEBGPU_MUL_MAT_WG_SIZE_N * packed_short_tile_n);
+         const size_t packed_shared_bytes = packed_tile_k * GGML_WEBGPU_F16_SIZE_BYTES *
+             (packed_small_shape ? key.small_m_tile + 32u :
+@@ -4271,12 +4274,14 @@
+             key.src1_type == GGML_TYPE_F32 && context.dst->type == GGML_TYPE_F32 &&
+             context.dst->ne[2] == 1 && context.dst->ne[3] == 1 &&
+             WEBGPU_MUL_MAT_TILE_M == 4 && WEBGPU_MUL_MAT_TILE_N == 4;
+-        // For short prefill, keep the same K order and stage only two columns per lane.
+-        key.packed_short_n = packed_compatible && packed_short_shape &&
+-            n > GGML_WEBGPU_MUL_MAT_VEC_MAX_ROWS && n <= WEBGPU_MUL_MAT_WG_SIZE_N * packed_short_tile_n &&
+-            context.wg_mem_limit_bytes >= packed_short_bytes;
+-        key.packed_half = key.packed_short_n || (packed_compatible && packed_shape && n >= 16 && n <= 128 &&
+-                                               context.wg_mem_limit_bytes >= packed_shared_bytes);
++        // Stage only one or two columns per lane while keeping the packed K loop.
++        if (packed_compatible && packed_short_shape && n > GGML_WEBGPU_MUL_MAT_VEC_MAX_ROWS &&
++            n <= WEBGPU_MUL_MAT_WG_SIZE_N * packed_short_tile_n && context.wg_mem_limit_bytes >= packed_short_bytes) {
++            key.packed_short_columns_per_lane = packed_short_tile_n;
++        }
++        key.packed_half = key.packed_short_columns_per_lane != 0 ||
++            (packed_compatible && packed_shape && n >= 16 && n <= 128 &&
++             context.wg_mem_limit_bytes >= packed_shared_bytes);
+         // The direct column kernel pays for repeated weight loads by skipping per-tile synchronization.
+         key.packed_direct = key.packed_half && packed_small_shape && n >= 97;
+         key.vectorized = key.vectorized || key.packed_half;
+@@ -4416,7 +4421,8 @@
+                                 (key.small_m_tile ? key.small_m_tile : WEBGPU_MUL_MAT_TILE_M);
+         const uint32_t tile_n = key.small_m_tile ? 1u :
+                                 short_columns_per_lane ? short_columns_per_lane :
+-                                key.packed_short_n ? packed_short_tile_n : WEBGPU_MUL_MAT_TILE_N;
++                                key.packed_short_columns_per_lane ? key.packed_short_columns_per_lane :
++                                WEBGPU_MUL_MAT_TILE_N;
+         const uint32_t wg_m   = q2_m128 ? WEBGPU_MUL_MAT_Q2_M128_WG_M :
+                                 key.small_m_tile ? 1u : WEBGPU_MUL_MAT_WG_SIZE_M;
+         const uint32_t wg_n   = key.small_m_tile ? 32u : WEBGPU_MUL_MAT_WG_SIZE_N;
+@@ -4519,9 +4525,12 @@
+         } else if (key.packed_half) {
+             tile_k = packed_tile_k;
+             defines.push_back("PACKED_F32_REG_TILE");
+-            if (key.small_m_tile) {
++            if (key.packed_short_columns_per_lane) {
++                defines.push_back("PACKED_F32_GUARD_INPUT_COLUMNS");
++            }
++            if (key.small_m_tile || key.packed_short_columns_per_lane == 1) {
+                 defines.push_back("PACKED_F32_ONE_COLUMN");
+-            } else if (key.packed_short_n) {
++            } else if (key.packed_short_columns_per_lane == 2) {
+                 defines.push_back("PACKED_F32_TWO_COLUMNS");
+             }
+         } else {
+@@ -4565,8 +4574,8 @@
+         if (key.small_m_tile) {
+             variant += "_small_m" + std::to_string(key.small_m_tile);
+         }
+-        if (key.packed_short_n) {
+-            variant += "_n16";
++        if (key.packed_short_columns_per_lane) {
++            variant += "_n" + std::to_string(key.packed_short_columns_per_lane * wg_n);
+         }
+         if (key.packed_direct) {
+             defines.push_back("PACKED_F32_DIRECT_COLUMN");
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+@@ -90,7 +90,7 @@
+         let tile_n = elem_idx / TILE_K;
+         let tile_k = elem_idx % TILE_K;
+         let global_n = offset_n + tile_n;
+-#ifdef PACKED_F32_TWO_COLUMNS
++#ifdef PACKED_F32_GUARD_INPUT_COLUMNS
+         if (global_n >= params.n) {
+             store_shmem(SHMEM_TYPE(0.0), TILE_SRC0_SHMEM + elem_idx);
+             continue;
