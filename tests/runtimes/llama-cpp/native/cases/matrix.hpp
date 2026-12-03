@@ -342,6 +342,16 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
         return pipeline.id;
     };
 
+    // Exercise the encoded bindings and uniform with binding-relative offsets.
+    constexpr Shape e2b_down{6144, 1536, GGML_TYPE_Q4_0};
+    const auto e2b_k4 =
+        run(e2b_down, 128, 36, false, true, "q4-zero-e2b-down-k4", Precision::automatic, 32, true, 12, 32);
+    BICORE_CHECK(run(e2b_down, 128, 0, false, true, nullptr, Precision::automatic, 32, true) == e2b_k4);
+    BICORE_CHECK(run({2560, 10240, GGML_TYPE_Q4_0}, 128, 0, false, true, nullptr, Precision::automatic, 32, true) ==
+                 e2b_k4);
+    BICORE_CHECK(run({10240, 2560, GGML_TYPE_Q4_0}, 128, 0, false, true, nullptr, Precision::automatic, 32, true) ==
+                 e2b_k4);
+
     const auto wide = run(gate, 128, 0, false, true, "q2-dense-wide");
     // The extra block puts the final four packed bytes across the last two
     // aligned words. The binding includes exactly two bytes of terminal pad.
@@ -706,6 +716,16 @@ static void all(const std::filesystem::path & output) {
     q4_zero_down.m = 2560;
     q4_zero_down.expected_grid_x = 160;
     cases.push_back(q4_zero_down);
+    auto q4_zero_e2b = q4_zero;
+    q4_zero_e2b.k = 6144;
+    q4_zero_e2b.m = 1536;
+    q4_zero_e2b.expected_grid_x = 96;
+    cases.push_back(q4_zero_e2b);
+    auto e2b_other_m = q4_zero_e2b;
+    e2b_other_m.m = 1472;
+    e2b_other_m.expected_grid_x = 92;
+    e2b_other_m.q4_shared_k4 = false;
+    cases.push_back(e2b_other_m);
     auto down_other_m = q4_zero_down;
     down_other_m.m = 2496;
     down_other_m.expected_grid_x = 156;
@@ -720,6 +740,11 @@ static void all(const std::filesystem::path & output) {
         other_n.expected_grid_x = columns == 127 ? 640 : 800;
         other_n.q4_shared_k4 = false;
         cases.push_back(other_n);
+        auto e2b_other_n = q4_zero_e2b;
+        e2b_other_n.n = columns;
+        e2b_other_n.expected_grid_x = columns == 127 ? 96 : 120;
+        e2b_other_n.q4_shared_k4 = false;
+        cases.push_back(e2b_other_n);
         auto down_other_n = q4_zero_down;
         down_other_n.n = columns;
         down_other_n.expected_grid_x = columns == 127 ? 160 : 200;
@@ -731,6 +756,10 @@ static void all(const std::filesystem::path & output) {
         other_k.k += offset;
         other_k.q4_shared_k4 = false;
         cases.push_back(other_k);
+        auto e2b_other_k = q4_zero_e2b;
+        e2b_other_k.k += offset;
+        e2b_other_k.q4_shared_k4 = false;
+        cases.push_back(e2b_other_k);
         auto down_other_k = q4_zero_down;
         down_other_k.k += offset;
         down_other_k.q4_shared_k4 = false;
@@ -793,6 +822,55 @@ static void all(const std::filesystem::path & output) {
     q4_zero_partial_block.expected_grid_x = 0;
     q4_zero_partial_block.q4_shared_k4 = false;
     cases.push_back(q4_zero_partial_block);
+    auto e2b_batch = q4_zero_e2b;
+    e2b_batch.batch2 = 2;
+    e2b_batch.expected_grid_x = 192;
+    e2b_batch.q4_shared_k4 = false;
+    cases.push_back(e2b_batch);
+    auto e2b_low_memory = q4_zero_e2b;
+    e2b_low_memory.shared_bytes = 6143;
+    e2b_low_memory.expected_grid_x = 0;
+    e2b_low_memory.q4_shared_k4 = false;
+    cases.push_back(e2b_low_memory);
+    auto e2b_low_lanes = q4_zero_e2b;
+    e2b_low_lanes.max_wg_size = 63;
+    e2b_low_lanes.expected_grid_x = 0;
+    e2b_low_lanes.q4_shared_k4 = false;
+    cases.push_back(e2b_low_lanes);
+    auto e2b_overlap = q4_zero_e2b;
+    e2b_overlap.overlap = true;
+    e2b_overlap.expected_mode = std::nullopt;
+    e2b_overlap.expected_grid_x = 0;
+    e2b_overlap.q4_shared_k4 = false;
+    cases.push_back(e2b_overlap);
+    auto e2b_subgroup = q4_zero_e2b;
+    e2b_subgroup.subgroup = true;
+    e2b_subgroup.expected_mode = std::nullopt;
+    e2b_subgroup.expected_grid_x = 0;
+    e2b_subgroup.q4_shared_k4 = false;
+    cases.push_back(e2b_subgroup);
+    auto e2b_partial = q4_zero_e2b;
+    e2b_partial.k = 6143;
+    e2b_partial.expected_mode = std::nullopt;
+    e2b_partial.expected_grid_x = 0;
+    e2b_partial.q4_shared_k4 = false;
+    cases.push_back(e2b_partial);
+    auto e2b_other_type = q4_zero_e2b;
+    e2b_other_type.left = GGML_TYPE_Q4_K;
+    e2b_other_type.q4_shared_k4 = false;
+    cases.push_back(e2b_other_type);
+    auto e2b_other_input = q4_zero_e2b;
+    e2b_other_input.right = GGML_TYPE_F16;
+    e2b_other_input.expected_mode = std::nullopt;
+    e2b_other_input.expected_grid_x = 0;
+    e2b_other_input.q4_shared_k4 = false;
+    cases.push_back(e2b_other_input);
+    auto e2b_other_output = q4_zero_e2b;
+    e2b_other_output.output = GGML_TYPE_F16;
+    e2b_other_output.expected_mode = std::nullopt;
+    e2b_other_output.expected_grid_x = 0;
+    e2b_other_output.q4_shared_k4 = false;
+    cases.push_back(e2b_other_output);
     Case q4_control{GGML_TYPE_Q4_K, GGML_TYPE_F32, GGML_TYPE_F32, 6656, 19968, 128};
     q4_control.shared_bytes = 6144;
     auto shorter = q4_control;
