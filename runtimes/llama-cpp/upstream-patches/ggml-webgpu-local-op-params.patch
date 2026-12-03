@@ -1,7 +1,7 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -1655,7 +1655,7 @@
+@@ -1634,7 +1634,7 @@
  
      const uint32_t token_tiles = CEIL_DIV((uint32_t) dst->ne[1], decisions->tokens_per_wg);
  
@@ -10,7 +10,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
          (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, src0) / ggml_type_size(src0->type)),
          (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, src1) / ggml_type_size(src1->type)),
          (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, dst) / ggml_type_size(dst->type)),
-@@ -1675,7 +1675,7 @@
+@@ -1654,7 +1654,7 @@
          token_tiles,
      };
  
@@ -19,7 +19,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
          ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, src0),
          ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, src1),
          ggml_webgpu_make_tensor_bind_group_entry(ctx, 2, dst),
-@@ -1873,7 +1873,7 @@
+@@ -1848,7 +1848,7 @@
      ggml_tensor * pend_gb = dst->src[8];
      ggml_tensor * n_rep   = dst->src[9];
  
@@ -28,7 +28,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
          h,
          n_tokens,
          n_seqs,
-@@ -1914,25 +1914,27 @@
+@@ -1889,24 +1889,30 @@
          pend_gb ? (uint32_t) (pend_gb->nb[3] / ggml_type_size(pend_gb->type)) : 0,
      };
  
@@ -36,35 +36,74 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    std::array<wgpu::BindGroupEntry, 12> entry_storage = {
          ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, src0), ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, src1),
          ggml_webgpu_make_tensor_bind_group_entry(ctx, 2, src2), ggml_webgpu_make_tensor_bind_group_entry(ctx, 3, src3),
-         ggml_webgpu_make_tensor_bind_group_entry(ctx, 4, src4), ggml_webgpu_make_tensor_bind_group_entry(ctx, 5, src5),
-         ggml_webgpu_make_tensor_bind_group_entry(ctx, 6, dst),
+         ggml_webgpu_make_tensor_bind_group_entry(ctx, 4, src4), ggml_webgpu_make_tensor_bind_group_entry(ctx, 5, dst),
      };
-+    size_t entry_count = 7;
++    size_t entry_count = 6;
++    const auto append_binding = [&](ggml_tensor * tensor) {
++        entry_storage[entry_count] = ggml_webgpu_make_tensor_bind_group_entry(ctx, uint32_t(entry_count), tensor);
++        ++entry_count;
++    };
  
      if (dst_fuse) {
--        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 7, dst_fuse));
-+        entry_storage[entry_count++] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 7, dst_fuse);
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 6, dst_fuse));
++        append_binding(dst_fuse);
      }
  
-     if (pend_k) {
-         const uint32_t binding = dst_fuse ? 8 : 7;
--        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, binding + 0, pend_k));
--        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, binding + 1, pend_v));
--        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, binding + 2, pend_gb));
--        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, binding + 3, n_rep));
--    }
--
-+        entry_storage[entry_count++] = ggml_webgpu_make_tensor_bind_group_entry(ctx, binding + 0, pend_k);
-+        entry_storage[entry_count++] = ggml_webgpu_make_tensor_bind_group_entry(ctx, binding + 1, pend_v);
-+        entry_storage[entry_count++] = ggml_webgpu_make_tensor_bind_group_entry(ctx, binding + 2, pend_gb);
-+        entry_storage[entry_count++] = ggml_webgpu_make_tensor_bind_group_entry(ctx, binding + 3, n_rep);
-+    }
-+
+     if (!ggml_webgpu_gated_delta_net_split_replay(dst, dst_fuse != nullptr, shader_lib_ctx.max_storage_buffers)) {
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, entries.size(), src5));
++        append_binding(src5);
+         if (pend_k) {
+-            entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, entries.size(), pend_k));
+-            entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, entries.size(), pend_v));
+-            entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, entries.size(), pend_gb));
+-            entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, entries.size(), n_rep));
+-        }
++            append_binding(pend_k);
++            append_binding(pend_v);
++            append_binding(pend_gb);
++            append_binding(n_rep);
++        }
++        const std::span<const wgpu::BindGroupEntry> entries(entry_storage.data(), entry_count);
+         return ggml_backend_webgpu_build(ctx, pipeline, params, entries, h, n_seqs);
+     }
+ 
+@@ -1915,7 +1921,7 @@
+ 
+     ggml_tensor * state_dst = dst_fuse ? dst_fuse : dst;
+ 
+-    std::vector<uint32_t> replay_params = {
++    const std::array<uint32_t, 13> replay_params = {
+         h,
+         (uint32_t) src0->ne[1],
+         dst_fuse ? (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, dst_fuse) / ggml_type_size(dst_fuse->type)) :
+@@ -1935,7 +1941,7 @@
+         (uint32_t) (pend_gb->nb[3] / ggml_type_size(pend_gb->type)),
+     };
+ 
+-    std::vector<wgpu::BindGroupEntry> replay_entries = {
++    const std::array<wgpu::BindGroupEntry, 6> replay_entries = {
+         ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, src5),
+         ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, pend_k),
+         ggml_webgpu_make_tensor_bind_group_entry(ctx, 2, pend_v),
+@@ -1944,11 +1950,12 @@
+         ggml_webgpu_make_tensor_bind_group_entry(ctx, 5, state_dst),
+     };
+ 
+-    return ggml_backend_webgpu_build_multi(
+-        ctx, {
+-                 { replay_pipeline, std::move(replay_params), std::move(replay_entries), { h, n_seqs } },
+-                 { pipeline,        std::move(params),        std::move(entries),        { h, n_seqs } },
+-    });
 +    const std::span<const wgpu::BindGroupEntry> entries(entry_storage.data(), entry_count);
-     return ggml_backend_webgpu_build(ctx, pipeline, params, entries, h, n_seqs);
++    const std::array<webgpu_dispatch_view, 2> dispatches{{
++        { replay_pipeline, replay_params, replay_entries, { h, n_seqs } },
++        { pipeline, params, entries, { h, n_seqs } },
++    }};
++    return ggml_backend_webgpu_build_impl(ctx, dispatches.data(), dispatches.size());
  }
  
-@@ -3587,7 +3589,7 @@
+ static std::optional<webgpu_encoded_op> ggml_webgpu_set_rows(webgpu_context & ctx,
+@@ -3558,7 +3565,7 @@
  
      uint32_t ne = (uint32_t) ggml_nelements(dst);
  
@@ -73,7 +112,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
                                       (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, src) / ggml_type_size(src->type)),
                                       (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, dst) / ggml_type_size(dst->type)),
                                       (uint32_t) (src->nb[0] / ggml_type_size(src->type)),
-@@ -3597,6 +3599,7 @@
+@@ -3568,6 +3575,7 @@
                                       (uint32_t) src->ne[0],
                                       (uint32_t) src->ne[1],
                                       (uint32_t) src->ne[2] };
@@ -81,7 +120,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  
      ggml_tensor * effective_src = src;
      if (is_unary) {
-@@ -3610,10 +3613,10 @@
+@@ -3581,10 +3589,10 @@
                      float alpha_p = ggml_get_op_params_f32(dst, 2);
                      float beta    = ggml_get_op_params_f32(dst, 3);
                      float eps     = ggml_get_op_params_f32(dst, 4);
@@ -96,7 +135,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
                      break;
                  }
              default:
-@@ -3622,20 +3625,22 @@
+@@ -3593,20 +3601,22 @@
      } else if (dst->op == GGML_OP_CLAMP) {
          float clamp_min = ggml_get_op_params_f32(dst, 0);
          float clamp_max = ggml_get_op_params_f32(dst, 1);
@@ -125,7 +164,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  
      uint32_t wg_x;
      uint32_t wg_y;
-@@ -3676,7 +3681,7 @@
+@@ -3647,7 +3657,7 @@
          offset_src1   = ggml_webgpu_tensor_merged_element_offset(src1, merged_range);
      }
  
@@ -134,7 +173,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
          ne,
          offset_src0,
          offset_src1,
-@@ -3698,23 +3703,23 @@
+@@ -3669,23 +3679,23 @@
          (uint32_t) src1->ne[3],
      };
  

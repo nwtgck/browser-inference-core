@@ -8,6 +8,13 @@ struct Binding {
     uint64_t offset, size;
 };
 
+struct ExpectedDispatch {
+    std::vector<Binding> bindings;
+    size_t active_words;
+    std::vector<std::pair<size_t, uint32_t>> known;
+    std::array<uint32_t, 3> grid;
+};
+
 static uint64_t offset(const ggml_tensor * tensor) {
     return uintptr_t(tensor->data) - uintptr_t(webgpu_ptr_base);
 }
@@ -25,14 +32,22 @@ static uint32_t bits(float value) {
 // The API boundary is recorded; tensor construction, allocation, pipeline
 // selection, host assembly and deferred queue consumption are the real code.
 template <typename Invoke>
-static void run(const std::string & label, webgpu_context & ctx, Invoke invoke, const std::vector<Binding> & expected,
-                size_t active_words, const std::vector<std::pair<size_t, uint32_t>> & known,
-                std::array<uint32_t, 3> grid) {
+static void run(const std::string & label, webgpu_context & ctx, Invoke invoke,
+                std::span<const ExpectedDispatch> expected) {
+    const size_t count = expected.size();
+    std::string expected_order;
+    for (size_t index = 0; index < count; ++index) {
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        expected_order += "CPBDE";
+#else
+        expected_order += "PBD";
+#endif
+    }
     for (unsigned repetition = 0; repetition < 3; ++repetition) {
         commands = {};
-        commands.order.reserve(6);
-        commands.dispatches.reserve(1);
-        commands.timestamp_pairs.reserve(1);
+        commands.order.reserve(expected_order.size() + 1);
+        commands.dispatches.reserve(count);
+        commands.timestamp_pairs.reserve(count);
         ctx->param_arena.reset();
         ctx->bind_group_cache.begin_graph(0);
         ctx->active_command_encoder = ctx->global_ctx->device.CreateCommandEncoder();
@@ -47,44 +62,57 @@ static void run(const std::string & label, webgpu_context & ctx, Invoke invoke, 
         const auto encoded = invoke();
         allocation_fault::state.observing = false;
         const auto calls = allocation_fault::state.allocations, bytes = allocation_fault::state.bytes;
-        BICORE_CHECK(encoded.num_kernels == 1 && commands.dispatches.size() == 1 && ctx->bind_group_cache.cursor == 1 &&
-                     ctx->bind_group_cache.slots.size() == 1);
-        const auto & slot = ctx->bind_group_cache.slots.front();
-        const auto & dispatch = commands.dispatches.front();
-        BICORE_CHECK(slot.bindings.size() == expected.size() + 1);
-        BICORE_CHECK(dispatch.x == grid[0] && dispatch.y == grid[1] && dispatch.z == grid[2]);
-        for (size_t index = 0; index < expected.size(); ++index) {
-            const auto & actual = slot.bindings[index];
-            BICORE_CHECK(actual.binding_index == index && actual.buffer.Get() == expected[index].buffer &&
-                         actual.offset == expected[index].offset && actual.size == expected[index].size);
-        }
-        const auto & uniform = slot.bindings.back();
-        BICORE_CHECK(uniform.binding_index == expected.size() && uniform.offset == 0 && uniform.size == 128 &&
-                     uniform.buffer.Get() == ctx->param_arena.buffer.Get());
-        std::array<uint32_t, 32> words{};
-        const auto pipeline = slot.pipeline.Get()->name;
-        const std::string order(commands.order.begin(), commands.order.end());
-        std::memcpy(words.data(), ctx->param_arena.upload_data.data(), sizeof(words));
-        for (const auto & [word, value] : known) {
-            BICORE_CHECK(word < active_words);
-            if (words[word] != value)
-                throw std::runtime_error(label + ": uniform word " + std::to_string(word) + " expected " +
-                                         std::to_string(value) + ", observed " + std::to_string(words[word]));
-        }
-        for (size_t word = active_words; word < words.size(); ++word)
-            BICORE_CHECK(words[word] == 0);
+        BICORE_CHECK(encoded.num_kernels == count && commands.dispatches.size() == count &&
+                     ctx->bind_group_cache.cursor == count && ctx->bind_group_cache.slots.size() == count);
+        BICORE_CHECK(std::string(commands.order.begin(), commands.order.end()) == expected_order);
 #ifdef GGML_WEBGPU_GPU_PROFILE
-        BICORE_CHECK(order == "CPBDE" && encoded.pipeline_names.size() == 1 && encoded.pipeline_names[0] == pipeline &&
-                     commands.timestamp_pairs.size() == 1);
+        BICORE_CHECK(encoded.pipeline_names.size() == count && commands.timestamp_pairs.size() == count);
+        size_t profile_name_bytes = 0;
+        std::vector<std::string> pipeline_names;
+        pipeline_names.reserve(count);
 #else
-        BICORE_CHECK(order == "PBD" && commands.timestamp_pairs.empty());
+        BICORE_CHECK(commands.timestamp_pairs.empty());
 #endif
+        std::vector<std::array<uint32_t, 32>> dispatch_words(count);
+        for (size_t index = 0; index < count; ++index) {
+            const auto & [bindings, active_words, known, grid] = expected[index];
+            const auto & slot = ctx->bind_group_cache.slots[index];
+            const auto & dispatch = commands.dispatches[index];
+            BICORE_CHECK(dispatch.pipeline == slot.pipeline.Get()->id && dispatch.group == slot.group.Get()->id);
+            BICORE_CHECK(slot.bindings.size() == bindings.size() + 1);
+            BICORE_CHECK(dispatch.x == grid[0] && dispatch.y == grid[1] && dispatch.z == grid[2]);
+            for (size_t entry = 0; entry < bindings.size(); ++entry) {
+                const auto & actual = slot.bindings[entry];
+                BICORE_CHECK(actual.binding_index == entry && actual.buffer.Get() == bindings[entry].buffer &&
+                             actual.offset == bindings[entry].offset && actual.size == bindings[entry].size);
+            }
+            const auto & uniform = slot.bindings.back();
+            BICORE_CHECK(uniform.binding_index == bindings.size() && uniform.offset == index * 256 &&
+                         uniform.size == 128 && uniform.buffer.Get() == ctx->param_arena.buffer.Get());
+            auto & words = dispatch_words[index];
+            std::memcpy(words.data(), ctx->param_arena.upload_data.data() + uniform.offset, sizeof(words));
+            for (const auto & [word, value] : known) {
+                BICORE_CHECK(word < active_words);
+                if (words[word] != value)
+                    throw std::runtime_error(label + ": dispatch " + std::to_string(index) + ", uniform word " +
+                                             std::to_string(word) + " expected " + std::to_string(value) +
+                                             ", observed " + std::to_string(words[word]));
+            }
+            for (size_t word = active_words; word < words.size(); ++word)
+                BICORE_CHECK(words[word] == 0);
+#ifdef GGML_WEBGPU_GPU_PROFILE
+            const auto & name = slot.pipeline.Get()->name;
+            BICORE_CHECK(encoded.pipeline_names[index] == name);
+            profile_name_bytes += name.size() + 1;
+            pipeline_names.push_back(name);
+#endif
+        }
         if (repetition) {
             BICORE_CHECK(created == compiled && resources.groups_created == groups);
             // Warm dispatches borrow their pipeline and stage descriptors on the stack.
 #ifdef GGML_WEBGPU_GPU_PROFILE
-            // Only the profile result needs storage for the name it owns.
-            BICORE_CHECK(calls <= 2 && bytes <= sizeof(std::string) + pipeline.size() + 1);
+            // The result owns the profile labels. These fixtures use one or two dispatches.
+            BICORE_CHECK(calls <= 2 * count && bytes <= (2 * count - 1) * sizeof(std::string) + profile_name_bytes);
 #else
             BICORE_CHECK(calls == 0 && bytes == 0);
 #endif
@@ -105,28 +133,39 @@ static void run(const std::string & label, webgpu_context & ctx, Invoke invoke, 
             ctx->shader_lib.reset();
             ctx->bind_group_cache.slots.clear();
         }
-        unsigned consumed = 0;
+        size_t consumed = 0;
         commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+            BICORE_CHECK(consumed < count && group.id == commands.dispatches[consumed].group);
+            const auto & bindings = expected[consumed].bindings;
+            const auto & words = dispatch_words[consumed];
             const auto & stored = group.bindings.back();
-            BICORE_CHECK(group.bindings.size() == expected.size() + 1);
+            BICORE_CHECK(group.bindings.size() == bindings.size() + 1);
             BICORE_CHECK(std::memcmp(stored.buffer->bytes.data() + stored.offset, words.data(), sizeof(words)) == 0);
-            for (size_t index = 0; index < expected.size(); ++index) {
+            for (size_t index = 0; index < bindings.size(); ++index) {
                 const auto & actual = group.bindings[index];
-                BICORE_CHECK(actual.binding == index && actual.buffer == expected[index].buffer &&
-                             actual.offset == expected[index].offset && actual.size == expected[index].size);
+                BICORE_CHECK(actual.binding == index && actual.buffer == bindings[index].buffer &&
+                             actual.offset == bindings[index].offset && actual.size == bindings[index].size);
             }
             ++consumed;
         };
         ctx->global_ctx->queue.Submit(1, &command);
         BICORE_CHECK(commands.executed == 0 && commands.submissions == 1);
         drain_queue(ctx->global_ctx->queue.Get());
-        BICORE_CHECK(consumed == 1 && commands.executed == 1 &&
-                     commands.observed_params == std::vector<uint32_t>{words[0]});
+        BICORE_CHECK(consumed == count && commands.executed == count && commands.observed_params.size() == count);
+        for (size_t index = 0; index < count; ++index)
+            BICORE_CHECK(commands.observed_params[index] == dispatch_words[index][0]);
 #ifdef GGML_WEBGPU_GPU_PROFILE
-        BICORE_CHECK(encoded.pipeline_names[0] == pipeline);
+        BICORE_CHECK(encoded.pipeline_names == pipeline_names);
 #endif
         commands.on_direct_dispatch = {};
     }
+}
+
+template <typename Invoke>
+static void run(const std::string & label, webgpu_context & ctx, Invoke invoke, std::vector<Binding> bindings,
+                size_t active_words, std::vector<std::pair<size_t, uint32_t>> known, std::array<uint32_t, 3> grid) {
+    const ExpectedDispatch expected{std::move(bindings), active_words, std::move(known), grid};
+    run(label, ctx, invoke, std::span(&expected, 1));
 }
 
 static void ssm(bool post, bool prefill) {
@@ -161,12 +200,14 @@ static void ssm(bool post, bool prefill) {
         {5, tiles * sequences, 1});
 }
 
-static void gdn(bool fused, bool pending, bool kda) {
+static void gdn(bool fused, bool pending, bool kda, bool low_storage_limit) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     gpu.type.iface.get_max_size = [](ggml_backend_buffer_type_t) -> size_t { return 16 * 1024 * 1024; };
     gpu.context->global_ctx->capabilities.limits.maxBufferSize = 16 * 1024 * 1024;
     gpu.context->global_ctx->capabilities.limits.maxStorageBufferBindingSize = 16 * 1024 * 1024;
-    gpu.context->global_ctx->capabilities.limits.maxStorageBuffersPerShaderStage = 12;
+    const uint32_t replay_in_main_limit = fused ? 12 : 11;
+    gpu.context->global_ctx->capabilities.limits.maxStorageBuffersPerShaderStage =
+        low_storage_limit ? 8 : replay_in_main_limit;
     const transfer_cases::Memory memory(ggml_init({65536, nullptr, true}), ggml_free);
     const uint32_t tokens = kda ? 3 : 1, sequences = kda ? 2 : 1, gate_width = kda ? 128 : 1;
     auto tensor = [&](int64_t x, int64_t y, int64_t z, int64_t w) {
@@ -190,45 +231,76 @@ static void gdn(bool fused, bool pending, bool kda) {
     const transfer_cases::Buffer storage(ggml_backend_alloc_ctx_tensors_from_buft(memory.get(), &gpu.type),
                                          ggml_backend_buffer_free);
     BICORE_CHECK(storage);
-    std::vector<Binding> bindings{binding(q),    binding(k),     binding(v),     binding(g),
-                                  binding(beta), binding(state), binding(output)};
+    BICORE_CHECK(ggml_backend_dev_supports_op(&gpu.device, output));
+    const bool split = low_storage_limit && pending;
+    const std::array<uint32_t, 3> grid{4, sequences, 1};
+    std::vector<Binding> bindings{binding(q), binding(k), binding(v), binding(g), binding(beta), binding(output)};
     if (cache)
         bindings.push_back(binding(cache));
-    if (pending)
-        for (auto * value : {pk, pv, pgb, nr})
-            bindings.push_back(binding(value));
-    run(std::string("gdn_") + (fused ? "cache_" : "plain_") + (pending ? "pending_" : "direct_") +
-            (kda ? "kda" : "scalar"),
-        gpu.context, [&] { return ggml_webgpu_gated_delta_net(gpu.context, q, k, v, g, beta, state, output, cache); },
-        bindings, 30,
-        {{0, 4},
-         {1, tokens},
-         {2, sequences},
-         {3, 128 * 4 * tokens * sequences},
-         {4, 128},
-         {5, 256},
-         {6, 256 * tokens},
-         {7, 128},
-         {8, 512},
-         {9, 512 * tokens},
-         {13, 2},
-         {14, 1},
-         {15, 1},
-         {16, bits(1.0f / std::sqrt(128.0f))},
-         {17, fused ? 128u * 128 : 0},
-         {18, fused ? 7u : 0},
-         {19, pending ? 5u : 0},
-         {20, pending ? 1u : 0},
-         {21, pending ? 128u : 0},
-         {22, pending ? 256u : 0},
-         {23, pending ? 1280u : 0},
-         {24, pending ? 128u : 0},
-         {25, pending ? 512u : 0},
-         {26, pending ? 2560u : 0},
-         {27, pending ? gate_width : 0},
-         {28, pending ? 4 * gate_width : 0},
-         {29, pending ? 40 * gate_width : 0}},
-        {4, sequences, 1});
+    if (!split) {
+        bindings.push_back(binding(state));
+        if (pending)
+            for (auto * value : {pk, pv, pgb, nr})
+                bindings.push_back(binding(value));
+    }
+    const std::string label = std::string("gdn_") + (fused ? "cache_" : "plain_") + (pending ? "pending_" : "direct_") +
+                              (kda ? "kda" : "scalar") + (low_storage_limit ? "_low_limit" : "_high_limit");
+    auto invoke = [&] { return ggml_webgpu_gated_delta_net(gpu.context, q, k, v, g, beta, state, output, cache); };
+    const uint32_t state_tail = 128 * 4 * tokens * sequences;
+    ExpectedDispatch main{std::move(bindings),
+                          30,
+                          {{0, 4},
+                           {1, tokens},
+                           {2, sequences},
+                           {3, state_tail},
+                           {4, 128},
+                           {5, 256},
+                           {6, 256 * tokens},
+                           {7, 128},
+                           {8, 512},
+                           {9, 512 * tokens},
+                           {13, 2},
+                           {14, 1},
+                           {15, 1},
+                           {16, bits(1.0f / std::sqrt(128.0f))},
+                           {17, fused ? 128u * 128 : 0},
+                           {18, fused ? 7u : 0},
+                           {19, pending ? 5u : 0},
+                           {20, pending ? 1u : 0},
+                           {21, pending ? 128u : 0},
+                           {22, pending ? 256u : 0},
+                           {23, pending ? 1280u : 0},
+                           {24, pending ? 128u : 0},
+                           {25, pending ? 512u : 0},
+                           {26, pending ? 2560u : 0},
+                           {27, pending ? gate_width : 0},
+                           {28, pending ? 4 * gate_width : 0},
+                           {29, pending ? 40 * gate_width : 0}},
+                          grid};
+    if (split) {
+        const auto * state_dst = cache ? cache : output;
+        const std::array expected{
+            ExpectedDispatch{{binding(state), binding(pk), binding(pv), binding(pgb), binding(nr), binding(state_dst)},
+                             13,
+                             {{0, 4},
+                              {1, 2},
+                              {2, cache ? 7u : state_tail},
+                              {3, 5},
+                              {4, 128},
+                              {5, 256},
+                              {6, 1280},
+                              {7, 128},
+                              {8, 512},
+                              {9, 2560},
+                              {10, gate_width},
+                              {11, 4 * gate_width},
+                              {12, 40 * gate_width}},
+                             grid},
+            std::move(main)};
+        run(label, gpu.context, invoke, expected);
+    } else {
+        run(label, gpu.context, invoke, std::span(&main, 1));
+    }
 }
 
 enum class Unary { silu, clamp, fill, xielu };
@@ -345,7 +417,8 @@ static void all() {
     for (bool fused : {false, true})
         for (bool pending : {false, true})
             for (bool kda : {false, true})
-                gdn(fused, pending, kda);
+                for (bool low_storage_limit : {false, true})
+                    gdn(fused, pending, kda, low_storage_limit);
     for (auto op : {Unary::silu, Unary::clamp, Unary::fill})
         for (bool inplace : {false, true})
             unary(op, inplace);

@@ -1,6 +1,7 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -2045,6 +2045,14 @@
+@@ -2187,6 +2187,14 @@
          }
          pipeline = ctx->shader_lib->get_mul_mat_vec_pipeline(shader_lib_ctx, src_overlap, vec4_aligned);
      } else {
@@ -15,23 +16,27 @@
          pipeline = ctx->shader_lib->get_mul_mat_fast_pipeline(shader_lib_ctx, src_overlap,
                                                               vec4_aligned && offset_dst % 4 == 0);
      }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -111,6 +111,7 @@
-     uint32_t    max_wg_size;
+@@ -112,6 +112,7 @@
+     uint32_t    max_storage_buffers      = 0;
      uint32_t    max_workgroups_per_dim = 0;
      uint64_t    max_storage_binding_bytes = 0;
 +    bool        supports_q2_paired_prefill = false;
      bool        indexed_split_weights = false;
      bool        indexed_src0_aligned = false;
      bool        prefer_narrow_indexed_k = false;
-@@ -1618,3 +1619,3 @@
+@@ -1683,7 +1684,7 @@
+ };
+ 
  struct ggml_webgpu_mul_mat_pipeline_key {
 -    enum class quant_shared_mode : uint32_t { scalar, half_pairs, half_pairs_m8 };
 +    enum class quant_shared_mode : uint32_t { scalar, half_pairs, half_pairs_m8, half_pairs_m8_partial_n };
      quant_shared_mode shared_mode = quant_shared_mode::scalar;
-@@ -3299,8 +3300,19 @@
-         // Retain the original group count for these narrower output widths.
+     // 0: existing geometry, 1/4: small-M register tiles.
+     uint32_t  small_m_tile;
+@@ -3499,7 +3500,18 @@
          const bool q8_c4 = key.src0_type == GGML_TYPE_Q8_0 && n == 128 &&
                             ((k == 10240 && m == 320) || (k == 2304 && m == 384)) &&
                             context.dst->ne[2] == 1 && context.dst->ne[3] == 1;
@@ -51,7 +56,9 @@
              key.src1_type == GGML_TYPE_F32 && context.dst->type == GGML_TYPE_F32 &&
              context.dst->ne[1] >= 5 && !key.use_subgroup_matrix && !key.src_overlap &&
              !key.vectorized && !key.small_m_tile && WEBGPU_MUL_MAT_TILE_M == 4 &&
-@@ -3322,9 +3334,16 @@
+@@ -3510,12 +3522,19 @@
+                               context.dst->ne[1] >= 32 ? shared_mode::half_pairs_m8 : shared_mode::half_pairs;
+         }
  
 +        if (q2_c8 && key.shared_mode == shared_mode::half_pairs_m8 &&
 +            n % (WEBGPU_MUL_MAT_WG_SIZE_N * WEBGPU_MUL_MAT_TILE_N) != 0) {
@@ -69,7 +76,10 @@
 +        const uint32_t tile_m = wide_m ? 8u :
                                  (key.small_m_tile ? key.small_m_tile : WEBGPU_MUL_MAT_TILE_M);
          const uint32_t tile_n = key.small_m_tile ? 1u : WEBGPU_MUL_MAT_TILE_N;
-@@ -3505,5 +3524,9 @@
+         const uint32_t wg_m   = key.small_m_tile ? 1u : WEBGPU_MUL_MAT_WG_SIZE_M;
+@@ -3659,7 +3678,11 @@
+         }
+ 
          if (key.shared_mode != shared_mode::scalar) {
 -            variant += key.shared_mode == shared_mode::half_pairs_m8 ? "_half_pairs_m8" : "_half_pairs";
 +            variant += wide_m ? "_half_pairs_m8" : "_half_pairs";
@@ -80,9 +90,10 @@
          }
  
          auto processed = preprocessor.preprocess(shader_src, defines);
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
 --- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
-@@ -79,8 +79,17 @@
+@@ -66,9 +66,18 @@
          let global_n = offset_n + tile_n;
          let global_k = k_outer + tile_k;
          let src1_idx = batch_offset + global_n * params.stride_11 + global_k;
@@ -100,6 +111,7 @@
 +#endif
      }
  }
+ #endif // INIT_SRC1_SHMEM_FLOAT
 @@ -121,9 +130,10 @@
              let block_byte_base = block_idx * BLOCK_SIZE_BYTES;
              let d = load_f16_as_f32_at_src0(block_byte_base);

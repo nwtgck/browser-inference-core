@@ -1,7 +1,7 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -7,7 +7,8 @@
- #include "ggml-webgpu-moe-sum-shaders.hpp"
+@@ -8,6 +8,7 @@
  #include "ggml-webgpu-scale-unary-shaders.hpp"
  #include "ggml-webgpu-q8-subgroup-shaders.hpp"
  #include "ggml-webgpu-rms-scale-shaders.hpp"
@@ -9,10 +9,10 @@
  #include "ggml.h"
  #include "pre_wgsl.hpp"
  
-@@ -88,6 +89,12 @@
-     ggml_tensor * dst_fuse;
+@@ -92,6 +93,12 @@
  
      uint32_t    max_wg_size;
+     uint32_t    max_storage_buffers      = 0;
 +    uint32_t    max_workgroups_per_dim = 0;
 +    uint64_t    max_storage_binding_bytes = 0;
 +    // Actual aligned bindings, ordered as weights, input, IDs, output.
@@ -22,7 +22,7 @@
      size_t      wg_mem_limit_bytes       = 0;
      bool        supports_subgroups       = false;
      bool        supports_subgroup_matrix = false;
-@@ -229,6 +236,79 @@
+@@ -270,6 +277,79 @@
          output_elements *= static_cast<uint64_t>(x->ne[axis]);
      }
      return sg;
@@ -102,7 +102,7 @@
  }
  
  struct webgpu_pipeline {
-@@ -1217,11 +1297,12 @@
+@@ -1323,11 +1403,12 @@
      uint32_t  n_experts;
      uint32_t  num_cols;
      uint32_t  workgroup_size;
@@ -116,7 +116,7 @@
      }
  };
  
-@@ -1233,6 +1314,7 @@
+@@ -1339,6 +1420,7 @@
          ggml_webgpu_hash_combine(seed, key.n_experts);
          ggml_webgpu_hash_combine(seed, key.num_cols);
          ggml_webgpu_hash_combine(seed, key.workgroup_size);
@@ -124,7 +124,7 @@
          ggml_webgpu_hash_combine(seed, key.vectorized);
          return seed;
      }
-@@ -2715,7 +2797,8 @@
+@@ -3078,7 +3160,8 @@
                               1 :
                               0;
  
@@ -134,7 +134,7 @@
                                   ggml_webgpu_q4_short_workgroup(context, true, false, false) :
                                   ggml_webgpu_expert_short_workgroup(context);
  
-@@ -2816,12 +2899,19 @@
+@@ -3179,12 +3262,19 @@
          // variant suffix for src1 type
          variant += std::string("_") + (context.src1->type == GGML_TYPE_F32 ? "f32" : "f16");
  
@@ -158,9 +158,10 @@
          }
          if (key.vectorized) {
              variant += "_vectorized";
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -1926,7 +1926,6 @@
+@@ -2191,7 +2191,6 @@
      shader_lib_ctx.min_subgroup_size = ctx->global_ctx->capabilities.min_subgroup_size;
      shader_lib_ctx.max_subgroup_size = ctx->global_ctx->capabilities.max_subgroup_size;
  
@@ -168,7 +169,7 @@
  
      std::vector<uint32_t> params = {
          (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, src0) / ggml_type_size(src0->type)),
-@@ -1954,6 +1953,24 @@
+@@ -2219,6 +2218,24 @@
          ggml_webgpu_make_bind_group_entry(3, ggml_webgpu_tensor_buf(dst), ggml_webgpu_tensor_align_offset(ctx, dst),
                                            ggml_webgpu_tensor_binding_size(ctx, dst)),
      };
@@ -193,6 +194,8 @@
  
      uint32_t wg_x = 1;
      uint32_t wg_y = 1;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/iq3s_id_subgroup.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/iq3s_id_subgroup.wgsl
+new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/iq3s_id_subgroup.wgsl
 @@ -0,0 +1,104 @@
