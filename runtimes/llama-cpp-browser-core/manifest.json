@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "llama-cpp",
   "abiVersion": 3,
-  "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+  "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
   "schemaSha256": "780d6eb836342a8a3644796f423e1358c5fb2d09de9bc72430dac22b21e824c4",
   "llamaCommit": "ff37ac728ed3f09440f090ae189f782d97297a6d",
   "licenseRoots": [
@@ -32,13 +32,13 @@
       "path": "api/extensions.d.ts"
     },
     {
-      "bytes": 79781,
-      "sha256": "659355bb4cc89635bb889df941dc507f4ab173171287bbfa354e603a6877bf37",
+      "bytes": 310042,
+      "sha256": "d9b651d32cc0b7a319a961749bae0c5ed506b293788679ba164a8fbec7ca25c6",
       "path": "api/functions.d.ts"
     },
     {
-      "bytes": 126011,
-      "sha256": "1cfb5ca51424e9f51cda49d8f0f94069978aa4082498d9a0b817bfa712d3a726",
+      "bytes": 205189,
+      "sha256": "80f9ebf2189a50e16e0fbb1965df14ae92e6e87661351c70b8892aa0be716d5c",
       "path": "api/functions.mjs"
     },
     {
@@ -47,8 +47,8 @@
       "path": "api/schema.d.ts"
     },
     {
-      "bytes": 5092817,
-      "sha256": "9beabad3623cd918ff4b57a093524a5e629ef00c740b064db480bff16e568125",
+      "bytes": 10071741,
+      "sha256": "3a331eb27a957650980f30750773dd408722508b6513ccd4faead1a3e815f03e",
       "path": "api/schema.json"
     },
     {
@@ -72,28 +72,28 @@
       "path": "host/README.md"
     },
     {
-      "bytes": 4145,
-      "sha256": "96ac8d1463b27b7eb1cb63abe3fb88232a9287b49b9668fa1ff581b690bafb5d",
+      "bytes": 4554,
+      "sha256": "644b10da589f524d3382ae72da6a88e14ca742999ff0b842836bf53c1abace49",
       "path": "host/abi.d.ts"
     },
     {
-      "bytes": 22363,
-      "sha256": "e2918a67ecc22cd6708116253b065f6c5d3d22658812a1fcfe59cd90d76481fc",
+      "bytes": 26838,
+      "sha256": "17202a9b4fcadffc647084e6cfaaa3cc1915622bfcb7c023f22805e14ed76165",
       "path": "host/abi.mjs"
     },
     {
-      "bytes": 283,
-      "sha256": "7bcb2003d7b3849f080cf3fb61fa6b97839f8c353a0e7a331be23ccba7e53dd4",
+      "bytes": 313,
+      "sha256": "afb117e8c92e9d823f72b54b2cb48f392bcb180cd5ce85470961eddad6bf30be",
       "path": "host/bindings.mjs"
     },
     {
-      "bytes": 2297,
-      "sha256": "700ac759c865613c7daa256b1de62fdf682d98dcf4056b1238ca0bcbc52f343c",
+      "bytes": 1772,
+      "sha256": "55f9c22e7cbade573d3159f5b35d45ff28ae042e9552e9aea50f94c2d739263d",
       "path": "host/index.d.ts"
     },
     {
-      "bytes": 1525,
-      "sha256": "965ab248e12b909872e35877f5c61208de5360308f833d0da98611d3f1d50b09",
+      "bytes": 1555,
+      "sha256": "a6644a8844f0d462f9e163957086b853af5e7378cd14fc564d225e71d556ba88",
       "path": "host/index.mjs"
     },
     {
@@ -1622,8 +1622,8 @@
       "path": "package.json"
     },
     {
-      "bytes": 1123375,
-      "sha256": "e9724d186b3f0c90652adcc24c6d8171dd3730ed13280a3f5e337317bf40dd7d",
+      "bytes": 2233982,
+      "sha256": "43fc1bfe14be0709a208ecc692ed62352e3094e5f4dc9454127ef390ab9414bd",
       "path": "profiles/cpu-wasm32/browser/abi.json"
     },
     {
@@ -1657,8 +1657,8 @@
       "path": "profiles/cpu-wasm32/browser/model-graph-v1.schema.json"
     },
     {
-      "bytes": 1123375,
-      "sha256": "e9724d186b3f0c90652adcc24c6d8171dd3730ed13280a3f5e337317bf40dd7d",
+      "bytes": 2233982,
+      "sha256": "43fc1bfe14be0709a208ecc692ed62352e3094e5f4dc9454127ef390ab9414bd",
       "path": "profiles/cpu-wasm32/test/abi.json"
     },
     {
@@ -1692,8 +1692,8 @@
       "path": "profiles/cpu-wasm32/test/model-graph-v1.schema.json"
     },
     {
-      "bytes": 1123375,
-      "sha256": "e9724d186b3f0c90652adcc24c6d8171dd3730ed13280a3f5e337317bf40dd7d",
+      "bytes": 2233982,
+      "sha256": "43fc1bfe14be0709a208ecc692ed62352e3094e5f4dc9454127ef390ab9414bd",
       "path": "profiles/webgpu-wasm32-asyncify/browser/abi.json"
     },
     {
@@ -1727,8 +1727,8 @@
       "path": "profiles/webgpu-wasm32-asyncify/browser/model-graph-v1.schema.json"
     },
     {
-      "bytes": 1123375,
-      "sha256": "e9724d186b3f0c90652adcc24c6d8171dd3730ed13280a3f5e337317bf40dd7d",
+      "bytes": 2233982,
+      "sha256": "43fc1bfe14be0709a208ecc692ed62352e3094e5f4dc9454127ef390ab9414bd",
       "path": "profiles/webgpu-wasm32-asyncify/test/abi.json"
     },
     {
@@ -1762,8 +1762,8 @@
       "path": "profiles/webgpu-wasm32-asyncify/test/model-graph-v1.schema.json"
     },
     {
-      "bytes": 1123375,
-      "sha256": "e9724d186b3f0c90652adcc24c6d8171dd3730ed13280a3f5e337317bf40dd7d",
+      "bytes": 2233982,
+      "sha256": "43fc1bfe14be0709a208ecc692ed62352e3094e5f4dc9454127ef390ab9414bd",
       "path": "profiles/webgpu-wasm32-jspi/browser/abi.json"
     },
     {
@@ -1797,8 +1797,8 @@
       "path": "profiles/webgpu-wasm32-jspi/browser/model-graph-v1.schema.json"
     },
     {
-      "bytes": 1123375,
-      "sha256": "e9724d186b3f0c90652adcc24c6d8171dd3730ed13280a3f5e337317bf40dd7d",
+      "bytes": 2233982,
+      "sha256": "43fc1bfe14be0709a208ecc692ed62352e3094e5f4dc9454127ef390ab9414bd",
       "path": "profiles/webgpu-wasm32-jspi/test/abi.json"
     },
     {
@@ -1832,8 +1832,8 @@
       "path": "profiles/webgpu-wasm32-jspi/test/model-graph-v1.schema.json"
     },
     {
-      "bytes": 1123418,
-      "sha256": "32f3850bf0fb236234c334e7c01bdc36967c0b4eaa2cd290219867b5dd0d178f",
+      "bytes": 2234025,
+      "sha256": "cae0b321422660f30d26645e2155549632739a910a9e12a918b246f5677210c8",
       "path": "profiles/webgpu-wasm64-jspi/browser/abi.json"
     },
     {
@@ -1867,8 +1867,8 @@
       "path": "profiles/webgpu-wasm64-jspi/browser/model-graph-v1.schema.json"
     },
     {
-      "bytes": 1123418,
-      "sha256": "32f3850bf0fb236234c334e7c01bdc36967c0b4eaa2cd290219867b5dd0d178f",
+      "bytes": 2234025,
+      "sha256": "cae0b321422660f30d26645e2155549632739a910a9e12a918b246f5677210c8",
       "path": "profiles/webgpu-wasm64-jspi/test/abi.json"
     },
     {
@@ -1902,8 +1902,8 @@
       "path": "profiles/webgpu-wasm64-jspi/test/model-graph-v1.schema.json"
     },
     {
-      "bytes": 1139311,
-      "sha256": "785fafea5e78664f0bccac5e029580e782baba3e70f7576686e3c04190c99843",
+      "bytes": 2249918,
+      "sha256": "22206dcb6c26c0c319e37250a3d37d656128b51968cc35bd3a7ebd723d9cbfd5",
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/browser/abi.json"
     },
     {
@@ -1947,8 +1947,8 @@
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/browser/q8-diagnostic-v1.schema.json"
     },
     {
-      "bytes": 1139311,
-      "sha256": "785fafea5e78664f0bccac5e029580e782baba3e70f7576686e3c04190c99843",
+      "bytes": 2249918,
+      "sha256": "22206dcb6c26c0c319e37250a3d37d656128b51968cc35bd3a7ebd723d9cbfd5",
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/test/abi.json"
     },
     {
@@ -1999,7 +1999,7 @@
           "runtime": "llama-cpp",
           "profile": "cpu-wasm32",
           "variant": "browser",
-          "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+          "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -2043,7 +2043,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+            "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -44876,7 +44876,7 @@
             "-DLCB_ASYNCIFY=OFF",
             "-DLCB_MAXIMUM_MEMORY=4294967296"
           ],
-          "builtAtUnix": 1796286909,
+          "builtAtUnix": 1796287923,
           "buildCache": {
             "identity": "7156eaacd6735e5e1cffff4f79a7987e",
             "compilerWrapper": "ccache"
@@ -44918,7 +44918,7 @@
           "runtime": "llama-cpp",
           "profile": "cpu-wasm32",
           "variant": "test",
-          "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+          "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -44962,7 +44962,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+            "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -87795,7 +87795,7 @@
             "-DLCB_ASYNCIFY=OFF",
             "-DLCB_MAXIMUM_MEMORY=4294967296"
           ],
-          "builtAtUnix": 1796287243,
+          "builtAtUnix": 1796287868,
           "buildCache": {
             "identity": "36d3e671901053d9d3df51c373a860fc",
             "compilerWrapper": "ccache"
@@ -87822,7 +87822,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "browser",
-          "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+          "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -87870,7 +87870,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+            "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -136273,7 +136273,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796287078,
+          "builtAtUnix": 1796288009,
           "buildCache": {
             "identity": "8601efb904b323ebdd54a279943fd31b",
             "compilerWrapper": "ccache"
@@ -136320,7 +136320,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "test",
-          "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+          "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -136368,7 +136368,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+            "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -184771,7 +184771,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796287125,
+          "builtAtUnix": 1796287854,
           "buildCache": {
             "identity": "c2bce8968ffea7f502d20768d5be2475",
             "compilerWrapper": "ccache"
@@ -184798,7 +184798,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+          "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -184846,7 +184846,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+            "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -233249,7 +233249,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796287138,
+          "builtAtUnix": 1796288019,
           "buildCache": {
             "identity": "acab81f2e401843b72f47ebecd15eea0",
             "compilerWrapper": "ccache"
@@ -233296,7 +233296,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+          "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -233344,7 +233344,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+            "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -281747,7 +281747,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796287033,
+          "builtAtUnix": 1796288110,
           "buildCache": {
             "identity": "9c5a79fef05445079b222781d802ab9d",
             "compilerWrapper": "ccache"
@@ -281774,7 +281774,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "browser",
-          "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+          "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -281822,7 +281822,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+            "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -330262,7 +330262,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796287095,
+          "builtAtUnix": 1796287921,
           "buildCache": {
             "identity": "b781b310f79ce6150d82482033e43b2a",
             "compilerWrapper": "ccache"
@@ -330309,7 +330309,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "test",
-          "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+          "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -330357,7 +330357,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+            "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -378797,7 +378797,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796286937,
+          "builtAtUnix": 1796287943,
           "buildCache": {
             "identity": "6f38c21111fdd8a7b625fb6830876319",
             "compilerWrapper": "ccache"
@@ -378824,7 +378824,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi-gpu-profile",
           "variant": "browser",
-          "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+          "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -378873,7 +378873,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+            "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -427334,7 +427334,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796287228,
+          "builtAtUnix": 1796288067,
           "buildCache": {
             "identity": "a1e44d762dc26aca22f7e2be77146379",
             "compilerWrapper": "ccache"
@@ -427381,7 +427381,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi-gpu-profile",
           "variant": "test",
-          "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+          "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -427430,7 +427430,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+            "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -475891,7 +475891,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796286949,
+          "builtAtUnix": 1796288087,
           "buildCache": {
             "identity": "ef409d2efc7a3c8629263b5ee5e1e221",
             "compilerWrapper": "ccache"

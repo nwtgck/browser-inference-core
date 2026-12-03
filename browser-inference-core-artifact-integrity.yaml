@@ -13,11 +13,11 @@ schema_version: 1
 kind: browser_inference_core_artifact_integrity
 source:
   repository: https://github.com/nwtgck/browser-inference-core
-  commit: ff699c141436049b77d7b2da14cd12f5e349afc5
+  commit: 61883c58bac371fae4d93a53c6fc807e57ddf8dc
   tree_fingerprint:
     algorithm: sha256
     scheme: git-committed-tree-sha256-v1
-    value: 24929eaa0d780dc0b039aeb067ac2934d4df3e17c19d24d0e7ca83656abb001b
+    value: 89770ac11f5157725b73f1215e21bf34ab87c8220a6e7d9354fa0ae23348aac4
     reproduce: |
       # Run with Bash from the repository root after initializing recursive submodules.
       # Hashes committed objects only; changed and untracked worktree files are excluded.
@@ -64,11 +64,11 @@ source:
 manifest:
   path: manifest.json
   size: 1520
-  sha256: a04fe1921aace221c442cbb9b409411b01ab9174b86c81bcf4963eade2b14fd1
+  sha256: 174809f9875faeeda2585432a8a4fb9b91cd42e5cdfb946ec65f0158caa93d61
   contents: |
     {
       "formatVersion": 6,
-      "sourceCommit": "ff699c141436049b77d7b2da14cd12f5e349afc5",
+      "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
       "runtimes": {
         "llama-cpp": {
           "manifest": "runtimes/llama-cpp-browser-core/manifest.json",
@@ -91,8 +91,8 @@ manifest:
         },
         {
           "path": "README.md",
-          "bytes": 6243,
-          "sha256": "fc1de63f61b517e4d412ecca0529263e2b2e5aad0d81a3eaab66a338fc96e312"
+          "bytes": 7982,
+          "sha256": "40e0f766e91177484ed6b537a2ae7a79a68068d9125d63dc54a01177b6aec791"
         },
         {
           "path": "package.json",
@@ -101,18 +101,18 @@ manifest:
         },
         {
           "path": "runtimes/llama-cpp-browser-core/manifest.json",
-          "bytes": 24641174,
-          "sha256": "25ae87ba5f830b60659976b4833bd5d96175b0b414d16b37221b3e460c00279a"
+          "bytes": 24641176,
+          "sha256": "7dd22783a7fe2bf8d6c7819494dcc13c3dc771fd68af5d8503655efa222df980"
         },
         {
           "path": "runtimes/speech-cpp-browser-core/manifest.json",
-          "bytes": 247292,
-          "sha256": "127fb18ee3418d1a535ab19be0fb9f149d759e717fe40489083365da0c6794ce"
+          "bytes": 247293,
+          "sha256": "23f336b0a67e4a863f62e3312187fea36d9131e87c364a0c904543f727518aa2"
         },
         {
           "path": "runtimes/stable-diffusion-cpp-browser-core/manifest.json",
-          "bytes": 1170474,
-          "sha256": "440e4d9398a2bf618af2eff450c86065246e53a60823ded8567498f105c426cf"
+          "bytes": 1170482,
+          "sha256": "1fbf5df35c70a24b9c90435fe45d30c65d355bd7c8731ed6936601a9a378215c"
         }
       ]
     }

@@ -1,12 +1,12 @@
 import schema from '../api/schema.mjs';
-import { createLowLevelFunctions } from '../api/functions.mjs';
+import { callbackNames, createLowLevelFunctions } from '../api/functions.mjs';
 import { attachCore as attachBindings } from './bindings.mjs';
 export { createAbiCaller, selectAbiSchema, toNativePointer, fromNativePointer, toEmscriptenPointer, fromEmscriptenPointer } from './abi.mjs';
 export { mountReadOnlyFile } from './read-only-file.mjs';
 export { schema };
 
 export function attachCore(module, metadata, options = {}) {
-  return attachBindings(module, metadata, { ...options, createApi: createLowLevelFunctions });
+  return attachBindings(module, metadata, { ...options, createApi: createLowLevelFunctions, callbackNames });
 }
 
 /** No automatic download, model selection, fallback, or Worker creation. */
