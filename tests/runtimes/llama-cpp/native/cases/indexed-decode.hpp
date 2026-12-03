@@ -61,12 +61,13 @@ static void check_bounds(ggml_webgpu_shader_lib_context candidate, bool full_ban
 }
 
 static void check_provider(ggml_type quant, int64_t k, int64_t input_rows, uint32_t sg_min, uint32_t sg_max,
-                           bool independent, int64_t rows = 2304, int64_t selected = 8, int64_t experts = 16) {
+                           bool independent, int64_t rows = 2304, int64_t selected = 8, int64_t experts = 16,
+                           uint32_t rows_per_subgroup = 4, uint32_t activation_prefix = 0) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     const bool full_bank = experts >= 256;
     const auto max_buffer = (full_bank ? 1024u : 128u) * 1024 * 1024;
-    const auto prefixes =
-        quant == GGML_TYPE_Q4_K ? std::array<uint32_t, 4>{144, 16, 12, 20} : std::array<uint32_t, 4>{};
+    const auto prefixes = quant == GGML_TYPE_Q4_K ? std::array<uint32_t, 4>{144, 16, 12, 20}
+                                                  : std::array<uint32_t, 4>{0, activation_prefix, 0, 0};
     auto & caps = gpu.context->global_ctx->capabilities;
     caps.supports_subgroups = sg_min != 0;
     caps.min_subgroup_size = sg_min;
@@ -158,11 +159,12 @@ static void check_provider(ggml_type quant, int64_t k, int64_t input_rows, uint3
     ggml_backend_synchronize(&gpu.backend);
     BICORE_CHECK(commands.dispatches.size() == (scale ? 2 : 1));
     const auto & dispatch = commands.dispatches.front();
-    const uint32_t rows_per_group = independent ? 4 * (128 / sg_max) : 4;
+    const uint32_t rows_per_group = independent ? rows_per_subgroup * (128 / sg_max) : 4;
     BICORE_CHECK(dispatch.x == CEIL_DIV(rows, rows_per_group) * selected && dispatch.y == 1 && dispatch.z == 1);
     const auto & cached = gpu.context->bind_group_cache.slots.front();
     const auto & pipeline = *cached.pipeline.Get();
     BICORE_CHECK((pipeline.name.find("_independent_sg" + std::to_string(sg_max)) != std::string::npos) == independent);
+    BICORE_CHECK(pipeline.name.ends_with("_r8") == (rows_per_subgroup == 8));
     BICORE_CHECK(cached.bindings.size() == 5);
     const bool exact_iq2 = quant == GGML_TYPE_IQ2_S && independent;
     BICORE_CHECK((pipeline.code.find("let qs_pair = load_u16_at_src0(block_byte_base + 2u + half_offset);") !=
@@ -198,14 +200,28 @@ static void check_provider(ggml_type quant, int64_t k, int64_t input_rows, uint3
     if (full_bank && independent) {
         const auto pipeline_id = dispatch.pipeline;
         const auto groups = dispatch.x;
-        caps.limits.maxComputeWorkgroupsPerDimension = 97;
+        if (quant == GGML_TYPE_Q5_1 && rows_per_subgroup == 8) {
+            auto strided_input = *input;
+            strided_input.nb[1] += sizeof(float);
+            auto strided = decision;
+            strided.src1 = &strided_input;
+            strided.indexed_binding_bytes[1] = ggml_nbytes(&strided_input) + prefixes[1];
+            strided.indexed_buffer_remaining[1] = strided.indexed_binding_bytes[1];
+            BICORE_CHECK(ggml_webgpu_id_subgroup_size(strided) == sg_max);
+            auto & shader_lib = *gpu.context->shader_lib;
+            const auto & scalar = shader_lib.get_mul_mat_id_vec_pipeline(strided, false);
+            BICORE_CHECK(scalar.pipeline.Get()->id != pipeline_id && !scalar.name.ends_with("_r8"));
+            BICORE_CHECK(shader_lib.get_mul_mat_id_vec_pipeline(decision, false).pipeline.Get()->id == pipeline_id);
+        }
+        const uint32_t grid_limit = rows_per_subgroup == 8 ? 71 : 97;
+        caps.limits.maxComputeWorkgroupsPerDimension = grid_limit;
         commands = {};
         BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
         ggml_backend_synchronize(&gpu.backend);
         BICORE_CHECK(commands.dispatches.size() == 1);
         const auto & tiled = commands.dispatches.front();
-        BICORE_CHECK(tiled.pipeline == pipeline_id && tiled.x <= 97 && tiled.y > 1 && tiled.y <= 97 && tiled.z == 1 &&
-                     tiled.x * tiled.y > groups);
+        BICORE_CHECK(tiled.pipeline == pipeline_id && tiled.x <= grid_limit && tiled.y > 1 && tiled.y <= grid_limit &&
+                     tiled.z == 1 && tiled.x * tiled.y > groups);
     }
 }
 
@@ -253,14 +269,16 @@ static void all() {
     check_provider(GGML_TYPE_Q4_0, 704, 8, 8, 32, true, 2816, 8);
     check_provider(GGML_TYPE_Q4_0, 704, 1, 8, 32, false, 2816, 8);
     for (const auto quant : {GGML_TYPE_IQ4_NL, GGML_TYPE_Q5_1}) {
-        check_provider(quant, 640, 10, 16, 16, true, 2560, 10, 512);
-        check_provider(quant, 640, 10, 32, 32, true, 2560, 10, 512);
-        check_provider(quant, 640, 10, 8, 32, true, 2560, 10, 512);
+        check_provider(quant, 640, 10, 16, 16, true, 2560, 10, 512, 8);
+        check_provider(quant, 640, 10, 32, 32, true, 2560, 10, 512, 8, 16);
+        check_provider(quant, 640, 10, 8, 32, true, 2560, 10, 512, 8);
         check_provider(quant, 640, 10, 4, 32, false, 2560, 10, 512);
         check_provider(quant, 640, 10, 64, 64, false, 2560, 10, 512);
         check_provider(quant, 640, 1, 32, 32, false, 2560, 10, 512);
         check_provider(quant, 640, 10, 32, 32, false, 2560, 10);
     }
+    check_provider(GGML_TYPE_Q5_1, 640, 10, 32, 32, true, 2560, 10, 512, 4, 4);
+    check_provider(GGML_TYPE_IQ4_NL, 640, 10, 32, 32, true, 2560, 10, 512, 8, 4);
     for (const auto [k, rows, input_rows] :
          {std::array<int64_t, 3>{2048, 512, 1}, std::array<int64_t, 3>{512, 2048, 8}}) {
         check_provider(GGML_TYPE_Q4_K, k, input_rows, 32, 32, true, rows, 8, 256);

@@ -1,0 +1,56 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -5121,6 +5121,14 @@
+         key.subgroup_size = ggml_webgpu_id_subgroup_size(context);
+         if (key.subgroup_size) {
+             key.workgroup_size = 128;
++            // Eight rows reuse the per-slot activations of the short down projection.
++            const bool short_down = key.n_experts == 512 && context.src0->ne[0] == 640 &&
++                context.src0->ne[1] == 2560 && !key.extra_weight_bindings;
++            const bool q5_packet = key.src0_type == GGML_TYPE_Q5_1 &&
++                context.indexed_prefix_bytes[1] % 16 == 0 && context.src1->nb[1] % 16 == 0;
++            if (short_down && (key.src0_type == GGML_TYPE_IQ4_NL || q5_packet)) {
++                key.tile_m = 8;
++            }
+         } else if (key.src0_type == GGML_TYPE_Q2_0) {
+             key.workgroup_size = ggml_webgpu_q2_indexed_short_workgroup(context);
+         } else if (key.src0_type == GGML_TYPE_Q4_K) {
+@@ -5226,6 +5234,12 @@
+         // variant suffix for src1 type
+         variant += std::string("_") + (context.src1->type == GGML_TYPE_F32 ? "f32" : "f16");
+ 
++        if (key.tile_m) {
++            outputs_per_wg = key.tile_m;
++            if (key.src0_type == GGML_TYPE_Q5_1) {
++                defines.push_back("INDEXED_Q5_PACKET_INPUT");
++            }
++        }
+         defines.push_back(std::string("WG_SIZE=") + std::to_string(key.subgroup_size ? key.subgroup_size : wg_size));
+         defines.push_back(std::string("OUTPUTS_PER_WG=") + std::to_string(outputs_per_wg));
+         defines.push_back(context.supports_subgroups ? "USE_SUBGROUP_REDUCTION" : "USE_WORKGROUP_REDUCTION");
+@@ -5233,6 +5247,9 @@
+             shader_src = wgsl_iq3s_id_subgroup;
+             defines.push_back("HARDWARE_WG_SIZE=128");
+             variant += "_independent_sg" + std::to_string(key.subgroup_size) + "_wg128";
++            if (key.tile_m) {
++                variant += "_r8";
++            }
+             outputs_per_wg *= wg_size / key.subgroup_size;
+         } else {
+             variant += context.supports_subgroups ? "_sg_reduce" : "_wg_reduce";
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/iq3s_id_subgroup.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/iq3s_id_subgroup.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/iq3s_id_subgroup.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/iq3s_id_subgroup.wgsl
+@@ -34,7 +34,11 @@
+ };
+ 
+ @group(0) @binding(0) var<storage, read_write> src0: array<SRC0_TYPE>; // [cols, rows, n_expert]
++#ifdef INDEXED_Q5_PACKET_INPUT
++@group(0) @binding(1) var<storage, read_write> src1: array<vec4<f32>>;
++#else
+ @group(0) @binding(1) var<storage, read_write> src1: array<SRC1_TYPE>; // [cols, b_ne1, n_tokens(1)]
++#endif
+ @group(0) @binding(2) var<storage, read_write> ids: array<u32>;        // [n_experd_used, n_tokens(1)]
+ @group(0) @binding(3) var<storage, read_write> dst: array<f32>;   // [rows, n_expert_used, n_tokens(1)]
+ 

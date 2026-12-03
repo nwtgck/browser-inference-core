@@ -2024,6 +2024,23 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-short-expert-packets.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse each activation packet across eight output rows in short indexed down projections.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/iq3s_id_subgroup.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-short-expert-q5-packet-accumulator.patch',
+    target: 'iq3s',
+    reason: 'Decode short Q5_1 down packets with aligned activation and coefficient loads.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

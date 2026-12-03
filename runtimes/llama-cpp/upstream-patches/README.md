@@ -759,6 +759,23 @@ not establish target-device speed.
   requires measurement. Remove when upstream provides equivalent geometry
   and binding checks.
 
+## Eight rows per subgroup for short expert down projections
+
+- `ggml-webgpu-short-expert-packets.patch` extends the independent indexed
+  kernel at llama.cpp `7dca4a8daa`. At K640/M2560 with 512 experts and ten
+  per-slot inputs, one logical subgroup reuses each activation packet for
+  eight rows. Both normal and GPU profile builds use the same logic.
+- IQ4_NL keeps the existing packed weight decoder. Q5_1 uses two aligned
+  F32 vectors for eight activations and reads scale and minimum from the
+  same packed word, using `ggml-webgpu-short-expert-q5-packet-accumulator.patch`
+  on the indexed accumulator template. The input prefix and slot stride
+  must align to 16 bytes for Q5_1. Existing admission bounds, virtual-lane
+  handling and F32 accumulation order are preserved. No GPU allocation is added.
+- Native provider contracts cover full-bank encoding, both logical widths,
+  a padded two-dimensional grid and the Q5_1 alignment fallback. Software
+  WebGPU replays compare numerical results and timing. Remove when upstream
+  provides equivalent short expert decode.
+
 ## Packed coefficient decode for independent NVFP4 matvecs
 
 - **Patch** `ggml-webgpu-indexed-nvfp4-packed-decode.patch` against llama.cpp
