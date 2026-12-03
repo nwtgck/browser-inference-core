@@ -2841,6 +2841,24 @@ transpose with equivalent precision and dispatch behavior.
   Physical-device and full-model prefill time require separate measurement.
   Remove when upstream supplies equivalent checked projection fusion.
 
+### Q4_K SwiGLU prefill projection fusion
+
+- **Patch** `ggml-webgpu-q4-prefill-swiglu.patch` against llama.cpp
+  `ee4671584c`. Apply after the Q4_0 GEGLU and four-value staging overlays.
+- **Scope** Fuse the two dense Q4_K × F32 projections of one input and
+  their split SwiGLU at K6656/M19968/N128, one batch and default precision.
+  Reuse the ordinary Q4_K staging, with 64 invocations and 10,240 bytes of
+  workgroup storage for a 64 × 32 output tile.
+- **Contract** Reuse the checked fusion matcher, reader checks, and optional
+  pipeline lifecycle. This mode uses independent weight block offsets. The
+  20-word uniform and optional cache entry are specific to Q4_K SwiGLU.
+  Recheck the layout, bindings and graph readers after a cold pipeline wait.
+  Each output keeps the original ascending-K F32 accumulation and activation.
+- **Validation and removal** Check both providers and compare actual emitted
+  kernels on the complete synthetic projection. Target-device and end-to-end
+  prefill performance require separate measurement. Remove when upstream
+  provides equivalent checked fusion or retain the separate upstream kernels.
+
 ## Dense Q4_K SwiGLU projection fusion
 
 - **Patches** `ggml-webgpu-dense-q4-swiglu.patch` against llama.cpp `c212d25ad`

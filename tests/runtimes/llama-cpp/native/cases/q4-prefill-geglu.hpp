@@ -25,16 +25,21 @@ enum class Guard {
     cold_buffer
 };
 
-static void graph(Guard guard) {
-    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+static void configure(transfer_cases::Backend & gpu) {
     auto & global = *gpu.context->global_ctx;
-    auto & caps = global.capabilities;
-    caps.limits.maxStorageBufferBindingSize = 128 * 1024 * 1024;
-    caps.limits.maxBufferSize = 256 * 1024 * 1024;
+    global.capabilities.limits.maxStorageBufferBindingSize = 128 * 1024 * 1024;
+    global.capabilities.limits.maxBufferSize = 256 * 1024 * 1024;
     gpu.type.iface.get_max_size = [](ggml_backend_buffer_type_t) -> size_t { return 128 * 1024 * 1024; };
     auto & arena = gpu.context->param_arena;
     arena.cleanup();
     arena.init(global.device, WEBGPU_PARAMS_BUF_SIZE_BYTES, 74, 256);
+}
+
+static void graph(Guard guard) {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    configure(gpu);
+    auto & caps = gpu.context->global_ctx->capabilities;
+    auto & arena = gpu.context->param_arena;
     const auto weights = transfer_cases::Memory(ggml_init({1024 * 1024, nullptr, true}), ggml_free);
     const auto memory = transfer_cases::Memory(ggml_init({1024 * 1024, nullptr, true}), ggml_free);
     BICORE_CHECK(weights && memory);
@@ -126,13 +131,13 @@ static void graph(Guard guard) {
                                 guard == Guard::uniform_limit || guard == Guard::subgroup_matrix ||
                                 guard == Guard::overlap;
     if (capacity_guard) {
-        BICORE_CHECK(!webgpu_q4_prefill_geglu::plan(gpu.context, slice, 0, views));
+        BICORE_CHECK(!webgpu_q4_prefill_glu::plan(gpu.context, slice, 0, views));
         BICORE_CHECK(pushes == before);
         caps = original_caps;
         output->data = saved_data;
         output->buffer = saved_buffer;
         views.invalidate();
-        BICORE_CHECK(webgpu_q4_prefill_geglu::plan(gpu.context, slice, 0, views));
+        BICORE_CHECK(webgpu_q4_prefill_glu::plan(gpu.context, slice, 0, views));
     }
     if (guard == Guard::rejection) {
         inject = WGPUErrorType_Validation;
@@ -195,6 +200,141 @@ static void graph(Guard guard) {
     }
 }
 
+struct PrefillGraph {
+    transfer_cases::Memory weights{ggml_init({1024 * 1024, nullptr, true}), ggml_free};
+    transfer_cases::Memory memory{ggml_init({1024 * 1024, nullptr, true}), ggml_free};
+    transfer_cases::Buffer persistent{nullptr, ggml_backend_buffer_free};
+    std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)> allocator;
+    std::array<ggml_tensor *, 4> operands{}; // gate, input, output, up
+    ggml_cgraph slice{};
+
+    PrefillGraph(transfer_cases::Backend & gpu, ggml_type type, int64_t columns)
+        : allocator(ggml_gallocr_new(&gpu.type), ggml_gallocr_free) {
+        BICORE_CHECK(weights && memory && allocator);
+        const bool swiglu = type == GGML_TYPE_Q4_K;
+        const int64_t k = swiglu ? 6656 : 2560;
+        const int64_t m = swiglu ? 19968 : 10240;
+        auto * w = weights.get();
+        auto * ctx = memory.get();
+        const auto make_weight = [&](size_t prefix) {
+            auto * storage = ggml_new_tensor_2d(w, type, k, m + (prefix != 0));
+            return prefix ? ggml_view_2d(w, storage, k, m, storage->nb[1], prefix * ggml_type_size(type)) : storage;
+        };
+        auto * gate_weight = make_weight(swiglu ? 1 : 0);
+        auto * up_weight = make_weight(swiglu ? 3 : 0);
+        auto * input = ggml_new_tensor_2d(w, GGML_TYPE_F32, k, columns);
+        persistent.reset(ggml_backend_alloc_ctx_tensors_from_buft(w, &gpu.type));
+        BICORE_CHECK(persistent);
+
+        auto * x = ggml_dup(ctx, input);
+        auto * gate = ggml_mul_mat(ctx, gate_weight, x);
+        auto * up = ggml_mul_mat(ctx, up_weight, x);
+        auto * output = swiglu ? ggml_swiglu_split(ctx, gate, up) : ggml_geglu_split(ctx, gate, up);
+        auto * consumer = ggml_dup(ctx, output);
+        ggml_set_output(consumer);
+        auto * layout = ggml_new_graph_custom(ctx, 64, false);
+        if (swiglu) {
+            ggml_build_forward_expand(layout, gate_weight);
+            ggml_build_forward_expand(layout, up_weight);
+        }
+        ggml_build_forward_expand(layout, consumer);
+        BICORE_CHECK(ggml_gallocr_alloc_graph(allocator.get(), layout));
+        const auto * end = layout->nodes + layout->n_nodes;
+        const auto * first = std::find(layout->nodes, layout->nodes + layout->n_nodes, gate);
+        BICORE_CHECK(first != end);
+        slice = ggml_graph_view(layout, int(first - layout->nodes), layout->n_nodes);
+        BICORE_CHECK(slice.n_nodes == 4 && slice.nodes[1] == up && slice.nodes[2] == output);
+        operands = {gate_weight, x, output, up_weight};
+    }
+};
+
+static const auto & run_prefill(transfer_cases::Backend & gpu, ggml_cgraph & slice, size_t expected_dispatches) {
+    commands = {};
+    BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, &slice) == GGML_STATUS_SUCCESS);
+    ggml_backend_synchronize(&gpu.backend);
+    BICORE_CHECK(commands.dispatches.size() == expected_dispatches && commands.executed == expected_dispatches);
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    BICORE_CHECK(commands.timestamp_pairs.size() == expected_dispatches);
+#endif
+    const auto & slots = gpu.context->bind_group_cache.slots;
+    const auto slot = std::find_if(slots.begin(), slots.end(), [&](const auto & entry) {
+        return entry.group && entry.group.Get()->id == commands.dispatches.front().group;
+    });
+    BICORE_CHECK(slot != slots.end());
+    return *slot;
+}
+
+static void q4_k_swiglu(uint32_t n) {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    configure(gpu);
+    PrefillGraph fixture(gpu, GGML_TYPE_Q4_K, n);
+    const bool fused = n == 128;
+    const auto before = pushes;
+    const auto & slot = run_prefill(gpu, fixture.slice, fused ? 2 : 4);
+    BICORE_CHECK((slot.pipeline.Get()->name == "q4_k_prefill_swiglu_m64_n32_k32") == fused);
+    BICORE_CHECK(pushes == before + (fused ? 3 : 0));
+    if (!fused) {
+        return;
+    }
+
+    const auto & dispatch = commands.dispatches.front();
+    BICORE_CHECK(dispatch.x == 1248 && dispatch.y == 1 && dispatch.z == 1 && slot.bindings.size() == 5);
+    std::array<uint32_t, 4> offsets{};
+    for (size_t i = 0; i < fixture.operands.size(); ++i) {
+        const auto * tensor = fixture.operands[i];
+        const auto & binding = slot.bindings[i];
+        BICORE_CHECK(binding.binding_index == i && binding.buffer.Get() == ggml_webgpu_tensor_buf(tensor).Get() &&
+                     binding.offset == ggml_webgpu_tensor_align_offset(gpu.context, tensor) &&
+                     binding.size == ggml_webgpu_tensor_binding_size(gpu.context, tensor));
+        offsets[i] = ggml_webgpu_tensor_misalignment(gpu.context, tensor) / ggml_type_size(tensor->type);
+    }
+    BICORE_CHECK(offsets[0] == 1 && offsets[3] == 3);
+    constexpr uint32_t k = 6656, m = 19968, blocks_per_row = 26;
+    const std::array<uint32_t, 20> expected = {1,
+                                               offsets[1],
+                                               offsets[2],
+                                               m,
+                                               n,
+                                               k,
+                                               blocks_per_row,
+                                               k,
+                                               blocks_per_row * m,
+                                               k * n,
+                                               blocks_per_row * m,
+                                               k * n,
+                                               1,
+                                               1,
+                                               1,
+                                               1,
+                                               3,
+                                               0,
+                                               0,
+                                               0};
+    const auto & uniform = slot.bindings.back();
+    std::array<uint32_t, 20> params{};
+    BICORE_CHECK(uniform.binding_index == 4 && uniform.size == WEBGPU_PARAMS_BUF_SIZE_BYTES);
+    std::memcpy(params.data(), uniform.buffer.Get()->bytes.data() + uniform.offset, sizeof(params));
+    BICORE_CHECK(params == expected);
+}
+
+static void cold_mode_change() {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    configure(gpu);
+    PrefillGraph swiglu(gpu, GGML_TYPE_Q4_K, 128);
+    PrefillGraph geglu(gpu, GGML_TYPE_Q4_0, 128);
+    auto live = swiglu.slice;
+    const auto before = pushes;
+    on_wait_once = [&] { live = geglu.slice; };
+    const auto & ordinary = run_prefill(gpu, live, 4);
+    BICORE_CHECK(!on_wait_once && live.nodes == geglu.slice.nodes && pushes == before + 3);
+    BICORE_CHECK(ordinary.pipeline.Get()->name != "q4_k_prefill_swiglu_m64_n32_k32" &&
+                 ordinary.pipeline.Get()->name != "q4_0_prefill_geglu_m64_n32_k32");
+    BICORE_CHECK(run_prefill(gpu, live, 2).pipeline.Get()->name == "q4_0_prefill_geglu_m64_n32_k32");
+    BICORE_CHECK(pushes == before + 6);
+    BICORE_CHECK(run_prefill(gpu, swiglu.slice, 2).pipeline.Get()->name == "q4_k_prefill_swiglu_m64_n32_k32");
+    BICORE_CHECK(pushes == before + 6);
+}
+
 static void all() {
     for (const auto guard : {Guard::ordinary,      Guard::reverse,          Guard::n127,
                              Guard::n129,          Guard::observed,         Guard::raw_view,
@@ -205,6 +345,9 @@ static void all() {
                              Guard::cold_consumer, Guard::cold_buffer}) {
         graph(guard);
     }
+    q4_k_swiglu(128);
+    q4_k_swiglu(127);
+    cold_mode_change();
 }
 
 } // namespace q4_prefill_geglu_cases

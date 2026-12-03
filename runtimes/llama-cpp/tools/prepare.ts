@@ -98,7 +98,17 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
       ...upstream({ names: ['quant_inner_loops.tmpl'] }),
     },
     'ggml-webgpu-f32-matvec-epilogue-shaders.hpp': { ...common, ...accumulator, ...upstream({ names: ['mul_mat_vec_q_acc.tmpl'] }), ...edited({ names: ['mul_mat_vec_f32_epilogue.wgsl'] }) },
-    'ggml-webgpu-quant-half-pairs-shaders.hpp': { ...common, ...edited({ names: ['mul_mat_reg_tile_half_pairs.wgsl', 'mul_mat_half_pairs_decls.tmpl', 'quant_half_pairs_inner_loops.tmpl'] }) },
+    'ggml-webgpu-quant-half-pairs-shaders.hpp': {
+      ...common,
+      ...edited({
+        names: [
+          'mul_mat_reg_tile_half_pairs.wgsl',
+          'mul_mat_half_pairs_decls.tmpl',
+          'q4_k_half_pairs_stage.tmpl',
+          'quant_half_pairs_inner_loops.tmpl',
+        ],
+      }),
+    },
   };
 }
 
