@@ -1665,6 +1665,24 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   shader and an independent Q6_K reference. Remove once upstream provides
   equivalent field and activation loads.
 
+## Packed activations for common Q6_K decode projections
+
+- **Patch** `ggml-webgpu-q6-k-packet-matvec.patch` against llama.cpp
+  `ee4671584c`. Apply after the existing Q6_K packed decode and ordinary Q4_K
+  packet overlays in both WebGPU recipes.
+- **Scope** Select aligned F32, unbatched single-column Q6_K matvecs on the
+  existing fixed SG16/32 independent path. Use eight rows per subgroup for
+  K6144/M5120, K2560/M6144 on SG32, and the K19968/M6656 projection on SG32.
+  Use four packed rows for K6144/M2560 on SG32 and K2560/M6144 on SG16. Keep
+  the earlier wider packed rule, requested subgroup and MMVQ admission.
+- **Contract** Keep the original bindings, packed weights and scalar uniform
+  units. The four-group vector dot retains each group's F32 accumulation
+  order. The dispatch accounts for eight rows when that shader is selected.
+  There are no new scratch buffers or weight copies.
+- **Validation and removal** Check real host selection, grid, alignment and
+  cache reuse. Replay emitted WGSL against the previous shader and independent
+  Q6_K reference. Remove when upstream implements equivalent activation reuse.
+
 ## Wider indexed output tiles
 
 - **Patch** `ggml-webgpu-indexed-wide-row-tiles.patch` against llama.cpp
@@ -2264,7 +2282,10 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 
 - **Patch:** `ggml-webgpu-long-k-matvec.patch`.
 - **Scope:** Extend the existing independent Q4_K and Q6_K ordinary matvec paths to the complete K19968/M6656/N1 shape with F32 input and output, singleton batches and an advertised fixed subgroup width of 32. Keep the existing bounds for fixed SG16 and requested subgroup widths. The original layout, overlap, epilogue, indexed and MMVQ exclusions also apply.
-- **Contract:** Reuse each type's existing shader, cache key and bindings. The fixed SG32 kernel produces 16 rows per 128-lane workgroup and dispatches 416 workgroups for this shape. Its reduction order can differ from the cooperative kernel.
+- **Contract:** Reuse each type's independent shader and bindings. The scalar
+  SG32 kernel produces 16 rows per 128-lane workgroup and dispatches 416
+  workgroups. The aligned packet overlays can instead select 32 rows and
+  208 workgroups. The reduction order can differ from the cooperative kernel.
 - **Validation:** Exercise selection, dispatch, cache reuse and the existing fallback boundaries in both provider modes. Local software WebGPU replay checks output bounds and paired timing using complete rows sampled from the corresponding packed weights. Physical GPU generation speed requires model measurements.
 - **Removal:** Drop the stage when upstream selects a comparably fast implementation with equivalent numerical and layout behavior.
 

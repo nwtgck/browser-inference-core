@@ -617,22 +617,48 @@ size_t run(wgpu::Device device, wgpu::Instance instance, const std::filesystem::
 }
 
 static void packed_vec4(const std::filesystem::path & output) {
+    enum class packet { scalar, packed4, packed8, vector8 };
+    using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
     for (const uint32_t subgroup : {16u, 32u}) {
         auto ctx = recording_context();
-        const uint32_t rows = (128u / subgroup) * 4u;
-        const auto check = [&](int64_t k, int64_t m, bool aligned, bool packed) {
+        const auto check = [&](int64_t k, int64_t m, bool aligned, packet expected) {
             q4_current::Fixture fixture(GGML_TYPE_Q6_K, k, m);
             fixture.min_sg = fixture.max_sg = subgroup;
-            const auto input = fixture.context<ggml_webgpu_shader_lib_context>();
+            auto input = fixture.context<ggml_webgpu_shader_lib_context>();
+            const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(input, false, aligned);
+            const bool packed = expected != packet::scalar;
+            const bool wide = expected == packet::packed8 || expected == packet::vector8;
+            require(key.q6_packed_vec4 == packed);
+            require((key.subgroup_mode == mode::packed_q6_k_r8) == (expected == packet::packed8));
+            require((key.subgroup_mode == mode::vector_q6_k_r8) == (expected == packet::vector8));
+            const uint32_t rows = (128u / subgroup) * (wide ? 8u : 4u);
             const auto pipeline = ctx->shader_lib->get_mul_mat_vec_pipeline(input, false, aligned);
             require((pipeline.name.find("_packed_vec4_") != std::string::npos) == packed);
+            require((pipeline.name.find("_packed_vec4_r8_") != std::string::npos) == wide);
+            require((pipeline.name.find("_vector_dot_") != std::string::npos) == (expected == packet::vector8));
             const auto & shape = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(pipeline.context.get());
-            require(shape.vec_size == 1 && shape.wg_size == 128 && shape.outputs_per_wg == rows);
+            require(shape.vec_size == 1 && shape.wg_size == 128 && shape.logical_subgroup_size == subgroup &&
+                    shape.outputs_per_wg == rows);
             require(ctx->shader_lib->get_mul_mat_vec_pipeline(input, false, aligned).pipeline.Get() ==
                     pipeline.pipeline.Get());
             if (aligned) {
-                require(production_dispatch(input, 65535, false, true) ==
-                        std::array<uint32_t, 2>{uint32_t(CEIL_DIV(m, rows)), 1});
+                for (const uint32_t offset : {0u, 16u}) {
+                    require(production_dispatch(input, 65535, false, true, 0, offset) ==
+                            std::array<uint32_t, 2>{uint32_t(CEIL_DIV(m, rows)), 1});
+                }
+                require(production_dispatch(input, 65535, false, true, 0, 4) ==
+                        std::array<uint32_t, 2>{uint32_t(CEIL_DIV(m, 4u * (128u / subgroup))), 1});
+            }
+            if (wide) {
+                require(!ggml_webgpu_shader_lib::make_mul_mat_vec_key(input, true, true).q6_packed_vec4);
+                input.supports_dot_product = true;
+                input.vendor = "intel";
+                require(!ggml_webgpu_shader_lib::make_mul_mat_vec_key(input, false, true).q6_packed_vec4);
+                input.supports_dot_product = false;
+                input.min_subgroup_size = 16;
+                input.max_subgroup_size = 32;
+                input.subgroup_size_control_enabled = true;
+                require(!ggml_webgpu_shader_lib::make_mul_mat_vec_key(input, false, true).q6_packed_vec4);
             }
             if (!output.empty() && k == 2560 && m == 8193) {
                 std::ofstream shader(output / (pipeline.name + ".wgsl"));
@@ -641,12 +667,18 @@ static void packed_vec4(const std::filesystem::path & output) {
             }
             return pipeline.pipeline.Get();
         };
-        require(check(2560, 8193, true, true) != check(2560, 8193, false, false));
-        check(1536, 8192, true, true);
-        check(5120, 8192, true, true);
-        check(5376, 8192, true, false);
-        check(2560, 8191, true, false);
-        check(2560, 8193, true, true);
+        require(check(2560, 8193, true, packet::packed4) != check(2560, 8193, false, packet::scalar));
+        check(1536, 8192, true, packet::packed4);
+        check(5120, 8192, true, packet::packed4);
+        check(5376, 8192, true, packet::scalar);
+        check(2560, 8191, true, packet::scalar);
+        check(6144, 5119, true, packet::scalar);
+        check(6144, 5120, true, packet::vector8);
+        check(6144, 2560, true, subgroup == 32 ? packet::packed4 : packet::scalar);
+        check(2560, 6144, true, subgroup == 32 ? packet::vector8 : packet::packed4);
+        if (subgroup == 32) {
+            check(19968, 6656, true, packet::packed8);
+        }
     }
 }
 
