@@ -845,6 +845,8 @@ interface WasmModule {
   _ggml_rope_ext_back(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: number, _5: number, _6: number, _7: number, _8: number, _9: number, _10: number, _11: number, _12: number): Promise<bigint>;
   _ggml_dsv4_hc_comb(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: number, _5: number): Promise<bigint>;
   _ggml_is_quantized(_0: number): Promise<number>;
+  _ggml_fill_inplace(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
+  _ggml_add_inplace(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
   _ggml_xielu(_0: bigint, _1: bigint, _2: number, _3: number, _4: number, _5: number): Promise<bigint>;
   _ggml_set_1d(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<bigint>;
   _llama_flash_attn_type_name(_0: number): Promise<bigint>;
@@ -957,7 +959,6 @@ interface WasmModule {
   _ggml_flash_attn_ext_set_n_kv_max(_0: bigint, _1: number): Promise<void>;
   _ggml_backend_dev_supports_op(_0: bigint, _1: bigint): number;
   _ggml_needs_scale(_0: number): Promise<number>;
-  _ggml_fill_inplace(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
   _ggml_get_no_alloc(_0: bigint): Promise<number>;
   _ggml_unary(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
   _ggml_nrows(_0: bigint): Promise<bigint>;
@@ -1006,7 +1007,6 @@ interface WasmModule {
   _ggml_fp16_to_fp32_row(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_conv_1d_dw_ph(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: number): Promise<bigint>;
   _ggml_is_empty(_0: bigint): Promise<number>;
-  _ggml_add_inplace(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
   _llama_model_quantize(_0: bigint, _1: bigint, _2: bigint): Promise<number>;
   _gguf_set_kv(_0: bigint, _1: bigint): Promise<void>;
   _gguf_remove_key(_0: bigint, _1: bigint): Promise<bigint>;

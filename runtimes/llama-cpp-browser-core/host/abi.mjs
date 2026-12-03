@@ -289,64 +289,6 @@ function resultDecoder(fn, pointerBytes) {
   return value => decode(value, kind, type, pointerBytes);
 }
 
-function callbackScalar(kind, type, pointerBytes) {
-  checkType(type);
-  switch (kind) {
-  case 'pointer':
-    if (type.kind === 'pointer' && type.bits === pointerBytes * 8) {
-      return 'p';
-    }
-    break;
-  case 'float':
-    if (type.kind === 'float' && (type.bits === 32 || type.bits === 64)) {
-      return type.bits === 32 ? 'f' : 'd';
-    }
-    break;
-  case 'boolean':
-    if (type.kind === 'integer' && type.bits === 8 && !type.signed) {
-      return 'i';
-    }
-    break;
-  case 'signed': case 'unsigned':
-    if (type.kind === 'integer' && type.bits < 64) {
-      return 'i';
-    }
-    break;
-  case 'i64': case 'u64':
-    if (type.kind === 'integer') {
-      return type.bits === 64 ? 'j' : 'i';
-    }
-    break;
-  }
-  throw new TypeError('Unsupported native callback scalar type');
-}
-
-function callbackAdapter({ declaration, callback, pointerBytes }) {
-  const { returnKind, abiType, parameters } = declaration;
-  const isVoid = returnKind === 'void' && abiType?.kind === 'void';
-  const signature = (isVoid ? 'v' : callbackScalar(returnKind, abiType, pointerBytes))
-    + array(parameters, 'native callback parameters').map(parameter => callbackScalar(parameter.kind, parameter.abiType, pointerBytes)).join('');
-  function invoke(...raw) {
-    const args = parameters.map(({ kind, abiType: type }, index) => decode(raw[index], kind, type, pointerBytes));
-    const result = callback(...args);
-    if (result && typeof result.then === 'function') {
-      throw new TypeError('A native callback must return synchronously');
-    }
-    return isVoid ? decode(result, 'void', abiType, pointerBytes) : encode(result, returnKind, abiType, pointerBytes);
-  }
-  return { signature, invoke };
-}
-
-function callbackIndex({ raw, pointerBytes }) {
-  // Emscripten's table API can yield a number for a safe index even when the
-  // native function pointer is represented as i64.
-  const index = typeof raw === 'number' ? fromEmscriptenPointer({ value: raw, pointerBytes }) : fromNativePointer({ value: raw, pointerBytes });
-  if (raw <= 0) {
-    throw new RangeError('Invalid native callback table index');
-  }
-  return index;
-}
-
 /** The owner supplies its gate so ordinary calls and optional extensions share
  * one lifetime. Conversion, suspension, result checking and release use one
  * async frame; the generated facade returns that Promise directly. */
@@ -436,7 +378,7 @@ export function createAbiCaller({ module, schema: input, suspension, gate }) {
 
 /** Shared memory helpers. The injected generated facade gives callers the full
  * static API without casting a dynamically populated object to an interface. */
-export function attachAbiCore({ module, schema, suspension, createApi, callbackNames }) {
+export function attachAbiCore({ module, schema, suspension, createApi }) {
   let busy = false;
   const assertIdle = () => {
     if (busy) {
@@ -458,7 +400,6 @@ export function attachAbiCore({ module, schema, suspension, createApi, callbackN
     },
   });
   const selected = caller.schema;
-  let callbacks;
   const records = new Map(selected.records.map(record => [record.name, record]));
   const api = createApi ? createApi({ invoker: caller.invoker }) : Object.fromEntries(selected.functions.map(fn => [fn.name, (...args) => caller.call({ name: fn.name, args })]));
   const index = value => {
@@ -494,13 +435,6 @@ export function attachAbiCore({ module, schema, suspension, createApi, callbackN
     const bytes = span(BigInt(pointer) + BigInt(info.offset), info.size);
     return { info, data: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength) };
   };
-  const pointerSlot = slot => {
-    if (typeof slot !== 'bigint' || slot === 0n) {
-      throw new RangeError('Invalid native pointer storage');
-    }
-    const bytes = span(slot, selected.pointerBytes);
-    return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  };
   const core = {
     module,
     api,
@@ -508,35 +442,6 @@ export function attachAbiCore({ module, schema, suspension, createApi, callbackN
     pointerBytes: selected.pointerBytes,
     get busy() {
       return busy;
-    },
-    addCallback(name, callback) {
-      assertIdle();
-      if (typeof name !== 'string' || !callbackNames?.includes(name) || typeof callback !== 'function') {
-        throw new TypeError(`Unsupported native callback registration: ${name}`);
-      }
-      const declaration = array(selected.callbacks, 'native callbacks').find(entry => entry.name === name);
-      if (!declaration) {
-        throw new TypeError(`No native callback declaration for ${name}`);
-      }
-      const { signature, invoke } = callbackAdapter({ declaration, callback, pointerBytes: selected.pointerBytes });
-      const add = nativeFunction(module, 'addFunction');
-      nativeFunction(module, 'removeFunction');
-      const raw = add.call(module, invoke, signature);
-      const pointer = callbackIndex({ raw, pointerBytes: selected.pointerBytes });
-      callbacks ??= new Map();
-      if (callbacks.has(pointer)) {
-        throw new Error('Native callback table index is already registered');
-      }
-      callbacks.set(pointer, raw);
-      return pointer;
-    },
-    removeCallback(pointer) {
-      assertIdle();
-      if (typeof pointer !== 'bigint' || !callbacks?.has(pointer)) {
-        throw new TypeError('Unknown registered native callback');
-      }
-      nativeFunction(module, 'removeFunction').call(module, callbacks.get(pointer));
-      callbacks.delete(pointer);
     },
     constant(name) {
       const raw = selected.constantValues[name];
@@ -576,25 +481,6 @@ export function attachAbiCore({ module, schema, suspension, createApi, callbackN
       const pointer = core.alloc(size);
       span(pointer, size).fill(0);
       return pointer;
-    },
-    allocPointer() {
-      const pointer = core.alloc(selected.pointerBytes);
-      span(pointer, selected.pointerBytes).fill(0);
-      return pointer;
-    },
-    readPointer(slot) {
-      const data = pointerSlot(slot);
-      return selected.pointerBytes === 4 ? BigInt(data.getUint32(0, true)) : data.getBigUint64(0, true);
-    },
-    writePointer(slot, value) {
-      assertIdle();
-      const data = pointerSlot(slot);
-      const native = toNativePointer({ value, pointerBytes: selected.pointerBytes });
-      if (typeof native === 'number') {
-        data.setUint32(0, native, true);
-      } else {
-        data.setBigUint64(0, native, true);
-      }
     },
     fieldAddress(name, pointer, field) {
       return BigInt(pointer) + BigInt(fieldInfo(name, field).offset);

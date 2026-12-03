@@ -986,6 +986,7 @@ interface WasmModule {
   _ggml_set_1d(_0: number, _1: number, _2: number, _3: number): Promise<number>;
   _ggml_dsv4_hc_comb(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number): Promise<number>;
   _ggml_rope_ext_back(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number, _6: number, _7: number, _8: number, _9: number, _10: number, _11: number, _12: number): Promise<number>;
+  _ggml_add_inplace(_0: number, _1: number, _2: number): Promise<number>;
   _ggml_out_prod(_0: number, _1: number, _2: number): Promise<number>;
   _ggml_cont_1d(_0: number, _1: number, _2: bigint): Promise<number>;
   _llama_model_n_head(_0: number): Promise<number>;
@@ -1006,7 +1007,6 @@ interface WasmModule {
   _ggml_fp16_to_fp32_row(_0: number, _1: number, _2: bigint): Promise<void>;
   _ggml_conv_1d_dw_ph(_0: number, _1: number, _2: number, _3: number, _4: number): Promise<number>;
   _ggml_is_empty(_0: number): Promise<number>;
-  _ggml_add_inplace(_0: number, _1: number, _2: number): Promise<number>;
   _llama_model_quantize(_0: number, _1: number, _2: number): Promise<number>;
   _gguf_set_kv(_0: number, _1: number): Promise<void>;
   _gguf_remove_key(_0: number, _1: number): Promise<bigint>;

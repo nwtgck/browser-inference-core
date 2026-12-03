@@ -1,4 +1,4 @@
-import type { LowLevelFunctions, NativeCallbackRegistry, NativeMemory } from '../api/functions.js';
+import type { LowLevelFunctions } from '../api/functions.js';
 import type { ModuleByProfile, Profile, Variant } from './profiles.js';
 import type { AbiSchema } from './abi.js';
 export { createAbiCaller, selectAbiSchema, toNativePointer, fromNativePointer, toEmscriptenPointer, fromEmscriptenPointer } from './abi.js';
@@ -13,12 +13,24 @@ export interface CoreModule {
   addFunction<Args extends (number | bigint)[]>(callback: (...args: Args) => number | bigint | void, signature: string): number | bigint;
   removeFunction(pointer: number | bigint): void;
 }
-export interface Core<Module extends CoreModule = CoreModule> extends NativeMemory, NativeCallbackRegistry {
+export interface Core<Module extends CoreModule = CoreModule> {
   module: Module;
   api: LowLevelFunctions;
   schema: AbiSchema;
   readonly busy: boolean;
   pointerBytes: number;
+  constant(name: string): number;
+  alloc(bytes: number | bigint): bigint;
+  free(pointer: bigint): void;
+  recordSize(name: string): number;
+  recordAlignment(name: string): number;
+  allocRecord(name: string): bigint;
+  fieldAddress(name: string, pointer: bigint, field: string): bigint;
+  getField(name: string, pointer: bigint, field: string): number | bigint;
+  setField(name: string, pointer: bigint, field: string, value: number | bigint): void;
+  bytes(pointer: bigint, length: number | bigint): Uint8Array;
+  utf8(text: string): bigint;
+  readUtf8(pointer: bigint, maximum?: number): string | null;
 }
 export function createCore<P extends Profile, V extends Variant = 'browser'>(options: {
   profile: P;
