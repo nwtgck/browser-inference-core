@@ -72,16 +72,25 @@ test('a consumer compiles against the actual generated speech C API declarations
   const nativeTable = actualSchema.pointerBytes === 4 ? 'Number(frameCallback)' : 'BigInt(frameCallback)';
   const consumer = join(temporary.root, 'consumer.ts');
   await writeFile(consumer, `\
-import type { LowLevelFunctions } from '${fromPackage ? `${packageName}/api/functions` : './functions.js'}';
+import type { CFloat, CSpeechDialogue, CSpeechRequest, LowLevelFunctions, NativeCallbackRegistry, NativeMemory, Ptr } from '${fromPackage ? `${packageName}/api/functions` : './functions.js'}';
 import type { SpeechModule } from '${fromPackage ? `${packageName}/${profileDirectory}/core.mjs` : './core.js'}';
 import { createAbiCaller, type AbiSchema } from '${fromPackage ? `${packageName}/host/abi` : './host-abi.js'}';
 declare const api: LowLevelFunctions;
 declare const module: SpeechModule;
 declare const schema: AbiSchema;
-const start: Promise<number> = api.speech_dialogue_start(1n, 24000, 2n, 3n, 4n);
-const push: Promise<number> = api.speech_dialogue_push(1n, 2n, 3200n);
+declare const memory: NativeMemory & NativeCallbackRegistry;
+declare const request: Ptr<CSpeechRequest>;
+declare const dialogue: Ptr<CSpeechDialogue>;
+declare const samples: Ptr<CFloat>;
+const output = memory.allocPointer<CSpeechDialogue>();
+const callback = memory.addCallback('speech_dialogue_callback', (_samples, count) => {
+  const sampleCount: bigint = count;
+  return sampleCount === 0n ? 1 : 0;
+});
+const start: Promise<number> = api.speech_dialogue_start(request, 24000, callback, 0n, output);
+const push: Promise<number> = api.speech_dialogue_push(dialogue, samples, 3200n);
 const version: Promise<bigint> = api.speech_version();
-const cancel: Promise<void> = api.speech_request_cancel(1n);
+const cancel: Promise<void> = api.speech_request_cancel(request);
 const seed: bigint | Promise<bigint> = module._speech_result_seed(${nativeOne});
 const frameCallback = module.addFunction((samples: ${nativePointer}, nSamples: ${nativePointer}, text: ${nativePointer}, userData: ${nativePointer}): number => {
   void [samples, nSamples, text, userData];
@@ -95,8 +104,12 @@ const rawCancel: void = module._speech_request_cancel(${nativeOne});
 const rawPush: number | Promise<number> = module._speech_dialogue_push(${nativeOne}, ${nativeOne}, ${nativeSize});
 const caller = createAbiCaller({ module, schema, suspension: 'jspi', gate: undefined });
 const syncCancel: number | bigint | void = caller.callSync({ name: 'speech_request_cancel', args: [1n] });
-// @ts-expect-error C pointer arguments retain bigint at the public boundary.
-api.speech_dialogue_push(1, 2n, 3200n);
+// @ts-expect-error Raw numeric addresses do not carry a C pointer type.
+api.speech_dialogue_push(1n, samples, 3200n);
+// @ts-expect-error Dialogue and request handles belong to different C types.
+api.speech_request_cancel(dialogue);
+// @ts-expect-error Raw table indices do not carry the callback prototype.
+api.speech_dialogue_start(request, 24000, 2n, 0n, output);
 // @ts-expect-error Callback parameters are native scalars, not JavaScript objects.
 module.addFunction((_value: { sample: bigint }) => 0, 'ip');
 // @ts-expect-error Native callbacks cannot return a Promise.
