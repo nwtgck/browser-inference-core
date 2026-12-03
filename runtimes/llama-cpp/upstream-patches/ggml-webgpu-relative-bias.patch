@@ -1,0 +1,348 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+@@ -61,7 +61,14 @@
+ #endif
+         let global_k = k_outer + tile_k;
+         let src0_idx = batch_offset + global_m * params.stride_01 + global_k;
+-#if defined(TYPE_BF16) && defined(PACKED_F32_REG_TILE)
++#ifdef BICORE_RELATIVE_BIAS
++        // The last output row still performs the dot with an all-zero row.
++        // Its products with a non-finite query therefore retain their NaNs.
++        var src0_val = 0.0f;
++        if (global_m < 1024u && global_k < params.k) {
++            src0_val = src0[src0_idx];
++        }
++#elif defined(TYPE_BF16) && defined(PACKED_F32_REG_TILE)
+         let packed = SRC0[src0_idx / 4u];
+         let wide = bitcast<vec4<f32>>(vec4<u32>(
+             packed.x << 16u, packed.x & 0xffff0000u, packed.y << 16u, packed.y & 0xffff0000u));
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
+@@ -38,6 +38,9 @@
+     bs03: u32,
+     broadcast2: u32,
+     broadcast3: u32
++#ifdef BICORE_RELATIVE_BIAS
++    , offset_projected_sink: u32
++#endif
+ #ifdef DENSE_ROW_WINDOWS
+     , dst_column_stride: u32
+ #endif
+@@ -53,7 +56,12 @@
+ #endif
+ 
+ @group(0) @binding(DST_BINDING) var<storage, read_write> dst: array<DST_TYPE>; // M rows, N columns (transposed)
++#ifdef BICORE_RELATIVE_BIAS
++@group(0) @binding(3) var<storage, read_write> projected_sink: array<f32>;
++@group(0) @binding(4) var<uniform> params: MulMatParams;
++#else
+ @group(0) @binding(DST_BINDING + 1) var<uniform> params: MulMatParams;
++#endif
+ 
+ fn get_local_n(thread_id: u32) -> u32 {
+     return thread_id / WORKGROUP_SIZE_M;
+@@ -299,7 +307,11 @@
+ #else
+                     let dst_idx = dst_batch_offset + global_col * params.m + global_row;
+ #endif
++#ifdef BICORE_RELATIVE_BIAS
++                    dst[dst_idx] = store_val(acc, tn, tm) - projected_sink[params.offset_projected_sink + global_col];
++#else
+                     dst[dst_idx/VEC_SIZE] = store_val(acc, tn, tm);
++#endif
+                 }
+             }
+         }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2394,6 +2394,8 @@
+         ggml_webgpu_iq4_binned_pipeline_key, ggml_webgpu_iq4_binned_pipeline_key_hash>;
+     std::unique_ptr<iq4_binned_cache_type> optional_iq4_binned;
+     std::unique_ptr<dense_swiglu_cache_type> optional_q4_prefill_glu;
++    using relative_bias_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
++    std::unique_ptr<relative_bias_cache_type> optional_relative_bias;
+     using flash_gqa_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+     std::unique_ptr<flash_gqa_cache_type> optional_flash_gqa;
+     using rms_scale_mul_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t,
+@@ -4323,6 +4325,29 @@
+             pipeline = ggml_webgpu_create_pipeline(device, code, mask_f16 ? "add_cast_f16_mask_f16" : "add_cast_f16");
+         }
+         return pipeline;
++    }
++
++    webgpu_pipeline get_relative_bias_pipeline(bool & created) {
++        created = false;
++        require_healthy_device();
++        if (!optional_relative_bias) {
++            optional_relative_bias = std::make_unique<relative_bias_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_relative_bias->select(0u, true, [&] {
++                created = true;
++                const auto source = preprocessor.preprocess(wgsl_mul_mat_reg_tile, {
++                    "SRC0_INNER_TYPE=f32", "SRC1_INNER_TYPE=f32", "TYPE_F32", "MUL_ACC_FLOAT",
++                    "INIT_SRC0_SHMEM_FLOAT", "INIT_SRC1_SHMEM_FLOAT", "SCALAR",
++                    "TILE_M=4u", "TILE_N=4u", "TILE_K=8u", "WORKGROUP_SIZE_M=8u", "WORKGROUP_SIZE_N=8u",
++                    "BICORE_RELATIVE_BIAS",
++                });
++                return create_scoped_pipeline(source, "relative_bias_f32_k16");
++            }, [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional relative bias pipeline is terminal: %s", error.what());
++        }
+     }
+ 
+     webgpu_pipeline & get_fwht_1024_pipeline() {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -6708,6 +6708,7 @@
+ }
+ 
+ #include "ggml-webgpu-add-cast-f16.hpp"
++#include "ggml-webgpu-relative-bias.hpp"
+ 
+ // Returns the encoded command, or std::nullopt if the operation is a no-op
+ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
+@@ -6968,6 +6969,40 @@
+             return std::nullopt;
+     }
+ }
++
++class webgpu_relative_bias_graph_encoder {
++public:
++    explicit webgpu_relative_bias_graph_encoder(const ggml_cgraph & graph) : views(graph) {}
++
++    std::optional<webgpu_encoded_op> operator()(webgpu_context ctx, ggml_cgraph * graph, int index, int & count) {
++        if (relative_bias) {
++            if (index == relative_bias->projection) {
++                return std::nullopt;
++            }
++            if (index == relative_bias->terminal) {
++                auto encoded = webgpu_relative_bias::encode(ctx, *relative_bias);
++                relative_bias.reset();
++                return encoded;
++            }
++            // Keep the full graph's use counts and raw-view guard while limiting
++            // ordinary lookahead to the remaining nodes before the reserved op.
++            const int end = index < relative_bias->projection ? relative_bias->projection : relative_bias->terminal;
++            auto prefix = ggml_graph_view(graph, 0, end);
++            return ggml_webgpu_encode(ctx, &prefix, index, views, count);
++        }
++        if (graph->nodes[index]->op == GGML_OP_PAD) {
++            relative_bias = webgpu_relative_bias::start(ctx, *graph, index, views);
++            if (relative_bias || index >= graph->n_nodes) {
++                return std::nullopt;
++            }
++        }
++        return ggml_webgpu_encode(ctx, graph, index, views, count);
++    }
++
++private:
++    webgpu_fusion_view_sources views;
++    std::optional<webgpu_relative_bias::plan> relative_bias;
++};
+ 
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+ static void ggml_backend_webgpu_collect_profile_results(webgpu_context &                 ctx,
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-relative-bias.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-relative-bias.hpp
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-relative-bias.hpp
+@@ -0,0 +1,192 @@
++#pragma once
++
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++
++namespace webgpu_relative_bias {
++
++using namespace webgpu_checked_tensor_binding;
++
++constexpr uint32_t hidden = 2304;
++constexpr uint32_t width = 16;
++constexpr uint32_t heads = 24;
++constexpr uint32_t buckets = 1024;
++constexpr uint32_t rows = buckets + 1;
++constexpr uint32_t grid = (rows + 31) / 32;
++
++struct plan {
++    std::array<wgpu::BindGroupEntry, 4> entries;
++    std::array<uint32_t, 17> params;
++    webgpu_pipeline pipeline;
++    int projection;
++    int terminal;
++};
++
++static bool f32(const ggml_tensor * tensor, int64_t m, int64_t n) {
++    return shape(tensor, GGML_TYPE_F32, m, n);
++}
++
++static bool active(const ggml_tensor & node) {
++    return (node.flags & GGML_TENSOR_FLAG_COMPUTE) != 0;
++}
++
++// These are the single-token relative activation producers that can occur
++// between PAD and the projection in the normal DFS. None can consume the
++// K16/M1025/N24 projection in its own WebGPU fusion.
++static bool relative_input_stage(const ggml_tensor & node) {
++    switch (node.op) {
++        case GGML_OP_RESHAPE: return f32(&node, width, heads);
++        case GGML_OP_MUL_MAT:
++            // The relative input projection has no quantized activation scratch.
++            return !node.view_src && f32(&node, width * heads, 1) &&
++                   shape(node.src[0], GGML_TYPE_BF16, hidden, width * heads) && f32(node.src[1], hidden, 1) &&
++                   !ggml_get_src_scale(&node, 0) && !ggml_get_src_scale(&node, 1);
++        case GGML_OP_MUL:
++        case GGML_OP_L2_NORM:
++        case GGML_OP_SCALE: return f32(&node, width, heads);
++        default: return false;
++    }
++}
++
++static std::optional<plan> match(webgpu_context & ctx, const ggml_cgraph & graph, int start,
++                                webgpu_fusion_view_sources & views) {
++    const auto * pad = graph.nodes[start];
++    if (pad->op != GGML_OP_PAD || !active(*pad) || !f32(pad, width, rows) ||
++        !f32(pad->src[0], width, buckets) || pad->view_src ||
++        (pad->flags & (GGML_TENSOR_FLAG_INPUT | GGML_TENSOR_FLAG_OUTPUT))) {
++        return std::nullopt;
++    }
++    for (int i = 0; i <= 8; i++) {
++        if (ggml_get_op_params_i32(pad, i) != (i == 3 ? 1 : 0)) return std::nullopt;
++    }
++    const auto & caps = ctx->global_ctx->capabilities;
++    const auto & lim = caps.limits;
++    if (caps.supports_subgroup_matrix || lim.maxComputeWorkgroupSizeX < 64 ||
++        lim.maxComputeInvocationsPerWorkgroup < 64 || lim.maxComputeWorkgroupStorageSize < 1024 ||
++        lim.maxComputeWorkgroupsPerDimension < grid || lim.maxStorageBuffersPerShaderStage < 4 ||
++        lim.maxBindingsPerBindGroup < 5 || lim.maxUniformBuffersPerShaderStage < 1 ||
++        ctx->param_arena.slot_size < 80 || ctx->param_arena.slot_size > lim.maxUniformBufferBindingSize) {
++        return std::nullopt;
++    }
++
++    int projection = start + 1;
++    while (projection < graph.n_nodes && projection - start <= 8 &&
++           relative_input_stage(*graph.nodes[projection])) {
++        ++projection;
++    }
++    if (projection >= graph.n_nodes || projection - start > 8) return std::nullopt;
++    const auto * dot = graph.nodes[projection];
++    if (dot->op != GGML_OP_MUL_MAT || !active(*dot) || dot->src[0] != pad ||
++        !f32(dot, rows, heads) || !f32(dot->src[1], width, heads) || ggml_get_src_scale(dot, 0) ||
++        ggml_get_src_scale(dot, 1) || dot->view_src ||
++        (dot->flags & (GGML_TENSOR_FLAG_INPUT | GGML_TENSOR_FLAG_OUTPUT))) {
++        return std::nullopt;
++    }
++
++    int terminal = projection + 1;
++    if (terminal >= graph.n_nodes) return std::nullopt;
++    const ggml_tensor * intervening_sink = nullptr;
++    const auto * following = graph.nodes[terminal];
++    if (following->op == GGML_OP_MUL_MAT) {
++        if (terminal + 2 >= graph.n_nodes || !active(*following) || following->view_src || !f32(following, heads, 1) ||
++            !shape(following->src[0], GGML_TYPE_BF16, hidden, heads) || !f32(following->src[1], hidden, 1) ||
++            ggml_get_src_scale(following, 0) || ggml_get_src_scale(following, 1)) {
++            return std::nullopt;
++        }
++        intervening_sink = following;
++        terminal += 2;
++    }
++    const auto * dst = graph.nodes[terminal];
++    const auto * sink = dst->src[1];
++    if (dst->op != GGML_OP_SUB || !active(*dst) || dst->src[0] != dot || dst->view_src ||
++        !f32(dst, rows, heads) || !f32(sink, 1, heads) || sink->op != GGML_OP_RESHAPE ||
++        sink->view_offs || sink->view_src != sink->src[0] || !f32(sink->src[0], heads, 1) ||
++        (intervening_sink && (graph.nodes[terminal - 1] != sink || sink->src[0] != intervening_sink))) {
++        return std::nullopt;
++    }
++    const std::array<int, 3> fused{start, projection, terminal};
++    const std::array<ggml_op, 3> ops{GGML_OP_PAD, GGML_OP_MUL_MAT, GGML_OP_SUB};
++    if (views.contains(pad) || views.contains(dot) ||
++        !ggml_can_fuse_subgraph_ext(&graph, fused.data(), fused.size(), ops.data(), &fused.back(), 1)) {
++        return std::nullopt;
++    }
++
++    std::array<buffer_facts, 8> facts{};
++    binding table, q, out, sink_value, old_pad, old_projection;
++    if (!get_binding(ctx, pad->src[0], facts, table) || !get_binding(ctx, dot->src[1], facts, q) ||
++        !get_binding(ctx, dst, facts, out) || !get_binding(ctx, sink, facts, sink_value) ||
++        !get_binding(ctx, pad, facts, old_pad) || !get_binding(ctx, dot, facts, old_projection)) {
++        return std::nullopt;
++    }
++    if (bindings_overlap(out, table) || bindings_overlap(out, q) || bindings_overlap(out, sink_value) ||
++        bindings_overlap(table, q) || bindings_overlap(table, sink_value) || bindings_overlap(q, sink_value) ||
++        bindings_overlap(old_pad, table) || bindings_overlap(old_pad, q) ||
++        (!intervening_sink && bindings_overlap(old_pad, sink_value)) ||
++        bindings_overlap(old_projection, q) || bindings_overlap(old_projection, table) ||
++        bindings_overlap(old_projection, sink_value)) {
++        return std::nullopt;
++    }
++    // On the unmodified DFS the sink can overwrite the dead PAD allocation.
++    // It must not overwrite Rcur, which will now be read at the SUB position.
++    if (intervening_sink) {
++        binding sink_weights, sink_input;
++        if (!get_binding(ctx, intervening_sink->src[0], facts, sink_weights) ||
++            !get_binding(ctx, intervening_sink->src[1], facts, sink_input) ||
++            bindings_overlap(old_pad, sink_weights) || bindings_overlap(old_pad, sink_input) ||
++            bindings_overlap(old_projection, sink_weights) || bindings_overlap(old_projection, sink_input)) {
++            return std::nullopt;
++        }
++    }
++    // Removing PAD must not alter any producer that still precedes the
++    // original projection, including distinct views of the same GPU buffer.
++    for (int i = start + 1; i < projection; ++i) {
++        const auto * producer = graph.nodes[i];
++        for (const auto * input : producer->src) {
++            binding input_binding;
++            if (input && (!get_binding(ctx, input, facts, input_binding) || bindings_overlap(old_pad, input_binding))) {
++                return std::nullopt;
++            }
++        }
++        binding produced;
++        if (!get_binding(ctx, producer, facts, produced) || bindings_overlap(old_pad, produced) ||
++            bindings_overlap(table, produced)) {
++            return std::nullopt;
++        }
++    }
++
++    plan result{};
++    result.projection = projection;
++    result.terminal = terminal;
++    result.entries = {
++        ggml_webgpu_make_bind_group_entry(0, table.buffer, table.offset, table.size),
++        ggml_webgpu_make_bind_group_entry(1, q.buffer, q.offset, q.size),
++        ggml_webgpu_make_bind_group_entry(2, out.buffer, out.offset, out.size),
++        ggml_webgpu_make_bind_group_entry(3, sink_value.buffer, sink_value.offset, sink_value.size),
++    };
++    result.params = {table.element_offset, q.element_offset, out.element_offset, rows, heads, width,
++                     width, width, width * rows, width * heads, width * rows, width * heads,
++                     1, 1, 1, 1, sink_value.element_offset};
++    return result;
++}
++
++static std::optional<plan> start(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                 webgpu_fusion_view_sources & views) {
++    auto result = match(ctx, graph, index, views);
++    if (!result) return std::nullopt;
++    bool created = false;
++    auto pipeline = ctx->shader_lib->get_relative_bias_pipeline(created);
++    if (created) views.invalidate();
++    if (!pipeline.pipeline) return std::nullopt;
++    if (created) {
++        if (index >= graph.n_nodes) return std::nullopt;
++        result = match(ctx, graph, index, views);
++        if (!result) return std::nullopt;
++    }
++    result->pipeline = std::move(pipeline);
++    return result;
++}
++
++static webgpu_encoded_op encode(webgpu_context & ctx, const plan & candidate) {
++    return ggml_backend_webgpu_build(ctx, candidate.pipeline, candidate.params, candidate.entries, grid);
++}
++
++} // namespace webgpu_relative_bias

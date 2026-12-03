@@ -2112,6 +2112,33 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-relative-bias.patch',
+    target: 'llama-webgpu',
+    reason: 'Fuse the closed F32 relative-bias decode projection and sink subtraction.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-relative-bias.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-relative-bias-host-normal.patch',
+    target: 'llama-webgpu',
+    reason: 'Use the shared relative-bias encoder in the normal graph wrapper.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+    modes: ['normal'],
+  },
+  {
+    file: 'ggml-webgpu-relative-bias-host-profile.patch',
+    target: 'llama-webgpu',
+    reason: 'Use the shared relative-bias encoder in the profile graph wrapper.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+    modes: ['profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

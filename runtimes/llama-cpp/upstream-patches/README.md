@@ -3387,6 +3387,26 @@ when the upstream kernel provides an equivalent column layout.
   numerical parity across prefill and generation. Remove the patches and
   generated shader entry together when upstream covers these contracts.
 
+## Fused relative-bias projection for decode
+
+- **Patches** `ggml-webgpu-relative-bias.patch` and its normal and
+  profile host adapters against llama.cpp `ee4671584c`.
+- **Scope** On the scalar WebGPU register-tile path, fuse the F32
+  K16 projection from 1,024 relative-position buckets and the following
+  24-head sink subtraction. Read the original table and stage its appended
+  row as zero. Keep the existing sink producer and graph order.
+- **Contract** Check that the skipped PAD and projection are private to
+  the fused operation. Check device ownership, binding limits and physical
+  ranges, including live inputs that the delayed dispatch still needs.
+  Preserve F16 staging and F32 accumulation and subtraction. Reuse the
+  original GPU buffer and reserve no new graph storage. Unsupported
+  layouts and recoverable pipeline rejection use the original operations.
+- **Validation and removal** Exercise both host adapters, buffer reuse
+  hazards, exposed intermediate outputs and optional pipeline rejection.
+  Compare the emitted WGSL with the original sequence in a software
+  WebGPU replay. Remove when upstream supplies an equivalent decode
+  projection with checked lifetime and numerical behavior.
+
 ## Packed positions for relative attention prefill
 
 - **Patches** `ggml-webgpu-indexed-relative-positions.patch` and
