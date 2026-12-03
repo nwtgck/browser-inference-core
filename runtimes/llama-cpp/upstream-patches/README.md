@@ -3712,6 +3712,21 @@ when the upstream kernel provides an equivalent column layout.
   across every boundary with independent dequantization. Remove when upstream
   supports equivalent binding windows for these banks.
 
+## Split bindings for IQ1_M expert banks
+
+- **Patch** `ggml-webgpu-indexed-iq1-m-weight-windows.patch` against llama.cpp
+  `ee4671584c`. Applies to normal and profile WebGPU builds.
+- **Scope** Admit K2304 × M2304 × E128 IQ1_M weights to the existing
+  two- and three-binding indexed paths. The 141.75 MiB bank fits in two
+  bindings at a 128 MiB per-binding limit.
+- **Contract** Reuse the aligned word loader and disjoint ranges of one
+  GPUBuffer. The entire bank must fit the buffer limit. Keep the existing
+  ownership, resource and precision checks and the single-binding route.
+- **Validation and removal** Check placement, dispatch and binding boundaries
+  for decode and prefill. Compare the generated kernels across each boundary
+  with independent dequantization. Remove when upstream admits these banks to
+  equivalent binding windows.
+
 ## Output-row vectors for full IQ3 expert prefill batches
 
 - **Patch** `ggml-webgpu-iq3-prefill-row-vectors.patch` against llama.cpp

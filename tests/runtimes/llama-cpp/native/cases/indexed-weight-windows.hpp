@@ -21,7 +21,8 @@ constexpr uint64_t alignment = 256;
 constexpr uint64_t storage_cap = 128 * 1024 * 1024;
 
 static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = true, bool indirect = false,
-                          uint32_t workgroup_storage = 32768, uint64_t binding_cap = storage_cap) {
+                          uint32_t workgroup_storage = 32768, uint64_t binding_cap = storage_cap,
+                          uint32_t fixed_subgroup_width = 0) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     gpu.type.iface.get_name = ggml_backend_webgpu_buffer_type_get_name;
     transfer_cases::Memory memory(ggml_init({128 * 1024, nullptr, true}), ggml_free);
@@ -33,8 +34,8 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     limits.maxStorageBufferBindingSize = binding_cap;
     limits.maxComputeWorkgroupStorageSize = workgroup_storage;
     caps.supports_subgroups = subgroups;
-    caps.min_subgroup_size = 8;
-    caps.max_subgroup_size = 32;
+    caps.min_subgroup_size = fixed_subgroup_width ? fixed_subgroup_width : 8;
+    caps.max_subgroup_size = fixed_subgroup_width ? fixed_subgroup_width : 32;
     using phase = webgpu_global_context_struct::indexed_live_grid_phase;
     if (indirect) {
         wgpu::BufferDescriptor descriptor{};
@@ -123,6 +124,14 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
         BICORE_CHECK(ggml_backend_tensor_alloc(storage.back().get(), tensor, base + alignment) == GGML_STATUS_SUCCESS);
     }
     BICORE_CHECK(ggml_backend_dev_supports_op(&gpu.device, output));
+    if (shape.type == GGML_TYPE_IQ1_M) {
+        BICORE_CHECK(!storage_policy.supports(&gpu.device, output));
+        auto * weight_handle = ggml_webgpu_tensor_buf(weights).Get();
+        const uint64_t physical_size = weight_handle->logical_size;
+        weight_handle->logical_size = alignment + plan->total() - 1;
+        BICORE_CHECK(!ggml_backend_dev_supports_op(&gpu.device, output));
+        weight_handle->logical_size = physical_size;
+    }
     auto * graph = ggml_new_graph_custom(memory.get(), 16, false);
     ggml_build_forward_expand(graph, output);
     commands = {};
@@ -191,13 +200,20 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     BICORE_CHECK((shader.name.find("_stream_columns") != std::string::npos) == stream_columns);
     BICORE_CHECK((shader.name.find("_row_vectors") != std::string::npos) == ((iq2 || iq3) && tokens == 128));
     if (tokens == 1) {
-        BICORE_CHECK((shader.name.find("_independent_sg32") != std::string::npos) == subgroups);
-        const uint32_t rows_per_group = subgroups ? 16 : 4;
+        const bool independent = subgroups && (shape.type != GGML_TYPE_IQ1_M || fixed_subgroup_width != 0);
+        const uint32_t independent_width = independent ? caps.max_subgroup_size : 0;
+        if (independent_width) {
+            BICORE_CHECK(shader.name.find("_independent_sg" + std::to_string(independent_width) + "_wg128") !=
+                         std::string::npos);
+        } else {
+            BICORE_CHECK(shader.name.find(subgroups ? "_sg_reduce" : "_wg_reduce") != std::string::npos);
+        }
+        const uint32_t rows_per_group = independent_width ? 4 * (128 / independent_width) : 4;
         BICORE_CHECK(main_dispatch.x == CEIL_DIV(shape.m, rows_per_group) * shape.selected);
     } else if (shape.type == GGML_TYPE_Q4_0 && shape.k == 2816 && tokens == 128) {
         BICORE_CHECK(shader.name.find("_tk64_tm8") != std::string::npos);
         BICORE_CHECK(main_dispatch.x == 3432);
-    } else if (shape.type == GGML_TYPE_IQ4_NL || shape.type == GGML_TYPE_NVFP4) {
+    } else if (shape.type == GGML_TYPE_IQ4_NL || shape.type == GGML_TYPE_NVFP4 || shape.type == GGML_TYPE_IQ1_M) {
         BICORE_CHECK(shader.name.find(workgroup_storage == 16384 ? "_tm10" : "_tm16") != std::string::npos);
         if (shape.type == GGML_TYPE_NVFP4) {
             BICORE_CHECK(shader.name.find("_acc_f32") != std::string::npos);
@@ -242,6 +258,19 @@ static void all() {
     check_encoded(iq3_s_three, 14);
     check_encoded(iq3_s_three, 14, true, true, 10496);
     check_encoded(iq3_s_three, 128, true, true);
+
+    constexpr Shape iq1_m_two{GGML_TYPE_IQ1_M, 2304, 2304, 128, 8, 1, 64, 1};
+    constexpr Shape iq1_m_three{GGML_TYPE_IQ1_M, 2304, 2304, 128, 8, 1, 43, 2};
+    for (const auto & [shape, cap] :
+         {std::pair{iq1_m_two, storage_cap}, std::pair{iq1_m_three, uint64_t{48} * 1024 * 1024}}) {
+        check_encoded(shape, 1, true, false, 32768, cap, 16);
+        check_encoded(shape, 1, true, false, 32768, cap, 32);
+        check_encoded(shape, 1, true, false, 32768,
+                      cap); // A device advertising 8–32 falls back to cooperative reduction.
+        check_encoded(shape, 14, true, true, 32768, cap);
+        check_encoded(shape, 128, true, true, 32768, cap);
+    }
+    check_encoded(iq1_m_two, 1, false);
 }
 
 } // namespace indexed_weight_window_cases

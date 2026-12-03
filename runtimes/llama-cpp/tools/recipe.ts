@@ -2098,6 +2098,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-indexed-iq1-m-weight-windows.patch',
+    target: 'llama-webgpu',
+    reason: 'Keep complete IQ1_M expert banks on devices with a smaller per-binding storage limit.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
