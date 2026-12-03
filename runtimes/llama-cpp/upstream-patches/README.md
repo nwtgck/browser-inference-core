@@ -3427,6 +3427,28 @@ when the upstream kernel provides an equivalent column layout.
   WebGPU replay. Remove when upstream supplies an equivalent decode
   projection with checked lifetime and numerical behavior.
 
+## Fused sigmoid, bias and expert sort for decode
+
+- **Patch** `ggml-webgpu-router-sort.patch` against llama.cpp `ff37ac728e`.
+  Applies to normal and GPU-profile builds.
+- **Scope** Fuse F32 sigmoid, same-shape bias addition and descending argsort
+  for a single token and 128 experts. The probability reshape for routing
+  weights may appear between the sigmoid and bias addition.
+- **Contract** Store the unbiased probabilities for their other graph
+  consumers and sort all 128 indices with the original bitonic comparisons.
+  Match the stock network size, including its padded stages. Check the
+  skipped addition for raw views and external readers, including across
+  an optional pipeline wait. Use the same live-reader check for the
+  preceding relative-bias fusion. Accept separate
+  probability storage or an exact in-place range, with checked non-overlap
+  for the other bindings. Keep the original operations when the device
+  limits, graph or pipeline do not admit fusion.
+- **Validation and removal** Check both storage layouts, the two live outputs,
+  external readers, aliasing and rejected pipelines. Check cold and warm
+  fallback after an input edge changes during compilation. Compare the exact
+  output indices and probability values with the ordinary sequence in
+  software WebGPU. Remove when upstream provides equivalent fusion.
+
 ## Packed positions for relative attention prefill
 
 - **Patches** `ggml-webgpu-indexed-relative-positions.patch` and

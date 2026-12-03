@@ -26,6 +26,7 @@
 #include "cases/q4-geglu.hpp"
 #include "cases/q4-prefill-geglu.hpp"
 #include "cases/relative-bias.hpp"
+#include "cases/router-sigmoid-bias-sort.hpp"
 #include "cases/rms-scale-mul.hpp"
 #include "cases/rms-mul-add.hpp"
 #include "cases/q8-sigmoid-mul.hpp"
@@ -59,6 +60,7 @@ int main() {
     q4_geglu_cases::all();
     q4_prefill_geglu_cases::all();
     relative_bias_cases::all();
+    router_sigmoid_bias_sort_cases::all();
     rms_scale_mul_cases::all();
     rms_mul_add_cases::all({});
     q8_sigmoid_mul_cases::all();

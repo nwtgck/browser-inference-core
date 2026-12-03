@@ -2148,6 +2148,20 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
     modes: ['profile'],
   },
+  {
+    file: 'ggml-webgpu-router-sort.patch',
+    target: 'llama-webgpu',
+    reason: 'Fuse single-token router sigmoid, bias and full descending expert sort.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-relative-bias.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-router-sort.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

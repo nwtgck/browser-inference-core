@@ -6,6 +6,8 @@ enum class Test {
     preexpanded,
     split,
     raw_reader,
+    cold_pad_consumer,
+    cold_projection_consumer,
     exposed,
     rcur_alias,
     table_alias,
@@ -20,6 +22,7 @@ static void run(Test test, bool tau = false) {
     constexpr std::string_view fused_name = "relative_bias_f32_k16";
     const bool preexpanded = test == Test::preexpanded || test == Test::precomputed_sink_alias;
     const bool fused = test == Test::normal || test == Test::preexpanded;
+    const bool cold_consumer = test == Test::cold_pad_consumer || test == Test::cold_projection_consumer;
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     auto & ctx = *gpu.context;
     auto & global = *ctx.global_ctx;
@@ -84,6 +87,17 @@ static void run(Test test, bool tau = false) {
         ggml_build_forward_expand(graph, ggml_dup(m, reader));
         BICORE_CHECK(reader->view_src == projection && ggml_hash_contains(&graph->visited_hash_set, reader));
     }
+    ggml_tensor * copy = nullptr;
+    ggml_tensor * observed = nullptr;
+    if (cold_consumer) {
+        observed = test == Test::cold_pad_consumer ? padded : projection;
+        auto * input = ggml_new_tensor_2d(m, GGML_TYPE_F32, observed->ne[0], observed->ne[1]);
+        ggml_set_input(input);
+        copy = ggml_dup(m, input);
+        ggml_set_output(copy);
+        ggml_build_forward_expand(graph, copy);
+        on_wait_once = [&] { copy->src[0] = observed; };
+    }
     const auto allocator =
         std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)>(ggml_gallocr_new(&gpu.type), ggml_gallocr_free);
     BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator.get(), graph));
@@ -146,9 +160,13 @@ static void run(Test test, bool tau = false) {
     } else {
         compute(*graph);
     }
+    if (cold_consumer) {
+        BICORE_CHECK(!on_wait_once && copy->src[0] == observed);
+        compute(*graph);
+    }
     resources.before_compute_pipeline_create = {};
     commands.on_direct_dispatch = {};
-    BICORE_CHECK(attempts == (fused || test == Test::rejected_pipeline ? 1 : 0));
+    BICORE_CHECK(attempts == (fused || cold_consumer || test == Test::rejected_pipeline ? 1 : 0));
     BICORE_CHECK(pad == !fused && mat == !fused && subtract == !fused);
     BICORE_CHECK(matched_table == (fused ? 1 : 0));
     BICORE_CHECK(commands.dispatches.size() == commands.executed);
@@ -166,9 +184,9 @@ static void all() {
     run(Test::normal);
     run(Test::normal, true);
     run(Test::preexpanded, true);
-    for (const auto test :
-         {Test::split, Test::raw_reader, Test::exposed, Test::rcur_alias, Test::table_alias,
-          Test::precomputed_sink_alias, Test::quantized_prefix, Test::low_bindings, Test::rejected_pipeline}) {
+    for (const auto test : {Test::split, Test::raw_reader, Test::cold_pad_consumer, Test::cold_projection_consumer,
+                            Test::exposed, Test::rcur_alias, Test::table_alias, Test::precomputed_sink_alias,
+                            Test::quantized_prefix, Test::low_bindings, Test::rejected_pipeline}) {
         run(test, true);
     }
 }

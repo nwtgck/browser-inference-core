@@ -235,12 +235,20 @@ static void router_tail_graph(bool natural, RouterDenominator denominator, Route
     BICORE_CHECK(natural ? allocator && ggml_gallocr_alloc_graph(allocator.get(), graph) : bool(storage));
 
     const bool fused = alias != RouterAlias::sum && (clamp || denominator == RouterDenominator::epsilon);
-    const unsigned dispatches = fused ? 6u : 9u;
+    // With natural allocation, ADD can reuse the bias buffer. The sort fusion
+    // preserves the original path for this overlapping intermediate.
+    const size_t tail_dispatch_index = natural ? 3 : 1;
+    const unsigned dispatches = (fused ? 3u : 6u) + tail_dispatch_index;
     const auto compute = [&](ggml_cgraph * view, unsigned expected) {
         commands = {};
         readback = {};
         BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, view) == GGML_STATUS_SUCCESS);
         ggml_backend_synchronize(&gpu.backend);
+        if (commands.dispatches.size() != expected) {
+            std::cerr << "router tail natural=" << natural << " denominator=" << int(denominator)
+                      << " alias=" << int(alias) << " expected=" << expected << " actual=" << commands.dispatches.size()
+                      << '\n';
+        }
         BICORE_CHECK(commands.dispatches.size() == expected);
     };
     if (alias != RouterAlias::none) {
@@ -251,18 +259,18 @@ static void router_tail_graph(bool natural, RouterDenominator denominator, Route
     if (!fused)
         return;
 
-    // The three upstream operations still encode separately. Natural allocation
-    // reuses the probabilities for the weights, exercising the overlap path.
+    // Natural allocation also reuses the probabilities for the weights,
+    // exercising the tail shader's overlap path.
     const auto pipeline = gpu.context->shader_lib->get_router_tail_pipeline(1024, natural, !clamp);
     const auto sibling = gpu.context->shader_lib->get_router_tail_pipeline(1024, natural, clamp);
-    const auto & dispatch = commands.dispatches[3];
+    const auto & dispatch = commands.dispatches[tail_dispatch_index];
     BICORE_CHECK(pipeline.pipeline.Get() && sibling.pipeline.Get() &&
                  pipeline.pipeline.Get() != sibling.pipeline.Get());
     BICORE_CHECK(dispatch.pipeline == pipeline.pipeline.Get()->id && dispatch.x == 1 && dispatch.y == 1 &&
                  dispatch.z == 1);
     if (!clamp) {
         const auto & arena = gpu.context->param_arena;
-        const size_t offset = 3 * arena.slot_stride + 8 * sizeof(uint32_t);
+        const size_t offset = tail_dispatch_index * arena.slot_stride + 8 * sizeof(uint32_t);
         const std::array expected{scale, epsilon};
         const auto upload = std::find_if(commands.writes.begin(), commands.writes.end(), [&](const auto & write) {
             return write.buffer == arena.buffer.Get() && write.offset == 0 &&
