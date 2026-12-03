@@ -2648,6 +2648,21 @@ transpose with equivalent precision and dispatch behavior.
   nonaligned data, and the extremes of the packed inputs. Remove when
   upstream's generic Wasm CPU configuration provides an equivalent dot.
 
+## Wasm SIMD IQ3_S CPU dot
+
+- **Patch** `ggml-wasm-iq3-s-dot.patch` against llama.cpp `7dca4a8daa`,
+  after `ggml-wasm-q4-k-dot.patch`.
+- **Scope** Specialize the generic CPU IQ3_S by Q8_K dot for standard
+  SIMD128 without fast math. Other configurations keep the generic loop.
+- **Contract** Use the existing IQ3_S codebook, expand its sign bits into
+  vector lanes, and sum each scaled group in signed 32-bit integers. Keep
+  the per-block floating-point multiply and accumulation order, tensor
+  layouts, and graph workspace.
+- **Validation and removal** Compare packed dots and complete dense and
+  indexed GGML outputs in Wasm32 and Wasm64 with the prior implementation.
+  Remove when upstream's generic Wasm CPU configuration provides an
+  equivalent dot.
+
 ## Indexed Q2_0 decode subgroups
 
 - **Patch** `ggml-webgpu-indexed-q2-subgroup-matvec.patch` against llama.cpp

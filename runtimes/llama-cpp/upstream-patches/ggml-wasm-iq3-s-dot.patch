@@ -1,0 +1,63 @@
+diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
+--- a/ggml/src/ggml-cpu/quants.c
++++ b/ggml/src/ggml-cpu/quants.c
+@@ -1504,6 +1504,28 @@
+     *s = 0.25f * sumf;
+ }
+ 
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++static inline v128_t ggml_wasm_iq3_s_dot_16(const uint8_t * qs, unsigned high,
++                                          unsigned signs, const int8_t * q8) {
++    // Four 9-bit indices select four consecutive groups of four weights.
++    const v128_t grid = wasm_i32x4_make(
++        iq3s_grid[qs[0] | ((high & 1) << 8)],
++        iq3s_grid[qs[1] | ((high & 2) << 7)],
++        iq3s_grid[qs[2] | ((high & 4) << 6)],
++        iq3s_grid[qs[3] | ((high & 8) << 5)]);
++    const v128_t bits = wasm_i8x16_make(1, 2, 4, 8, 16, 32, 64, -128, 1, 2, 4, 8, 16, 32, 64, -128);
++    const v128_t packed = wasm_i32x4_splat(signs);
++    // Each sign byte supplies eight successive lanes.
++    const v128_t flags = wasm_i8x16_shuffle(packed, packed, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1);
++    const v128_t negative = wasm_i8x16_ne(wasm_v128_and(flags, bits), wasm_i8x16_splat(0));
++    const v128_t weight = wasm_i8x16_sub(wasm_v128_xor(grid, negative), negative);
++    const v128_t value = wasm_v128_load(q8);
++    return wasm_i32x4_add(
++        wasm_i32x4_dot_i16x8(wasm_i16x8_extend_low_i8x16(weight), wasm_i16x8_extend_low_i8x16(value)),
++        wasm_i32x4_dot_i16x8(wasm_i16x8_extend_high_i8x16(weight), wasm_i16x8_extend_high_i8x16(value)));
++}
++#endif
++
+ void ggml_vec_dot_iq3_s_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+     assert(n % QK_K == 0);
+     assert(nrc == 1);
+@@ -1520,6 +1542,22 @@
+     float sumf = 0.f;
+     for (int i = 0; i < nb; ++i) {
+         const float d = GGML_CPU_FP16_TO_FP32(x[i].d) * y[i].d;
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++        v128_t sums = wasm_i32x4_splat(0);
++        for (int group = 0; group < QK_K / 32; ++group) {
++            const uint8_t * qs = x[i].qs + 8 * group;
++            const unsigned high = x[i].qh[group];
++            const uint8_t * signs = x[i].signs + 4 * group;
++            const int8_t * q8 = y[i].qs + 32 * group;
++            const v128_t low = ggml_wasm_iq3_s_dot_16(qs, high, signs[0] | (signs[1] << 8), q8);
++            const v128_t upper = ggml_wasm_iq3_s_dot_16(qs + 4, high >> 4, signs[2] | (signs[3] << 8), q8 + 16);
++            const int scale = 2 * ((x[i].scales[group / 2] >> (4 * (group % 2))) & 15) + 1;
++            sums = wasm_i32x4_add(sums, wasm_i32x4_mul(wasm_i32x4_add(low, upper), wasm_i32x4_splat(scale)));
++        }
++        sums = wasm_i32x4_add(sums, wasm_i32x4_shuffle(sums, sums, 2, 3, 0, 1));
++        sums = wasm_i32x4_add(sums, wasm_i32x4_shuffle(sums, sums, 1, 0, 3, 2));
++        const int32_t bsum = wasm_i32x4_extract_lane(sums, 0);
++#else
+         const uint8_t * GGML_RESTRICT qs = x[i].qs;
+         const uint8_t * GGML_RESTRICT qh = x[i].qh;
+         const uint8_t * GGML_RESTRICT signs = x[i].signs;
+@@ -1555,6 +1593,7 @@
+             signs += 4;
+             bsum += sumi * ls2;
+         }
++#endif
+         sumf += d * bsum;
+     }
+     *s = sumf;
