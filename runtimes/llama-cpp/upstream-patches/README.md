@@ -2632,6 +2632,22 @@ transpose with equivalent precision and dispatch behavior.
   products that consume Q8_K. Remove when upstream provides equivalent
   SIMD conversion in the generic Wasm CPU configuration.
 
+## Wasm SIMD Q4_K CPU dot
+
+- **Patch** `ggml-wasm-q4-k-dot.patch` against llama.cpp `7dca4a8daa`,
+  after `ggml-wasm-q8-k-quantize.patch`.
+- **Scope** Specialize the existing generic CPU Q4_K by Q8_K dot for
+  standard SIMD128 without fast math. Continue to use the generic
+  implementation on other configurations.
+- **Contract** Decode the nibbles in registers and combine the four
+  products assigned to each of the original eight lanes before widening.
+  Preserve scale and minimum correction, floating-point accumulation order,
+  tensor layouts, and graph workspace.
+- **Validation and removal** Compare complete dense and indexed GGML
+  product outputs in Wasm32 and Wasm64, including multiple block widths,
+  nonaligned data, and the extremes of the packed inputs. Remove when
+  upstream's generic Wasm CPU configuration provides an equivalent dot.
+
 ## Indexed Q2_0 decode subgroups
 
 - **Patch** `ggml-webgpu-indexed-q2-subgroup-matvec.patch` against llama.cpp

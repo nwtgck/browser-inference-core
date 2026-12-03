@@ -2209,6 +2209,11 @@ export const wasmCpuPatches: readonly Patch[] = [{
   target: 'llama',
   reason: 'Vectorize the generic CPU Q8_K activation conversion with standard Wasm SIMD.',
   files: ['ggml/src/ggml-cpu/quants.c'],
+}, {
+  file: 'ggml-wasm-q4-k-dot.patch',
+  target: 'llama',
+  reason: 'Compute Q4_K by Q8_K generic CPU dots directly from packed weights using Wasm SIMD.',
+  files: ['ggml/src/ggml-cpu/quants.c'],
 }];
 
 export function mtmdPatches({ mode }: { mode: 'cpu' | 'webgpu' }): Patch[] {

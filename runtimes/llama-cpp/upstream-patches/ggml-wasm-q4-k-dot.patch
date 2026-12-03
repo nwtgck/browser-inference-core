@@ -1,0 +1,88 @@
+diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
+--- a/ggml/src/ggml-cpu/quants.c
++++ b/ggml/src/ggml-cpu/quants.c
+@@ -1084,16 +1084,25 @@
+     const uint8_t * scales = (const uint8_t*)&utmp[0];
+     const uint8_t * mins   = (const uint8_t*)&utmp[2];
+ 
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++    const v128_t nibble_mask = wasm_i8x16_splat(0x0f);
++    v128_t sums_lo = wasm_f32x4_splat(0.0f);
++    v128_t sums_hi = sums_lo;
++
++#else
+     int8_t  aux8[QK_K];
+     int16_t aux16[8];
+     float   sums [8];
+     int32_t aux32[8];
+     memset(sums, 0, 8*sizeof(float));
+ 
++#endif
++
+     float sumf = 0;
+     for (int i = 0; i < nb; ++i) {
+         const uint8_t * GGML_RESTRICT q4 = x[i].qs;
+         const  int8_t * GGML_RESTRICT q8 = y[i].qs;
++#if !defined(__wasm_simd128__) || defined(__FAST_MATH__)
+         memset(aux32, 0, 8*sizeof(int32_t));
+         int8_t * GGML_RESTRICT a = aux8;
+         for (int j = 0; j < QK_K/64; ++j) {
+@@ -1102,6 +1111,7 @@
+             for (int l = 0; l < 32; ++l) a[l] = (int8_t)(q4[l]  >> 4);
+             a += 32; q4 += 32;
+         }
++#endif
+         memcpy(utmp, x[i].scales, 12);
+         utmp[3] = ((utmp[2] >> 4) & kmask2) | (((utmp[1] >> 6) & kmask3) << 4);
+         const uint32_t uaux = utmp[1] & kmask1;
+@@ -1111,6 +1121,34 @@
+ 
+         int sumi = 0;
+         for (int j = 0; j < QK_K/16; ++j) sumi += y[i].bsums[j] * mins[j/2];
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++        v128_t acc_lo = wasm_i32x4_splat(0);
++        v128_t acc_hi = acc_lo;
++        for (int group = 0; group < QK_K / 64; ++group) {
++            const v128_t packed0 = wasm_v128_load(q4 + 32 * group);
++            const v128_t packed1 = wasm_v128_load(q4 + 32 * group + 16);
++            for (int half = 0; half < 2; ++half) {
++                const v128_t q4_0 = half == 0 ? wasm_v128_and(packed0, nibble_mask) : wasm_u8x16_shr(packed0, 4);
++                const v128_t q4_1 = half == 0 ? wasm_v128_and(packed1, nibble_mask) : wasm_u8x16_shr(packed1, 4);
++                const int offset = 64 * group + 32 * half;
++                const v128_t q8_0 = wasm_v128_load(q8 + offset);
++                const v128_t q8_1 = wasm_v128_load(q8 + offset + 16);
++                // Fold the products for each of the eight original accumulation lanes.
++                // Four signed 8-bit activations times a nibble fit in signed 16 bits.
++                const v128_t prod0 = wasm_i16x8_add(wasm_i16x8_extmul_low_i8x16(q4_0, q8_0),
++                                                    wasm_i16x8_extmul_high_i8x16(q4_0, q8_0));
++                const v128_t prod1 = wasm_i16x8_add(wasm_i16x8_extmul_low_i8x16(q4_1, q8_1),
++                                                    wasm_i16x8_extmul_high_i8x16(q4_1, q8_1));
++                const v128_t products = wasm_i16x8_add(prod0, prod1);
++                const v128_t scale = wasm_i32x4_splat(scales[2 * group + half]);
++                acc_lo = wasm_i32x4_add(acc_lo, wasm_i32x4_mul(scale, wasm_i32x4_extend_low_i16x8(products)));
++                acc_hi = wasm_i32x4_add(acc_hi, wasm_i32x4_mul(scale, wasm_i32x4_extend_high_i16x8(products)));
++            }
++        }
++        const v128_t d = wasm_f32x4_splat(GGML_CPU_FP16_TO_FP32(x[i].d) * y[i].d);
++        sums_lo = wasm_f32x4_add(sums_lo, wasm_f32x4_mul(d, wasm_f32x4_convert_i32x4(acc_lo)));
++        sums_hi = wasm_f32x4_add(sums_hi, wasm_f32x4_mul(d, wasm_f32x4_convert_i32x4(acc_hi)));
++#else
+         a = aux8;
+         int is = 0;
+         for (int j = 0; j < QK_K/32; ++j) {
+@@ -1130,9 +1168,15 @@
+         }
+         const float d = GGML_CPU_FP16_TO_FP32(x[i].d) * y[i].d;
+         for (int l = 0; l < 8; ++l) sums[l] += d * aux32[l];
++#endif
+         const float dmin = GGML_CPU_FP16_TO_FP32(x[i].dmin) * y[i].d;
+         sumf -= dmin * sumi;
+     }
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++    float sums[8];
++    wasm_v128_store(sums, sums_lo);
++    wasm_v128_store(sums + 4, sums_hi);
++#endif
+     for (int l = 0; l < 8; ++l) sumf += sums[l];
+     *s = sumf;
+ }
