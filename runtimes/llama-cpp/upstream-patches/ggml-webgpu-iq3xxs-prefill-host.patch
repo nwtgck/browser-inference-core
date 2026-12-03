@@ -47,7 +47,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp b/ggml/src/ggml-w
 -static bool supports_tokens(int64_t tokens) {
 -    return tokens >= min_tokens && tokens <= max_tokens;
 +static bool supports_tokens(ggml_type type, int64_t tokens) {
-+    if (type == GGML_TYPE_IQ3_XXS) { return tokens == max_tokens; }
++    if (type == GGML_TYPE_IQ3_XXS) { return tokens >= 90 && tokens <= max_tokens; }
 +    return type == GGML_TYPE_IQ3_S && tokens >= min_tokens && tokens <= max_tokens;
 +}
 +
@@ -66,7 +66,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp b/ggml/src/ggml-w
 -    return node.src[0] && node.src[0]->type == GGML_TYPE_IQ3_S && supports_tokens(node.ne[2]) &&
 -           (node.ne[2] == max_tokens || ctx->graph_iq3s_prefill == graph_state::ready);
 +    if (!node.src[0] || !supports_tokens(node.src[0]->type, node.ne[2])) { return false; }
-+    // Only a full batch bootstraps either pipeline bundle. Smaller IQ3_S graphs can reuse it.
++    // Only a full batch bootstraps either pipeline bundle. Smaller eligible graphs can reuse it.
 +    return node.ne[2] == max_tokens || state_for(ctx, node.src[0]->type) == graph_state::ready;
  }
  

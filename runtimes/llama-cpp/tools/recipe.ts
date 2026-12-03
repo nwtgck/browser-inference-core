@@ -2110,7 +2110,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-iq3xxs-prefill-host.patch',
     target: 'llama-webgpu',
-    reason: 'Fuse two checked 128-token IQ3_XXS expert projections with split SwiGLU.',
+    reason: 'Reuse the prepared IQ3_XXS expert-projection and split SwiGLU fusion for 90 to 128 tokens.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp'],
     modes: ['normal', 'profile'],
   },

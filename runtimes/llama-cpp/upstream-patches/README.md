@@ -2183,15 +2183,16 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 
 - **Patches** The shader bodies in `ggml-webgpu-iq3s-prefill.patch` and
   `ggml-webgpu-iq3xxs-prefill-host.patch` against llama.cpp `ee4671584c`.
-- **Scope** For 128 input tokens, fuse adjacent IQ3_XXS gate and up
+- **Scope** For 90–128 input tokens, fuse adjacent IQ3_XXS gate and up
   projections at K2560/M640 with 512 experts and ten routes, followed by
   split SwiGLU. Both weight banks must fit separate storage bindings.
 - **Contract** Use the 98-byte IQ3_XXS decoder with the existing shared
   routing and projection bodies. Preserve F16 staging and accumulation
   order and write the F32 SwiGLU result directly. Keep each format's
   pipeline readiness, fallback, routing storage and profile labels
-  independent. The first eligible graph queues the ordinary operations
-  before preparation. No model weights are duplicated.
+  independent. Only a full 128-token graph starts preparation after the
+  ordinary submission. Smaller graphs reuse a ready bundle. No model
+  weights are duplicated.
 - **Validation and removal** Check cold, pending, ready and rejected
   attempts for both formats, incompatible shapes and mixed weight types,
   and physical binding limits. Compare shader outputs and indirect

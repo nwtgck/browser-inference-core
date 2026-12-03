@@ -367,6 +367,9 @@ static void asynchronous_lifecycle(bool reject, ggml_type type = GGML_TYPE_IQ3_S
                       reject ? WGPUCreatePipelineAsyncStatus_ValidationError : WGPUCreatePipelineAsyncStatus_Success);
     complete_scope();
     complete_pipeline(false);
+    if (type == GGML_TYPE_IQ3_XXS) {
+        fixture.rebuild_for_tokens(109);
+    }
     fixture.ordinary(5);
     complete_scope();
     complete_scope();
@@ -467,7 +470,21 @@ static void partial_registration_failure(PipelineRegistrationFailure failure) {
 }
 
 static void iq3xxs_admission() {
+    for (const int64_t tokens : {89, 90, 109, 127}) {
+        Fixture cold(Guard::none, 512, 1, tokens, GGML_TYPE_IQ3_XXS);
+        const auto before = pushes;
+        cold.ordinary(5);
+        BICORE_CHECK(pushes == before && spontaneous_scopes.empty() && spontaneous_pipelines.empty() &&
+                     commands.buffers_created == 0 && !cold.gpu.context->iq3xxs_prefill);
+    }
+
     Fixture fixture(Guard::none, 512, 1, 128, GGML_TYPE_IQ3_XXS);
+    const auto supports_ordinary = [&] {
+        const auto & projected = fixture.projections[0];
+        return ggml_backend_dev_supports_op(&fixture.gpu.device, projected.gate) &&
+               ggml_backend_dev_supports_op(&fixture.gpu.device, projected.up) &&
+               ggml_backend_dev_supports_op(&fixture.gpu.device, projected.dst);
+    };
     const auto select = [&] {
         webgpu_fusion_view_sources views(*fixture.graph);
         auto * const * begin = fixture.graph->nodes;
@@ -478,7 +495,7 @@ static void iq3xxs_admission() {
                                          GGML_TYPE_IQ3_XXS)
             .has_value();
     };
-    BICORE_CHECK(select());
+    BICORE_CHECK(select() && supports_ordinary());
     auto & gate = fixture.storage[0].buffer;
     auto & up = fixture.storage[1].buffer;
     const auto up_handle = up;
@@ -493,16 +510,40 @@ static void iq3xxs_admission() {
     const auto before = pushes;
     fixture.ordinary(5);
     BICORE_CHECK(pushes == before + 3 && spontaneous_scopes.size() == 3);
+    complete_scope();
+    fixture.rebuild_for_tokens(90);
+    BICORE_CHECK(select() && supports_ordinary());
+    fixture.ordinary(5);
+    BICORE_CHECK(pushes == before + 3 && spontaneous_scopes.size() == 2 && commands.buffers_created == 0);
     while (!spontaneous_scopes.empty()) {
         complete_scope();
     }
-    fixture.hybrid();
-    for (const int64_t tokens : {127, 129}) {
+    const auto handles = fixture.hybrid();
+
+    // The Flash Next bank shape needs a full binding in both the stock and fused paths.
+    auto & limits = fixture.gpu.context->global_ctx->capabilities.limits;
+    const auto binding_limit = limits.maxStorageBufferBindingSize;
+    BICORE_CHECK(binding_limit == 321126400);
+    limits.maxStorageBufferBindingSize = binding_limit - sizeof(uint32_t);
+    const auto & projected = fixture.projections[0];
+    BICORE_CHECK(!select() && !ggml_backend_dev_supports_op(&fixture.gpu.device, projected.gate) &&
+                 !ggml_backend_dev_supports_op(&fixture.gpu.device, projected.up) &&
+                 ggml_backend_dev_supports_op(&fixture.gpu.device, projected.dst));
+    limits.maxStorageBufferBindingSize = binding_limit;
+    BICORE_CHECK(fixture.hybrid() == handles);
+
+    const auto pipelines = created;
+    for (const int64_t tokens : {96, 97, 109, 127}) {
         fixture.rebuild_for_tokens(tokens);
-        BICORE_CHECK(!select());
+        BICORE_CHECK(select() && supports_ordinary());
+        BICORE_CHECK(fixture.hybrid() == handles && created == pipelines);
+    }
+    for (const int64_t tokens : {89, 129}) {
+        fixture.rebuild_for_tokens(tokens);
+        BICORE_CHECK(!select() && supports_ordinary());
         fixture.ordinary(5);
     }
-    BICORE_CHECK(pushes == before + 3);
+    BICORE_CHECK(pushes == before + 3 && spontaneous_scopes.empty());
 }
 
 static void independent_iq3_formats(bool reject_xxs) {
