@@ -2082,8 +2082,8 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 
 - **Patch** `ggml-webgpu-q4-zero-prefill-shared-k4.patch` against llama.cpp
   `7dca4a8daa`. Apply after `ggml-webgpu-q4-prefill-shared-k4.patch`.
-- **Scope** Use the existing paired-half m8 tile at K2560/M10240/N128
-  with Q4_0 weights, singleton batch axes, and F32 input and output. The
+- **Scope** Use the existing paired-half m8 tile at K2560/M10240/N128 and
+  K10240/M2560/N128 with Q4_0 weights, singleton batch axes, and F32 input and output. The
   tile still requires 64 workgroup invocations, 6,144 bytes of shared
   storage, and the existing layout, precision and overlap checks.
 - **Contract** Decode the low and high nibbles of each packed word into

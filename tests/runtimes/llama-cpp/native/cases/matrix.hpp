@@ -695,12 +695,22 @@ static void all(const std::filesystem::path & output) {
         q4_wide.q4_shared_k4 = true;
         cases.push_back(q4_wide);
     }
-    // The Q4_0 gate/up prefill uses the same four-value tile only at the measured shape.
+    // Cover both Q4_0 projection directions and their nearby fallbacks.
     Case q4_zero{GGML_TYPE_Q4_0, GGML_TYPE_F32, GGML_TYPE_F32, 2560, 10240, 128, 1, 1, false, false, 2, 640};
     q4_zero.shared_bytes = 6144;
     q4_zero.max_wg_size = 64;
     q4_zero.q4_shared_k4 = true;
     cases.push_back(q4_zero);
+    auto q4_zero_down = q4_zero;
+    q4_zero_down.k = 10240;
+    q4_zero_down.m = 2560;
+    q4_zero_down.expected_grid_x = 160;
+    cases.push_back(q4_zero_down);
+    auto down_other_m = q4_zero_down;
+    down_other_m.m = 2496;
+    down_other_m.expected_grid_x = 156;
+    down_other_m.q4_shared_k4 = false;
+    cases.push_back(down_other_m);
     auto offset_q4_zero = q4_zero;
     offset_q4_zero.source_byte_offset = 36; // Two complete Q4_0 blocks inside the binding.
     cases.push_back(offset_q4_zero);
@@ -710,12 +720,21 @@ static void all(const std::filesystem::path & output) {
         other_n.expected_grid_x = columns == 127 ? 640 : 800;
         other_n.q4_shared_k4 = false;
         cases.push_back(other_n);
+        auto down_other_n = q4_zero_down;
+        down_other_n.n = columns;
+        down_other_n.expected_grid_x = columns == 127 ? 160 : 200;
+        down_other_n.q4_shared_k4 = false;
+        cases.push_back(down_other_n);
     }
-    for (int64_t width : {2528, 2592}) {
+    for (int64_t offset : {-32, 32}) {
         auto other_k = q4_zero;
-        other_k.k = width;
+        other_k.k += offset;
         other_k.q4_shared_k4 = false;
         cases.push_back(other_k);
+        auto down_other_k = q4_zero_down;
+        down_other_k.k += offset;
+        down_other_k.q4_shared_k4 = false;
+        cases.push_back(down_other_k);
     }
     for (int64_t rows : {10239, 10241}) {
         auto other_m = q4_zero;
