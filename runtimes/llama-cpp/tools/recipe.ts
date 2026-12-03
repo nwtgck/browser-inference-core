@@ -1952,6 +1952,8 @@ const webgpuRecipe: readonly RecipePatch[] = [
       'ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp',
       'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq3s_hybrid_gather.wgsl',
       'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq3s_hybrid_main.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq3xxs_hybrid_main.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/iq3_paired_prefill_body.tmpl',
     ],
     modes: ['normal', 'profile'],
   },
@@ -2103,6 +2105,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     target: 'llama-webgpu',
     reason: 'Keep complete IQ1_M expert banks on devices with a smaller per-binding storage limit.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-iq3xxs-prefill-host.patch',
+    target: 'llama-webgpu',
+    reason: 'Fuse two checked 128-token IQ3_XXS expert projections with split SwiGLU.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp'],
     modes: ['normal', 'profile'],
   },
   {

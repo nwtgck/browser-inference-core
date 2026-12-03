@@ -276,7 +276,8 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                 if (shape.paired_rows == 128) {
                     suffix = shape.type == GGML_TYPE_Q2_0 ? "_half_pairs_m8_wg128" : "_half_pairs_m16";
                 } else {
-                    suffix = n % 32 ? "_half_pairs_m8_partial_n" : "_half_pairs_m8";
+                    const bool partial_n = n % 32 && shape.type != GGML_TYPE_Q4_0 && shape.type != GGML_TYPE_Q4_K;
+                    suffix = partial_n ? "_half_pairs_m8_partial_n" : "_half_pairs_m8";
                 }
                 break;
             default:
@@ -351,6 +352,11 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                  e2b_k4);
     BICORE_CHECK(run({10240, 2560, GGML_TYPE_Q4_0}, 128, 0, false, true, nullptr, Precision::automatic, 32, true) ==
                  e2b_k4);
+
+    // The K/V projection reuses the K4 cache entry, including its N112 tail.
+    constexpr Shape kv{2048, 512, GGML_TYPE_Q4_0};
+    BICORE_CHECK(run(kv, 112, 36, false, true, "q4-zero-kv-n112-k4", Precision::automatic, 32, true, 12, 32) == e2b_k4);
+    BICORE_CHECK(run(kv, 128, 36, false, true, "q4-zero-kv-n128-k4", Precision::automatic, 32, true, 12, 32) == e2b_k4);
 
     const auto wide = run(gate, 128, 0, false, true, "q2-dense-wide");
     // The extra block puts the final four packed bytes across the last two
@@ -773,6 +779,46 @@ static void all(const std::filesystem::path & output) {
         other_m.q4_shared_k4 = false;
         cases.push_back(other_m);
     }
+    // Admit only the two observed K/V column counts and keep nearby fallbacks.
+    Case q4_zero_kv{GGML_TYPE_Q4_0, GGML_TYPE_F32, GGML_TYPE_F32, 2048, 512, 112, 1, 1, false, false, 2, 32};
+    q4_zero_kv.shared_bytes = 6144;
+    q4_zero_kv.max_wg_size = 64;
+    q4_zero_kv.q4_shared_k4 = true;
+    cases.push_back(q4_zero_kv);
+    auto kv_full = q4_zero_kv;
+    kv_full.n = 128;
+    cases.push_back(kv_full);
+    for (int64_t columns : {111, 113, 127, 129}) {
+        auto other = q4_zero_kv;
+        other.n = columns;
+        other.expected_grid_x = columns == 129 ? 40 : 32;
+        other.q4_shared_k4 = false;
+        cases.push_back(other);
+    }
+    auto kv_other_k = q4_zero_kv;
+    kv_other_k.k = 2080;
+    kv_other_k.q4_shared_k4 = false;
+    cases.push_back(kv_other_k);
+    auto kv_other_m = q4_zero_kv;
+    kv_other_m.m = 576;
+    kv_other_m.expected_grid_x = 36;
+    kv_other_m.q4_shared_k4 = false;
+    cases.push_back(kv_other_m);
+    auto kv_batch = q4_zero_kv;
+    kv_batch.batch2 = 2;
+    kv_batch.expected_grid_x = 64;
+    kv_batch.q4_shared_k4 = false;
+    cases.push_back(kv_batch);
+    auto kv_low_memory = q4_zero_kv;
+    kv_low_memory.shared_bytes = 6143;
+    kv_low_memory.expected_grid_x = 0;
+    kv_low_memory.q4_shared_k4 = false;
+    cases.push_back(kv_low_memory);
+    auto kv_low_lanes = q4_zero_kv;
+    kv_low_lanes.max_wg_size = 63;
+    kv_low_lanes.expected_grid_x = 0;
+    kv_low_lanes.q4_shared_k4 = false;
+    cases.push_back(kv_low_lanes);
     auto q4_zero_batched = q4_zero;
     q4_zero_batched.batch2 = 2;
     q4_zero_batched.expected_grid_x = 1280;

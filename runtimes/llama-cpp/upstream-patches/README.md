@@ -2078,13 +2078,14 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Validation:** The normal and profiled native provider tests cover actual selection, cache identity, four-row tiling, a partial final row group, host dispatch and fallback conditions. The ordinary WebGPU Wasm64 provider compiles with both patches. Generated WGSL produced bit-identical results in paired software WebGPU runs at reported subgroup widths 16 and 32 for K256/M1536, M1537 and M2560, and K512 and K1024/M1536. The short shapes took less GPU time in those runs. Device-level and full-model measurements remain outstanding.
 - **Removal:** Remove the stage and focused coverage when upstream chooses equivalent geometry for short Q4_0 operations.
 
-## Four-value shared staging for a full Q4_0 prefill
+## Four-value shared staging for Q4_0 prefill
 
 - **Patch** `ggml-webgpu-q4-zero-prefill-shared-k4.patch` against llama.cpp
   `7dca4a8daa`. Apply after `ggml-webgpu-q4-prefill-shared-k4.patch`.
 - **Scope** Use the existing paired-half m8 tile at K2560/M10240/N128,
-  K10240/M2560/N128, and K6144/M1536/N128 with Q4_0 weights, singleton
-  batch axes, and F32 input and output. The tile still requires 64 workgroup
+  K10240/M2560/N128, K6144/M1536/N128, and K2048/M512 with N112 or N128.
+  Require Q4_0 weights, singleton batch axes, and F32
+  input and output. The tile still requires 64 workgroup
   invocations, 6,144 bytes of shared storage, and the existing layout,
   precision and overlap checks.
 - **Contract** Decode the low and high nibbles of each packed word into
@@ -2177,6 +2178,25 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   masked routing. Measure model prefill
   on physical devices before attributing a model-wide speedup. Remove when
   equivalent upstream graph and routing support is available.
+
+## Shared indexed IQ3_XXS prefill and SwiGLU
+
+- **Patches** The shader bodies in `ggml-webgpu-iq3s-prefill.patch` and
+  `ggml-webgpu-iq3xxs-prefill-host.patch` against llama.cpp `ee4671584c`.
+- **Scope** For 128 input tokens, fuse adjacent IQ3_XXS gate and up
+  projections at K2560/M640 with 512 experts and ten routes, followed by
+  split SwiGLU. Both weight banks must fit separate storage bindings.
+- **Contract** Use the 98-byte IQ3_XXS decoder with the existing shared
+  routing and projection bodies. Preserve F16 staging and accumulation
+  order and write the F32 SwiGLU result directly. Keep each format's
+  pipeline readiness, fallback, routing storage and profile labels
+  independent. The first eligible graph queues the ordinary operations
+  before preparation. No model weights are duplicated.
+- **Validation and removal** Check cold, pending, ready and rejected
+  attempts for both formats, incompatible shapes and mixed weight types,
+  and physical binding limits. Compare shader outputs and indirect
+  dispatch with the ordinary sequence for dense and mixed routes. Remove
+  when upstream supplies equivalent checked prefill fusion.
 
 ## Aligned shared byte-to-word loaders
 

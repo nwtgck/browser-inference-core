@@ -46,7 +46,8 @@ struct Fixture {
     ggml_tensor * input;
     ggml_tensor * ids;
 
-    explicit Fixture(Guard guard, uint32_t stride_ids = 512, size_t triplet_count = 1, int64_t tokens = 128)
+    explicit Fixture(Guard guard, uint32_t stride_ids = 512, size_t triplet_count = 1, int64_t tokens = 128,
+                     ggml_type weight_type = GGML_TYPE_IQ3_S)
         : triplet_count(triplet_count), stride_ids(stride_ids), tokens(tokens) {
         BICORE_CHECK(memory && graph && triplet_count > 0 && triplet_count <= projections.size());
         auto & global = *gpu.context->global_ctx;
@@ -55,7 +56,8 @@ struct Fixture {
         global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
         auto & limits = global.capabilities.limits;
         limits.maxBufferSize = 512u * 1024 * 1024;
-        limits.maxStorageBufferBindingSize = guard == Guard::mixed_quant ? limits.maxBufferSize : weight_span;
+        const uint64_t bank_span = uint64_t(ggml_row_size(weight_type, k)) * m * experts;
+        limits.maxStorageBufferBindingSize = guard == Guard::mixed_quant ? limits.maxBufferSize : bank_span;
         limits.maxComputeWorkgroupStorageSize = guard == Guard::shared_limit ? 18703 : 18704;
         limits.maxComputeInvocationsPerWorkgroup = guard == Guard::invocation_limit ? 255 : 256;
         limits.maxComputeWorkgroupSizeX = guard == Guard::size_x_limit ? 255 : 256;
@@ -67,9 +69,9 @@ struct Fixture {
 
         storage.reserve(wrappers.size());
         auto * context = memory.get();
-        gate_weight = place(ggml_new_tensor_3d(context, GGML_TYPE_IQ3_S, k, m, experts));
-        up_weight = place(ggml_new_tensor_3d(context, guard == Guard::mixed_quant ? GGML_TYPE_IQ4_XS : GGML_TYPE_IQ3_S,
-                                             k, m, experts));
+        gate_weight = place(ggml_new_tensor_3d(context, weight_type, k, m, experts));
+        up_weight = place(
+            ggml_new_tensor_3d(context, guard == Guard::mixed_quant ? GGML_TYPE_IQ4_XS : weight_type, k, m, experts));
         const int64_t input_rows = guard == Guard::per_expert_input ? used : 1;
         input = place(ggml_new_tensor_3d(context, GGML_TYPE_F32, k, input_rows, tokens));
         ids = make_ids();
@@ -219,6 +221,11 @@ struct Fixture {
                          gather.pipeline.Get() != dense_main.pipeline.Get() &&
                          short_main.pipeline.Get() != dense_main.pipeline.Get());
             const auto batch = uint32_t(tokens);
+            const auto * prefix =
+                gate_weight->type == GGML_TYPE_IQ3_XXS ? "mul_mat_id_iq3xxs_hybrid_" : "mul_mat_id_iq3s_hybrid_";
+            BICORE_CHECK(gather.pipeline.Get()->name == std::string(prefix) + "gather" &&
+                         short_main.pipeline.Get()->name == std::string(prefix) + "short" &&
+                         dense_main.pipeline.Get()->name == std::string(prefix) + "dense");
             const uint64_t input_span = uint64_t(batch) * k * sizeof(float);
             const uint64_t output_span = uint64_t(batch) * m * used * sizeof(float);
             operand(gather, 0, ids, uint64_t((batch - 1) * stride_ids + used) * sizeof(int32_t));
@@ -245,8 +252,8 @@ struct Fixture {
                 const auto & dispatch = commands.dispatches[first + 1 + branch];
                 BICORE_CHECK(dispatch.arguments == indirect && dispatch.argument_offset == 12 * branch &&
                              main.bindings.size() == 7);
-                operand(main, 0, gate_weight, weight_span);
-                operand(main, 1, up_weight, weight_span);
+                operand(main, 0, gate_weight, ggml_nbytes(gate_weight));
+                operand(main, 1, up_weight, ggml_nbytes(up_weight));
                 operand(main, 2, input, input_span);
                 operand(main, 3, projected.dst, output_span);
                 BICORE_CHECK(main.bindings[4].binding_index == 4 && main.bindings[4].buffer.Get() == scratch &&
@@ -348,15 +355,16 @@ static void complete_pipeline(bool last, WGPUCreatePipelineAsyncStatus status = 
     callback.mapped()(status);
 }
 
-static void asynchronous_lifecycle(bool reject) {
+static void asynchronous_lifecycle(bool reject, ggml_type type = GGML_TYPE_IQ3_S) {
     BICORE_CHECK(spontaneous_pipelines.empty() && spontaneous_scopes.empty());
-    Fixture fixture(Guard::none);
+    Fixture fixture(Guard::none, 512, 1, 128, type);
     const auto before_pushes = pushes;
     defer_compute_pipeline = true;
     fixture.ordinary(5);
     defer_compute_pipeline = false;
     BICORE_CHECK(spontaneous_pipelines.size() == 3 && spontaneous_scopes.size() == 3);
-    complete_pipeline(true, reject ? WGPUCreatePipelineAsyncStatus_ValidationError : WGPUCreatePipelineAsyncStatus_Success);
+    complete_pipeline(true,
+                      reject ? WGPUCreatePipelineAsyncStatus_ValidationError : WGPUCreatePipelineAsyncStatus_Success);
     complete_scope();
     complete_pipeline(false);
     fixture.ordinary(5);
@@ -458,6 +466,104 @@ static void partial_registration_failure(PipelineRegistrationFailure failure) {
     BICORE_CHECK(spontaneous_pipelines.empty());
 }
 
+static void iq3xxs_admission() {
+    Fixture fixture(Guard::none, 512, 1, 128, GGML_TYPE_IQ3_XXS);
+    const auto select = [&] {
+        webgpu_fusion_view_sources views(*fixture.graph);
+        auto * const * begin = fixture.graph->nodes;
+        auto * const * end = begin + fixture.graph->n_nodes;
+        const auto * gate = std::find(begin, end, fixture.projections[0].gate);
+        BICORE_CHECK(gate != end);
+        return webgpu_iq3s_prefill::plan(fixture.gpu.context, *fixture.graph, int(gate - begin), views,
+                                         GGML_TYPE_IQ3_XXS)
+            .has_value();
+    };
+    BICORE_CHECK(select());
+    auto & gate = fixture.storage[0].buffer;
+    auto & up = fixture.storage[1].buffer;
+    const auto up_handle = up;
+    up = gate;
+    BICORE_CHECK(!select());
+    up = up_handle;
+    const auto physical = up.Get()->logical_size;
+    BICORE_CHECK(physical == Fixture::alignment + 321126400);
+    up.Get()->logical_size = physical - sizeof(uint32_t);
+    BICORE_CHECK(!select());
+    up.Get()->logical_size = physical;
+    const auto before = pushes;
+    fixture.ordinary(5);
+    BICORE_CHECK(pushes == before + 3 && spontaneous_scopes.size() == 3);
+    while (!spontaneous_scopes.empty()) {
+        complete_scope();
+    }
+    fixture.hybrid();
+    for (const int64_t tokens : {127, 129}) {
+        fixture.rebuild_for_tokens(tokens);
+        BICORE_CHECK(!select());
+        fixture.ordinary(5);
+    }
+    BICORE_CHECK(pushes == before + 3);
+}
+
+static void independent_iq3_formats(bool reject_xxs) {
+    BICORE_CHECK(spontaneous_pipelines.empty() && spontaneous_scopes.empty());
+    Fixture fixture(Guard::none);
+    const auto before = pushes;
+    fixture.ordinary(5);
+    while (!spontaneous_scopes.empty()) {
+        complete_scope();
+    }
+    const auto iq3s_handles = fixture.hybrid();
+    auto * s_gate = fixture.gate_weight;
+    auto * s_up = fixture.up_weight;
+    auto * meta = fixture.memory.get();
+    auto * xxs_gate =
+        fixture.place(ggml_new_tensor_3d(meta, GGML_TYPE_IQ3_XXS, Fixture::k, Fixture::m, Fixture::experts));
+    auto * xxs_up =
+        fixture.place(ggml_new_tensor_3d(meta, GGML_TYPE_IQ3_XXS, Fixture::k, Fixture::m, Fixture::experts));
+    const auto use_banks = [&](ggml_tensor * gate, ggml_tensor * up) {
+        fixture.gate_weight = gate;
+        fixture.up_weight = up;
+        fixture.graph = ggml_new_graph_custom(meta, 64, false);
+        fixture.project(fixture.input, fixture.ids);
+    };
+
+    // A mixed pair remains on the ordinary path even while one format is ready.
+    use_banks(xxs_gate, s_up);
+    fixture.ordinary(5);
+    BICORE_CHECK(pushes == before + 3 && !fixture.gpu.context->iq3xxs_prefill);
+    use_banks(xxs_gate, xxs_up);
+    defer_compute_pipeline = true;
+    fixture.ordinary(5);
+    defer_compute_pipeline = false;
+    BICORE_CHECK(spontaneous_pipelines.size() == 3 && spontaneous_scopes.size() == 3 && pushes == before + 6);
+
+    use_banks(s_gate, s_up);
+    BICORE_CHECK(fixture.hybrid() == iq3s_handles);
+    BICORE_CHECK(spontaneous_pipelines.size() == 3 && spontaneous_scopes.size() == 3);
+    complete_pipeline(true, reject_xxs ? WGPUCreatePipelineAsyncStatus_ValidationError
+                                       : WGPUCreatePipelineAsyncStatus_Success);
+    while (!spontaneous_pipelines.empty()) {
+        complete_pipeline(false);
+    }
+    while (!spontaneous_scopes.empty()) {
+        complete_scope();
+    }
+
+    use_banks(xxs_gate, xxs_up);
+    if (reject_xxs) {
+        fixture.ordinary(5);
+        fixture.ordinary(5);
+    } else {
+        const auto xxs_handles = fixture.hybrid();
+        BICORE_CHECK(xxs_handles.first != iq3s_handles.first && xxs_handles.second != iq3s_handles.second);
+        BICORE_CHECK(fixture.hybrid() == xxs_handles);
+    }
+    use_banks(s_gate, s_up);
+    BICORE_CHECK(fixture.hybrid() == iq3s_handles && pushes == before + 6);
+    BICORE_CHECK(spontaneous_pipelines.empty() && spontaneous_scopes.empty());
+}
+
 static void all() {
     // Exercise both the tail submit and an early batch submit.
     lifecycle(512, false, 64);
@@ -466,6 +572,11 @@ static void all() {
     warm_batch_sizes();
     asynchronous_lifecycle(false);
     asynchronous_lifecycle(true);
+    asynchronous_lifecycle(false, GGML_TYPE_IQ3_XXS);
+    asynchronous_lifecycle(true, GGML_TYPE_IQ3_XXS);
+    iq3xxs_admission();
+    independent_iq3_formats(false);
+    independent_iq3_formats(true);
     abandoned_asynchronous_lifecycle();
     terminal_asynchronous_lifecycle(false);
     terminal_asynchronous_lifecycle(true);
