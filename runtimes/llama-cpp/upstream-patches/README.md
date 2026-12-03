@@ -2658,10 +2658,18 @@ transpose with equivalent precision and dispatch behavior.
 
 - **Patch** `ggml-webgpu-iq4-binned-prefill.patch` against llama.cpp
   `7dca4a8daa`, after the wide expert live grid and paired half staging.
+  Apply `ggml-webgpu-iq4-short-binned-prefill.patch` at `ee4671584c` for the
+  additional 128-expert layout.
 - **Scope** Select the existing K32/M128 live-grid IQ4_NL path for K640,
   M2560, 512 experts, 10 per-slot inputs and 39–90 tokens. Require a single
   weight binding, aligned inputs, half accumulation, and both scoped pipelines
   and indirect records. Other invocations retain the ordinary indexed path.
+- **Short projection** The additional patch admits K1152/M2304, 128 experts,
+  eight per-slot inputs and 12–32 tokens with one or two weight bindings.
+  It uses the existing M128 live grid with K32 or K64 and requires default or F16 accumulation.
+  The optional pipeline cache distinguishes gather geometry from the K and
+  weight-window layout of the sparse kernel. A rejected optional pipeline
+  leaves the ordinary live grid available.
 - **Contract** Write one- and two-column descriptors from the end of the
   existing tile arena, leaving the other descriptors at the start. The same
   queue executes the gather before both consumers through offsets 0 and 12

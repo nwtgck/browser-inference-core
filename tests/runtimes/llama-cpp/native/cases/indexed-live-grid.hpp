@@ -41,10 +41,11 @@ struct Graph {
         global.command_submit_batch_size = 32;
         auto & limits = global.capabilities.limits;
         limits.maxBufferSize = (split ? 256 : 512) * 1024 * 1024;
-        limits.maxStorageBufferBindingSize = (matrix.type != GGML_TYPE_Q2_0    ? 512
-                                              : split && matrix.experts == 128 ? 48
-                                                                               : 128) *
-                                             1024 * 1024;
+        uint32_t binding_limit_mib = split || matrix.type == GGML_TYPE_Q2_0 ? 128 : 512;
+        if (split && matrix.type == GGML_TYPE_Q2_0 && matrix.experts == 128) {
+            binding_limit_mib = 48;
+        }
+        limits.maxStorageBufferBindingSize = binding_limit_mib * 1024 * 1024;
         auto * weights = ggml_new_tensor_3d(memory.get(), matrix.type, matrix.k, matrix.m, matrix.experts);
         auto * inputs = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, matrix.k, matrix.input_rows, matrix.tokens);
         auto * ids_a = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, matrix.used, matrix.tokens);
@@ -164,13 +165,36 @@ struct Graph {
                 const auto & sparse = commands.dispatches[first + 2];
                 const auto & sparse_slot = slots[first + 2];
                 BICORE_CHECK(sparse.arguments == arguments && sparse.argument_offset == 12);
-                BICORE_CHECK(slots[first].pipeline.Get()->name == "mul_mat_id_gather_iq4_binned");
-                BICORE_CHECK(sparse_slot.pipeline.Get()->name == "mul_mat_id_iq4_nl_sparse");
+                const bool short_experts = ggml_graph_node(graph, op)->src[0]->ne[2] == 128;
+                BICORE_CHECK(slots[first].pipeline.Get()->name ==
+                             (short_experts ? "mul_mat_id_gather_iq4_binned_e128" : "mul_mat_id_gather_iq4_binned"));
+                std::string sparse_name = short_experts ? "mul_mat_id_iq4_nl_sparse_k1152" : "mul_mat_id_iq4_nl_sparse";
+                if (split) {
+                    sparse_name += "_split_weights";
+                }
+                BICORE_CHECK(sparse_slot.pipeline.Get()->name == sparse_name);
                 BICORE_CHECK(sparse_slot.bindings.size() == bindings.size());
                 for (size_t binding = 0; binding < bindings.size() - 1; ++binding) {
                     const auto & a = bindings[binding];
                     const auto & b = sparse_slot.bindings[binding];
                     BICORE_CHECK(a.buffer.Get() == b.buffer.Get() && a.offset == b.offset && a.size == b.size);
+                }
+                const auto & a = bindings.back();
+                const auto & b = sparse_slot.bindings.back();
+                BICORE_CHECK(a.size == b.size && std::memcmp(a.buffer.Get()->bytes.data() + a.offset,
+                                                             b.buffer.Get()->bytes.data() + b.offset, a.size) == 0);
+                if (short_experts && split) {
+                    const auto & shader = sparse_slot.pipeline.Get()->code;
+                    BICORE_CHECK(shader.find("@binding(5) var<storage, read_write> src0_high: array<u32>") !=
+                                 std::string::npos);
+                    BICORE_CHECK(shader.find("@binding(6) var<uniform> params: MulMatIdParams") != std::string::npos);
+                    BICORE_CHECK(shader.find("fn indexed_src0_word(index: u32) -> u32") != std::string::npos);
+                    BICORE_CHECK(shader.find("indexed_src0_word(start + 4u)") != std::string::npos);
+                    uint32_t split_word = 0;
+                    BICORE_CHECK(b.size >= 14 * sizeof(uint32_t));
+                    std::memcpy(&split_word, b.buffer.Get()->bytes.data() + b.offset + 13 * sizeof(uint32_t),
+                                sizeof(split_word));
+                    BICORE_CHECK(split_word == bindings.front().size / sizeof(uint32_t));
                 }
             }
             if (scaled) {
@@ -224,8 +248,9 @@ static std::string check_activation(const Matrix & matrix, std::string_view vend
     deliver_scope();
     if (binned) {
         bool created = false;
-        const auto pipelines =
-            fixture.gpu.context->shader_lib->get_iq4_binned_pipelines(limits.maxComputeWorkgroupSizeX, created);
+        const auto pipelines = fixture.gpu.context->shader_lib->get_iq4_binned_pipelines(
+            limits.maxComputeWorkgroupSizeX, uint32_t(matrix.experts), uint32_t(matrix.k),
+            matrix.split_weights ? 1u : 0u, created);
         BICORE_CHECK(created && pipelines.gather.pipeline && pipelines.sparse.pipeline);
     }
     BICORE_CHECK(fixture.run(binned ? Grid::binned : Grid::indirect) == direct);
@@ -442,7 +467,8 @@ static void check_binned_iq4_fallback() {
             inject = WGPUErrorType_Validation;
             bool created = false;
             const auto pipelines = fixture.gpu.context->shader_lib->get_iq4_binned_pipelines(
-                global.capabilities.limits.maxComputeWorkgroupSizeX, created);
+                global.capabilities.limits.maxComputeWorkgroupSizeX, uint32_t(matrix.experts), uint32_t(matrix.k), 0u,
+                created);
             BICORE_CHECK(created && !pipelines.gather.pipeline && !pipelines.sparse.pipeline);
         }
         const auto fallback = fixture.run(Grid::indirect);
@@ -462,7 +488,8 @@ static void check_binned_iq4_replan() {
     global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::ready);
     auto * node = ggml_graph_node(fixture.graph, 0);
     auto * prior = node->src[1];
-    auto * replacement = ggml_new_tensor_3d(fixture.memory.get(), prior->type, prior->ne[0], prior->ne[1], prior->ne[2]);
+    auto * replacement =
+        ggml_new_tensor_3d(fixture.memory.get(), prior->type, prior->ne[0], prior->ne[1], prior->ne[2]);
     replacement->buffer = prior->buffer;
     replacement->data = reinterpret_cast<void *>(uintptr_t(prior->data) + 16);
     replacement->buffer->size += 16;
@@ -479,6 +506,67 @@ static void check_binned_iq4_replan() {
     std::memcpy(&input_offset, uniform.buffer.Get()->bytes.data() + uniform.offset + sizeof(uint32_t),
                 sizeof(input_offset));
     BICORE_CHECK(node->src[1] == replacement && input_offset == 4);
+}
+
+static void check_short_binned_iq4() {
+    for (const auto [tokens, max_tiles] : {std::pair{11, 88}, {12, 96}, {19, 128}, {32, 132}, {33, 132}}) {
+        auto matrix = iq4_per_slot;
+        matrix.tokens = tokens;
+        matrix.max_tiles = max_tiles;
+        matrix.row_tile = 128;
+        const bool binned = tokens >= 12 && tokens <= 32;
+        check_activation(matrix, "apple", 10512, true, false, binned);
+        if (tokens == 19) {
+            matrix.split_weights = true;
+            check_activation(matrix, "apple", 10512, true, false, true);
+            BICORE_CHECK(check_activation(matrix, "intel", 20736, true, false, true).find("_tk64") !=
+                         std::string::npos);
+            matrix.split_weights = false;
+            matrix.accumulator = GGML_PREC_F32;
+            check_activation(matrix, "apple", 10512, true, false, false);
+        }
+    }
+
+    Graph fixture(iq4_per_slot, "apple");
+    auto & library = *fixture.gpu.context->shader_lib;
+    bool created = false;
+    const auto first = library.get_iq4_binned_pipelines(256, 512, 640, 0, created);
+    BICORE_CHECK(created && first.gather.pipeline && first.sparse.pipeline);
+    const auto single = library.get_iq4_binned_pipelines(256, 128, 1152, 0, created);
+    BICORE_CHECK(created && single.gather.pipeline && single.sparse.pipeline);
+    const auto split = library.get_iq4_binned_pipelines(256, 128, 1152, 1, created);
+    BICORE_CHECK(created && split.gather.pipeline && split.sparse.pipeline);
+    BICORE_CHECK(single.gather.pipeline.Get() == split.gather.pipeline.Get());
+    BICORE_CHECK(first.gather.pipeline.Get() != single.gather.pipeline.Get() &&
+                 first.sparse.pipeline.Get() != single.sparse.pipeline.Get() &&
+                 single.sparse.pipeline.Get() != split.sparse.pipeline.Get() &&
+                 first.sparse.pipeline.Get() != split.sparse.pipeline.Get());
+    const auto repeated = library.get_iq4_binned_pipelines(256, 128, 1152, 1, created);
+    BICORE_CHECK(!created && repeated.gather.pipeline.Get() == split.gather.pipeline.Get() &&
+                 repeated.sparse.pipeline.Get() == split.sparse.pipeline.Get());
+
+    auto tail = iq4_per_slot;
+    tail.tokens = 19;
+    tail.max_tiles = 128;
+    tail.row_tile = 128;
+    tail.split_weights = true;
+    Graph rejected(tail, "apple");
+    auto & global = *rejected.gpu.context->global_ctx;
+    wgpu::BufferDescriptor args{};
+    args.size = WEBGPU_INDEXED_BINNED_GRID_ARGS_BYTES;
+    args.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect;
+    global.indexed_live_grid_args = global.device.CreateBuffer(&args);
+    global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::ready);
+    const auto before = pushes;
+    auto prior_hook = std::exchange(resources.before_compute_pipeline_create, [](std::string_view label) {
+        if (label == "mul_mat_id_iq4_nl_sparse_k1152_split_weights") {
+            inject = WGPUErrorType_Validation;
+        }
+    });
+    const auto ordinary = rejected.run(Grid::indirect, 3);
+    resources.before_compute_pipeline_create = std::move(prior_hook);
+    BICORE_CHECK(inject == WGPUErrorType_NoError && pushes == before + 3);
+    BICORE_CHECK(rejected.run(Grid::indirect) == ordinary && pushes == before + 3);
 }
 
 static void check_nvfp4_stream_columns() {
@@ -539,17 +627,19 @@ static void check_iq4_stream_row_pairs() {
                 Graph tail(partial, vendor);
                 auto & tail_global = *tail.gpu.context->global_ctx;
                 tail_global.capabilities.limits.maxComputeWorkgroupStorageSize = limit;
-                tail_global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
+                tail_global.indexed_live_grid_state.store(
+                    webgpu_global_context_struct::indexed_live_grid_phase::rejected);
                 tail.run(Grid::direct);
-                check_pipeline(tail.gpu.context->bind_group_cache.slots[1].pipeline.Get(),
-                               wide_k && tokens >= 12, !wide_k && tokens >= 12);
+                check_pipeline(tail.gpu.context->bind_group_cache.slots[1].pipeline.Get(), wide_k && tokens >= 12,
+                               !wide_k && tokens >= 12);
             }
 
             if (wide_k) {
                 global.capabilities.limits.maxComputeWorkgroupStorageSize = limit;
                 global.capabilities.limits.maxStorageBufferBindingSize = 128 * 1024 * 1024;
                 commands = {};
-                BICORE_CHECK(ggml_backend_graph_compute_async(&fixture.gpu.backend, fixture.graph) == GGML_STATUS_SUCCESS);
+                BICORE_CHECK(ggml_backend_graph_compute_async(&fixture.gpu.backend, fixture.graph) ==
+                             GGML_STATUS_SUCCESS);
                 drain_queue(global.queue.Get());
                 const auto & main = fixture.gpu.context->bind_group_cache.slots[1];
                 const bool three_windows = matrix.input_rows == 1;
@@ -605,6 +695,7 @@ static void all() {
     check_wider_iq4_down_projection();
     check_binned_iq4_fallback();
     check_binned_iq4_replan();
+    check_short_binned_iq4();
     check_nvfp4_stream_columns();
     check_iq4_stream_row_pairs();
     check_rejection();
