@@ -198,7 +198,9 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     const bool iq3 = shape.type == GGML_TYPE_IQ3_XXS || shape.type == GGML_TYPE_IQ3_S;
     const bool stream_columns = iq3 && tokens > 1 && tokens <= 32 && workgroup_storage >= 10512;
     BICORE_CHECK((shader.name.find("_stream_columns") != std::string::npos) == stream_columns);
-    BICORE_CHECK((shader.name.find("_row_vectors") != std::string::npos) == ((iq2 || iq3) && tokens == 128));
+    const bool short_iq2_rows = shape.type == GGML_TYPE_IQ2_S && tokens == 14;
+    BICORE_CHECK((shader.name.find("_row_vectors") != std::string::npos) ==
+                 (((iq2 || iq3) && tokens == 128) || short_iq2_rows));
     if (tokens == 1) {
         const bool independent = subgroups && (shape.type != GGML_TYPE_IQ1_M || fixed_subgroup_width != 0);
         const uint32_t independent_width = independent ? caps.max_subgroup_size : 0;

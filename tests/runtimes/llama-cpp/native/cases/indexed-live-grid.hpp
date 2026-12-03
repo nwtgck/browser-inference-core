@@ -297,7 +297,7 @@ static void check_wider_quantized_prefill() {
         auto tail = full;
         tail.tokens = 19;
         tail.max_tiles = 128;
-        check_activation(tail, "nvidia", 16384, iq3, iq3);
+        check_activation(tail, "nvidia", 16384, iq3 || type == GGML_TYPE_IQ2_S, iq3);
         auto smaller = full;
         smaller.row_tile = 64;
         check_activation(smaller, "apple", 10495);
@@ -320,6 +320,25 @@ static void check_wider_quantized_prefill() {
 }
 
 static void check_iq2_row_vectors() {
+    const Matrix short_iq2{GGML_TYPE_IQ2_S, 2304, 2304, 128, 8, 1, 128, 112, GGML_PREC_UNDEFINED, 14};
+    auto boundary = short_iq2;
+    boundary.tokens = 13;
+    boundary.max_tiles = 104;
+    check_activation(boundary, "apple", 10496);
+    check_activation(short_iq2, "apple", 10496, true);
+    boundary = short_iq2;
+    boundary.tokens = 32;
+    boundary.max_tiles = 132;
+    check_activation(boundary, "apple", 10496, true);
+    boundary.tokens = 33;
+    check_activation(boundary, "apple", 10496);
+    boundary = short_iq2;
+    boundary.row_tile = 64;
+    check_activation(boundary, "apple", 10495);
+    boundary = short_iq2;
+    boundary.type = GGML_TYPE_IQ2_XS;
+    check_activation(boundary, "apple", 10496);
+
     const Matrix before_minimum{GGML_TYPE_IQ2_S, 2304, 2304, 128, 8, 1, 128, 139, GGML_PREC_UNDEFINED, 63};
     check_activation(before_minimum, "nvidia");
     auto at_minimum = before_minimum;

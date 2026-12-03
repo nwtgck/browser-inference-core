@@ -3698,6 +3698,20 @@ when the upstream kernel provides an equivalent column layout.
   split bindings with the native provider, and replay the emitted WGSL against
   independent dequantization. Remove when upstream has equivalent IQ2 tiles.
 
+## Output-row vectors for short IQ2_S prefills
+
+- **Patch** `ggml-webgpu-iq2-s-short-prefill-row-vectors.patch` against llama.cpp
+  `ee4671584c`. Applies to normal and profile WebGPU builds.
+- **Scope** Extend row vectors to 14–32 tokens for K2304 × M2304 × E128 IQ2_S
+  banks using the existing K32, 128-row expert tile.
+- **Contract** Reuse the shader, pipeline identity, F16 rounding, gather,
+  dispatch and binding spans from the long-input row-vector path. Retain
+  existing format, layout, alignment, precision and resource checks.
+- **Validation and removal** Exercise the short-token boundaries and
+  existing long-token threshold in the native provider. Compare the emitted
+  shaders from the two-binding path using mixed and concentrated routes.
+  Remove when upstream provides equivalent short expert tiles.
+
 ## Split bindings for IQ3 expert banks
 
 - **Patch** `ggml-webgpu-indexed-iq3-weight-windows.patch` against llama.cpp
