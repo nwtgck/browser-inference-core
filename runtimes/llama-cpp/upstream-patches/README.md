@@ -2616,6 +2616,22 @@ transpose with equivalent precision and dispatch behavior.
   and indexed CPU products. Remove when upstream's Wasm CPU configuration
   provides SIMD conversion with the same rounding contract.
 
+## Wasm SIMD Q8_K activation conversion
+
+- **Patch** `ggml-wasm-q8-k-quantize.patch` against llama.cpp `7dca4a8daa`,
+  after `ggml-wasm-q8-quantize.patch`.
+- **Scope** Apply SIMD128 to generic CPU Q8_K activation conversion in Wasm.
+  Preserve reference quantization and builds without SIMD128 or with fast math.
+- **Contract** Use the sign of the first maximum magnitude, the reference
+  ties-to-even rounding, and the same signed sums for each 16-value group.
+  Write directly to the existing block and preserve its zero-block behavior.
+  Nonfinite input or inverse scale uses the reference implementation.
+- **Validation and removal** Compare the complete blocks in Wasm32 and
+  Wasm64 with the reference, including opposite-sign ties, zero blocks,
+  nonfinite values and half-integer rounding. Check dense and indexed GGML
+  products that consume Q8_K. Remove when upstream provides equivalent
+  SIMD conversion in the generic Wasm CPU configuration.
+
 ## Indexed Q2_0 decode subgroups
 
 - **Patch** `ggml-webgpu-indexed-q2-subgroup-matvec.patch` against llama.cpp
