@@ -25,6 +25,25 @@ Replace `<runtime>` with `llama-cpp`, `stable-diffusion-cpp` or `speech-cpp`. Se
 profile listed in its manifest and either the `browser` or `test` variant.
 Keep the module, WebAssembly binary and schema from the same artifact commit.
 
+The generated host types preserve the C types for function calls and memory
+operations. `allocRecord` returns a pointer to the named record. `getField`,
+`setField` and `fieldAddress` check the record, pointer and field as a group.
+Use `fieldAddress` to access a compound field. Pointers returned by C can be
+`0n`, so check them before passing them to helpers that access memory.
+`allocPointer<T>()` creates a zeroed `T*` slot and returns its `T**` address for
+a native output parameter. Use `readPointer` and `writePointer` to access the
+data pointer in the slot. `free` accepts a host allocation such as the slot. Follow
+the C API's release rules for native handles and pointers returned by C. The
+caller tracks when each value is safe to release and which core owns it.
+
+Register a callback with `core.addCallback(name, handler)` using a supported C
+typedef name from the generated declarations. The returned function pointer
+belongs to that core's table. Use `core.removeCallback(pointer)` after native
+code has stopped referencing it.
+
+Types are local to each runtime. `host/abi` provides the explicit low-level
+interface for working with raw ABI values and dynamic schemas.
+
 ## llama.cpp
 
 ```js
@@ -70,6 +89,26 @@ const core = attachCore(module, schema, { suspension: 'jspi' });
 The speech runtime exposes the upstream `speech_*` C API, including the Haru
 conversation API. It requires a desktop browser with WebGPU, Wasm SIMD and JSPI
 support. Model files are supplied by the application and are never bundled.
+
+Use a typed output slot when a function writes a native pointer for the caller.
+
+```ts
+import type { CSpeechModel } from 'browser-inference-core/speech-cpp/api/functions';
+
+const path = core.utf8('/models/speech.gguf');
+const output = core.allocPointer<CSpeechModel>();
+try {
+  const status = await core.api.speech_model_load(path, 0n, output);
+  const model = core.readPointer(output);
+  if (status === core.constant('SPEECH_OK') && model !== 0n) {
+    await core.api.speech_model_free(model);
+  }
+} finally {
+  core.free(output);
+  core.free(path);
+}
+```
+
 Compilation and ABI checks do not establish real-model browser inference;
 consult the manifest's validation fields for measured evidence.
 

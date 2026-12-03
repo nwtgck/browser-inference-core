@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "stable-diffusion-cpp",
   "abiVersion": 3,
-  "sourceCommit": "8dc3aa5d7e69683c15f2b99179d3abf421921172",
+  "sourceCommit": "2710523198fcba4566fc440839201e2da09c30d6",
   "schemaSha256": "5dbd61cc33911c2d66ebbc0bc928341e6193544fc44190dbdbf03bf43cb41fff",
   "upstreams": {
     "stable-diffusion": {
@@ -44,13 +44,13 @@
       "path": "api/exports.json"
     },
     {
-      "bytes": 53425,
-      "sha256": "8bf8f450b30ba065b021540676db08de40480da1116699ba67e2e1122e5e4e04",
+      "bytes": 219356,
+      "sha256": "b4b744fa960e3c6ecbfd3b1a44f9399f1e3570850c8c6a6db602a9c2b1d18aab",
       "path": "api/functions.d.ts"
     },
     {
-      "bytes": 82893,
-      "sha256": "e808964ca3a6fd6b85dc2ecd278843db75056a7c11d745d7da551e09e00fcfec",
+      "bytes": 135535,
+      "sha256": "d99383a2b9454d7fa1226835c82debae1788630e79c704d58b1e7e310674fd77",
       "path": "api/functions.mjs"
     },
     {
@@ -59,8 +59,8 @@
       "path": "api/schema.d.ts"
     },
     {
-      "bytes": 4444531,
-      "sha256": "dfbb68c12423d7b77ea9d543332336173a45fbe9953ff0b618edc7d3a0e733d2",
+      "bytes": 8630357,
+      "sha256": "96c0a5f2628ef50cb9d81c47527d05b099824720b95798cc135ea08dfee1fddd",
       "path": "api/schema.json"
     },
     {
@@ -74,28 +74,28 @@
       "path": "host/README.md"
     },
     {
-      "bytes": 4145,
-      "sha256": "96ac8d1463b27b7eb1cb63abe3fb88232a9287b49b9668fa1ff581b690bafb5d",
+      "bytes": 4554,
+      "sha256": "644b10da589f524d3382ae72da6a88e14ca742999ff0b842836bf53c1abace49",
       "path": "host/abi.d.ts"
     },
     {
-      "bytes": 22363,
-      "sha256": "e2918a67ecc22cd6708116253b065f6c5d3d22658812a1fcfe59cd90d76481fc",
+      "bytes": 26838,
+      "sha256": "17202a9b4fcadffc647084e6cfaaa3cc1915622bfcb7c023f22805e14ed76165",
       "path": "host/abi.mjs"
     },
     {
-      "bytes": 283,
-      "sha256": "7bcb2003d7b3849f080cf3fb61fa6b97839f8c353a0e7a331be23ccba7e53dd4",
+      "bytes": 313,
+      "sha256": "afb117e8c92e9d823f72b54b2cb48f392bcb180cd5ce85470961eddad6bf30be",
       "path": "host/bindings.mjs"
     },
     {
-      "bytes": 1618,
-      "sha256": "649d11911959a2f4acd30373c2f522c4e2861586da1b45720d88552a08378a36",
+      "bytes": 1093,
+      "sha256": "ca427eaf62ef4a8dde0417186f126d16e0328074105f6e31756aee69810ab3e2",
       "path": "host/index.d.ts"
     },
     {
-      "bytes": 637,
-      "sha256": "c8cc9a87d355db1fe7910870895a8cdf52842e2bf24e8e83af74fae269c225ff",
+      "bytes": 667,
+      "sha256": "0729b780fd6abfa3c0166ae21ec2de8ebb592f1723849b9a951b87d269f5ce9c",
       "path": "host/index.mjs"
     },
     {
@@ -534,8 +534,8 @@
       "path": "package.json"
     },
     {
-      "bytes": 776600,
-      "sha256": "81d79b18355da4a023d71ee0a32107b79667d62d5e5d5100a3f446622c36e1f4",
+      "bytes": 1517394,
+      "sha256": "66c2fc31a8b2006873ed00a107acebf95533d52f74b1cf4084b3a912b297ad79",
       "path": "profiles/webgpu-wasm32-asyncify/browser/abi.json"
     },
     {
@@ -559,8 +559,8 @@
       "path": "profiles/webgpu-wasm32-asyncify/browser/module-options.d.ts"
     },
     {
-      "bytes": 783766,
-      "sha256": "20fea065db8617bd84b98822e4d1fc1d5b0cbf0c1fd838ac4c12c97d5fa7222c",
+      "bytes": 1524560,
+      "sha256": "5f082fa89c0b37085ab34c0fcc1daa1b1b9432bccb35bfdced2544d492b180e7",
       "path": "profiles/webgpu-wasm32-asyncify/test/abi.json"
     },
     {
@@ -584,8 +584,8 @@
       "path": "profiles/webgpu-wasm32-asyncify/test/module-options.d.ts"
     },
     {
-      "bytes": 776600,
-      "sha256": "81d79b18355da4a023d71ee0a32107b79667d62d5e5d5100a3f446622c36e1f4",
+      "bytes": 1517394,
+      "sha256": "66c2fc31a8b2006873ed00a107acebf95533d52f74b1cf4084b3a912b297ad79",
       "path": "profiles/webgpu-wasm32-jspi/browser/abi.json"
     },
     {
@@ -609,8 +609,8 @@
       "path": "profiles/webgpu-wasm32-jspi/browser/module-options.d.ts"
     },
     {
-      "bytes": 783766,
-      "sha256": "20fea065db8617bd84b98822e4d1fc1d5b0cbf0c1fd838ac4c12c97d5fa7222c",
+      "bytes": 1524560,
+      "sha256": "5f082fa89c0b37085ab34c0fcc1daa1b1b9432bccb35bfdced2544d492b180e7",
       "path": "profiles/webgpu-wasm32-jspi/test/abi.json"
     },
     {
@@ -634,8 +634,8 @@
       "path": "profiles/webgpu-wasm32-jspi/test/module-options.d.ts"
     },
     {
-      "bytes": 776648,
-      "sha256": "487b46d5c050a9c79ef785db04f52b6792e9067eba48216fa517da59c004dc53",
+      "bytes": 1517442,
+      "sha256": "7e2aed2e5206ce1d95f21baed05bb90de2c69588f75a43b9408dc5bf17ba512d",
       "path": "profiles/webgpu-wasm64-jspi/browser/abi.json"
     },
     {
@@ -659,8 +659,8 @@
       "path": "profiles/webgpu-wasm64-jspi/browser/module-options.d.ts"
     },
     {
-      "bytes": 783814,
-      "sha256": "0964da1d0d74e994cf7920107caeb351acaf43ce6312ce5864eb9ed445c4e9c6",
+      "bytes": 1524608,
+      "sha256": "5f4209c47cdc5f109ca62393b35b0e609ef27474e31153fe0f0fc313c8a357d9",
       "path": "profiles/webgpu-wasm64-jspi/test/abi.json"
     },
     {
@@ -691,7 +691,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "browser",
-          "sourceCommit": "8dc3aa5d7e69683c15f2b99179d3abf421921172",
+          "sourceCommit": "2710523198fcba4566fc440839201e2da09c30d6",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -1584,7 +1584,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "8dc3aa5d7e69683c15f2b99179d3abf421921172",
+            "sourceCommit": "2710523198fcba4566fc440839201e2da09c30d6",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 9734,
@@ -4062,7 +4062,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "test",
-          "sourceCommit": "8dc3aa5d7e69683c15f2b99179d3abf421921172",
+          "sourceCommit": "2710523198fcba4566fc440839201e2da09c30d6",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -4955,7 +4955,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "8dc3aa5d7e69683c15f2b99179d3abf421921172",
+            "sourceCommit": "2710523198fcba4566fc440839201e2da09c30d6",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 9734,
@@ -7480,7 +7480,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "8dc3aa5d7e69683c15f2b99179d3abf421921172",
+          "sourceCommit": "2710523198fcba4566fc440839201e2da09c30d6",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -8373,7 +8373,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "8dc3aa5d7e69683c15f2b99179d3abf421921172",
+            "sourceCommit": "2710523198fcba4566fc440839201e2da09c30d6",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 9734,
@@ -10851,7 +10851,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "8dc3aa5d7e69683c15f2b99179d3abf421921172",
+          "sourceCommit": "2710523198fcba4566fc440839201e2da09c30d6",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -11744,7 +11744,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "8dc3aa5d7e69683c15f2b99179d3abf421921172",
+            "sourceCommit": "2710523198fcba4566fc440839201e2da09c30d6",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 9734,
@@ -14269,7 +14269,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "browser",
-          "sourceCommit": "8dc3aa5d7e69683c15f2b99179d3abf421921172",
+          "sourceCommit": "2710523198fcba4566fc440839201e2da09c30d6",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -15162,7 +15162,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "8dc3aa5d7e69683c15f2b99179d3abf421921172",
+            "sourceCommit": "2710523198fcba4566fc440839201e2da09c30d6",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 9734,
@@ -17640,7 +17640,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "test",
-          "sourceCommit": "8dc3aa5d7e69683c15f2b99179d3abf421921172",
+          "sourceCommit": "2710523198fcba4566fc440839201e2da09c30d6",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -18533,7 +18533,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "8dc3aa5d7e69683c15f2b99179d3abf421921172",
+            "sourceCommit": "2710523198fcba4566fc440839201e2da09c30d6",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 9734,

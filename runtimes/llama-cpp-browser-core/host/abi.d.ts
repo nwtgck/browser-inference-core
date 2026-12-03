@@ -28,6 +28,7 @@ export type AbiFunction = {
   parameters: AbiParameter[];
   bridge: boolean;
 };
+export type AbiCallback = Omit<AbiFunction, 'export' | 'bridge'> & { cType: string };
 export type AbiField = AbiParameter & {
   id: number;
   offset: number;
@@ -62,6 +63,7 @@ export type AbiSchema = {
   pointerRepresentation: 'bigint_native';
   schemaSha256: string;
   functions: AbiFunction[];
+  callbacks?: AbiCallback[];
   records: AbiRecord[];
   constants: string[];
   constantValues: Record<string, string>;
@@ -115,12 +117,17 @@ export type AbiCore<Api> = {
   schema: AbiSchema;
   pointerBytes: 4 | 8;
   readonly busy: boolean;
+  addCallback(name: string, callback: (...args: NativeScalar[]) => NativeScalar | undefined): bigint;
+  removeCallback(pointer: bigint): void;
   constant(name: string): number;
   alloc(bytes: number | bigint): bigint;
   free(pointer: bigint): void;
   recordSize(name: string): number;
   recordAlignment(name: string): number;
   allocRecord(name: string): bigint;
+  allocPointer(): bigint;
+  readPointer(slot: bigint): bigint;
+  writePointer(slot: bigint, value: bigint): void;
   fieldAddress(name: string, pointer: bigint, field: string): bigint;
   getField(name: string, pointer: bigint, field: string): NativeScalar;
   setField(name: string, pointer: bigint, field: string, value: NativeScalar): void;
@@ -133,4 +140,5 @@ export function attachAbiCore<Api>(options: {
   schema: unknown;
   suspension: 'direct' | 'jspi' | 'asyncify';
   createApi: ({ invoker }: { invoker: NativeInvoker }) => Api;
+  callbackNames?: readonly string[];
 }): AbiCore<Api>;
