@@ -2199,6 +2199,11 @@ export const wasmCpuPatches: readonly Patch[] = [{
   target: 'llama',
   reason: 'Reuse one indexed Q8 activation across Q2_0 output rows with Wasm SIMD.',
   files: ['ggml/src/ggml-cpu/quants.c', 'ggml/src/ggml-cpu/quants.h', 'ggml/src/ggml-cpu/ggml-cpu.c'],
+}, {
+  file: 'ggml-wasm-q8-quantize.patch',
+  target: 'llama',
+  reason: 'Vectorize the generic CPU Q8_0 and Q8_1 activation conversion with standard Wasm SIMD.',
+  files: ['ggml/src/ggml-cpu/quants.c'],
 }];
 
 export function mtmdPatches({ mode }: { mode: 'cpu' | 'webgpu' }): Patch[] {

@@ -2600,6 +2600,22 @@ transpose with equivalent precision and dispatch behavior.
   Remove when upstream provides equivalent single-input Q2_0 reuse with
   bounded workspace.
 
+## Wasm SIMD Q8 activation conversion
+
+- **Patch** `ggml-wasm-q8-quantize.patch` against llama.cpp `7dca4a8daa`.
+- **Scope** Use SIMD128 for generic CPU Q8_0 and Q8_1 activation conversion
+  in Wasm. Reference quantization, builds without SIMD, and fast-math builds
+  use their existing implementations.
+- **Contract** Preserve the scale, per-element rounding away from zero at
+  a half-integer, the Q8_1 signed sum, and the packed bytes. Use the
+  reference converter for blocks with a nonfinite maximum or inverse scale.
+  Store the 32 rounded bytes directly in the original output block.
+- **Validation and removal** Compare packed bytes with the reference in
+  Wasm32 and Wasm64, including values immediately adjacent to half-integers,
+  extreme scales, and unaligned storage. Check the conversions through dense
+  and indexed CPU products. Remove when upstream's Wasm CPU configuration
+  provides SIMD conversion with the same rounding contract.
+
 ## Indexed Q2_0 decode subgroups
 
 - **Patch** `ggml-webgpu-indexed-q2-subgroup-matvec.patch` against llama.cpp
