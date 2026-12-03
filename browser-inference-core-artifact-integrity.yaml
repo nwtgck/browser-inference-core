@@ -13,7 +13,7 @@ schema_version: 1
 kind: browser_inference_core_artifact_integrity
 source:
   repository: https://github.com/nwtgck/browser-inference-core
-  commit: 61883c58bac371fae4d93a53c6fc807e57ddf8dc
+  commit: 5b6f5fd26e800138e157f4229cf174fa7f53197c
   tree_fingerprint:
     algorithm: sha256
     scheme: git-committed-tree-sha256-v1
@@ -64,11 +64,11 @@ source:
 manifest:
   path: manifest.json
   size: 1520
-  sha256: 174809f9875faeeda2585432a8a4fb9b91cd42e5cdfb946ec65f0158caa93d61
+  sha256: 4c5ede86f036c081129431d387d6c0e77c8ebd226759a6dbddb3f02397f39ff9
   contents: |
     {
       "formatVersion": 6,
-      "sourceCommit": "61883c58bac371fae4d93a53c6fc807e57ddf8dc",
+      "sourceCommit": "5b6f5fd26e800138e157f4229cf174fa7f53197c",
       "runtimes": {
         "llama-cpp": {
           "manifest": "runtimes/llama-cpp-browser-core/manifest.json",
@@ -102,17 +102,17 @@ manifest:
         {
           "path": "runtimes/llama-cpp-browser-core/manifest.json",
           "bytes": 24641176,
-          "sha256": "7dd22783a7fe2bf8d6c7819494dcc13c3dc771fd68af5d8503655efa222df980"
+          "sha256": "bf4b26a6f69883eec0d4ad99aa16ed1c95c098e5d4f6f37c7af5da8f483c8f8f"
         },
         {
           "path": "runtimes/speech-cpp-browser-core/manifest.json",
           "bytes": 247293,
-          "sha256": "23f336b0a67e4a863f62e3312187fea36d9131e87c364a0c904543f727518aa2"
+          "sha256": "19e2a55714c3a8b112b0b5183792f00231b96a5b51c9af9aae21c6e4b6790f89"
         },
         {
           "path": "runtimes/stable-diffusion-cpp-browser-core/manifest.json",
           "bytes": 1170482,
-          "sha256": "1fbf5df35c70a24b9c90435fe45d30c65d355bd7c8731ed6936601a9a378215c"
+          "sha256": "d19e24c9f80d51efa8a9544b343754a1f7dce09462fbc001a9b85d90c5c0e5bc"
         }
       ]
     }
