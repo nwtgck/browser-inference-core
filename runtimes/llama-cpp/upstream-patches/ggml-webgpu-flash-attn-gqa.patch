@@ -1,0 +1,796 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -3544,6 +3544,112 @@
+     return std::min(nwg, vec_nwg_cap);
+ }
+
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++
++static bool ggml_webgpu_flash_gqa_tensor_span(const ggml_tensor * tensor, ggml_type type,
++                                             int64_t width, int64_t rows, int64_t heads, uint64_t & bytes) {
++    if (!tensor || tensor->type != type || tensor->ne[0] != width || tensor->ne[1] != rows ||
++        tensor->ne[2] != heads || tensor->ne[3] != 1) {
++        return false;
++    }
++    const uint64_t unit = ggml_type_size(type);
++    const uint64_t row_bytes = uint64_t(width) * unit;
++    const uint64_t row_stride = tensor->nb[1];
++    const uint64_t head_stride = tensor->nb[2];
++    const uint64_t stream_stride = tensor->nb[3];
++    if (tensor->nb[0] != unit || row_stride > UINT32_MAX || head_stride > UINT32_MAX ||
++        stream_stride % unit || stream_stride / unit > UINT32_MAX) {
++        return false;
++    }
++    // The cache views are key-major after ggml_permute; the head-major
++    // arrangement also occurs in independently allocated attention inputs.
++    const bool head_major = row_stride == row_bytes && head_stride >= uint64_t(rows) * row_bytes;
++    const bool token_major = head_stride == row_bytes && row_stride >= uint64_t(heads) * row_bytes;
++    if ((!head_major && !token_major) || row_stride % (4 * unit) || head_stride % (4 * unit)) {
++        return false;
++    }
++    bytes = row_bytes + (uint64_t(rows) - 1) * row_stride + (uint64_t(heads) - 1) * head_stride;
++    return bytes <= UINT32_MAX;
++}
++
++static uint32_t ggml_webgpu_flash_gqa_paired_kv_tile(webgpu_context & ctx, const ggml_webgpu_flash_attn_op & op) {
++    using namespace webgpu_checked_tensor_binding;
++    const auto & s = op.shader_lib_ctx;
++    const auto & caps = ctx->global_ctx->capabilities;
++    const auto & limits = caps.limits;
++    const auto & params = op.params;
++    if (!s.supports_subgroups || s.min_subgroup_size != 16 || s.max_subgroup_size != 16 ||
++        s.supports_subgroup_matrix || !op.has_mask || op.has_sinks || op.kv_overlap ||
++        !s.dst || s.dst->src[5] || ggml_flash_attn_ext_has_bias(s.dst) ||
++        ggml_webgpu_flash_indexed_half_bias(s.dst) || op.entries.size() != 5 || params.size() != 29 ||
++        ggml_get_op_params_f32(s.dst, 1) != 0.0f || ggml_get_op_params_f32(s.dst, 2) != 0.0f ||
++        limits.maxComputeInvocationsPerWorkgroup < 128 || limits.maxComputeWorkgroupSizeX < 128 ||
++        limits.maxComputeWorkgroupsPerDimension < 768 || limits.maxStorageBuffersPerShaderStage < 5 ||
++        limits.maxBindingsPerBindGroup < 6 || limits.maxUniformBuffersPerShaderStage < 1 ||
++        ctx->param_arena.slot_size < params.size() * sizeof(uint32_t) ||
++        ctx->param_arena.slot_size > limits.maxUniformBufferBindingSize) {
++        return 0;
++    }
++    const uint32_t keys = params[8];
++    if (keys < 256 || keys > 1280 || keys % 256 != 0) {
++        return 0;
++    }
++    const uint64_t shared = limits.maxComputeWorkgroupStorageSize;
++    const bool long_kv = keys >= 768;
++    const uint32_t paired_tile = long_kv ? 46 : 23;
++    const uint32_t stock_narrow = ggml_webgpu_flash_attn_max_kv_tile(shared, 4, 1, 256, 256, true, false);
++    if (stock_narrow != 23 || (long_kv && shared != 32768) ||
++        ggml_webgpu_flash_attn_scalar_tile_shared_bytes(8, paired_tile, 256, 256, long_kv) > shared) {
++        return 0;
++    }
++
++    std::array<uint64_t, 5> spans{};
++    if (!ggml_webgpu_flash_gqa_tensor_span(s.src0, GGML_TYPE_F32, 256, 128, 24, spans[0]) ||
++        !ggml_webgpu_flash_gqa_tensor_span(s.src1, GGML_TYPE_F16, 256, keys, 2, spans[1]) ||
++        !ggml_webgpu_flash_gqa_tensor_span(s.src2, GGML_TYPE_F16, 256, keys, 2, spans[2]) ||
++        !shape(s.src3, GGML_TYPE_F16, keys, 128) ||
++        s.dst->type != GGML_TYPE_F32 || s.dst->ne[0] != 256 || s.dst->ne[1] != 24 ||
++        s.dst->ne[2] != 128 || s.dst->ne[3] != 1 ||
++        !packed_bytes(s.src3, spans[3]) || !packed_bytes(s.dst, spans[4])) {
++        return 0;
++    }
++
++    std::array<buffer_facts, 5> facts{};
++    std::array<binding, 5> bindings{};
++    const std::array<const ggml_tensor *, 5> tensors{s.src0, s.src1, s.src2, s.src3, s.dst};
++    constexpr std::array<size_t, 5> offset_word{0, 1, 2, 3, 5};
++    for (size_t i = 0; i < tensors.size(); ++i) {
++        auto & actual = bindings[i];
++        if (!get_binding_for_span(ctx, tensors[i], spans[i], facts, actual)) {
++            return 0;
++        }
++        const auto & original = op.entries[i];
++        if (original.binding != i || original.buffer.Get() != actual.buffer.Get() || original.offset != actual.offset ||
++            original.size != actual.size || params[offset_word[i]] != actual.element_offset ||
++            ((i == 1 || i == 2 || i == 4) && actual.element_offset % 4)) {
++            return 0;
++        }
++        for (size_t previous = 0; previous < i; ++previous) {
++            if (bindings_overlap(bindings[previous], actual)) {
++                return 0;
++            }
++        }
++    }
++    if (long_kv) {
++        ggml_webgpu_flash_attn_decisions stock{};
++        stock.q_tile = 4;
++        stock.kv_tile = stock_narrow;
++        ggml_webgpu_flash_attn_pipeline_key stock_key{};
++        stock_key.common = ggml_webgpu_flash_attn_make_common_pipeline_key(s, 1, false);
++        stock_key.common.k_direct = stock_key.common.v_direct = false;
++        stock_key.skip_masked_tiles = ggml_webgpu_flash_attn_skip_masked_tiles(s, stock, stock_key.common);
++        if (!stock_key.skip_masked_tiles || ggml_webgpu_flash_attn_wider_scalar_kv_tile(s, stock, stock_key) != 54) {
++            return 0;
++        }
++    }
++    return paired_tile;
++}
++
+ static webgpu_encoded_op ggml_webgpu_flash_attn_direct(webgpu_context & ctx, const ggml_webgpu_flash_attn_op & op) {
+     webgpu_pipeline pipeline    = ctx->shader_lib->get_flash_attn_pipeline(op.shader_lib_ctx, op.kv_overlap);
+     auto *          decisions   = static_cast<ggml_webgpu_flash_attn_decisions *>(pipeline.context.get());
+@@ -3794,9 +3900,36 @@
+                                                 ggml_tensor *    V,
+                                                 ggml_tensor *    mask,
+                                                 ggml_tensor *    sinks,
+-                                                ggml_tensor *    dst) {
+-    if (!ggml_webgpu_flash_attn_use_vec_path(ctx->global_ctx, Q, K, V, Q->ne[1])) {
+-        return ggml_webgpu_flash_attn_direct(ctx, ggml_webgpu_flash_attn_prepare(ctx, Q, K, V, mask, sinks, dst));
++                                                ggml_tensor *    dst,
++                                                bool *           cold_attempt = nullptr) {
++    webgpu_pipeline paired;
++    uint32_t attempted_tile = 0;
++    while (!ggml_webgpu_flash_attn_use_vec_path(ctx->global_ctx, Q, K, V, Q->ne[1])) {
++        const auto op = ggml_webgpu_flash_attn_prepare(ctx, Q, K, V, mask, sinks, dst);
++        if (const uint32_t kv_tile = ggml_webgpu_flash_gqa_paired_kv_tile(ctx, op)) {
++            if (!attempted_tile) {
++                bool created = false;
++                paired = ctx->shader_lib->get_flash_attn_gqa_pipeline(kv_tile, created);
++                if (created) {
++                    // A scoped factory can yield on success or rejection. Re-read the
++                    // operands and rebuild the route, uniforms and bindings once.
++                    if (cold_attempt) {
++                        *cold_attempt = true;
++                    }
++                    Q = dst->src[0];
++                    K = dst->src[1];
++                    V = dst->src[2];
++                    mask = dst->src[3];
++                    sinks = dst->src[4];
++                    attempted_tile = kv_tile;
++                    continue;
++                }
++            }
++            if ((!attempted_tile || attempted_tile == kv_tile) && paired.pipeline) {
++                return ggml_backend_webgpu_build(ctx, paired, op.params, op.entries, 384);
++            }
++        }
++        return ggml_webgpu_flash_attn_direct(ctx, op);
+     }
+     if (!ggml_webgpu_flash_indexed_half_bias(dst)) {
+         return ggml_webgpu_flash_attn_vec(ctx, Q, K, V, mask, sinks, dst,
+@@ -6357,7 +6490,6 @@
+     return ggml_backend_webgpu_build(ctx, pipeline, params, entries, wg_x, wg_y);
+ }
+
+-#include "ggml-webgpu-checked-tensor-binding.hpp"
+ #include "ggml-webgpu-rms-scale-mul.hpp"
+ #include "ggml-webgpu-dense-q4-swiglu.hpp"
+ #include "ggml-webgpu-q4-geglu.hpp"
+@@ -6484,8 +6616,15 @@
+             return ggml_webgpu_apply_mul_mat_scale(ctx, node, ggml_webgpu_mul_mat(ctx, src0, src1, node));
+         case GGML_OP_MUL_MAT_ID:
+             return ggml_webgpu_apply_mul_mat_scale(ctx, node, ggml_webgpu_mul_mat_id(ctx, src0, src1, src2, node));
+-        case GGML_OP_FLASH_ATTN_EXT:
+-            return ggml_webgpu_flash_attn(ctx, src0, src1, src2, node->src[3], node->src[4], node);
++        case GGML_OP_FLASH_ATTN_EXT: {
++            bool cold_attempt = false;
++            const auto encoded = ggml_webgpu_flash_attn(
++                ctx, src0, src1, src2, node->src[3], node->src[4], node, &cold_attempt);
++            if (cold_attempt) {
++                fusion_views.invalidate();
++            }
++            return encoded;
++        }
+         case GGML_OP_ADD:
+             if (auto sum = ggml_webgpu_moe_sum(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) {
+                 return sum;
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -3,6 +3,7 @@
+
+ #include "ggml-impl.h"
+ #include "ggml-webgpu-aligned-word-load-shaders.hpp"
++#include "ggml-webgpu-flash-attn-gqa-shaders.hpp"
+ #include "ggml-webgpu-add-cast-f16-shaders.hpp"
+ #include "ggml-webgpu-l2-clip-shaders.hpp"
+ #include "ggml-webgpu-hc-shaders.hpp"
+@@ -2334,6 +2335,8 @@
+         std::hash<uint32_t>>;
+     std::unique_ptr<dense_swiglu_cache_type> optional_dense_swiglu;
+     std::unique_ptr<dense_swiglu_cache_type> optional_dense_q2_swiglu;
++    using flash_gqa_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
++    std::unique_ptr<flash_gqa_cache_type> optional_flash_gqa;
+     using rms_scale_mul_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t,
+         std::hash<uint32_t>>;
+     std::unique_ptr<rms_scale_mul_cache_type> optional_rms_scale_mul;
+@@ -5463,6 +5466,31 @@
+         return repeat_pipelines[key];
+     }
+
++    webgpu_pipeline get_flash_attn_gqa_pipeline(uint32_t kv_tile, bool & created) {
++        created = false;
++        require_healthy_device();
++        GGML_ASSERT(kv_tile == 23 || kv_tile == 46);
++        if (!optional_flash_gqa) {
++            optional_flash_gqa = std::make_unique<flash_gqa_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_flash_gqa->select(kv_tile, true,
++                [&] {
++                    created = true;
++                    std::vector<std::string> defines = {"BICORE_FLASH_GQA_KV_TILE=" + std::to_string(kv_tile)};
++                    if (kv_tile == 46) {
++                        defines.push_back("BICORE_FLASH_GQA_MASK_SKIP");
++                    }
++                    const auto shader = preprocessor.preprocess(wgsl_flash_attn_gqa, defines);
++                    return create_scoped_pipeline(shader, "flash_attn_tile_gqa_pair_sg16_kv" + std::to_string(kv_tile));
++                },
++                [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional paired Flash Attention pipeline is terminal: %s", error.what());
++        }
++    }
++
+     webgpu_pipeline get_flash_attn_pipeline(const ggml_webgpu_shader_lib_context & context, bool kv_overlap) {
+         const bool indexed_half = ggml_webgpu_flash_indexed_half_bias(context.dst);
+         const bool can_use_subgroup_matrix = !indexed_half && ggml_webgpu_flash_attn_can_use_subgroup_matrix_path(
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp
+@@ -42,8 +42,11 @@
+ };
+
+ template<size_t N>
+-static bool get_binding(webgpu_context & ctx, const ggml_tensor * tensor,
+-                        std::array<buffer_facts, N> & facts, binding & result) {
++static bool get_binding_for_span(webgpu_context & ctx, const ggml_tensor * tensor, uint64_t bytes,
++                                 std::array<buffer_facts, N> & facts, binding & result) {
++    if (!bytes || bytes > UINT32_MAX) {
++        return false;
++    }
+     const auto * buffer = tensor->buffer;
+     if (!buffer || !buffer->context || buffer->iface.get_base != ggml_backend_webgpu_buffer_get_base ||
+         !tensor->data) {
+@@ -55,13 +58,12 @@
+     }
+
+     const auto * root = tensor->view_src ? tensor->view_src : tensor;
+-    uint64_t bytes, root_bytes;
++    uint64_t root_bytes;
+     const auto base = reinterpret_cast<uintptr_t>(webgpu_ptr_base);
+     const auto root_data = reinterpret_cast<uintptr_t>(root->data);
+     if (root->view_src || root->view_offs || root->type != tensor->type || root->buffer != buffer ||
+         root_data < base || tensor->view_offs > UINTPTR_MAX - root_data ||
+-        reinterpret_cast<uintptr_t>(tensor->data) != root_data + tensor->view_offs ||
+-        !packed_bytes(tensor, bytes)) {
++        reinterpret_cast<uintptr_t>(tensor->data) != root_data + tensor->view_offs) {
+         return false;
+     }
+     if (root != tensor && (!packed_bytes(root, root_bytes) || tensor->view_offs > root_bytes ||
+@@ -112,6 +114,13 @@
+     return true;
+ }
+
++template<size_t N>
++static bool get_binding(webgpu_context & ctx, const ggml_tensor * tensor,
++                        std::array<buffer_facts, N> & facts, binding & result) {
++    uint64_t bytes;
++    return packed_bytes(tensor, bytes) && get_binding_for_span(ctx, tensor, bytes, facts, result);
++}
++
+ static bool bindings_overlap(const binding & first, const binding & second) {
+     // The binding ranges include the payload. Reject overlap by physical
+     // handle even when the ggml buffer wrappers are distinct.
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_gqa.wgsl
+@@ -0,0 +1,515 @@
++enable f16;
++enable subgroups;
++
++
++
++
++
++
++
++// Just a very small float value.
++const FLOAT_MIN: f32 = -1.0e9;
++
++struct Params {
++    offset_q: u32,
++    offset_k: u32,
++    offset_v: u32,
++    offset_mask: u32,
++    offset_sinks: u32,
++    offset_dst: u32,
++
++// shapes of Q/K/V
++    n_heads: u32,
++    seq_len_q: u32,
++    seq_len_kv: u32,
++
++// strides (in elements)
++    stride_q1: u32,
++    stride_q2: u32,
++    stride_q3: u32,
++    stride_k1: u32,
++    stride_k2: u32,
++    stride_k3: u32,
++    stride_v1: u32,
++    stride_v2: u32,
++    stride_v3: u32,
++    stride_mask3: u32,
++    stride_mask2: u32,
++    mask_ne2: u32,
++    mask_ne3: u32,
++
++// repeat factors for K/V, e.g., MHA vs. MQA vs. GQA
++    q_per_kv: u32,
++
++// softmax params
++    scale: f32,
++    max_bias: f32,
++    logit_softcap: f32,
++    n_head_log2: f32,
++    m0: f32,
++    m1: f32,
++
++};
++
++@group(0) @binding(0) var<storage, read_write> Q: array<f32>;
++@group(0) @binding(1) var<storage, read_write> K: array<vec4<f16>>;
++@group(0) @binding(2) var<storage, read_write> V: array<vec4<f16>>;
++
++@group(0) @binding(3) var<storage, read_write> mask: array<f16>;
++
++
++
++@group(0) @binding((3 + 1)) var<storage, read_write> dst: array<vec4<f32>>;
++
++@group(0) @binding(((3 + 1) + 1)) var<uniform> params: Params;
++
++
++fn get_byte(value: u32, index: u32) -> u32 {
++    return (value >> (index * 8)) & 0xFF;
++}
++
++fn get_byte_i32(value: u32, index: u32) -> i32 {
++    return bitcast<i32>(((value >> (index * 8)) & 0xFF) << 24) >> 24;
++}
++
++
++// bf16 helpers
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++// Default values
++// The actual values are defined in shader-lib.
++
++const Q_CHUNKS: u32 = 256 / 4u;
++const V_CHUNKS: u32 = 256 / 4u;
++const SCORE_REGS_PER_LANE: u32 = (BICORE_FLASH_GQA_KV_TILE + 16u - 1u) / 16u;
++const OUT_REGS_PER_LANE: u32 = (V_CHUNKS + 16u - 1u) / 16u;
++
++// pad K rows by one 32-bit bank: each lane reads its own K row, a power-of-two stride puts all lanes on the same bank
++
++
++
++
++
++fn load_k_tile_block(local_x: u32, kv_count: u32, kv_tile: u32, k_head_offset: u32) {
++    for (var vec_idx_local = local_x; vec_idx_local < kv_count * Q_CHUNKS; vec_idx_local += 128) {
++        let kv_local = vec_idx_local / Q_CHUNKS;
++        let chunk = vec_idx_local % Q_CHUNKS;
++        let global_k_row = kv_tile + kv_local;
++        let k_vec_index = (k_head_offset + global_k_row * params.stride_k1 + chunk * 4u) >> 2u;
++        let k4 = K[k_vec_index];
++        let kv_off = kv_local * (256 + 2) + chunk * 4u;
++        kv_shmem[kv_off + 0u] = f16(k4.x);
++        kv_shmem[kv_off + 1u] = f16(k4.y);
++        kv_shmem[kv_off + 2u] = f16(k4.z);
++        kv_shmem[kv_off + 3u] = f16(k4.w);
++    }
++}
++
++fn load_v_tile_block(local_x: u32, kv_count: u32, kv_tile: u32, v_head_offset: u32) {
++    for (var vec_idx_local = local_x; vec_idx_local < kv_count * V_CHUNKS; vec_idx_local += 128) {
++        let kv_local = vec_idx_local / V_CHUNKS;
++        let chunk = vec_idx_local % V_CHUNKS;
++        let global_v_row = kv_tile + kv_local;
++        let v_vec_index = (v_head_offset + global_v_row * params.stride_v1 + chunk * 4u) >> 2u;
++        let v4 = V[v_vec_index];
++        let kv_off = kv_local * 256 + chunk * 4u;
++        kv_shmem[kv_off + 0u] = f16(v4.x);
++        kv_shmem[kv_off + 1u] = f16(v4.y);
++        kv_shmem[kv_off + 2u] = f16(v4.z);
++        kv_shmem[kv_off + 3u] = f16(v4.w);
++    }
++}
++
++const kv_shmem_size = BICORE_FLASH_GQA_KV_TILE * max((256 + 2), 256);
++var<workgroup> kv_shmem: array<f16, kv_shmem_size>;
++
++var<workgroup> q_shmem: array<f32, 8 * 256>;
++var<workgroup> p_shmem: array<f16, 8 * BICORE_FLASH_GQA_KV_TILE>;
++#ifdef BICORE_FLASH_GQA_MASK_SKIP
++var<workgroup> mask_tile_rows: array<u32, 8>;
++var<workgroup> mask_tile_any: u32;
++#endif
++
++
++@compute @workgroup_size(128)
++fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
++        @builtin(local_invocation_id) local_id: vec3<u32>,
++        @builtin(subgroup_id) subgroup_id: u32,
++        @builtin(subgroup_size) subgroup_size: u32,
++        @builtin(num_subgroups) num_subgroups: u32,
++        @builtin(subgroup_invocation_id) sg_inv_id: u32) {
++
++    let wg_per_pair = (params.seq_len_q + 3u) / 4u;
++    let wg_per_batch = wg_per_pair * (params.n_heads / 2u);
++
++    let dst2_stride = 256 * params.n_heads;
++    let dst3_stride = dst2_stride * params.seq_len_q;
++
++    let batch_idx = wg_id.x / wg_per_batch;
++    let q_batch_offset = params.offset_q + batch_idx * params.stride_q3;
++    let k_batch_offset = params.offset_k + batch_idx * params.stride_k3;
++    let v_batch_offset = params.offset_v + batch_idx * params.stride_v3;
++    let dst_batch_offset = params.offset_dst + batch_idx * dst3_stride;
++    let wg_in_batch = wg_id.x % wg_per_batch;
++
++    let first_head = 2u * (wg_in_batch / wg_per_pair);
++    if (subgroup_size != 16u || num_subgroups != 8) {
++        let start_row = 4u * (wg_in_batch % wg_per_pair);
++        paired_virtual_rows(local_id.x, batch_idx, first_head, start_row, q_batch_offset,
++            k_batch_offset, v_batch_offset, dst_batch_offset, dst2_stride);
++        return;
++    }
++    let head_idx = first_head + subgroup_id / 4u;
++    let k_head_idx = first_head / params.q_per_kv;
++    let v_head_offset = v_batch_offset + k_head_idx * params.stride_v2;
++    let k_head_offset = k_batch_offset + k_head_idx * params.stride_k2;
++
++    let q_row_start = 4u * (wg_in_batch % wg_per_pair);
++    let row_in_head = subgroup_id % 4u;
++    let global_q_row = q_row_start + row_in_head;
++    let row_active = subgroup_id < 8 && global_q_row < params.seq_len_q;
++
++    let mask_global_offset = params.offset_mask + (batch_idx % params.mask_ne3) * params.stride_mask3 + (head_idx % params.mask_ne2) * params.stride_mask2 + q_row_start * params.seq_len_kv;
++
++    let dst_global_offset = dst_batch_offset + q_row_start * dst2_stride + head_idx * 256;
++
++    let head = f32(head_idx);
++    let slope = select(1.0,
++        select(pow(params.m1, 2.0 * (head - params.n_head_log2) + 1.0),
++                pow(params.m0, head + 1.0),
++                head < params.n_head_log2),
++        params.max_bias > 0.0);
++
++    for (var elem_idx = local_id.x; elem_idx < 8 * 256; elem_idx += 128) {
++        let q_tile_row = elem_idx / 256;
++        let q_col = elem_idx % 256;
++        let head_q_row = q_row_start + q_tile_row % 4u;
++        let q_head_offset = q_batch_offset + (first_head + q_tile_row / 4u) * params.stride_q2;
++        let global_q_row_offset = q_head_offset + head_q_row * params.stride_q1;
++        q_shmem[elem_idx] = select(
++            0.0,
++            f32(Q[global_q_row_offset + q_col]) * params.scale,
++            head_q_row < params.seq_len_q);
++    }
++
++#ifdef BICORE_FLASH_GQA_MASK_SKIP
++// A partial subgroup may not have an active lane 0. Default its vote to
++// visible before the existing Q staging barrier.
++    if (local_id.x < 8) {
++        mask_tile_rows[local_id.x] = 1u;
++    }
++#endif
++    workgroupBarrier();
++
++    var row_max = FLOAT_MIN;
++    var exp_sum = 0.0;
++    var out_regs: array<vec4<f32>, OUT_REGS_PER_LANE>;
++    for (var reg_idx = 0u; reg_idx < OUT_REGS_PER_LANE; reg_idx += 1u) {
++        out_regs[reg_idx] = vec4<f32>(0.0);
++    }
++
++    let q_base = subgroup_id * 256;
++    let subgroup_p_offset = subgroup_id * BICORE_FLASH_GQA_KV_TILE;
++
++#ifdef BICORE_FLASH_GQA_MASK_SKIP
++    let full_subgroup = subgroupAdd(1u) == subgroup_size;
++#endif
++    for (var kv_tile = 0u; kv_tile < params.seq_len_kv; kv_tile += BICORE_FLASH_GQA_KV_TILE) {
++        let kv_count = min(BICORE_FLASH_GQA_KV_TILE, params.seq_len_kv - kv_tile);
++        let score_slots = min(SCORE_REGS_PER_LANE, (kv_count + subgroup_size - 1u) / subgroup_size);
++        let out_slots = min(OUT_REGS_PER_LANE, (V_CHUNKS + subgroup_size - 1u) / subgroup_size);
++#ifdef BICORE_FLASH_GQA_MASK_SKIP
++        if (params.max_bias == 0.0 && params.seq_len_kv > BICORE_FLASH_GQA_KV_TILE) {
++// Partial subgroups cannot vote on every score slot. Keep their tile.
++            var visible = !full_subgroup;
++            if (row_active && !visible) {
++                for (var slot = 0u; slot < score_slots; slot += 1u) {
++                    let kv_local = sg_inv_id + slot * subgroup_size;
++                    if (kv_local < kv_count) {
++                        let index = mask_global_offset + row_in_head * params.seq_len_kv + kv_tile + kv_local;
++                        let raw = bitcast<u32>(vec2<f16>(mask[index], 0.0h));
++                        visible = visible || (raw & 0xffffu) != 0xfc00u;
++                    }
++                }
++            }
++            let row_visible = subgroupAny(visible);
++            if (sg_inv_id == 0u && subgroup_id < 8) {
++                mask_tile_rows[subgroup_id] = select(0u, 1u, row_visible);
++            }
++            workgroupBarrier();
++            if (local_id.x == 0u) {
++                mask_tile_any = 0u;
++                for (var row = 0u; row < 8; row += 1u) {
++                    mask_tile_any |= mask_tile_rows[row];
++                }
++            }
++            if (workgroupUniformLoad(&mask_tile_any) == 0u) {
++                continue;
++            }
++        }
++#endif
++        var local_scores: array<f32, SCORE_REGS_PER_LANE>;
++        for (var slot = 0u; slot < SCORE_REGS_PER_LANE; slot += 1u) {
++            local_scores[slot] = FLOAT_MIN;
++        }
++
++// The tile path stages K/V in shared memory so each tile can be reused across
++// Q_TILE query rows. It therefore does not use the direct path.
++        load_k_tile_block(local_id.x, kv_count, kv_tile, k_head_offset);
++
++        workgroupBarrier();
++
++        var local_max = FLOAT_MIN;
++        if (row_active) {
++            for (var slot = 0u; slot < score_slots; slot += 1u) {
++                let kv_local = sg_inv_id + slot * subgroup_size;
++                if (kv_local >= kv_count) {
++                    continue;
++                }
++
++                let global_k_row = kv_tile + kv_local;
++                var dot_val = 0.0;
++                for (var chunk = 0u; chunk < Q_CHUNKS; chunk += 1u) {
++                    let q_off = q_base + chunk * 4u;
++                    let qv = vec4<f32>(
++                        q_shmem[q_off + 0u],
++                        q_shmem[q_off + 1u],
++                        q_shmem[q_off + 2u],
++                        q_shmem[q_off + 3u]);
++                    let kv_off = kv_local * (256 + 2) + chunk * 4u;
++                    let kv = vec4<f16>(
++                        kv_shmem[kv_off + 0u],
++                        kv_shmem[kv_off + 1u],
++                        kv_shmem[kv_off + 2u],
++                        kv_shmem[kv_off + 3u]);
++                    dot_val += dot(vec4<f32>(qv), vec4<f32>(kv));
++                }
++                let mask_idx = mask_global_offset + row_in_head * params.seq_len_kv + global_k_row;
++                dot_val += slope * f32(mask[mask_idx]);
++                local_scores[slot] = dot_val;
++                local_max = max(local_max, dot_val);
++            }
++        }
++
++        let tile_max = subgroupMax(local_max);
++        let new_max = max(row_max, tile_max);
++        let cur_exp = exp(row_max - new_max);
++        exp_sum *= cur_exp;
++        for (var reg_idx = 0u; reg_idx < OUT_REGS_PER_LANE; reg_idx += 1u) {
++            out_regs[reg_idx] *= cur_exp;
++        }
++
++        var local_sum = 0.0;
++        for (var slot = 0u; slot < score_slots; slot += 1u) {
++            let kv_local = sg_inv_id + slot * subgroup_size;
++            if (row_active && kv_local < kv_count) {
++                let p = exp(local_scores[slot] - new_max);
++                p_shmem[subgroup_p_offset + kv_local] = f16(p);
++                local_sum += p;
++            }
++        }
++
++        workgroupBarrier();
++
++// The tile path stages K/V in shared memory so each tile can be reused across
++// Q_TILE query rows. It therefore does not use the direct path.
++        load_v_tile_block(local_id.x, kv_count, kv_tile, v_head_offset);
++
++        workgroupBarrier();
++
++        let tile_sum = subgroupAdd(local_sum);
++        exp_sum += tile_sum;
++        row_max = new_max;
++
++        if (row_active) {
++            for (var reg_idx = 0u; reg_idx < out_slots; reg_idx += 1u) {
++                let chunk = sg_inv_id + reg_idx * subgroup_size;
++                if (chunk >= V_CHUNKS) {
++                    continue;
++                }
++
++                var acc = out_regs[reg_idx];
++                for (var kv_local = 0u; kv_local < kv_count; kv_local += 1u) {
++                    let p = f32(p_shmem[subgroup_p_offset + kv_local]);
++                    let kv_off = kv_local * 256 + chunk * 4u;
++                    let v4 = vec4<f16>(
++                        kv_shmem[kv_off + 0u],
++                        kv_shmem[kv_off + 1u],
++                        kv_shmem[kv_off + 2u],
++                        kv_shmem[kv_off + 3u]);
++                    acc += p * vec4<f32>(v4);
++                }
++                out_regs[reg_idx] = acc;
++            }
++        }
++
++        workgroupBarrier();
++    }
++
++
++    if (row_active) {
++        let inv_exp_sum = select(0.0, 1.0 / exp_sum, exp_sum != 0.0);
++        let row_base = dst_global_offset + row_in_head * dst2_stride;
++        let out_slots = min(OUT_REGS_PER_LANE, (V_CHUNKS + subgroup_size - 1u) / subgroup_size);
++        for (var reg_idx = 0u; reg_idx < out_slots; reg_idx += 1u) {
++            let chunk = sg_inv_id + reg_idx * subgroup_size;
++            if (chunk >= V_CHUNKS) {
++                continue;
++            }
++            let dst_vec_index = (row_base + chunk * 4u) >> 2u;
++            dst[dst_vec_index] = vec4<f32>(out_regs[reg_idx] * inv_exp_sum);
++        }
++    }
++}
++
++// Only this workgroup-uniform branch reuses Q scratch as scores and row state.
++// The full-subgroup branch instead stages Q and uses independent lane registers.
++fn paired_virtual_rows(
++    local_x: u32, batch_idx: u32, first_head: u32, q_row_start: u32,
++    q_batch_offset: u32, k_batch_offset: u32, v_batch_offset: u32,
++    dst_batch_offset: u32, dst2_stride: u32,
++) {
++    let tile_row = local_x / 16u;
++    let lane = local_x % 16u;
++    let q_row = q_row_start + tile_row % 4u;
++    let head_idx = first_head + tile_row / 4u;
++    let kv_head = first_head / params.q_per_kv;
++    let row_active = q_row < params.seq_len_q;
++    let q_at = q_batch_offset + head_idx * params.stride_q2 + q_row * params.stride_q1;
++    let k_at = k_batch_offset + kv_head * params.stride_k2;
++    let v_at = v_batch_offset + kv_head * params.stride_v2;
++    let dst_at = dst_batch_offset + q_row * dst2_stride + head_idx * 256;
++    let score_at = tile_row * 256;
++    let row_max_at = score_at + 256 - 3u;
++    let exp_sum_at = score_at + 256 - 2u;
++    let rescale_at = score_at + 256 - 1u;
++    let prob_at = tile_row * BICORE_FLASH_GQA_KV_TILE;
++    let mask_at = params.offset_mask + (batch_idx % params.mask_ne3) * params.stride_mask3 +
++        (head_idx % params.mask_ne2) * params.stride_mask2 + q_row * params.seq_len_kv;
++    let head = f32(head_idx);
++    let slope = select(1.0,
++        select(pow(params.m1, 2.0 * (head - params.n_head_log2) + 1.0),
++               pow(params.m0, head + 1.0), head < params.n_head_log2),
++        params.max_bias > 0.0);
++
++    if (lane == 0u) {
++        q_shmem[row_max_at] = FLOAT_MIN;
++        q_shmem[exp_sum_at] = 0.0;
++    }
++    workgroupBarrier();
++
++    var out_regs: array<vec4<f32>, OUT_REGS_PER_LANE>;
++    for (var kv_tile = 0u; kv_tile < params.seq_len_kv; kv_tile += BICORE_FLASH_GQA_KV_TILE) {
++        let kv_count = min(BICORE_FLASH_GQA_KV_TILE, params.seq_len_kv - kv_tile);
++#ifdef BICORE_FLASH_GQA_MASK_SKIP
++        if (params.max_bias == 0.0 && params.seq_len_kv > BICORE_FLASH_GQA_KV_TILE) {
++            if (lane == 0u) {
++                var visible = false;
++                if (row_active) {
++                    for (var key = 0u; key < kv_count; key++) {
++                        let raw = bitcast<u32>(vec2<f16>(mask[mask_at + kv_tile + key], 0.0h));
++                        visible = visible || (raw & 0xffffu) != 0xfc00u;
++                    }
++                }
++                mask_tile_rows[tile_row] = select(0u, 1u, visible);
++            }
++            workgroupBarrier();
++            if (local_x == 0u) {
++                var any_visible = 0u;
++                for (var row = 0u; row < 8; row++) {
++                    any_visible |= mask_tile_rows[row];
++                }
++                mask_tile_any = any_visible;
++            }
++            if (workgroupUniformLoad(&mask_tile_any) == 0u) {
++                continue;
++            }
++        }
++#endif
++        load_k_tile_block(local_x, kv_count, kv_tile, k_at);
++        workgroupBarrier();
++
++        if (row_active) {
++            for (var key = lane; key < kv_count; key += 16u) {
++                var score = 0.0;
++                for (var chunk = 0u; chunk < Q_CHUNKS; chunk++) {
++                    let q_off = q_at + chunk * 4u;
++                    let qv = vec4<f32>(Q[q_off], Q[q_off + 1u], Q[q_off + 2u], Q[q_off + 3u]) *
++                        params.scale;
++                    let k_off = key * (256 + 2) + chunk * 4u;
++                    let k = vec4<f16>(kv_shmem[k_off], kv_shmem[k_off + 1u],
++                        kv_shmem[k_off + 2u], kv_shmem[k_off + 3u]);
++                    score += dot(qv, vec4<f32>(k));
++                }
++                q_shmem[score_at + key] = score + slope * f32(mask[mask_at + kv_tile + key]);
++            }
++        }
++// Wait for all K reads and score writes before K scratch becomes V.
++        workgroupBarrier();
++
++        if (row_active && lane == 0u) {
++            let old_max = q_shmem[row_max_at];
++            var new_max = old_max;
++            for (var key = 0u; key < kv_count; key++) {
++                new_max = max(new_max, q_shmem[score_at + key]);
++            }
++            let rescale = exp(old_max - new_max);
++            var tile_sum = 0.0;
++            for (var key = 0u; key < kv_count; key++) {
++                let p = exp(q_shmem[score_at + key] - new_max);
++                p_shmem[prob_at + key] = f16(p);
++                tile_sum += p;
++            }
++            q_shmem[row_max_at] = new_max;
++            q_shmem[exp_sum_at] = q_shmem[exp_sum_at] * rescale + tile_sum;
++            q_shmem[rescale_at] = rescale;
++        }
++        load_v_tile_block(local_x, kv_count, kv_tile, v_at);
++        workgroupBarrier();
++
++        if (row_active) {
++            for (var reg = 0u; reg < OUT_REGS_PER_LANE; reg++) {
++                let chunk = lane + reg * 16u;
++                var acc = out_regs[reg] * q_shmem[rescale_at];
++                for (var key = 0u; key < kv_count; key++) {
++                    let v_off = key * 256 + chunk * 4u;
++                    let v = vec4<f16>(kv_shmem[v_off], kv_shmem[v_off + 1u],
++                        kv_shmem[v_off + 2u], kv_shmem[v_off + 3u]);
++                    acc += f32(p_shmem[prob_at + key]) * vec4<f32>(v);
++                }
++                out_regs[reg] = acc;
++            }
++        }
++// Nobody overwrites K/V, scores, probabilities, or row state early.
++        workgroupBarrier();
++    }
++
++    if (row_active) {
++        let exp_sum = q_shmem[exp_sum_at];
++        let normalizer = select(0.0, 1.0 / exp_sum, exp_sum != 0.0);
++        for (var reg = 0u; reg < OUT_REGS_PER_LANE; reg++) {
++            let chunk = lane + reg * 16u;
++            let dst_vec = (dst_at + chunk * 4u) >> 2u;
++            dst[dst_vec] = vec4<f32>(out_regs[reg] * normalizer);
++        }
++    }
++}

@@ -1,0 +1,43 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -402,12 +402,15 @@
+ }
+ 
+ inline bool ggml_webgpu_indexed_wide_prefill_shape(const ggml_tensor * weight, const ggml_tensor * input,
+-                                                  bool nvfp4_f32) {
++                                                  bool nvfp4_f32, uint32_t extra_weight_bindings) {
+     if (weight->ne[1] != 2304 || weight->ne[2] != 128) {
+         return false;
+     }
+     const bool broadcast = weight->ne[0] == 2304 && input->ne[1] == 1;
+     switch (weight->type) {
++        case GGML_TYPE_Q2_0:
++            return extra_weight_bindings == 0 && weight->ne[0] == 1152 && input->ne[1] == 8 &&
++                   input->ne[2] == 128 && !weight->view_src && ggml_is_contiguous(weight);
+         case GGML_TYPE_NVFP4:
+             if (!nvfp4_f32) {
+                 return false;
+@@ -4374,7 +4377,8 @@
+         const ggml_tensor * ids = context.src2;
+         const int64_t tokens = context.dst ? context.dst->ne[2] : 0;
+         if (tokens >= 2 && tokens <= 128 &&
+-            ggml_webgpu_indexed_wide_prefill_shape(context.src0, context.src1, key.f32_accumulator) &&
++            ggml_webgpu_indexed_wide_prefill_shape(
++                context.src0, context.src1, key.f32_accumulator, key.extra_weight_bindings) &&
+             key.src1_type == GGML_TYPE_F32 && !key.vectorized &&
+             context.src0->ne[3] == 1 && context.src1->ne[0] == k && context.src1->ne[2] == tokens &&
+             context.src1->ne[3] == 1 && ids && ids->type == GGML_TYPE_I32 && ids->ne[0] == 8 &&
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2660,7 +2660,8 @@
+                     row_tile == 64 && main.tile_k == 64;
+     const bool nvfp4_f32 = weights->type == GGML_TYPE_NVFP4 &&
+                            ggml_webgpu_indexed_f32_accumulator(dst, weights->type);
+-    const bool grouped_quant = ggml_webgpu_indexed_wide_prefill_shape(weights, input, nvfp4_f32) &&
++    const bool grouped_quant = ggml_webgpu_indexed_wide_prefill_shape(
++                                   weights, input, nvfp4_f32, shader.indexed_extra_weight_bindings) &&
+                                !weights->view_src && ggml_is_contiguous(weights) &&
+                                dst->ne[1] == 8 && ids->ne[0] == 8 &&
+                                (((row_tile == 64 || row_tile == 128 || (!full_batch && row_tile == 32)) &&

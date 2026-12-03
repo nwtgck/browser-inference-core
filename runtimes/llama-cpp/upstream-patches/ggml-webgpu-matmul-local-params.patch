@@ -1,0 +1,97 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2226,9 +2226,7 @@
+     if (post && !pipeline.context) { return {}; }
+ 
+     // Build params
+-    std::vector<uint32_t> params;
+-    params.reserve(post ? 20 : 16);
+-    params.insert(params.end(), { offset_src0,
++    std::array<uint32_t, 20> param_storage = { offset_src0,
+                                      offset_src1,
+                                      offset_dst,
+                                      (uint32_t) dst->ne[0],
+@@ -2243,33 +2241,34 @@
+                                      (uint32_t) src0->ne[2],
+                                      (uint32_t) src0->ne[3],
+                                      (uint32_t) (src1->ne[2] / src0->ne[2]),
+-                                     (uint32_t) (src1->ne[3] / src0->ne[3]) });
++                                     (uint32_t) (src1->ne[3] / src0->ne[3]) };
++    size_t param_count = 16;
+     if (post) {
+-        params.push_back(ggml_webgpu_u32_from_f32(post_params->scale));
++        param_storage[param_count++] = ggml_webgpu_u32_from_f32(post_params->scale);
+         if (post_op == post_kind::scale_sigmoid_scale) {
+-            params.insert(params.end(), { ggml_webgpu_u32_from_f32(post_params->bias),
+-                                          ggml_webgpu_u32_from_f32(post_params->final_scale),
+-                                          ggml_webgpu_u32_from_f32(post_params->final_bias) });
+-        }
+-    }
++            param_storage[param_count++] = ggml_webgpu_u32_from_f32(post_params->bias);
++            param_storage[param_count++] = ggml_webgpu_u32_from_f32(post_params->final_scale);
++            param_storage[param_count++] = ggml_webgpu_u32_from_f32(post_params->final_bias);
++        }
++    }
++    const std::span<const uint32_t> params(param_storage.data(), param_count);
+ 
+     // Build bind group entries
+-    std::vector<wgpu::BindGroupEntry> entries;
+-    entries.reserve(src_overlap ? 2 : 3);
++    std::array<wgpu::BindGroupEntry, 3> entry_storage;
++    const std::span<wgpu::BindGroupEntry> entries(entry_storage.data(), src_overlap ? 2 : 3);
+     if (use_mmvq) {
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, src0));
++        entries[0] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, src0);
+         auto & mmvq_qq8_entry = dispatches[0].bind_group_entries[1];
+-        entries.push_back(ggml_webgpu_make_bind_group_entry(1, ggml_webgpu_tensor_buf(dst), mmvq_qq8_entry.offset,
+-                                                            mmvq_qq8_entry.size));
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 2, dst));
++        entries[1] = ggml_webgpu_make_bind_group_entry(1, ggml_webgpu_tensor_buf(dst), mmvq_qq8_entry.offset,
++                                                       mmvq_qq8_entry.size);
++        entries[2] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 2, dst);
+     } else if (src_overlap) {
+-        entries.push_back(
+-            ggml_webgpu_make_bind_group_entry(0, ggml_webgpu_tensor_buf(src0), merged_offset, merged_size));
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, dst));
++        entries[0] = ggml_webgpu_make_bind_group_entry(0, ggml_webgpu_tensor_buf(src0), merged_offset, merged_size);
++        entries[1] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, dst);
+     } else {
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, src0));
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, src1));
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 2, dst));
++        entries[0] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, src0);
++        entries[1] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, src1);
++        entries[2] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 2, dst);
+     }
+ 
+     // Calculate workgroup dimensions
+@@ -2310,9 +2309,12 @@
+     if (dispatches.empty()) {
+         return ggml_backend_webgpu_build(ctx, pipeline, params, entries, wg_x, wg_y);
+     }
+-    dispatches.push_back({
+-        std::move(pipeline), std::move(params), std::move(entries), { wg_x, wg_y }
+-    });
+-
+-    return ggml_backend_webgpu_build_multi(ctx, dispatches);
++    // The quantization descriptor owns its data until both dispatches have
++    // staged their parameters and encoded their commands synchronously.
++    const auto & quantize = dispatches.front();
++    const std::array<webgpu_dispatch_view, 2> batch{{
++        { quantize.pipeline, quantize.params, quantize.bind_group_entries, quantize.workgroups },
++        { pipeline, params, entries, { wg_x, wg_y } },
++    }};
++    return ggml_backend_webgpu_build_impl(ctx, batch.data(), batch.size());
+ }
+@@ -6154,8 +6157,8 @@
+     if (!pipeline.pipeline) {
+         return std::nullopt;
+     }
+-    const std::vector<uint32_t> params = {src.element_offset, dst.element_offset};
+-    const std::vector<wgpu::BindGroupEntry> entries = {
++    const std::array<uint32_t, 2> params = {src.element_offset, dst.element_offset};
++    const std::array<wgpu::BindGroupEntry, 2> entries = {
+         ggml_webgpu_make_bind_group_entry(0, src.buffer, src.offset, src.size),
+         ggml_webgpu_make_bind_group_entry(1, dst.buffer, dst.offset, dst.size),
+     };

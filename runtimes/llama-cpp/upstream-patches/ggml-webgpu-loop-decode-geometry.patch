@@ -1,0 +1,214 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -5692,9 +5692,12 @@
+     if (!matched) { return std::nullopt; }
+     const auto & caps = ctx->global_ctx->capabilities;
+     const auto & limits = caps.limits;
+-    // Each of the two workgroup arrays is already aligned to 16 bytes.
+-    constexpr uint32_t shared_bytes = 2 * 4 * workgroup * sizeof(float);
+-    if (limits.maxComputeInvocationsPerWorkgroup < workgroup || limits.maxComputeWorkgroupSizeX < workgroup ||
++    const uint32_t direct_width = caps.supports_subgroups && caps.min_subgroup_size == caps.max_subgroup_size &&
++        (caps.min_subgroup_size == 16 || caps.min_subgroup_size == 32) ? caps.min_subgroup_size : 0;
++    const uint32_t invocations = direct_width ? direct_width : workgroup;
++    // Only the shared reduction needs the two aligned workgroup arrays.
++    const uint32_t shared_bytes = direct_width ? 0 : 2 * 4 * workgroup * sizeof(float);
++    if (limits.maxComputeInvocationsPerWorkgroup < invocations || limits.maxComputeWorkgroupSizeX < invocations ||
+         limits.maxComputeWorkgroupStorageSize < shared_bytes || limits.maxComputeWorkgroupsPerDimension < workgroups ||
+         limits.maxUniformBuffersPerShaderStage == 0 || limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES) {
+         return std::nullopt;
+@@ -5726,8 +5729,7 @@
+         }
+     }
+ 
+-    // Both original projections must select the canonical F32 variant and
+-    // use the same workgroup geometry and reduction as the fused shader.
++    // Keep fusion anchored to the canonical four-row F32 projection path.
+     static_assert(WEBGPU_MUL_MAT_VEC_FLOAT_OUTPUTS_PER_WG == 4);
+     auto stock = ggml_webgpu_mat_context(ctx, matched->forget->src[0], matched->forget->src[1], matched->forget);
+     for (auto * projection : { matched->forget, matched->gain }) {
+@@ -5738,7 +5740,7 @@
+             key.use_mmvq || key.num_cols != 1 || !key.vectorized) { return std::nullopt; }
+     }
+ 
+-    auto pipeline = ctx->shader_lib->get_loop_controller_pipeline(inplace, caps.supports_subgroups);
++    auto pipeline = ctx->shader_lib->get_loop_controller_pipeline(inplace, caps.supports_subgroups, direct_width);
+     std::vector<uint32_t> params;
+     std::vector<wgpu::BindGroupEntry> entries;
+     params.reserve(6);
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1851,7 +1851,7 @@
+ 
+ struct ggml_webgpu_mul_mat_vec_pipeline_key {
+     enum class subgroup_mode_kind : uint32_t {
+-        legacy, requested_size, compact_bf16, single_block_q8, single_block_q4_0, f32_projection_k2304, paired_bf16
++        legacy, requested_size, compact_bf16, single_block_q8, single_block_q4_0, f32_projection_k2304, paired_bf16, f32_gate_k4608
+     };
+     subgroup_mode_kind subgroup_mode = subgroup_mode_kind::legacy;
+     uint32_t requested_subgroup_size = 0;
+@@ -2292,7 +2292,7 @@
+     webgpu_pipeline fwht_1024_pipeline;
+     std::array<webgpu_pipeline, 2> add_cast_f16_pipelines;
+     std::array<std::array<webgpu_pipeline, 3>, 2> short_conv_state_pipelines;
+-    webgpu_pipeline loop_controller_pipelines[2][2];
++    webgpu_pipeline loop_controller_pipelines[4][2];
+     std::unordered_map<int, webgpu_pipeline> row_norm_scale_pipelines;
+     webgpu_pipeline rms_vec4_pipelines[4];
+     webgpu_pipeline rms_concat_pipeline;
+@@ -3124,15 +3124,20 @@
+         return situ_pipeline;
+     }
+ 
+-    webgpu_pipeline get_loop_controller_pipeline(bool inplace, bool subgroup) {
+-        auto & pipeline = loop_controller_pipelines[subgroup][inplace];
++    webgpu_pipeline get_loop_controller_pipeline(bool inplace, bool subgroup, uint32_t direct_width) {
++        GGML_ASSERT(!direct_width || (subgroup && (direct_width == 16 || direct_width == 32)));
++        const unsigned geometry = direct_width == 16 ? 2 : direct_width == 32 ? 3 : unsigned(subgroup);
++        auto & pipeline = loop_controller_pipelines[geometry][inplace];
+         if (!pipeline.pipeline) {
+             require_healthy_device();
+-            std::vector<std::string> defines = {"CONTROLLER_WG=256"};
++            const uint32_t wg = direct_width ? direct_width : 256;
++            std::vector<std::string> defines = {"CONTROLLER_WG=" + std::to_string(wg)};
+             if (subgroup) { defines.push_back("SUBGROUP_REDUCTION"); }
++            if (direct_width) { defines.push_back("CONTROLLER_DIRECT_SUBGROUP"); }
+             if (inplace) { defines.push_back("INPLACE"); }
+             const auto source = preprocessor.preprocess(wgsl_loop_controller, defines);
+-            const std::string suffix = subgroup ? "sg_wg256" : "wg_wg256";
++            const std::string suffix = direct_width ? "direct_sg" + std::to_string(direct_width) :
++                subgroup ? "sg_wg256" : "wg_wg256";
+             pipeline = ggml_webgpu_create_pipeline(device, source, "loop_controller_f32_" + suffix + (inplace ? "_inplace" : ""));
+         }
+         return pipeline;
+@@ -3638,12 +3643,20 @@
+             key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::single_block_q8;
+         }
+         if (key.src0_type == GGML_TYPE_F32 && key.src1_type == GGML_TYPE_F32 && context.dst->type == GGML_TYPE_F32 &&
+-            key.vectorized && key.num_cols == 1 && !key.src_overlap &&
+-            key.epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none && context.supports_subgroups &&
++            key.vectorized && key.num_cols == 1 && !key.src_overlap && !key.use_mmvq &&
++            key.epilogue == post_op::none && context.supports_subgroups &&
+             key.workgroup_size == 256 && context.max_wg_size >= 256 && WEBGPU_MUL_MAT_VEC_FLOAT_OUTPUTS_PER_WG == 4 &&
+-            context.src0->ne[0] == 2304 && context.dst->ne[0] == 128 &&
+             context.dst->ne[2] == 1 && context.dst->ne[3] == 1) {
+-            key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::f32_projection_k2304;
++            if (context.src0->ne[0] == 2304 && context.dst->ne[0] == 128) {
++                key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::f32_projection_k2304;
++            } else if (context.src0->ne[0] == 4608 && context.dst->ne[0] == 64 &&
++                       context.min_subgroup_size == context.max_subgroup_size &&
++                       (context.min_subgroup_size == 16 || context.min_subgroup_size == 32) &&
++                       ggml_is_contiguous(context.src0) && ggml_is_contiguous(context.src1)) {
++                // A smaller group reduces the collective overhead for the 64-row gate projection.
++                key.workgroup_size = 32;
++                key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::f32_gate_k4608;
++            }
+         }
+         if (key.src0_type == GGML_TYPE_BF16 && key.src1_type == GGML_TYPE_F32 &&
+             context.dst->type == GGML_TYPE_F32 && key.num_cols == 1 && !key.src_overlap &&
+@@ -3917,6 +3930,9 @@
+         } else if (key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::f32_projection_k2304) {
+             defines.push_back("BICORE_F32_PROJECTION_K2304");
+             variant += "_k2304";
++        } else if (key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::f32_gate_k4608) {
++            defines.push_back("BICORE_F32_GATE_K4608");
++            variant += "_k4608";
+         }
+ 
+         if (key.epilogue == post_op::scale_sigmoid_scale) {
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/loop_controller.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/loop_controller.wgsl
+@@ -26,16 +26,20 @@
+ #endif
+ @group(0) @binding(PARAM_BINDING) var<uniform> params: Params;
+ 
++#ifndef CONTROLLER_DIRECT_SUBGROUP
+ var<workgroup> forget_partial: array<f32, 4 * CONTROLLER_WG>;
+ var<workgroup> gain_partial: array<f32, 4 * CONTROLLER_WG>;
++#endif
+ 
+ fn inner_dot(weight: vec4<f32>, input: vec4<f32>) -> f32 {
+     return f32(dot(vec4<f32>(weight), input));
+ }
+ 
++#ifndef CONTROLLER_DIRECT_SUBGROUP
+ fn partial_index(row: u32, thread: u32) -> u32 {
+     return row * CONTROLLER_WG + thread;
+ }
++#endif
+ 
+ fn store_row(row: u32, forget_dot: f32, gain_dot: f32) {
+     let x = cur[params.cur + row];
+@@ -51,15 +55,28 @@
+         @builtin(local_invocation_id) local_id: vec3<u32>
+ #ifdef SUBGROUP_REDUCTION
+       , @builtin(subgroup_id) subgroup_id: u32,
+-        @builtin(subgroup_invocation_id) lane: u32,
+-        @builtin(num_subgroups) subgroup_count: u32,
++        @builtin(subgroup_invocation_id) lane: u32
++#ifndef CONTROLLER_DIRECT_SUBGROUP
++      , @builtin(num_subgroups) subgroup_count: u32,
+         @builtin(subgroup_size) subgroup_size: u32
++#endif
+ #endif
+ ) {
+     let row_base = wg_id.x * 4u;
+     var forget_acc: array<f32, 4>;
+     var gain_acc: array<f32, 4>;
+-    for (var k = local_id.x; k < 16u; k += CONTROLLER_WG) {
++#ifdef CONTROLLER_DIRECT_SUBGROUP
++    // A nominal subgroup width can exceed the number of lanes actually active.
++    // Subgroup zero covers all input vectors even if the workgroup is split.
++    let owns_rows = subgroup_id == 0u;
++    let active_lanes = subgroupAdd(1u);
++    let first = select(16u, lane, owns_rows);
++    let step = active_lanes;
++#else
++    let first = local_id.x;
++    let step = u32(CONTROLLER_WG);
++#endif
++    for (var k = first; k < 16u; k += step) {
+         let input = gate[params.gate + k];
+         for (var r = 0u; r < 4u; r++) {
+             let weight_row = (row_base + r) * 16u + k;
+@@ -67,6 +84,15 @@
+             gain_acc[r] += inner_dot(gain_weight[params.gain_weight + weight_row], input);
+         }
+     }
++#ifdef CONTROLLER_DIRECT_SUBGROUP
++    for (var r = 0u; r < 4u; r++) {
++        let forget_dot = subgroupAdd(forget_acc[r]);
++        let gain_dot = subgroupAdd(gain_acc[r]);
++        if (owns_rows && lane == 0u) {
++            store_row(row_base + r, forget_dot, gain_dot);
++        }
++    }
++#else
+ #ifdef SUBGROUP_REDUCTION
+     for (var r = 0u; r < 4u; r++) {
+         let forget_group = subgroupAdd(forget_acc[r]);
+@@ -111,4 +137,5 @@
+     }
+ #endif
+     workgroupBarrier();
++#endif
+ }
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
+@@ -184,10 +184,16 @@
+ 
+             workgroupBarrier();
+ 
++#ifdef BICORE_F32_GATE_K4608
++            // A row-owning subgroup may have fewer active lanes than subgroup partials.
++            let partial_stride = subgroupAdd(1u);
++#else
++            let partial_stride = subgroup_size;
++#endif
+             for (var row = subgroup_id; (row < OUTPUTS_PER_WG) && (row_base + row < params.m); row += num_subgroups) {
+                 let output_row = row_base + row;
+                 var row_acc = 0.0f;
+-                for (var k = subgroup_invocation_id; k < num_subgroups; k += subgroup_size) {
++                for (var k = subgroup_invocation_id; k < num_subgroups; k += partial_stride) {
+                     row_acc += partial_sums[partial_index(row, k)];
+                 }
+                 let row_total = subgroupAdd(row_acc);

@@ -1,0 +1,53 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1866,6 +1866,7 @@
+     ggml_type src1_type;
+     int       vectorized;
+     bool      q6_packed_vec4 = false;
++    uint32_t  q8_rows_per_tile = 4;
+     uint32_t  num_cols;
+     uint32_t  workgroup_size;
+     uint32_t  subgroup_size;
+@@ -1873,7 +1874,8 @@
+     bool      src_overlap;
+ 
+     bool operator==(const ggml_webgpu_mul_mat_vec_pipeline_key & other) const {
+-        return q6_packed_vec4 == other.q6_packed_vec4 && subgroup_mode == other.subgroup_mode && requested_subgroup_size == other.requested_subgroup_size &&
++        return q8_rows_per_tile == other.q8_rows_per_tile &&
++               q6_packed_vec4 == other.q6_packed_vec4 && subgroup_mode == other.subgroup_mode && requested_subgroup_size == other.requested_subgroup_size &&
+                epilogue == other.epilogue && src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
+                num_cols == other.num_cols && workgroup_size == other.workgroup_size &&
+                subgroup_size == other.subgroup_size && use_mmvq == other.use_mmvq && src_overlap == other.src_overlap;
+@@ -1890,6 +1892,7 @@
+         ggml_webgpu_hash_combine(seed, key.src1_type);
+         ggml_webgpu_hash_combine(seed, key.vectorized);
+         ggml_webgpu_hash_combine(seed, key.q6_packed_vec4);
++        ggml_webgpu_hash_combine(seed, key.q8_rows_per_tile);
+         ggml_webgpu_hash_combine(seed, key.num_cols);
+         ggml_webgpu_hash_combine(seed, key.workgroup_size);
+         ggml_webgpu_hash_combine(seed, key.subgroup_size);
+@@ -3882,6 +3885,8 @@
+             outputs_per_wg = WEBGPU_MUL_MAT_VEC_LEGACY_Q_OUTPUTS_PER_WG;
+         }
+ 
++        if (key.src0_type == GGML_TYPE_Q8_0) { outputs_per_wg = key.q8_rows_per_tile; }
++
+         if (key.use_mmvq) {
+             defines.push_back("MMVQ");
+             defines.push_back("Q8_1_T");
+@@ -3919,6 +3924,7 @@
+         if (key.vectorized) {
+             variant += "_vectorized";
+         }
++        if (key.q8_rows_per_tile != 4) { variant += "_r" + std::to_string(key.q8_rows_per_tile); }
+         defines.push_back(std::string("NUM_COLS=") + std::to_string(key.num_cols));
+         if (key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::single_block_q8) {
+             defines.push_back("Q8_SINGLE_BLOCK_PER_LANE");
+@@ -3963,6 +3969,7 @@
+         decisions->outputs_per_wg = outputs_per_wg;
+         decisions->vec_size       = key.vectorized ? 4 : 1;
+         decisions->logical_subgroup_size = logical_subgroup_size;
+         decisions->requested_subgroup_size = key.requested_subgroup_size;
++        decisions->q8_rows_per_tile = key.q8_rows_per_tile;
+         decisions->subgroup_reduction = context.supports_subgroups;
+ 

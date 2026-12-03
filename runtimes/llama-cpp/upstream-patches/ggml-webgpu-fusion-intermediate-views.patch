@@ -148,7 +148,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-scale-unary.hpp b/ggml/src/ggml-we
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -4028,9 +4028,10 @@
+@@ -4201,9 +4201,10 @@
  static std::optional<webgpu_encoded_op> ggml_webgpu_moe_sum(webgpu_context & ctx,
                                                            ggml_cgraph * graph,
                                                            int node_idx,
@@ -160,7 +160,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      auto * src = plan.source;
      auto * dst = plan.output;
      if (!src->buffer || !dst->buffer || !src->buffer->context || !dst->buffer->context ||
-@@ -4163,10 +4164,11 @@
+@@ -4336,10 +4337,11 @@
  // Leave the ordinary path untouched until every graph, lifetime and binding guard succeeds.
  static std::optional<webgpu_encoded_op> ggml_webgpu_scale_unary(webgpu_context & ctx,
                                                                 ggml_cgraph * graph, int index,
@@ -173,7 +173,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
          const auto & limits = ctx->global_ctx->capabilities.limits;
          uint32_t x, y;
          if (limits.maxComputeInvocationsPerWorkgroup < 128 || limits.maxComputeWorkgroupSizeX < 128 ||
-@@ -4249,14 +4251,15 @@
+@@ -4422,14 +4424,15 @@
  
  static std::optional<webgpu_encoded_op> ggml_webgpu_rms_scale(webgpu_context & ctx,
                                                               ggml_cgraph * graph, int index,
@@ -191,7 +191,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      const auto & limits = ctx->global_ctx->capabilities.limits;
      uint32_t x, y;
      if (limits.maxComputeInvocationsPerWorkgroup < 128 || limits.maxComputeWorkgroupSizeX < 128 ||
-@@ -4896,9 +4899,10 @@
+@@ -5075,9 +5078,10 @@
  
  static std::optional<webgpu_encoded_op> ggml_webgpu_f32_matvec_epilogue(webgpu_context & ctx,
                                                                         ggml_cgraph * graph, int index,
@@ -203,7 +203,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      const auto & limits = ctx->global_ctx->capabilities.limits;
      if (limits.maxComputeInvocationsPerWorkgroup < 256 || limits.maxComputeWorkgroupSizeX < 256 ||
          limits.maxComputeWorkgroupsPerDimension < 1 || limits.maxStorageBuffersPerShaderStage < 3 ||
-@@ -4927,7 +4931,8 @@
+@@ -5106,7 +5110,8 @@
      return encoded;
  }
  
@@ -213,7 +213,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      if (!ggml_can_fuse(cgraph, node_idx, { GGML_OP_RMS_NORM, GGML_OP_MUL })) {
          return false;
      }
-@@ -4951,7 +4956,12 @@
+@@ -5130,7 +5135,12 @@
          return false;
      }
  
@@ -226,17 +226,17 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    return !views.contains(rms_norm);
  }
  
- static bool ggml_webgpu_can_fuse_gdn_cache(const struct ggml_cgraph * cgraph, int node_idx, int & num_encoded_ops) {
-@@ -5105,7 +5115,7 @@
+ static bool ggml_webgpu_can_fuse_gdn_cache(const webgpu_global_context & global_ctx,
+@@ -5293,7 +5303,7 @@
              return ggml_webgpu_get_rows(ctx, src0, src1, node);
          case GGML_OP_MUL_MAT:
              if (auto fused = webgpu_dense_q4_swiglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
 -            if (auto fused = ggml_webgpu_f32_matvec_epilogue(ctx, cgraph, node_idx, num_encoded_ops)) { return fused; }
 +            if (auto fused = ggml_webgpu_f32_matvec_epilogue(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
              if (auto fused = ggml_webgpu_loop_controller(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
-             return ggml_webgpu_mul_mat(ctx, src0, src1, node);
+             return ggml_webgpu_apply_mul_mat_scale(ctx, node, ggml_webgpu_mul_mat(ctx, src0, src1, node));
          case GGML_OP_MUL_MAT_ID:
-@@ -5113,7 +5123,7 @@
+@@ -5301,7 +5311,7 @@
          case GGML_OP_FLASH_ATTN_EXT:
              return ggml_webgpu_flash_attn(ctx, src0, src1, src2, node->src[3], node->src[4], node);
          case GGML_OP_ADD:
@@ -245,7 +245,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
                  return sum;
              }
              return ggml_webgpu_binary_op(ctx, src0, src1, node);
-@@ -5134,12 +5144,12 @@
+@@ -5322,12 +5332,12 @@
          case GGML_OP_GROUP_NORM:
              return ggml_webgpu_group_norm(ctx, src0, node);
          case GGML_OP_RMS_NORM:
@@ -260,7 +260,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
                  return ggml_webgpu_row_norm(ctx, src0, node);
              }
          case GGML_OP_NORM:
-@@ -5151,7 +5161,7 @@
+@@ -5339,7 +5349,7 @@
              return ggml_webgpu_glu(ctx, src0, src1, node);
          case GGML_OP_SCALE:
              if (auto fused = ggml_webgpu_situ(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }

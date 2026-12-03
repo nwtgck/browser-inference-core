@@ -1,0 +1,145 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1921,6 +1921,7 @@
+     bool      src_overlap;
+     bool      packed_half;
+     bool      packed_short_n;
++    bool      packed_direct;
+     bool      dense_row_windows;
+ 
+     bool operator==(const ggml_webgpu_mul_mat_pipeline_key & other) const {
+@@ -1928,6 +1929,7 @@
+                use_subgroup_matrix == other.use_subgroup_matrix && src_overlap == other.src_overlap &&
+                small_m_tile == other.small_m_tile && shared_mode == other.shared_mode &&
+                packed_half == other.packed_half && packed_short_n == other.packed_short_n &&
++               packed_direct == other.packed_direct &&
+                dense_row_windows == other.dense_row_windows;
+     }
+ };
+@@ -1939,6 +1941,9 @@
+         ggml_webgpu_hash_combine(seed, key.small_m_tile);
+         ggml_webgpu_hash_combine(seed, key.packed_half);
+         ggml_webgpu_hash_combine(seed, key.packed_short_n);
++        if (key.packed_direct) {
++            ggml_webgpu_hash_combine(seed, key.packed_direct);
++        }
+         if (key.dense_row_windows) {
+             ggml_webgpu_hash_combine(seed, key.dense_row_windows);
+         }
+@@ -4039,6 +4044,8 @@
+             context.wg_mem_limit_bytes >= packed_short_bytes;
+         key.packed_half = key.packed_short_n || (packed_compatible && packed_shape && n >= 16 && n <= 128 &&
+                                                context.wg_mem_limit_bytes >= packed_shared_bytes);
++        // The direct column kernel pays for repeated weight loads by skipping per-tile synchronization.
++        key.packed_direct = key.packed_half && packed_small_shape && n >= 97;
+         key.vectorized = key.vectorized || key.packed_half;
+         constexpr int64_t q8_min_groups = 640;
+         const bool q8_c8_short_shape = n == 128 &&
+@@ -4292,7 +4299,10 @@
+         if (key.packed_short_n) {
+             variant += "_n16";
+         }
+-        if (key.packed_half) {
++        if (key.packed_direct) {
++            defines.push_back("PACKED_F32_DIRECT_COLUMN");
++            variant += "_packed_direct";
++        } else if (key.packed_half) {
+             variant += "_packed_k64";
+         }
+ 
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+@@ -16,6 +16,7 @@
+ #endif
+ #define SRC1_TYPE vec4<SRC1_INNER_TYPE>
+ 
++#ifndef PACKED_F32_DIRECT_COLUMN
+ fn store_shmem(val: vec4<f16>, idx: u32) {
+ #ifdef PACKED_F32_REG_TILE
+     shmem[idx / 4u] = val;
+@@ -26,6 +27,7 @@
+     shmem[idx + 3] = val.w;
+ #endif
+ }
++#endif // PACKED_F32_DIRECT_COLUMN
+ #endif // VEC
+ 
+ #ifdef SCALAR
+@@ -40,6 +42,7 @@
+ }
+ #endif // SCALAR
+ 
++#ifndef PACKED_F32_DIRECT_COLUMN
+ #define QUANT_SHMEM shmem
+ #define QUANT_OUT_TYPE f16
+ #include "quant_inner_loops.tmpl"
+@@ -1106,3 +1109,4 @@
+     }
+ }
+ #endif // i-quants (super block size: 256)
++#endif // PACKED_F32_DIRECT_COLUMN
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
+@@ -66,6 +66,54 @@
+ const TILE_SRC0_SHMEM = TILE_K * WORKGROUP_SIZE_M * TILE_M;
+ const TILE_SRC1_SHMEM = TILE_K * WORKGROUP_SIZE_N * TILE_N;
+ 
++#ifdef PACKED_F32_DIRECT_COLUMN
++fn round_to_half(value: vec4<f32>) -> vec4<f32> {
++    // Materialize the binary16 representation just as the tiled shader does in workgroup storage.
++    let packed = bitcast<vec2<u32>>(vec4<f16>(value));
++    return vec4<f32>(unpack2x16float(packed.x), unpack2x16float(packed.y));
++}
++
++fn load_direct_weight(index: u32) -> vec4<f32> {
++#ifdef TYPE_BF16
++    let packed = src0[index];
++    let value = bitcast<vec4<f32>>(vec4<u32>(
++        packed.x << 16u, packed.x & 0xffff0000u, packed.y << 16u, packed.y & 0xffff0000u));
++    // Normal finite BF16 values in the F16 range need no additional rounding.
++    let magnitude = abs(value);
++    if (any(magnitude < vec4<f32>(0.00006103515625)) || any(magnitude >= vec4<f32>(65520.0))) {
++        return round_to_half(value);
++    }
++    return value;
++#else
++    return round_to_half(src0[index]);
++#endif
++}
++
++@compute @workgroup_size(TOTAL_WORKGROUP_SIZE)
++fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>,
++        @builtin(num_workgroups) grid: vec3<u32>) {
++    let col = (group.y * grid.x + group.x) * WORKGROUP_SIZE_N + local.x;
++    if (col >= params.n) {
++        return;
++    }
++    let x_start = (params.offset_src1 + col * params.stride_11) / 4u;
++    let row_stride = params.stride_01 / 4u;
++    let w_start = params.offset_src0 / 4u;
++    var acc: vec4<f32>;
++    for (var i = 0u; i < params.k / 4u; i++) {
++        let a0 = load_direct_weight(w_start + i);
++        let a1 = load_direct_weight(w_start + row_stride + i);
++        let a2 = load_direct_weight(w_start + 2u * row_stride + i);
++        let a3 = load_direct_weight(w_start + 3u * row_stride + i);
++        let b = round_to_half(src1[x_start + i]);
++        acc += vec4<f32>(a0.x, a1.x, a2.x, a3.x) * b.x;
++        acc += vec4<f32>(a0.y, a1.y, a2.y, a3.y) * b.y;
++        acc += vec4<f32>(a0.z, a1.z, a2.z, a3.z) * b.z;
++        acc += vec4<f32>(a0.w, a1.w, a2.w, a3.w) * b.w;
++    }
++    dst[params.offset_dst / 4u + col] = acc;
++}
++#else
+ #ifdef PACKED_F32_REG_TILE
+ var<workgroup> shmem: array<vec4<f16>, (TILE_SRC0_SHMEM + TILE_SRC1_SHMEM) / 4u>;
+ #else
+@@ -258,3 +306,4 @@
+     }
+ #endif
+ }
++#endif // PACKED_F32_DIRECT_COLUMN

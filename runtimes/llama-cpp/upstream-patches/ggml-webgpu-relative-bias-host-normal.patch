@@ -1,0 +1,21 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7081,7 +7081,7 @@
+     bool     contains_set_rows    = false;
+     int      num_encoded_ops      = 1;
+     int      node_idx             = 0;
+-    webgpu_fusion_view_sources fusion_views(*cgraph);
++    webgpu_relative_bias_graph_encoder encode(*cgraph);
+ 
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+     ctx->profile_timestamp_query_count = 0;
+@@ -7098,7 +7098,7 @@
+         if (cgraph->nodes[node_idx]->op == GGML_OP_SET_ROWS) {
+             contains_set_rows = true;
+         }
+-        if (auto cmd = ggml_webgpu_encode(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) {
++        if (auto cmd = encode(ctx, cgraph, node_idx, num_encoded_ops)) {
+             num_batched_kernels += cmd.value().num_kernels;
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+             profile_pipeline_names.insert(profile_pipeline_names.end(), cmd->pipeline_names.begin(),

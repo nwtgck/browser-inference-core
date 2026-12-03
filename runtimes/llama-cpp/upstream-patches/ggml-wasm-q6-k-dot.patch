@@ -1,0 +1,92 @@
+diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
+--- a/ggml/src/ggml-cpu/quants.c
++++ b/ggml/src/ggml-cpu/quants.c
+@@ -1261,6 +1261,24 @@
+     *s = sumf;
+ }
+ 
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++static inline v128_t ggml_wasm_q6_k_decode_16(v128_t ql, v128_t qh, int plane) {
++    const v128_t low = plane < 2 ? wasm_v128_and(ql, wasm_i8x16_splat(15)) : wasm_u8x16_shr(ql, 4);
++    const v128_t high = plane <= 2 ? wasm_i8x16_shl(qh, 4 - 2 * plane) : wasm_u8x16_shr(qh, 2);
++    const v128_t code = wasm_v128_or(low, wasm_v128_and(high, wasm_i8x16_splat(0x30)));
++    return wasm_i8x16_sub(code, wasm_i8x16_splat(32));
++}
++
++static inline void ggml_wasm_q6_k_dot_16(v128_t weights, v128_t values, int scale, v128_t * acc_lo, v128_t * acc_hi) {
++    // Match the original eight lanes. Two products of [-32, 31] and signed bytes fit in i16.
++    const v128_t products = wasm_i16x8_add(wasm_i16x8_extmul_low_i8x16(weights, values),
++                                           wasm_i16x8_extmul_high_i8x16(weights, values));
++    const v128_t multiplier = wasm_i32x4_splat(scale);
++    *acc_lo = wasm_i32x4_add(*acc_lo, wasm_i32x4_mul(multiplier, wasm_i32x4_extend_low_i16x8(products)));
++    *acc_hi = wasm_i32x4_add(*acc_hi, wasm_i32x4_mul(multiplier, wasm_i32x4_extend_high_i16x8(products)));
++}
++#endif
++
+ void ggml_vec_dot_q6_K_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+     assert(n % QK_K == 0);
+     assert(nrc == 1);
+@@ -1274,17 +1292,40 @@
+ 
+     const int nb = n / QK_K;
+ 
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++    v128_t sums_lo = wasm_f32x4_splat(0.0f);
++    v128_t sums_hi = sums_lo;
++#else
+     int8_t  aux8[QK_K];
+     int16_t aux16[8];
+     float   sums [8];
+     int32_t aux32[8];
+     memset(sums, 0, 8*sizeof(float));
++#endif
+ 
+     float sumf = 0;
+     for (int i = 0; i < nb; ++i) {
+         const uint8_t * GGML_RESTRICT q4 = x[i].ql;
+         const uint8_t * GGML_RESTRICT qh = x[i].qh;
+         const  int8_t * GGML_RESTRICT q8 = y[i].qs;
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++        v128_t acc_lo = wasm_i32x4_splat(0);
++        v128_t acc_hi = acc_lo;
++        for (int j = 0; j < QK_K; j += 128) {
++            const v128_t high0 = wasm_v128_load(qh + j / 4);
++            const v128_t high1 = wasm_v128_load(qh + j / 4 + 16);
++            for (int plane = 0; plane < 4; ++plane) {
++                const uint8_t * low = q4 + j / 2 + 32 * (plane % 2);
++                const v128_t weights0 = ggml_wasm_q6_k_decode_16(wasm_v128_load(low), high0, plane);
++                const v128_t weights1 = ggml_wasm_q6_k_decode_16(wasm_v128_load(low + 16), high1, plane);
++                const int offset = j + 32 * plane;
++                ggml_wasm_q6_k_dot_16(weights0, wasm_v128_load(q8 + offset),
++                                     x[i].scales[offset / 16], &acc_lo, &acc_hi);
++                ggml_wasm_q6_k_dot_16(weights1, wasm_v128_load(q8 + offset + 16),
++                                     x[i].scales[offset / 16 + 1], &acc_lo, &acc_hi);
++            }
++        }
++#else
+         memset(aux32, 0, 8*sizeof(int32_t));
+         int8_t * GGML_RESTRICT a = aux8;
+         for (int j = 0; j < QK_K; j += 128) {
+@@ -1309,9 +1350,21 @@
+             for (int l = 0; l < 8; ++l) aux32[l] += scale * aux16[l];
+             q8 += 8; a += 8;
+         }
++#endif
+         const float d = GGML_CPU_FP16_TO_FP32(x[i].d) * y[i].d;
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++        const v128_t scale = wasm_f32x4_splat(d);
++        sums_lo = wasm_f32x4_add(sums_lo, wasm_f32x4_mul(scale, wasm_f32x4_convert_i32x4(acc_lo)));
++        sums_hi = wasm_f32x4_add(sums_hi, wasm_f32x4_mul(scale, wasm_f32x4_convert_i32x4(acc_hi)));
++#else
+         for (int l = 0; l < 8; ++l) sums[l] += d * aux32[l];
+-    }
++#endif
++    }
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++    float sums[8];
++    wasm_v128_store(sums, sums_lo);
++    wasm_v128_store(sums + 4, sums_hi);
++#endif
+     for (int l = 0; l < 8; ++l) sumf += sums[l];
+     *s = sumf;
+ }

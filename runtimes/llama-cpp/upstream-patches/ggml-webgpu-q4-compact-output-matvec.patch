@@ -1,0 +1,23 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -665,11 +665,18 @@
+         x->ne[0] != a->ne[0] || dst->ne[0] != a->ne[1] || x->ne[1] != 1 || dst->ne[1] != 1) {
+         return false;
+     }
+-    // The measured M=2048 fills every row group at both supported widths.
+     if (a->ne[1] < (a->ne[0] <= 4096 ? 4096 : 2560) &&
+         !(a->type == GGML_TYPE_Q4_K && a->ne[1] == 2048 &&
+           a->ne[0] >= 7680 && a->ne[0] <= 10752)) {
+-        return false;
++        // These single-batch projections fill whole row groups at both supported widths.
++        const bool q4_0 = a->type == GGML_TYPE_Q4_0;
++        const bool compact_output =
++            (a->ne[1] == 2048 && (a->ne[0] == 2048 || (q4_0 && a->ne[0] == 7680))) ||
++            (q4_0 && a->ne[1] == 1536 && (a->ne[0] == 2048 || a->ne[0] == 4096));
++        if (!compact_output || a->ne[2] != 1 || a->ne[3] != 1 || x->ne[2] != 1 || x->ne[3] != 1 ||
++            dst->ne[2] != 1 || dst->ne[3] != 1) {
++            return false;
++        }
+     }
+     // Keep the established short-input broadcast contract unchanged.
+     if (a->ne[0] > 4096) {

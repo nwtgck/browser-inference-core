@@ -219,6 +219,12 @@ else()
         "${EMSCRIPTEN_ROOT_PATH}/tools/emscripten.py"
         "${EMSCRIPTEN_ROOT_PATH}/tools/native_sigs.py"
         "${EMSCRIPTEN_ROOT_PATH}/src/lib/libasync.js")
+    if(LCB_WEBGPU)
+        # Follow port content changes even when an archive restores older mtimes.
+        set(dawn_link_input "${CMAKE_CURRENT_BINARY_DIR}/emdawnwebgpu-library-link-input.js")
+        configure_file("${EMDAWNWEBGPU_DIR}/webgpu/src/library_webgpu.js" "${dawn_link_input}" COPYONLY)
+        set_property(TARGET core APPEND PROPERTY LINK_DEPENDS "${dawn_link_input}")
+    endif()
     if(LCB_WEBGPU AND LCB_VARIANT STREQUAL "browser")
         # A local navigator would hide the earlier browser-version assertion guard.
         if(NOT LCB_ASSERTIONS EQUAL 0)

@@ -13,6 +13,9 @@ struct Case {
     bool subgroup_matrix = false;
     size_t shared_limit = 32768;
     MaskLayout mask_layout = MaskLayout::standard;
+    uint32_t min_subgroup_size = 16;
+    uint32_t max_subgroup_size = 16;
+    int32_t indexed_mode = 0;
 };
 
 static webgpu_pipeline select(const webgpu_context & context, const Case & input) {
@@ -32,10 +35,19 @@ static webgpu_pipeline select(const webgpu_context & context, const Case & input
         }
         shader.src3 = mask;
     }
+    if (input.indexed_mode != 0) {
+        shader.dst->src[3] = shader.src3;
+        shader.dst->src[6] = ggml_new_tensor_3d(metadata.get(), GGML_TYPE_F32, 1025, shader.src0->ne[2], input.queries);
+        shader.dst->src[7] = input.indexed_mode == GGML_WEBGPU_FLASH_INDEXED_HALF_POSITIONS
+                                 ? ggml_new_tensor_1d(metadata.get(), GGML_TYPE_I32, input.keys + input.queries)
+                                 : ggml_new_tensor_2d(metadata.get(), GGML_TYPE_I32, input.keys, input.queries);
+        ggml_set_op_params_i32(shader.dst, 5, input.indexed_mode);
+    }
     shader.supports_subgroups = true;
     shader.supports_subgroup_matrix = input.subgroup_matrix;
     shader.sg_mat_m = shader.sg_mat_n = shader.sg_mat_k = 8;
-    shader.min_subgroup_size = shader.max_subgroup_size = 16;
+    shader.min_subgroup_size = input.min_subgroup_size;
+    shader.max_subgroup_size = input.max_subgroup_size;
     shader.max_wg_size = 128;
     shader.wg_mem_limit_bytes = input.shared_limit;
     return context->shader_lib->get_flash_attn_pipeline(shader, input.overlap);
@@ -47,6 +59,40 @@ static bool skips_masked_tiles(const webgpu_pipeline & pipeline) {
 
 static uint32_t kv_tile(const webgpu_pipeline & pipeline) {
     return static_cast<const ggml_webgpu_flash_attn_decisions *>(pipeline.context.get())->kv_tile;
+}
+
+static void compact_flash_query_reuse() {
+    constexpr int32_t positions = GGML_WEBGPU_FLASH_INDEXED_HALF_POSITIONS;
+    auto context = recording_context();
+    const Case target{.indexed_mode = positions};
+    const Case fixed32{.min_subgroup_size = 32, .max_subgroup_size = 32, .indexed_mode = positions};
+    const auto baseline = select(context, fixed32);
+    const auto paired = select(context, target);
+    const auto uses_reuse = [](const webgpu_pipeline & pipeline) { return pipeline.name.ends_with("_reuse_q"); };
+    BICORE_CHECK(kv_tile(baseline) == 64 && kv_tile(paired) == 64);
+    BICORE_CHECK(uses_reuse(paired) && !uses_reuse(baseline));
+    BICORE_CHECK(paired.pipeline.Get() != baseline.pipeline.Get());
+    BICORE_CHECK(select(context, target).pipeline.Get() == paired.pipeline.Get());
+    BICORE_CHECK(select(context, fixed32).pipeline.Get() == baseline.pipeline.Get());
+    const auto & code = paired.pipeline.Get()->code;
+    BICORE_CHECK(code.find("kv_count == 64u && subgroup_size == 16u && score_slots == 4u && full_subgroup") !=
+                 std::string::npos);
+    BICORE_CHECK(code.find("dots.w += dot") != std::string::npos);
+    BICORE_CHECK(code.find("dot_val += dot(vec4<f32>(qv), vec4<f32>(kv))") != std::string::npos);
+    BICORE_CHECK(code.find("dot_val += slope * f32(mask_values[slot])") != std::string::npos);
+
+    const auto variable_context = recording_context();
+    const auto variable = select(variable_context, {.max_subgroup_size = 32, .indexed_mode = positions});
+    BICORE_CHECK(variable.name.find("_tile_sg16_32") != std::string::npos && !uses_reuse(variable));
+
+    for (const auto & input : std::array{
+             Case{}, Case{.indexed_mode = GGML_WEBGPU_FLASH_INDEXED_HALF_BIAS},
+             Case{.shared_limit = 21536, .indexed_mode = positions}, Case{.queries = 31, .indexed_mode = positions},
+             Case{.keys = 767, .indexed_mode = positions}, Case{.width = 256, .indexed_mode = positions}}) {
+        const auto stock = select(context, input);
+        BICORE_CHECK(!uses_reuse(stock));
+        BICORE_CHECK(stock.pipeline.Get()->code.find("dots.w += dot") == std::string::npos);
+    }
 }
 
 static void vector_mask_dispatch(const std::filesystem::path & output) {
@@ -170,8 +216,499 @@ static void vector_mask_dispatch(const std::filesystem::path & output) {
     }
 }
 
+static void gqa_paired_dispatch(const std::filesystem::path & output, uint32_t keys, uint32_t tile,
+                                bool reject_pipeline = false) {
+    auto ctx = recording_context();
+    auto & caps = ctx->global_ctx->capabilities;
+    auto & limits = caps.limits;
+    caps.supports_subgroups = true;
+    caps.min_subgroup_size = caps.max_subgroup_size = 16;
+    caps.supports_subgroup_matrix = false;
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 128;
+    limits.maxComputeWorkgroupStorageSize = 32768;
+    limits.maxComputeWorkgroupsPerDimension = 65535;
+    limits.minStorageBufferOffsetAlignment = 256;
+    limits.maxStorageBufferBindingSize = limits.maxBufferSize = 16 * 1024 * 1024;
+    limits.maxStorageBuffersPerShaderStage = 5;
+    limits.maxBindingsPerBindGroup = 6;
+    limits.maxUniformBuffersPerShaderStage = 1;
+    limits.maxUniformBufferBindingSize = WEBGPU_PARAMS_BUF_SIZE_BYTES;
+    ctx->param_arena.cleanup();
+    ctx->param_arena.init(ctx->global_ctx->device, WEBGPU_PARAMS_BUF_SIZE_BYTES, 8, 256);
+
+    std::unique_ptr<ggml_context, decltype(&ggml_free)> metadata(ggml_init({32768, nullptr, true}), ggml_free);
+    BICORE_CHECK(bool(metadata));
+    auto * q_root = ggml_new_tensor_4d(metadata.get(), GGML_TYPE_F32, 256, 24, 128, 1);
+    auto * q = ggml_permute(metadata.get(), q_root, 0, 2, 1, 3);
+    auto * k_root = ggml_new_tensor_2d(metadata.get(), GGML_TYPE_F16, 512, 2048);
+    auto * v_root = ggml_new_tensor_2d(metadata.get(), GGML_TYPE_F16, 512, 2048);
+    auto cache_view = [&](ggml_tensor * root, uint64_t offset) {
+        auto * view = ggml_view_4d(metadata.get(), root, 256, 2, keys, 1, 512, 1024, 2 * 1024 * 1024, offset);
+        return ggml_permute(metadata.get(), view, 0, 2, 1, 3);
+    };
+    auto * k = cache_view(k_root, 4 * 1024);
+    auto * v = cache_view(v_root, 8 * 1024);
+    auto * k_later = cache_view(k_root, 5 * 1024 + 8);
+    auto * mask = ggml_new_tensor_4d(metadata.get(), GGML_TYPE_F16, keys, 128, 1, 1);
+    auto * dst = ggml_flash_attn_ext(metadata.get(), q, k, v, mask, 1.0f / 16.0f, 0.0f, 0.0f);
+    const std::array roots{q_root, k_root, v_root, mask, dst};
+    constexpr size_t mib = 1024 * 1024;
+    constexpr std::array<size_t, 5> offsets{16, 4 * mib + 16, 6 * mib + 32, 8 * mib + 264, 9 * mib + 48};
+    auto * raw = new WGPUBufferImpl;
+    raw->logical_size = limits.maxBufferSize;
+    raw->usage = WGPUBufferUsage_Storage;
+    ggml_backend_webgpu_buffer_context backing(wgpu::Buffer::Acquire(raw), "GQA cache arena", ctx->global_ctx);
+    ggml_backend_buffer arena{};
+    arena.context = &backing;
+    arena.iface.get_base = ggml_backend_webgpu_buffer_get_base;
+    arena.size = limits.maxBufferSize;
+    for (size_t i = 0; i < roots.size(); ++i) {
+        BICORE_CHECK(offsets[i] + ggml_nbytes(roots[i]) <= arena.size);
+        roots[i]->buffer = &arena;
+        roots[i]->data = reinterpret_cast<void *>(uintptr_t(webgpu_ptr_base) + offsets[i]);
+    }
+    for (auto * view : {q, k, v, k_later}) {
+        BICORE_CHECK(ggml_backend_view_init(view) == GGML_STATUS_SUCCESS);
+    }
+
+    auto encode = [&](ggml_tensor * cache_key, bool paired, bool move_on_wait = false) {
+        dst->src[1] = cache_key;
+        const auto op =
+            ggml_webgpu_flash_attn_prepare(ctx, q, move_on_wait ? k_later : cache_key, v, mask, nullptr, dst);
+        if (move_on_wait) {
+            const auto initial = ggml_webgpu_flash_attn_prepare(ctx, q, cache_key, v, mask, nullptr, dst);
+            BICORE_CHECK(initial.entries[1].offset != op.entries[1].offset && initial.params[1] != op.params[1]);
+            on_wait_once = [&] { dst->src[1] = k_later; };
+        }
+        BICORE_CHECK(op.params.size() == 29 && op.entries.size() == 5 && !op.kv_overlap);
+        BICORE_CHECK((std::array{op.params[6], op.params[7], op.params[8], op.params[9], op.params[10], op.params[12],
+                                 op.params[13], op.params[14], op.params[22]} ==
+                      std::array<uint32_t, 9>{24, 128, keys, 6144, 256, 512, 256, 512 * 2048, 12}));
+        commands = {};
+        const auto generation = ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed);
+        ctx->bind_group_cache.begin_graph(generation);
+        ctx->active_command_encoder = ctx->global_ctx->device.CreateCommandEncoder();
+#ifndef GGML_WEBGPU_GPU_PROFILE
+        ctx->batch_compute_passes = true;
+        ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
+#endif
+        bool cold_attempt = false;
+        const auto encoded = ggml_webgpu_flash_attn(ctx, q, cache_key, v, mask, nullptr, dst, &cold_attempt);
+        if (move_on_wait) {
+            BICORE_CHECK(cold_attempt && !on_wait_once && dst->src[1] == k_later);
+        }
+#ifndef GGML_WEBGPU_GPU_PROFILE
+        ctx->active_compute_pass.End();
+        ctx->active_compute_pass = nullptr;
+#endif
+        ctx->bind_group_cache.end_graph();
+        BICORE_CHECK(encoded.num_kernels == 1 && commands.dispatches.size() == 1);
+        const auto & dispatch = commands.dispatches[0];
+        BICORE_CHECK(dispatch.x == (paired ? 384 : 768) && dispatch.y == 1 && dispatch.z == 1);
+        const auto & slot = ctx->bind_group_cache.slots.front();
+        const auto & label = slot.pipeline.Get()->name;
+        BICORE_CHECK((label.find("_gqa_pair_sg16_") != std::string::npos) == paired);
+        if (paired) {
+            BICORE_CHECK(label.ends_with("_kv" + std::to_string(tile)));
+        } else if (keys >= 768) {
+            BICORE_CHECK(
+                label.ends_with(limits.maxComputeWorkgroupStorageSize == 32768 ? "_maskskip_kv54" : "_maskskip"));
+        }
+        BICORE_CHECK(slot.bindings.size() == 6);
+        for (size_t i = 0; i < op.entries.size(); ++i) {
+            const auto & entry = op.entries[i];
+            const auto & bound = slot.bindings[i];
+            BICORE_CHECK(bound.binding_index == i && bound.buffer.Get() == entry.buffer.Get() &&
+                         bound.offset == entry.offset && bound.size == entry.size);
+        }
+        ctx->param_arena.flush(ctx->global_ctx->queue);
+        const auto & uniform = slot.bindings.back();
+        BICORE_CHECK(uniform.binding_index == 5 && uniform.buffer.Get() == ctx->param_arena.buffer.Get());
+        BICORE_CHECK(uniform.offset == 0 && uniform.size == WEBGPU_PARAMS_BUF_SIZE_BYTES);
+        BICORE_CHECK(commands.writes.size() == 1);
+        const auto & upload = commands.writes.front();
+        BICORE_CHECK(upload.offset == uniform.offset && upload.bytes.size() >= uniform.size);
+        BICORE_CHECK(std::memcmp(op.params.data(), upload.bytes.data(), op.params.size() * sizeof(uint32_t)) == 0);
+        const auto finished = ctx->active_command_encoder.Finish();
+        ctx->global_ctx->queue.Submit(1, &finished);
+        drain_queue(ctx->global_ctx->queue.Get());
+        BICORE_CHECK(commands.executed == 1);
+        ctx->param_arena.reset();
+        return std::pair{slot.pipeline, slot.group};
+    };
+    if (tile == 0) {
+        encode(k, false);
+        return;
+    }
+    if (reject_pipeline) {
+        const auto before = pushes;
+        inject = WGPUErrorType_Validation;
+        const auto first = encode(k, false, true);
+        const auto second = encode(k_later, false);
+        BICORE_CHECK(pushes == before + 3 && inject == WGPUErrorType_NoError);
+        BICORE_CHECK(first.first.Get() == second.first.Get());
+        return;
+    }
+    const auto first = encode(k, true, true);
+    const auto repeat = encode(k_later, true);
+    BICORE_CHECK(first.first.Get() == repeat.first.Get() && first.second.Get() == repeat.second.Get());
+    const auto moved = encode(k, true);
+    BICORE_CHECK(first.first.Get() == moved.first.Get() && first.second.Get() != moved.second.Get());
+    const auto rebuilt = encode(k_later, true);
+    BICORE_CHECK(first.first.Get() == rebuilt.first.Get() && moved.second.Get() != rebuilt.second.Get());
+
+    const auto op = ggml_webgpu_flash_attn_prepare(ctx, q, k, v, mask, nullptr, dst);
+    BICORE_CHECK(ggml_webgpu_flash_gqa_paired_kv_tile(ctx, op) == tile);
+    ggml_backend_buffer alias_arena = arena;
+    const auto old_v_root = v_root->data;
+    const auto old_v = v->data;
+    v_root->buffer = v->buffer = &alias_arena;
+    v_root->data = k_root->data;
+    v->data = static_cast<char *>(v_root->data) + v->view_offs;
+    const auto native_alias = ggml_webgpu_flash_attn_prepare(ctx, q, k, v, mask, nullptr, dst);
+    BICORE_CHECK(!native_alias.kv_overlap);
+    BICORE_CHECK(!ggml_webgpu_flash_gqa_paired_kv_tile(ctx, native_alias));
+    v_root->buffer = v->buffer = &arena;
+    v_root->data = old_v_root;
+    v->data = old_v;
+    limits.maxComputeWorkgroupSizeX = 127;
+    BICORE_CHECK(!ggml_webgpu_flash_gqa_paired_kv_tile(ctx, op));
+    limits.maxComputeWorkgroupSizeX = 128;
+    limits.maxComputeWorkgroupsPerDimension = 767;
+    BICORE_CHECK(!ggml_webgpu_flash_gqa_paired_kv_tile(ctx, op));
+    limits.maxComputeWorkgroupsPerDimension = 768;
+    BICORE_CHECK(ggml_webgpu_flash_gqa_paired_kv_tile(ctx, op) == tile);
+    if (keys == 1280) {
+        limits.maxComputeWorkgroupStorageSize = 32767;
+        BICORE_CHECK(!ggml_webgpu_flash_gqa_paired_kv_tile(ctx, op));
+        encode(k, false);
+        limits.maxComputeWorkgroupStorageSize = 32768;
+        limits.maxComputeWorkgroupsPerDimension = 768;
+        BICORE_CHECK(ggml_webgpu_flash_gqa_paired_kv_tile(ctx, op) == 46);
+        encode(k, true);
+    }
+    caps.max_subgroup_size = 32;
+    encode(k, false);
+    caps.max_subgroup_size = 16;
+    BICORE_CHECK(encode(k, true).first.Get() == first.first.Get());
+    std::ofstream shader(output / ("flash-attn-gqa-kv" + std::to_string(tile) + ".wgsl"));
+    shader << first.first.Get()->code;
+    BICORE_CHECK(bool(shader));
+}
+
+static void gqa_cache_keys(uint32_t rejected_tile, uint32_t healthy_tile, bool reject_first) {
+    auto ctx = recording_context();
+    bool made;
+    auto reject = [&] {
+        const auto before = pushes;
+        inject = WGPUErrorType_Validation;
+        BICORE_CHECK(!ctx->shader_lib->get_flash_attn_gqa_pipeline(rejected_tile, made).pipeline && made);
+        BICORE_CHECK(pushes == before + 3 && inject == WGPUErrorType_NoError);
+        BICORE_CHECK(!ctx->shader_lib->get_flash_attn_gqa_pipeline(rejected_tile, made).pipeline && !made);
+        BICORE_CHECK(pushes == before + 3);
+    };
+    if (reject_first) {
+        reject();
+    }
+    const auto healthy = ctx->shader_lib->get_flash_attn_gqa_pipeline(healthy_tile, made);
+    BICORE_CHECK(healthy.pipeline && made);
+    if (!reject_first) {
+        reject();
+    }
+    BICORE_CHECK(ctx->shader_lib->get_flash_attn_gqa_pipeline(healthy_tile, made).pipeline.Get() ==
+                 healthy.pipeline.Get());
+    BICORE_CHECK(!made);
+}
+
+static void vector_qk_pair_factory(const std::filesystem::path & output) {
+    struct Geometry {
+        int64_t keys = 1280;
+        int64_t queries = 1;
+        int64_t heads = 24;
+        uint32_t subgroup_min = 16;
+        uint32_t subgroup_max = 16;
+        bool indexed = true;
+        bool sinks = true;
+        bool overlap = false;
+        float max_bias = 0.0f;
+        float softcap = 0.0f;
+    };
+    const auto select_vec = [](const webgpu_context & context, const Geometry & shape) {
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> meta(ggml_init({32768, nullptr, true}), ggml_free);
+        BICORE_CHECK(bool(meta));
+        auto * q = ggml_new_tensor_4d(meta.get(), GGML_TYPE_F32, 128, shape.queries, shape.heads, 1);
+        auto * k = ggml_new_tensor_4d(meta.get(), GGML_TYPE_F16, 128, shape.keys, 8, 1);
+        auto * v = ggml_new_tensor_4d(meta.get(), GGML_TYPE_F16, 128, shape.keys, 8, 1);
+        auto * raw = ggml_new_tensor_4d(meta.get(), GGML_TYPE_F16, shape.keys, shape.queries, 1, 1);
+        auto * dense = ggml_new_tensor_4d(meta.get(), GGML_TYPE_F16, shape.keys, shape.queries, shape.heads, 1);
+        auto * dst = ggml_flash_attn_ext(meta.get(), q, k, v, raw, 1.0f, shape.max_bias, shape.softcap);
+        if (shape.indexed) {
+            dst->src[6] = ggml_new_tensor_3d(meta.get(), GGML_TYPE_F32, 1025, shape.heads, shape.queries);
+            dst->src[7] = ggml_new_tensor_2d(meta.get(), GGML_TYPE_I32, shape.keys, shape.queries);
+            ggml_set_op_params_i32(dst, 5, GGML_WEBGPU_FLASH_INDEXED_HALF_BIAS);
+        }
+        auto * sinks = shape.sinks ? ggml_new_tensor_1d(meta.get(), GGML_TYPE_F32, shape.heads) : nullptr;
+        ggml_flash_attn_ext_set_sinks(dst, sinks);
+        ggml_webgpu_shader_lib_context config{};
+        config.src0 = q;
+        config.src1 = k;
+        config.src2 = v;
+        config.src3 = dense;
+        config.src4 = sinks;
+        config.dst = dst;
+        config.supports_subgroups = true;
+        config.min_subgroup_size = shape.subgroup_min;
+        config.max_subgroup_size = shape.subgroup_max;
+        config.wg_mem_limit_bytes = 32768;
+        return context->shader_lib->get_flash_attn_vec_pipeline(config, shape.overlap);
+    };
+    const Geometry matched{};
+    const Geometry generic{.indexed = false};
+    for (bool candidate_first : {false, true}) {
+        const auto ctx = recording_context();
+        const auto first = select_vec(ctx, candidate_first ? matched : generic);
+        const auto second = select_vec(ctx, candidate_first ? generic : matched);
+        const auto & selected = candidate_first ? first : second;
+        const auto & stock = candidate_first ? second : first;
+        BICORE_CHECK(selected.name.ends_with("_pair_qk"));
+        BICORE_CHECK(selected.pipeline.Get() != stock.pipeline.Get());
+        BICORE_CHECK(select_vec(ctx, matched).pipeline.Get() == selected.pipeline.Get());
+        for (int64_t keys : {3072, 4096}) {
+            BICORE_CHECK(select_vec(ctx, {.keys = keys}).pipeline.Get() == selected.pipeline.Get());
+        }
+        for (int64_t keys : {1536, 2816, 3328, 3840, 4352}) {
+            BICORE_CHECK(select_vec(ctx, {.keys = keys}).pipeline.Get() == stock.pipeline.Get());
+        }
+        const auto bitset = select_vec(ctx, {.keys = 16384});
+        BICORE_CHECK(bitset.name.ends_with("_block_bitset") && bitset.pipeline.Get() != stock.pipeline.Get() &&
+                     bitset.pipeline.Get() != selected.pipeline.Get());
+        BICORE_CHECK(select_vec(ctx, {.keys = 3072}).pipeline.Get() == selected.pipeline.Get() &&
+                     select_vec(ctx, {.keys = 1536}).pipeline.Get() == stock.pipeline.Get());
+        const auto & emitted = selected.pipeline.Get()->code;
+        BICORE_CHECK(emitted.find("subgroupAdd(1u) == 16u") != std::string::npos);
+        BICORE_CHECK(emitted.find("let kv_second = kv_first + stripe;") != std::string::npos);
+        BICORE_CHECK(emitted.find("let sum_bcast = subgroupShuffle(sum, num_of_threads * ty);") != std::string::npos);
+        for (const auto & shape :
+             std::array{Geometry{.keys = 1024}, Geometry{.keys = 1792}, Geometry{.queries = 2}, Geometry{.heads = 32},
+                        Geometry{.sinks = false}, Geometry{.overlap = true}, Geometry{.max_bias = 8.0f},
+                        Geometry{.softcap = 30.0f}, Geometry{.subgroup_max = 32},
+                        Geometry{.subgroup_min = 32, .subgroup_max = 32}}) {
+            // A real device keeps one subgroup range for the lifetime of its cache.
+            const auto rejected = select_vec(recording_context(), shape);
+            BICORE_CHECK(!rejected.name.ends_with("_pair_qk"));
+        }
+        if (!candidate_first && !output.empty()) {
+            std::ofstream stock_out(output / "vec-qk-pair-stock.wgsl");
+            std::ofstream selected_out(output / "vec-qk-pair-selected.wgsl");
+            stock_out << stock.pipeline.Get()->code;
+            selected_out << emitted;
+            BICORE_CHECK(bool(stock_out) && bool(selected_out));
+        }
+    }
+}
+
+static void vector_qk_pair_dispatch(const std::filesystem::path & output, uint32_t keys, bool paired) {
+    auto ctx = recording_context();
+    auto & caps = ctx->global_ctx->capabilities;
+    auto & limits = caps.limits;
+    caps.supports_subgroups = true;
+    caps.min_subgroup_size = caps.max_subgroup_size = 16;
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 256;
+    limits.maxComputeWorkgroupsPerDimension = 65535;
+    limits.maxComputeWorkgroupStorageSize = 32768;
+    limits.minStorageBufferOffsetAlignment = 256;
+    limits.maxStorageBufferBindingSize = limits.maxBufferSize = 32 * 1024 * 1024;
+    limits.maxStorageBuffersPerShaderStage = 8;
+    limits.maxBindingsPerBindGroup = 9;
+    limits.maxUniformBuffersPerShaderStage = 1;
+    limits.maxUniformBufferBindingSize = WEBGPU_PARAMS_BUF_SIZE_BYTES;
+    ctx->param_arena.cleanup();
+    ctx->param_arena.init(ctx->global_ctx->device, WEBGPU_PARAMS_BUF_SIZE_BYTES, 8, 256);
+
+    std::unique_ptr<ggml_context, decltype(&ggml_free)> meta(ggml_init({32768, nullptr, true}), ggml_free);
+    BICORE_CHECK(bool(meta));
+    constexpr uint32_t heads = 24, kv_heads = 8, dim = 128, splits = 16, buckets = 1025;
+    constexpr float scale = 0.08838835f;
+    auto * q = ggml_new_tensor_4d(meta.get(), GGML_TYPE_F32, dim, 1, heads, 1);
+    auto * k_root = ggml_new_tensor_3d(meta.get(), GGML_TYPE_F16, dim, kv_heads, keys);
+    auto * v_root = ggml_dup_tensor(meta.get(), k_root);
+    auto * k = ggml_permute(meta.get(), k_root, 0, 2, 1, 3);
+    auto * v = ggml_permute(meta.get(), v_root, 0, 2, 1, 3);
+    auto * raw_mask = ggml_new_tensor_2d(meta.get(), GGML_TYPE_F16, keys, 1);
+    auto * sinks = ggml_new_tensor_1d(meta.get(), GGML_TYPE_F32, heads);
+    auto * table = ggml_new_tensor_3d(meta.get(), GGML_TYPE_F32, buckets, heads, 1);
+    auto * ids = ggml_new_tensor_2d(meta.get(), GGML_TYPE_I32, keys, 1);
+    auto * dst = ggml_flash_attn_ext(meta.get(), q, k, v, raw_mask, scale, 0.0f, 0.0f);
+    ggml_flash_attn_ext_set_bias(dst, table, ids);
+    ggml_flash_attn_ext_set_sinks(dst, sinks);
+    ggml_set_op_params_i32(dst, 5, GGML_WEBGPU_FLASH_INDEXED_HALF_BIAS);
+    BICORE_CHECK(ggml_prec_set_acc(dst, GGML_PREC_F32));
+
+    auto * raw = new WGPUBufferImpl;
+    raw->logical_size = limits.maxBufferSize;
+    raw->usage = WGPUBufferUsage_Storage;
+    ggml_backend_webgpu_buffer_context backing(wgpu::Buffer::Acquire(raw), "Vector attention arena", ctx->global_ctx);
+    ggml_backend_buffer arena{};
+    arena.context = &backing;
+    arena.iface.get_base = ggml_backend_webgpu_buffer_get_base;
+    arena.size = limits.maxBufferSize;
+    const std::array roots{q, k_root, v_root, raw_mask, sinks, table, ids, dst};
+    constexpr size_t mib = 1024 * 1024;
+    constexpr std::array<size_t, roots.size()> offsets{0,        mib,      10 * mib, 19 * mib,
+                                                       20 * mib, 21 * mib, 22 * mib, 23 * mib};
+    for (size_t i = 0; i < roots.size(); ++i) {
+        const auto end = offsets[i] + ggml_nbytes(roots[i]);
+        BICORE_CHECK(end <= arena.size && (i + 1 == roots.size() || end <= offsets[i + 1]));
+        roots[i]->buffer = &arena;
+        roots[i]->data = reinterpret_cast<void *>(uintptr_t(webgpu_ptr_base) + offsets[i]);
+    }
+    for (auto * view : {k, v}) {
+        BICORE_CHECK(ggml_backend_view_init(view) == GGML_STATUS_SUCCESS);
+    }
+    BICORE_CHECK(ggml_webgpu_flash_supports_indexed_half_bias(ctx->global_ctx, dst));
+
+    const uint32_t block_count = keys / 32;
+    constexpr uint32_t stats_base = heads * dim * splits;
+    constexpr size_t dst_bytes = heads * dim * sizeof(float);
+    constexpr size_t tmp_bytes = (stats_base + heads * splits * 2) * sizeof(float);
+    const size_t block_bytes = heads * block_count * sizeof(uint32_t);
+    const size_t mask_bytes = heads * keys * sizeof(uint16_t);
+    constexpr size_t tmp_offset = offsets[7] + dst_bytes;
+    constexpr size_t block_offset = tmp_offset + tmp_bytes;
+    const size_t mask_offset = block_offset + block_bytes;
+    const auto layout = ggml_webgpu_flash_indexed_vec_layout(ctx->global_ctx, dst, 1);
+    BICORE_CHECK(layout && layout->mask_offset == mask_offset - offsets[7] &&
+                 layout->bytes == layout->mask_offset + mask_bytes && offsets[7] + layout->bytes <= arena.size);
+
+    using Region = std::pair<size_t, size_t>;
+    const Region tmp{tmp_offset, tmp_bytes}, blocks{block_offset, block_bytes}, mask{mask_offset, mask_bytes};
+    const Region dst_region{offsets[7], dst_bytes};
+    const auto region = [&](size_t i) -> Region { return {offsets[i], ggml_nbytes(roots[i])}; };
+    const std::array expected_regions{
+        std::vector<Region>{region(5), region(6), region(3), mask, blocks},
+        std::vector<Region>{region(0), region(1), region(2), mask, region(4), blocks, tmp, dst_region},
+        std::vector<Region>{tmp, dst_region},
+    };
+    const auto word = ggml_webgpu_u32_from_f32;
+    const std::array expected_params{
+        std::vector<uint32_t>{keys, 1, heads, heads, 0, buckets, keys * heads / 2, 0, 0, 0, 0},
+        std::vector<uint32_t>{0,
+                              0,
+                              0,
+                              0,
+                              0,
+                              0,
+                              heads,
+                              1,
+                              keys,
+                              dim,
+                              dim,
+                              dim * heads,
+                              dim * kv_heads,
+                              dim,
+                              dim * kv_heads * keys,
+                              dim * kv_heads,
+                              dim,
+                              dim * kv_heads * keys,
+                              keys * heads,
+                              keys,
+                              heads,
+                              1,
+                              heads / kv_heads,
+                              word(scale),
+                              0,
+                              0,
+                              word(16.0f),
+                              word(1.0f),
+                              word(1.0f),
+                              0,
+                              block_count,
+                              1,
+                              0,
+                              stats_base,
+                              splits},
+        std::vector<uint32_t>{heads, 1, heads, 0, splits, 0, stats_base},
+    };
+    const std::array<uint32_t, 3> expected_x{keys * heads / 256, heads * splits, heads};
+    const auto main_label =
+        std::string("flash_attn_vec_kf16_vf16_qf32_dstf32_mask_sinks_k_direct_v_direct_hsqk128_h_mask_blk_dsplit4");
+    const std::array<std::string, 3> expected_labels{
+        "indexed_vec_mask_block",
+        main_label + (paired ? "_pair_qk" : ""),
+        "flash_attn_vec_reduce_dstf32_hsv128_wg256",
+    };
+
+    const auto generation = ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed);
+    ctx->bind_group_cache.begin_graph(generation);
+    ctx->active_command_encoder = ctx->global_ctx->device.CreateCommandEncoder();
+    commands = {};
+#ifndef GGML_WEBGPU_GPU_PROFILE
+    ctx->batch_compute_passes = true;
+    ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
+#endif
+    const auto encoded = ggml_webgpu_flash_attn(ctx, q, k, v, raw_mask, sinks, dst);
+#ifndef GGML_WEBGPU_GPU_PROFILE
+    ctx->active_compute_pass.End();
+    ctx->active_compute_pass = nullptr;
+#endif
+    ctx->bind_group_cache.end_graph();
+    ctx->param_arena.flush(ctx->global_ctx->queue);
+    const auto finished = ctx->active_command_encoder.Finish();
+    ctx->global_ctx->queue.Submit(1, &finished);
+    drain_queue(ctx->global_ctx->queue.Get());
+    const auto & slots = ctx->bind_group_cache.slots;
+    BICORE_CHECK(encoded.num_kernels == 3 && commands.dispatches.size() == 3 && commands.executed == 3 &&
+                 slots.size() == 3);
+    for (size_t i = 0; i < slots.size(); ++i) {
+        const auto & slot = slots[i];
+        const auto & pipeline = *slot.pipeline.Get();
+        const auto & dispatch = commands.dispatches[i];
+        BICORE_CHECK(pipeline.id == dispatch.pipeline && pipeline.name == expected_labels[i]);
+        BICORE_CHECK(dispatch.x == expected_x[i] && dispatch.y == 1 && dispatch.z == 1);
+        BICORE_CHECK(slot.bindings.size() == expected_regions[i].size() + 1u);
+        for (size_t j = 0; j < expected_regions[i].size(); ++j) {
+            const auto & binding = slot.bindings[j];
+            const auto [offset, size] = expected_regions[i][j];
+            BICORE_CHECK(binding.binding_index == j && binding.offset == offset && binding.size == size);
+            BICORE_CHECK(binding.buffer.Get() == raw);
+        }
+        const auto & uniform = slot.bindings.back();
+        BICORE_CHECK(uniform.binding_index == expected_regions[i].size() &&
+                     uniform.size == WEBGPU_PARAMS_BUF_SIZE_BYTES);
+        const auto & data = uniform.buffer.Get()->bytes;
+        BICORE_CHECK(uniform.offset + uniform.size <= data.size());
+        const auto param_bytes = expected_params[i].size() * sizeof(uint32_t);
+        BICORE_CHECK(std::memcmp(data.data() + uniform.offset, expected_params[i].data(), param_bytes) == 0);
+        if (!output.empty()) {
+            const auto prefix = keys == 1280 ? "vec-qk-pair" : "vec-qk-pair-" + std::to_string(keys);
+            const auto stem = prefix + "-dispatch-" + std::to_string(i);
+            std::ofstream shader_file(output / (stem + ".wgsl"));
+            std::ofstream params_file(output / (stem + ".params"), std::ios::binary);
+            shader_file << pipeline.code;
+            params_file.write(reinterpret_cast<const char *>(data.data() + uniform.offset), param_bytes);
+            BICORE_CHECK(bool(shader_file) && bool(params_file));
+        }
+    }
+}
+
 static void all(const std::filesystem::path & output) {
+    vector_qk_pair_factory(output);
+    vector_qk_pair_dispatch(output, 1280, true);
+    vector_qk_pair_dispatch(output, 1536, false);
+    vector_qk_pair_dispatch(output, 3072, true);
+    vector_qk_pair_dispatch(output, 4096, true);
+    gqa_paired_dispatch(output, 256, 23);
+    gqa_paired_dispatch(output, 512, 23);
+    gqa_paired_dispatch(output, 512, 23, true);
+    gqa_paired_dispatch(output, 640, 0);
+    gqa_paired_dispatch(output, 768, 46);
+    gqa_paired_dispatch(output, 1024, 46);
+    gqa_paired_dispatch(output, 1280, 46);
+    gqa_paired_dispatch(output, 1280, 46, true);
+    gqa_cache_keys(23, 46, true);
+    gqa_cache_keys(46, 23, false);
     vector_mask_dispatch(output);
+    compact_flash_query_reuse();
     auto context = recording_context();
     const auto short_kv = select(context, {.keys = 767});
     const auto long_kv = select(context, {.keys = 768});
@@ -189,7 +726,7 @@ static void all(const std::filesystem::path & output) {
     BICORE_CHECK(!skips_masked_tiles(select(context, {.mask_layout = MaskLayout::padded_row})));
 
     for (const auto [width, base, wider] :
-         std::array<std::array<uint32_t, 3>, 3>{{{128, 54, 64}, {256, 23, 55}, {512, 7, 23}}}) {
+         std::array<std::array<uint32_t, 3>, 3>{{{128, 54, 64}, {256, 23, 54}, {512, 7, 23}}}) {
         const auto masked = select(context, {.width = width});
         const auto unmasked = select(context, {.width = width, .mask_layout = MaskLayout::absent});
         const auto narrow = select(context, {.width = width, .keys = 767, .mask_layout = MaskLayout::absent});
@@ -206,11 +743,11 @@ static void all(const std::filesystem::path & output) {
             unmasked.pipeline.Get());
     }
 
-    // At width 256, KV57 needs 33,776 bytes after each shader allocation is rounded separately.
-    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 33760})) == 56);
-    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 33775})) == 56);
-    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 33776})) == 57);
-    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 33760, .mask_layout = MaskLayout::absent})) ==
+    // At width 256, KV57 needs 34,016 bytes with padded K rows and separate allocation rounding.
+    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 33984})) == 56);
+    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 34015})) == 56);
+    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 34016})) == 57);
+    BICORE_CHECK(kv_tile(select(context, {.width = 256, .shared_limit = 33984, .mask_layout = MaskLayout::absent})) ==
                  57);
 }
 } // namespace attention_cases

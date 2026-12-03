@@ -2,12 +2,14 @@ import { copyFile, mkdtemp, mkdir, readdir, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { decodeEmscriptenReleases } from '#dto/shared';
-import { directory, fileIdentity, regularFile, relativePath } from '#tools/shared/files';
+import { directory, fileIdentity, regularFile, relativePath, type FileIdentity } from '#tools/shared/files';
 import { readJson } from '#tools/shared/json';
 import { withOutputDirectories } from '#tools/shared/output';
 import { runProcess } from '#tools/shared/process';
 import { loadToolchainConfiguration, type SdkPatch } from '#tools/toolchain/config';
 import { applySdkPatch, verifySdkPatch } from '#tools/toolchain/patch';
+
+const dawnWebGpuLibrary = 'webgpu/src/library_webgpu.js';
 
 export async function verifyAsyncifyBigIntPatch({ checkoutRoot, emscriptenRoot, patch }: { checkoutRoot: string; emscriptenRoot: string; patch: SdkPatch }): Promise<void> {
   await verifySdkPatch({ checkoutRoot, emscriptenRoot, source: 'src/lib/libasync.js', patch });
@@ -25,8 +27,30 @@ export async function applyTypeScriptPatch({ checkoutRoot, emscriptenRoot, patch
   await applySdkPatch({ checkoutRoot, emscriptenRoot, source: 'tools/emscripten.py', patch });
 }
 
-/** Verify and extract the exact pinned release, without downloading it. */
-export async function prepareDawn({ toolsRoot, dawnTag, dawnSha256 }: { toolsRoot: string; dawnTag: string; dawnSha256: string }): Promise<string> {
+export async function verifyDawnCompletedFuturesPatch({ checkoutRoot, dawnRoot, patch }: { checkoutRoot: string; dawnRoot: string; patch: SdkPatch }): Promise<FileIdentity> {
+  return verifySdkPatch({ checkoutRoot, emscriptenRoot: dawnRoot, source: dawnWebGpuLibrary, patch });
+}
+
+/** Bind build provenance to the verified JS, including an incremental link. */
+export async function verifyDawnLinkInput({ buildRoot, dawnRoot, expected }: { buildRoot: string; dawnRoot: string; expected: FileIdentity }): Promise<void> {
+  const linkInput = join(buildRoot, 'emdawnwebgpu-library-link-input.js');
+  try {
+    for (const path of [linkInput, join(dawnRoot, dawnWebGpuLibrary)]) {
+      const actual = await fileIdentity({ path });
+      if (actual.sha256 !== expected.sha256 || actual.bytes !== expected.bytes) {
+        throw new Error('Dawn WebGPU JavaScript changed during build');
+      }
+    }
+  } catch (error) {
+    // A failed check may have left a runtime linked against different bytes.
+    // Recreating the input at configure time makes the next attempt relink.
+    await rm(linkInput, { force: true });
+    throw error;
+  }
+}
+
+/** Verify and patch the exact pinned release in staging, without downloading it. */
+export async function prepareDawn({ checkoutRoot, toolsRoot, dawnTag, dawnSha256, patch }: { checkoutRoot: string; toolsRoot: string; dawnTag: string; dawnSha256: string; patch: SdkPatch }): Promise<string> {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(dawnTag)) {
     throw new Error('Invalid Dawn release tag');
   }
@@ -71,6 +95,7 @@ export async function prepareDawn({ toolsRoot, dawnTag, dawnSha256 }: { toolsRoo
         await runProcess({ command: 'unzip', args: ['-q', archive, '-d', unpack], cwd: temporary });
         const packageRoot = await directory({ path: join(unpack, 'emdawnwebgpu_pkg') });
         await regularFile({ path: join(packageRoot, 'emdawnwebgpu.port.py') });
+        await applySdkPatch({ checkoutRoot, emscriptenRoot: packageRoot, source: dawnWebGpuLibrary, patch });
         for (const name of await readdir(packageRoot)) {
           await rename(join(packageRoot, name), join(output, name));
         }
@@ -93,5 +118,5 @@ export async function prepareToolchain({ checkoutRoot, toolsRoot, dawnOnly }: { 
     await applyAsyncifyBigIntPatch({ checkoutRoot, emscriptenRoot: join(sdk, 'upstream/emscripten'), patch: config.emscriptenAsyncifyBigIntPatch });
     await applyTypeScriptPatch({ checkoutRoot, emscriptenRoot: join(sdk, 'upstream/emscripten'), patch: config.emscriptenTypeScriptPatch });
   }
-  await prepareDawn({ toolsRoot, dawnTag: config.dawnTag, dawnSha256: config.dawnSha256 });
+  await prepareDawn({ checkoutRoot, toolsRoot, dawnTag: config.dawnTag, dawnSha256: config.dawnSha256, patch: config.dawnCompletedFuturesPatch });
 }

@@ -1,0 +1,25 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4474,6 +4474,21 @@
+             key.tile_m = double_row_tile_m;
+         }
+ 
++        const uint32_t paired_iq4_shared_bytes = wide_m_shared_bytes +
++                                                sizeof(ggml_fp16_t) * key.tile_k * wide_rows;
++        if (wide_down && key.src0_type == GGML_TYPE_IQ4_NL && key.n_experts == 512 &&
++            tokens >= 39 && tokens <= 128 && key.tile_k == 32 && !key.f32_accumulator && !key.vectorized &&
++            key.src1_type == GGML_TYPE_F32 && context.dst->type == GGML_TYPE_F32 &&
++            !key.extra_weight_bindings && context.indexed_src0_aligned && context.indexed_src1_vec4_aligned &&
++            !context.src0->view_src && ggml_is_contiguous(context.src0) && context.src0->ne[3] == 1 &&
++            context.src1->ne[0] == k && context.src1->ne[1] == 10 && context.src1->ne[2] == tokens &&
++            context.src1->ne[3] == 1 && ids && ids->type == GGML_TYPE_I32 && ids->ne[0] == 10 &&
++            ids->ne[1] == tokens && ids->ne[2] == 1 && ids->ne[3] == 1 &&
++            context.dst->ne[0] == m && context.dst->ne[1] == 10 && context.dst->ne[3] == 1 &&
++            context.max_wg_size >= grouped_threads && context.wg_mem_limit_bytes >= paired_iq4_shared_bytes) {
++            key.tile_m = double_row_tile_m;
++        }
++
+         // Paired staging assumes complete packed blocks and output row tiles.
+         const uint32_t output_rows = key.tile_m * WEBGPU_MUL_MAT_WG_SIZE_M;
+         key.iq4_paired_half = key.src0_type == GGML_TYPE_IQ4_NL && key.src1_type == GGML_TYPE_F32 &&

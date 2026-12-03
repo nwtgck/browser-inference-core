@@ -1,0 +1,559 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp
+@@ -2,17 +2,31 @@
+ 
+ #include "ggml-webgpu-checked-tensor-binding.hpp"
+ 
+-namespace webgpu_q4_prefill_geglu {
++namespace webgpu_q4_prefill_glu {
+ 
+ using namespace webgpu_checked_tensor_binding;
+-constexpr uint32_t k = 2560, m = 10240, n = 128;
+-constexpr uint32_t workgroup_size = 64, shared_bytes = 10240, groups = 640;
++constexpr uint32_t n = 128;
++constexpr uint32_t workgroup_size = 64, shared_bytes = 10240;
++
++struct geometry {
++    ggml_type type;
++    uint32_t k;
++    uint32_t m;
++    uint32_t block_size;
++    uint32_t parameter_words;
++
++    uint32_t groups() const { return (m / 64u) * (n / 32u); }
++};
++
++constexpr geometry q4_0_geglu{GGML_TYPE_Q4_0, 2560, 10240, 32, 16};
++constexpr geometry q4_k_swiglu{GGML_TYPE_Q4_K, 6656, 19968, 256, 20};
+ constexpr int operations = 3;
+ 
+ struct pattern {
+     ggml_tensor * gate;
+     ggml_tensor * up;
+     ggml_tensor * output;
++    const geometry * layout;
+ };
+ 
+ static bool zero_params(const ggml_tensor * tensor, size_t skip) {
+@@ -27,13 +41,20 @@
+     auto * output = graph.nodes[index + 2];
+     if (!first || !second || !output || first == second || first->op != GGML_OP_MUL_MAT ||
+         second->op != GGML_OP_MUL_MAT || output->op != GGML_OP_GLU ||
+-        ggml_get_glu_op(output) != GGML_GLU_OP_GEGLU || !zero_params(output, 1) ||
++        !zero_params(output, 1) ||
+         !zero_params(first, 0) || !zero_params(second, 0) ||
+         ggml_get_src_scale(first, 0) || ggml_get_src_scale(second, 0)) { return std::nullopt; }
++    const geometry * layout;
++    switch (ggml_get_glu_op(output)) {
++        case GGML_GLU_OP_GEGLU: layout = &q4_0_geglu; break;
++        case GGML_GLU_OP_SWIGLU: layout = &q4_k_swiglu; break;
++        default: return std::nullopt;
++    }
+     auto * gate = output->src[0];
+     auto * up = output->src[1];
++    const uint32_t k = layout->k, m = layout->m;
+     if (!((gate == first && up == second) || (gate == second && up == first)) ||
+-        !shape(gate->src[0], GGML_TYPE_Q4_0, k, m) || !shape(up->src[0], GGML_TYPE_Q4_0, k, m) ||
++        !shape(gate->src[0], layout->type, k, m) || !shape(up->src[0], layout->type, k, m) ||
+         gate->src[1] != up->src[1] || !shape(gate->src[1], GGML_TYPE_F32, k, n)) { return std::nullopt; }
+     for (const auto * node : {gate, up, output}) {
+         if (node->view_src || node->view_offs || !shape(node, GGML_TYPE_F32, m, n) ||
+@@ -46,11 +67,12 @@
+     if (!ggml_can_fuse_subgraph_ext(&graph, indices, operations, ops, outputs, 1)) {
+         return std::nullopt;
+     }
+-    return pattern{gate, up, output};
++    return pattern{gate, up, output, layout};
+ }
+ 
+ struct dispatch_plan {
+     std::array<binding, 4> bindings; // gate, input, output, up
++    const geometry * layout;
+ };
+ 
+ static std::optional<dispatch_plan> plan(webgpu_context & ctx, const ggml_cgraph & graph, int index,
+@@ -61,9 +83,9 @@
+     const auto & limits = caps.limits;
+     if (caps.supports_subgroup_matrix || limits.maxComputeInvocationsPerWorkgroup < workgroup_size ||
+         limits.maxComputeWorkgroupSizeX < workgroup_size || limits.maxComputeWorkgroupStorageSize < shared_bytes ||
+-        limits.maxComputeWorkgroupsPerDimension < groups || limits.maxStorageBuffersPerShaderStage < 4 ||
++        limits.maxComputeWorkgroupsPerDimension < matched->layout->groups() || limits.maxStorageBuffersPerShaderStage < 4 ||
+         limits.maxBindingsPerBindGroup < 5 || limits.maxUniformBuffersPerShaderStage < 1 ||
+-        ctx->param_arena.slot_size < 16 * sizeof(uint32_t) ||
++        ctx->param_arena.slot_size < matched->layout->parameter_words * sizeof(uint32_t) ||
+         limits.maxUniformBufferBindingSize < ctx->param_arena.slot_size) { return std::nullopt; }
+     // Cached use counts can lag direct edge changes during an optional pipeline wait.
+     // Validate live readers even if the same graph is encoded with a warm pipeline.
+@@ -73,7 +95,7 @@
+         return std::nullopt;
+     }
+     const ggml_tensor * tensors[] = {matched->gate->src[0], matched->gate->src[1], matched->output, matched->up->src[0]};
+-    dispatch_plan result{};
++    dispatch_plan result{{}, matched->layout};
+     std::array<buffer_facts, 4> facts{};
+     for (size_t i = 0; i < result.bindings.size(); ++i) {
+         const auto * root = tensors[i]->view_src;
+@@ -83,8 +105,10 @@
+             if (bindings_overlap(result.bindings[i], result.bindings[j])) { return std::nullopt; }
+         }
+     }
+-    // The measured shader uses the same block prefix for both weights.
+-    if (result.bindings[0].element_offset != result.bindings[3].element_offset) { return std::nullopt; }
++    // The Q4_0 shader shares its block prefix between both weights.
++    if (result.layout == &q4_0_geglu && result.bindings[0].element_offset != result.bindings[3].element_offset) {
++        return std::nullopt;
++    }
+     return result;
+ }
+ 
+@@ -93,26 +117,33 @@
+     created = false;
+     auto dispatch = plan(ctx, graph, index, views);
+     if (!dispatch) { return std::nullopt; }
+-    const auto pipeline = ctx->shader_lib->get_q4_prefill_geglu_pipeline(created);
++    const auto * layout = dispatch->layout;
++    const auto pipeline = ctx->shader_lib->get_q4_prefill_glu_pipeline(layout->type, created);
+     if (created) { views.invalidate(); }
+     if (!pipeline.pipeline) { return std::nullopt; }
+     if (created) {
+         dispatch = plan(ctx, graph, index, views);
+-        if (!dispatch) { return std::nullopt; }
++        if (!dispatch || dispatch->layout != layout) { return std::nullopt; }
+     }
+     const auto & b = dispatch->bindings;
+-    const std::array<uint32_t, 16> params = {b[0].element_offset, b[1].element_offset, b[2].element_offset,
+-        m, n, k, k / 32, k, (k / 32) * m, k * n, (k / 32) * m, k * n, 1, 1, 1, 1};
++    const uint32_t k = layout->k, m = layout->m;
++    const uint32_t blocks = k / layout->block_size;
++    const std::array<uint32_t, 20> params = {
++        b[0].element_offset, b[1].element_offset, b[2].element_offset,
++        m, n, k, blocks, k, blocks * m, k * n, blocks * m, k * n, 1, 1, 1, 1,
++        b[3].element_offset, 0, 0, 0
++    };
+     const std::array<wgpu::BindGroupEntry, 4> entries = {
+         ggml_webgpu_make_bind_group_entry(0, b[0].buffer, b[0].offset, b[0].size),
+         ggml_webgpu_make_bind_group_entry(1, b[1].buffer, b[1].offset, b[1].size),
+         ggml_webgpu_make_bind_group_entry(2, b[2].buffer, b[2].offset, b[2].size),
+         ggml_webgpu_make_bind_group_entry(3, b[3].buffer, b[3].offset, b[3].size),
+     };
+-    auto encoded = ggml_backend_webgpu_build(ctx, pipeline, params, entries, groups);
++    auto encoded = ggml_backend_webgpu_build(ctx, pipeline,
++        std::span(params).first(layout->parameter_words), entries, layout->groups());
+     GGML_ASSERT(encoded.num_kernels == 1);
+     consumed = operations;
+     return encoded;
+ }
+ 
+-} // namespace webgpu_q4_prefill_geglu
++} // namespace webgpu_q4_prefill_glu
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2393,7 +2393,7 @@
+     using iq4_binned_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline,
+         ggml_webgpu_iq4_binned_pipeline_key, ggml_webgpu_iq4_binned_pipeline_key_hash>;
+     std::unique_ptr<iq4_binned_cache_type> optional_iq4_binned;
+-    std::unique_ptr<dense_swiglu_cache_type> optional_q4_prefill_geglu;
++    std::unique_ptr<dense_swiglu_cache_type> optional_q4_prefill_glu;
+     using flash_gqa_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+     std::unique_ptr<flash_gqa_cache_type> optional_flash_gqa;
+     using rms_scale_mul_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t,
+@@ -3358,22 +3358,32 @@
+         }
+     }
+ 
+-    webgpu_pipeline get_q4_prefill_geglu_pipeline(bool & created) {
++    webgpu_pipeline get_q4_prefill_glu_pipeline(ggml_type weight_type, bool & created) {
+         created = false;
+         require_healthy_device();
+-        if (!optional_q4_prefill_geglu) {
+-            optional_q4_prefill_geglu = std::make_unique<dense_swiglu_cache_type>(
++        GGML_ASSERT(weight_type == GGML_TYPE_Q4_0 || weight_type == GGML_TYPE_Q4_K);
++        if (!optional_q4_prefill_glu) {
++            optional_q4_prefill_glu = std::make_unique<dense_swiglu_cache_type>(
+                 optional_device->control, optional_device->generation);
+         }
+         try {
+-            return optional_q4_prefill_geglu->select(0u, true,
++            return optional_q4_prefill_glu->select(static_cast<uint32_t>(weight_type), true,
+                 [&] {
+                     created = true;
+-                    return create_scoped_pipeline(wgsl_q4_prefill_geglu, "q4_0_prefill_geglu_m64_n32_k32");
++                    if (weight_type == GGML_TYPE_Q4_0) {
++                        return create_scoped_pipeline(wgsl_q4_prefill_geglu, "q4_0_prefill_geglu_m64_n32_k32");
++                    }
++                    const auto source = preprocessor.preprocess(wgsl_mul_mat_reg_tile_half_pairs, {
++                        "INIT_SRC0_SHMEM_Q4_K", "INIT_SRC1_SHMEM_FLOAT", "SCALAR", "DENSE_Q4_SHARED_K4",
++                        "BICORE_Q4_K_PREFILL_SWIGLU", "BYTE_HELPERS", "U32_DEQUANT_HELPERS",
++                        "SRC0_INNER_TYPE=u32", "SRC1_INNER_TYPE=f32", "TILE_M=8u", "TILE_N=4u", "TILE_K=32u",
++                        "WORKGROUP_SIZE_M=8u", "WORKGROUP_SIZE_N=8u",
++                    });
++                    return create_scoped_pipeline(source, "q4_k_prefill_swiglu_m64_n32_k32");
+                 },
+                 [] { return webgpu_pipeline{}; }).pipeline;
+         } catch (const std::exception & error) {
+-            GGML_ABORT("ggml_webgpu: optional Q4 prefill GEGLU pipeline is terminal: %s", error.what());
++            GGML_ABORT("ggml_webgpu: optional Q4 prefill GLU pipeline is terminal: %s", error.what());
+         }
+     }
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -6747,9 +6747,9 @@
+             return fused;
+         }
+     }
+-    if (node->op == GGML_OP_MUL_MAT && node->ne[1] == webgpu_q4_prefill_geglu::n) {
++    if (node->op == GGML_OP_MUL_MAT && node->ne[1] == webgpu_q4_prefill_glu::n) {
+         bool prefill_created = false;
+-        if (auto fused = webgpu_q4_prefill_geglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, prefill_created)) {
++        if (auto fused = webgpu_q4_prefill_glu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, prefill_created)) {
+             return fused;
+         }
+         if (prefill_created && !refresh_after_pipeline()) { return std::nullopt; }
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
+@@ -71,7 +71,7 @@
+             values = vec4<f16>(f16(src1[src1_idx]), f16(src1[src1_idx + 1u]),
+                                f16(src1[src1_idx + 2u]), f16(src1[src1_idx + 3u]));
+         }
+-        shmem[(TILE_SRC0_SHMEM + elem_idx) / 4u] = values;
++        shmem[(TILE_WEIGHTS_SHMEM + elem_idx) / 4u] = values;
+     }
+ #else
+     for (var elem_idx = thread_id * 2u; elem_idx < TILE_SRC1_SHMEM; elem_idx += TOTAL_WORKGROUP_SIZE * 2u) {
+@@ -482,10 +482,19 @@
+ #endif // INIT_SRC0_SHMEM_Q3_K
+ 
+ #if defined(INIT_SRC0_SHMEM_Q4_K)
+-        let block_byte_base = src0_idx * 144u; // BLOCK_SIZE_BYTES = 144u;
++#define Q4_K_STAGE_LOAD_WORD load_u32_at_src0_aligned
++#define Q4_K_STAGE_STORE store_shmem_kquants
++#include "q4_k_half_pairs_stage.tmpl"
++#undef Q4_K_STAGE_LOAD_WORD
++#undef Q4_K_STAGE_STORE
++#endif // INIT_SRC0_SHMEM_Q4_K
++
++#if defined(INIT_SRC0_SHMEM_Q5_K)
++        let block_byte_base = src0_idx * 176u; // BLOCK_SIZE_BYTES = 176u;
+         let dm_byte_base    = block_byte_base +  0u;
+         let scale_byte_base = block_byte_base +  4u;
+-        let qs_byte_base    = block_byte_base + 16u;
++        let qh_byte_base    = block_byte_base + 16u;
++        let qs_byte_base    = block_byte_base + 48u;
+ 
+         let dm   = unpack2x16float(load_u32_at_src0_aligned(dm_byte_base));
+         let d    = dm[0];
+@@ -496,13 +505,25 @@
+         let sub_block    = k_in_block / 32u;
+         let shift_phase  = sub_block & 1u;
+ 
+-        // whole 4 bits (4 elems)
+-        let qs_word = load_u32_at_src0_aligned(qs_byte_base + 32u * chunk + 1u * pos_in_chunk);
+-        let qs_vec4 = vec4<f32>(
++        let qh_block       = k_in_block % 32u;
++        let qh_shift_phase = sub_block;
++
++        // low 4 bits (4 elems)
++        let qs_word     = load_u32_at_src0_aligned(qs_byte_base + 32u * chunk + 1u * pos_in_chunk);
++        let qs_lo4_vec4 = vec4<f32>(
+             f32((qs_word >> (4u * shift_phase +  0u)) & 0xFu),
+             f32((qs_word >> (4u * shift_phase +  8u)) & 0xFu),
+             f32((qs_word >> (4u * shift_phase + 16u)) & 0xFu),
+             f32((qs_word >> (4u * shift_phase + 24u)) & 0xFu)
++        );
++
++        // high 1 bit (4 elems)
++        let qh_word = load_u32_at_src0_aligned(qh_byte_base + qh_block);
++        let qh_vec4 = vec4<f32>(
++            select(0.0, 16.0, ((qh_word >> (1u * qh_shift_phase +  0u)) & 1u) == 1u),
++            select(0.0, 16.0, ((qh_word >> (1u * qh_shift_phase +  8u)) & 1u) == 1u),
++            select(0.0, 16.0, ((qh_word >> (1u * qh_shift_phase + 16u)) & 1u) == 1u),
++            select(0.0, 16.0, ((qh_word >> (1u * qh_shift_phase + 24u)) & 1u) == 1u)
+         );
+ 
+         var sc: u32;
+@@ -524,65 +545,6 @@
+         let dl = d * f32(sc);
+         let ml = dmin * f32(mn);
+ 
+-        store_shmem_kquants(vec4<f16>(dl * qs_vec4 - vec4(ml, ml, ml, ml)), elem_idx);
+-#endif // INIT_SRC0_SHMEM_Q4_K
+-
+-#if defined(INIT_SRC0_SHMEM_Q5_K)
+-        let block_byte_base = src0_idx * 176u; // BLOCK_SIZE_BYTES = 176u;
+-        let dm_byte_base    = block_byte_base +  0u;
+-        let scale_byte_base = block_byte_base +  4u;
+-        let qh_byte_base    = block_byte_base + 16u;
+-        let qs_byte_base    = block_byte_base + 48u;
+-
+-        let dm   = unpack2x16float(load_u32_at_src0_aligned(dm_byte_base));
+-        let d    = dm[0];
+-        let dmin = dm[1];
+-
+-        let chunk        = k_in_block / 64u;
+-        let pos_in_chunk = (k_in_block % 64u) % 32u;
+-        let sub_block    = k_in_block / 32u;
+-        let shift_phase  = sub_block & 1u;
+-
+-        let qh_block       = k_in_block % 32u;
+-        let qh_shift_phase = sub_block;
+-
+-        // low 4 bits (4 elems)
+-        let qs_word     = load_u32_at_src0_aligned(qs_byte_base + 32u * chunk + 1u * pos_in_chunk);
+-        let qs_lo4_vec4 = vec4<f32>(
+-            f32((qs_word >> (4u * shift_phase +  0u)) & 0xFu),
+-            f32((qs_word >> (4u * shift_phase +  8u)) & 0xFu),
+-            f32((qs_word >> (4u * shift_phase + 16u)) & 0xFu),
+-            f32((qs_word >> (4u * shift_phase + 24u)) & 0xFu)
+-        );
+-
+-        // high 1 bit (4 elems)
+-        let qh_word = load_u32_at_src0_aligned(qh_byte_base + qh_block);
+-        let qh_vec4 = vec4<f32>(
+-            select(0.0, 16.0, ((qh_word >> (1u * qh_shift_phase +  0u)) & 1u) == 1u),
+-            select(0.0, 16.0, ((qh_word >> (1u * qh_shift_phase +  8u)) & 1u) == 1u),
+-            select(0.0, 16.0, ((qh_word >> (1u * qh_shift_phase + 16u)) & 1u) == 1u),
+-            select(0.0, 16.0, ((qh_word >> (1u * qh_shift_phase + 24u)) & 1u) == 1u)
+-        );
+-
+-        var sc: u32;
+-        var mn: u32;
+-
+-        if (sub_block < 4u) {
+-            let sc_byte  = get_byte(load_u32_at_src0_aligned(scale_byte_base), sub_block % 4u);
+-            let min_byte = get_byte(load_u32_at_src0_aligned(scale_byte_base + 4), sub_block % 4u);
+-            sc           = sc_byte & 63u;
+-            mn           = min_byte & 63u;
+-        } else {
+-            let sc_min_lo = get_byte(load_u32_at_src0_aligned(scale_byte_base + 8), (sub_block + 4u) % 4u);
+-            let sc_hi     = get_byte(load_u32_at_src0_aligned(scale_byte_base), (sub_block - 4u) % 4u);
+-            let min_hi    = get_byte(load_u32_at_src0_aligned(scale_byte_base + 4), sub_block % 4u);
+-            sc            = (sc_min_lo & 0xFu) | ((sc_hi >> 6u) << 4u);
+-            mn            = (sc_min_lo >> 4u) | ((min_hi >> 6u) << 4u);
+-        }
+-
+-        let dl = d * f32(sc);
+-        let ml = dmin * f32(mn);
+-
+         store_shmem_kquants(vec4<f16>((qh_vec4 + qs_lo4_vec4) * dl - vec4<f32>(ml, ml, ml, ml)), elem_idx);
+ #endif // INIT_SRC0_SHMEM_Q5_K
+ 
+@@ -672,6 +634,38 @@
+     }
+ }
+ #endif // INIT_SRC0_SHMEM_IQ4_NL
++
++#ifdef BICORE_Q4_K_PREFILL_SWIGLU
++fn load_u32_at_src_up_aligned(byte_offset: u32) -> u32 {
++    return src_up[byte_offset / 4u];
++}
++
++fn store_shmem_up_kquants(val: vec4<f16>, idx: u32) {
++    shmem[(TILE_SRC0_SHMEM + idx) / 4u] = val;
++}
++
++fn init_shmem_up(thread_id: u32, batch_offset: u32, offset_m: u32, k_outer: u32) {
++    // The fused shape has full tiles for both output rows and the reduction.
++    for (var elem_idx = thread_id * NQ; elem_idx < TILE_SRC0_SHMEM; elem_idx += TOTAL_WORKGROUP_SIZE * NQ) {
++        let tile_m = elem_idx / TILE_K;
++        let tile_k = elem_idx % TILE_K;
++        let global_m = offset_m + tile_m;
++        let global_k = k_outer + tile_k;
++        if (global_m >= params.m || global_k >= params.k) {
++            store_shmem_up_kquants(vec4<f16>(0.0h), elem_idx);
++            continue;
++        }
++        let block_k = global_k / BLOCK_SIZE;
++        let k_in_block = global_k % BLOCK_SIZE;
++        let src0_idx = batch_offset + global_m * params.stride_01 + block_k;
++#define Q4_K_STAGE_LOAD_WORD load_u32_at_src_up_aligned
++#define Q4_K_STAGE_STORE store_shmem_up_kquants
++#include "q4_k_half_pairs_stage.tmpl"
++#undef Q4_K_STAGE_LOAD_WORD
++#undef Q4_K_STAGE_STORE
++    }
++}
++#endif
+ 
+ // i-quants (super block size: 256)
+ #if defined(INIT_SRC0_SHMEM_IQ4_XS) || defined(INIT_SRC0_SHMEM_IQ1_S) || defined(INIT_SRC0_SHMEM_IQ1_M) || defined(INIT_SRC0_SHMEM_IQ2_XXS) \
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
+@@ -14,6 +14,9 @@
+ #endif
+ #if defined(DENSE_Q4_SHARED_K4_ENABLED) || defined(DENSE_Q2_SHARED_K4_ENABLED)
+ #define DENSE_SHARED_K4_ENABLED
++#endif
++#ifndef BICORE_Q4_K_PREFILL_SWIGLU
++#define TILE_WEIGHTS_SHMEM TILE_SRC0_SHMEM
+ #endif
+ #include "common_decls.tmpl"
+ #include "mul_mat_half_pairs_decls.tmpl"
+@@ -46,7 +49,13 @@
+     bs02: u32,
+     bs03: u32,
+     broadcast2: u32,
+-    broadcast3: u32
++    broadcast3: u32,
++#ifdef BICORE_Q4_K_PREFILL_SWIGLU
++    offset_src_up: u32,
++    reserved0: u32,
++    reserved1: u32,
++    reserved2: u32,
++#endif
+ };
+ 
+ #ifdef SRC_OVERLAP
+@@ -59,7 +68,12 @@
+ #endif
+ 
+ @group(0) @binding(DST_BINDING) var<storage, read_write> dst: array<DST_TYPE>; // M rows, N columns (transposed)
++#ifdef BICORE_Q4_K_PREFILL_SWIGLU
++@group(0) @binding(3) var<storage, read_write> src_up: array<u32>;
++@group(0) @binding(4) var<uniform> params: MulMatParams;
++#else
+ @group(0) @binding(DST_BINDING + 1) var<uniform> params: MulMatParams;
++#endif
+ 
+ fn get_local_n(thread_id: u32) -> u32 {
+     return thread_id / WORKGROUP_SIZE_M;
+@@ -85,7 +99,10 @@
+ const_assert WORKGROUP_SIZE_M == 8u;
+ const_assert WORKGROUP_SIZE_N == 8u;
+ #endif
+-var<workgroup> shmem: array<vec4<f16>, (TILE_SRC0_SHMEM + TILE_SRC1_SHMEM) / 4u>;
++#ifdef BICORE_Q4_K_PREFILL_SWIGLU
++const TILE_WEIGHTS_SHMEM = 2u * TILE_SRC0_SHMEM;
++#endif
++var<workgroup> shmem: array<vec4<f16>, (TILE_WEIGHTS_SHMEM + TILE_SRC1_SHMEM) / 4u>;
+ #else
+ var<workgroup> shmem: array<vec2<f16>, (TILE_SRC0_SHMEM + TILE_SRC1_SHMEM) / 2u>;
+ #endif
+@@ -132,15 +149,24 @@
+     let src0_batch_offset = params.offset_src0 + src03_idx * params.stride_03 + src02_idx * params.stride_02;
+     let src1_batch_offset = params.offset_src1 + src13_idx * params.stride_13 + src12_idx * params.stride_12;
+ 
++#ifdef BICORE_Q4_K_PREFILL_SWIGLU
++    let src_up_batch_offset = params.offset_src_up + src03_idx * params.stride_03 + src02_idx * params.stride_02;
++#endif
+     let offset_m = wg_m * WORKGROUP_SIZE_M * TILE_M;
+     let offset_n = wg_n * WORKGROUP_SIZE_N * TILE_N;
+ 
+     var acc: array<array<f32, TILE_N>, TILE_M>;
++#ifdef BICORE_Q4_K_PREFILL_SWIGLU
++    var acc_up: array<array<f32, TILE_N>, TILE_M>;
++#endif
+ 
+     for (var k_outer = 0u; k_outer < params.k; k_outer += TILE_K) {
+ 
+         // see mul_mat_decls.tmpl
+         init_shmem_src0(thread_id, src0_batch_offset, offset_m, k_outer);
++#ifdef BICORE_Q4_K_PREFILL_SWIGLU
++        init_shmem_up(thread_id, src_up_batch_offset, offset_m, k_outer);
++#endif
+         init_shmem_src1(thread_id, src1_batch_offset, offset_n, k_outer);
+ 
+         workgroupBarrier();
+@@ -153,21 +179,34 @@
+ #endif
+         for (var k_inner = 0u; k_inner < k_end; k_inner += 4u) {
+             var src0_vector: array<vec4<f16>, TILE_M>;
++#ifdef BICORE_Q4_K_PREFILL_SWIGLU
++            var up_vector: array<vec4<f16>, TILE_M>;
++#endif
+             for (var tm = 0u; tm < TILE_M; tm++) {
+                 let src0_m = local_m * TILE_M + tm;
+                 let src0_idx = k_inner + src0_m * TILE_K;
+                 src0_vector[tm] = shmem[src0_idx / 4u];
++#ifdef BICORE_Q4_K_PREFILL_SWIGLU
++                up_vector[tm] = shmem[(TILE_SRC0_SHMEM + src0_idx) / 4u];
++#endif
+             }
+             for (var tn = 0u; tn < TILE_N; tn++) {
+                 let src1_n = local_n * TILE_N + tn;
+                 let src1_idx = src1_n * TILE_K + k_inner;
+-                let src1_vector = shmem[(TILE_SRC0_SHMEM + src1_idx) / 4u];
++                let src1_vector = shmem[(TILE_WEIGHTS_SHMEM + src1_idx) / 4u];
+                 for (var tm = 0u; tm < TILE_M; tm++) {
+                     let weight = src0_vector[tm];
+                     acc[tm][tn] += f32(weight.x) * f32(src1_vector.x);
+                     acc[tm][tn] += f32(weight.y) * f32(src1_vector.y);
+                     acc[tm][tn] += f32(weight.z) * f32(src1_vector.z);
+                     acc[tm][tn] += f32(weight.w) * f32(src1_vector.w);
++#ifdef BICORE_Q4_K_PREFILL_SWIGLU
++                    let up_weight = up_vector[tm];
++                    acc_up[tm][tn] += f32(up_weight.x) * f32(src1_vector.x);
++                    acc_up[tm][tn] += f32(up_weight.y) * f32(src1_vector.y);
++                    acc_up[tm][tn] += f32(up_weight.z) * f32(src1_vector.z);
++                    acc_up[tm][tn] += f32(up_weight.w) * f32(src1_vector.w);
++#endif
+                 }
+             }
+         }
+@@ -203,7 +242,13 @@
+                 let global_row = output_row_base + tm;
+                 if (global_row < params.m) {
+                     let dst_idx = dst_batch_offset + global_col * params.m + global_row;
++#ifdef BICORE_Q4_K_PREFILL_SWIGLU
++                    let gate = store_val(acc, tn, tm);
++                    let up = store_val(acc_up, tn, tm);
++                    dst[dst_idx/VEC_SIZE] = gate / (1.0 + exp(-gate)) * up;
++#else
+                     dst[dst_idx/VEC_SIZE] = store_val(acc, tn, tm);
++#endif
+                 }
+             }
+         }
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/q4_k_half_pairs_stage.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/q4_k_half_pairs_stage.tmpl
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/q4_k_half_pairs_stage.tmpl
+@@ -0,0 +1,43 @@
++        let block_byte_base = src0_idx * 144u; // BLOCK_SIZE_BYTES = 144u;
++        let dm_byte_base    = block_byte_base +  0u;
++        let scale_byte_base = block_byte_base +  4u;
++        let qs_byte_base    = block_byte_base + 16u;
++
++        let dm   = unpack2x16float(Q4_K_STAGE_LOAD_WORD(dm_byte_base));
++        let d    = dm[0];
++        let dmin = dm[1];
++
++        let chunk        = k_in_block / 64u;
++        let pos_in_chunk = (k_in_block % 64u) % 32u;
++        let sub_block    = k_in_block / 32u;
++        let shift_phase  = sub_block & 1u;
++
++        // whole 4 bits (4 elems)
++        let qs_word = Q4_K_STAGE_LOAD_WORD(qs_byte_base + 32u * chunk + 1u * pos_in_chunk);
++        let qs_vec4 = vec4<f32>(
++            f32((qs_word >> (4u * shift_phase +  0u)) & 0xFu),
++            f32((qs_word >> (4u * shift_phase +  8u)) & 0xFu),
++            f32((qs_word >> (4u * shift_phase + 16u)) & 0xFu),
++            f32((qs_word >> (4u * shift_phase + 24u)) & 0xFu)
++        );
++
++        var sc: u32;
++        var mn: u32;
++
++        if (sub_block < 4u) {
++            let sc_byte  = get_byte(Q4_K_STAGE_LOAD_WORD(scale_byte_base), sub_block % 4u);
++            let min_byte = get_byte(Q4_K_STAGE_LOAD_WORD(scale_byte_base + 4), sub_block % 4u);
++            sc           = sc_byte & 63u;
++            mn           = min_byte & 63u;
++        } else {
++            let sc_min_lo = get_byte(Q4_K_STAGE_LOAD_WORD(scale_byte_base + 8), (sub_block + 4u) % 4u);
++            let sc_hi     = get_byte(Q4_K_STAGE_LOAD_WORD(scale_byte_base), (sub_block - 4u) % 4u);
++            let min_hi    = get_byte(Q4_K_STAGE_LOAD_WORD(scale_byte_base + 4), sub_block % 4u);
++            sc            = (sc_min_lo & 0xFu) | ((sc_hi >> 6u) << 4u);
++            mn            = (sc_min_lo >> 4u) | ((min_hi >> 6u) << 4u);
++        }
++
++        let dl = d * f32(sc);
++        let ml = dmin * f32(mn);
++
++        Q4_K_STAGE_STORE(vec4<f16>(dl * qs_vec4 - vec4(ml, ml, ml, ml)), elem_idx);

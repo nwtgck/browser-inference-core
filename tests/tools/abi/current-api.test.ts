@@ -52,6 +52,7 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   for (const [name, parameterTypes] of [
     ['llama_init_from_model_with_allocation_status', ['struct llama_model *', 'const struct llama_context_params *', 'int32_t *']],
     ['llama_model_load_without_optional_expert_storage', ['const char **', 'size_t', 'const struct llama_model_params *']],
+    ['llama_model_load_with_output_limit', ['const char **', 'size_t', 'const struct llama_model_params *', 'uint32_t']],
   ] as const) {
     const fn = functions.get(name);
     assert.ok(fn, name);

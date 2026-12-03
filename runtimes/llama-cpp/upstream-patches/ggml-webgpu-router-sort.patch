@@ -1,0 +1,387 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2396,6 +2396,8 @@
+     std::unique_ptr<dense_swiglu_cache_type> optional_q4_prefill_glu;
+     using relative_bias_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+     std::unique_ptr<relative_bias_cache_type> optional_relative_bias;
++    using router_sort_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
++    std::unique_ptr<router_sort_cache_type> optional_router_sort;
+     using flash_gqa_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+     std::unique_ptr<flash_gqa_cache_type> optional_flash_gqa;
+     using rms_scale_mul_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t,
+@@ -2864,6 +2866,34 @@
+         pipeline.context = decisions;
+         argsort_pipelines.emplace(key, pipeline);
+         return pipeline;
++    }
++
++    webgpu_pipeline get_router_sort_pipeline(uint32_t network_size, bool inplace, bool & created) {
++        created = false;
++        require_healthy_device();
++        if (!optional_router_sort) {
++            optional_router_sort = std::make_unique<router_sort_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        const uint32_t key = network_size * 2u + uint32_t(inplace);
++        try {
++            return optional_router_sort->select(key, true, [&] {
++                created = true;
++                std::vector<std::string> defines{"ORDER=1", "WG_SIZE=128", "BICORE_ROUTER_SORT"};
++                if (network_size != 128) {
++                    // Retain the live comparisons from the compact stock argsort.
++                    defines.push_back("NETWORK_SIZE=" + std::to_string(network_size));
++                }
++                if (inplace) {
++                    defines.push_back("BICORE_ROUTER_SORT_INPLACE");
++                }
++                const auto code = preprocessor.preprocess(wgsl_argsort, defines);
++                return create_scoped_pipeline(code, inplace ? "router_sigmoid_bias_sort_inplace" :
++                                                              "router_sigmoid_bias_sort");
++            }, [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional router sort pipeline is terminal: %s", error.what());
++        }
+     }
+ 
+     webgpu_pipeline get_argsort_merge_pipeline(const ggml_webgpu_shader_lib_context & context) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -6711,6 +6711,7 @@
+ 
+ #include "ggml-webgpu-add-cast-f16.hpp"
+ #include "ggml-webgpu-relative-bias.hpp"
++#include "ggml-webgpu-router-sort.hpp"
+ 
+ // Returns the encoded command, or std::nullopt if the operation is a no-op
+ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
+@@ -6735,6 +6736,10 @@
+         }
+     } else if (node->op == GGML_OP_MUL_MAT_ID) {
+         if (auto fused = webgpu_iq3s_coacc::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
++            return fused;
++        }
++    } else if (node->op == GGML_OP_UNARY && ggml_get_unary_op(node) == GGML_UNARY_OP_SIGMOID) {
++        if (auto fused = webgpu_router_sort::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
+             return fused;
+         }
+     }
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl
+@@ -1,8 +1,18 @@
+ @group(0) @binding(0)
+ var<storage, read_write> src: array<f32>;
+ 
++#ifdef BICORE_ROUTER_SORT
++@group(0) @binding(1) var<storage, read_write> bias: array<f32>;
++#ifdef BICORE_ROUTER_SORT_INPLACE
++@group(0) @binding(2) var<storage, read_write> dst: array<i32>;
++#else
++@group(0) @binding(2) var<storage, read_write> probability: array<f32>;
++@group(0) @binding(3) var<storage, read_write> dst: array<i32>;
++#endif
++#else
+ @group(0) @binding(1)
+ var<storage, read_write> dst: array<i32>;
++#endif
+ 
+ struct Params {
+     offset_src: u32, // in elements
+@@ -26,10 +36,23 @@
+ 
+     npr: u32,   // tiles per row
+     nrows: u32
++#ifdef BICORE_ROUTER_SORT
++    , offset_bias: u32
++    , offset_probability: u32
++#endif
+ };
+ 
++#ifdef BICORE_ROUTER_SORT
++#ifdef BICORE_ROUTER_SORT_INPLACE
++@group(0) @binding(3) var<uniform> params: Params;
++#else
++@group(0) @binding(4) var<uniform> params: Params;
++#endif
++var<workgroup> scores: array<f32, WG_SIZE>;
++#else
+ @group(0) @binding(2)
+ var<uniform> params: Params;
++#endif
+ 
+ var<workgroup> shmem_idx: array<u32, WG_SIZE>;
+ 
+@@ -65,6 +88,17 @@
+     let tile_base = tile * WG_SIZE;
+     let idx = tile_base + lid.x;
+     shmem_idx[lid.x] = select(params.src_ne0, idx, idx < params.src_ne0);
++#ifdef BICORE_ROUTER_SORT
++    if (idx < params.src_ne0) {
++        let p = 1.0 / (1.0 + exp(-src[row_base + idx]));
++#ifdef BICORE_ROUTER_SORT_INPLACE
++        src[row_base + idx] = p;
++#else
++        probability[params.offset_probability + idx] = p;
++#endif
++        scores[lid.x] = p + bias[params.offset_bias + idx];
++    }
++#endif
+     workgroupBarrier();
+ 
+     var k = 2u;
+@@ -81,10 +115,17 @@
+                 let dir_up = (lid.x & k) == 0;
+                 let a_idx = shmem_idx[lid.x];
+                 let b_idx = shmem_idx[ixj];
++#ifdef BICORE_ROUTER_SORT
++                let should_swap = select(
++                    b_idx >= params.src_ne0 || (a_idx < params.src_ne0 && scores[a_idx] SWAP_COMPARE_DOWN scores[b_idx]),
++                    a_idx >= params.src_ne0 || (b_idx < params.src_ne0 && scores[a_idx] SWAP_COMPARE_UP scores[b_idx]),
++                    dir_up);
++#else
+                 let should_swap = select(
+                     b_idx >= params.src_ne0 || (a_idx < params.src_ne0 && src[row_base + a_idx] SWAP_COMPARE_DOWN src[row_base + b_idx]),
+                     a_idx >= params.src_ne0 || (b_idx < params.src_ne0 && src[row_base + a_idx] SWAP_COMPARE_UP src[row_base + b_idx]),
+                     dir_up);
++#endif
+                 if (should_swap) {
+                     shmem_idx[lid.x] = b_idx;
+                     shmem_idx[ixj] = a_idx;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-router-sort.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-router-sort.hpp
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-router-sort.hpp
+@@ -0,0 +1,143 @@
++#pragma once
++
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++
++namespace webgpu_router_sort {
++
++using namespace webgpu_checked_tensor_binding;
++
++constexpr uint32_t experts = 128;
++
++struct dispatch_plan {
++    binding logits, bias, probability, sorted;
++    uint32_t network_size;
++    int nodes;
++    bool inplace;
++};
++
++static std::optional<dispatch_plan> plan(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                        webgpu_fusion_view_sources & views) {
++    if (index < 0 || index >= graph.n_nodes || graph.n_nodes - index < 3) {
++        return std::nullopt;
++    }
++    const auto * probability = graph.nodes[index];
++    int bias_index = index + 1;
++    const auto * next = graph.nodes[bias_index];
++    // The routing-weight branch visits its probability reshape before
++    // traversing the separate expert-selection branch in DFS order.
++    if (next->op == GGML_OP_RESHAPE && next->src[0] == probability && next->view_src == probability &&
++        !next->view_offs && shape(next, GGML_TYPE_F32, 1, experts)) {
++        ++bias_index;
++    }
++    if (graph.n_nodes - bias_index < 2) {
++        return std::nullopt;
++    }
++    const int sort_index = bias_index + 1;
++    const auto * biased = graph.nodes[bias_index];
++    const auto * sorted = graph.nodes[sort_index];
++    const auto * logits = probability->src[0];
++    const auto * bias = biased->src[1];
++    if (probability->op != GGML_OP_UNARY || ggml_get_unary_op(probability) != GGML_UNARY_OP_SIGMOID ||
++        biased->op != GGML_OP_ADD || sorted->op != GGML_OP_ARGSORT ||
++        ggml_get_op_params_i32(sorted, 0) != GGML_SORT_ORDER_DESC ||
++        biased->src[0] != probability || sorted->src[0] != biased ||
++        probability->view_src || biased->view_src || sorted->view_src ||
++        !shape(logits, GGML_TYPE_F32, experts, 1) || !shape(probability, GGML_TYPE_F32, experts, 1) ||
++        !shape(bias, GGML_TYPE_F32, experts, 1) || !shape(biased, GGML_TYPE_F32, experts, 1) ||
++        !shape(sorted, GGML_TYPE_I32, experts, 1)) {
++        return std::nullopt;
++    }
++
++    const std::array indices{index, bias_index, sort_index};
++    const std::array ops{GGML_OP_UNARY, GGML_OP_ADD, GGML_OP_ARGSORT};
++    // The experts still read the unbiased sigmoid output through GET_ROWS.
++    const std::array outputs{index, sort_index};
++    if (views.contains(biased) ||
++        !ggml_can_fuse_subgraph_ext(&graph, indices.data(), indices.size(), ops.data(), outputs.data(), outputs.size())) {
++        return std::nullopt;
++    }
++
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    const auto geometry = ggml_webgpu_argsort_workgroups(
++        experts, ggml_webgpu_argsort_max_workgroup_size(limits), limits.maxComputeWorkgroupStorageSize);
++    constexpr uint32_t shared_bytes = experts * (sizeof(uint32_t) + sizeof(float));
++    if (geometry.workgroup_size != experts || limits.maxComputeWorkgroupStorageSize < shared_bytes ||
++        limits.maxComputeWorkgroupsPerDimension < 1 || limits.maxUniformBuffersPerShaderStage < 1 ||
++        ctx->param_arena.slot_size < 80 || limits.maxUniformBufferBindingSize < ctx->param_arena.slot_size) {
++        return std::nullopt;
++    }
++
++    dispatch_plan result{};
++    std::array<buffer_facts, 5> facts{};
++    binding scratch;
++    if (!get_binding(ctx, logits, facts, result.logits) || !get_binding(ctx, bias, facts, result.bias) ||
++        !get_binding(ctx, probability, facts, result.probability) || !get_binding(ctx, sorted, facts, result.sorted) ||
++        !get_binding(ctx, biased, facts, scratch)) {
++        return std::nullopt;
++    }
++    const auto & x = result.logits;
++    const auto & p = result.probability;
++    const auto & b = result.bias;
++    const auto & y = result.sorted;
++    result.inplace = x.buffer.Get() == p.buffer.Get() && x.offset == p.offset &&
++                     x.size == p.size && x.element_offset == p.element_offset;
++    if ((!result.inplace && bindings_overlap(x, p)) || bindings_overlap(x, b) ||
++        bindings_overlap(x, y) || bindings_overlap(p, b) || bindings_overlap(p, y) ||
++        bindings_overlap(b, y) || bindings_overlap(scratch, x) || bindings_overlap(scratch, p) ||
++        bindings_overlap(scratch, b) || bindings_overlap(scratch, y)) {
++        return std::nullopt;
++    }
++    const uint32_t storage_count = result.inplace ? 3 : 4;
++    if (limits.maxStorageBuffersPerShaderStage < storage_count || limits.maxBindingsPerBindGroup < storage_count + 1) {
++        return std::nullopt;
++    }
++    if (views.has_other_elementwise_consumer(biased, sorted)) {
++        return std::nullopt;
++    }
++    result.network_size = geometry.network_size;
++    result.nodes = sort_index - index + 1;
++    return result;
++}
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                               webgpu_fusion_view_sources & views, int & consumed, bool & created) {
++    auto result = plan(ctx, graph, index, views);
++    if (!result) {
++        return std::nullopt;
++    }
++    const auto network_size = result->network_size;
++    const auto inplace = result->inplace;
++    auto pipeline = ctx->shader_lib->get_router_sort_pipeline(network_size, inplace, created);
++    if (created) {
++        views.invalidate();
++    }
++    if (!pipeline.pipeline) {
++        return std::nullopt;
++    }
++    if (created) {
++        result = plan(ctx, graph, index, views);
++        if (!result || result->network_size != network_size || result->inplace != inplace) {
++            return std::nullopt;
++        }
++    }
++
++    const auto & x = result->logits;
++    const auto & p = result->probability;
++    const auto & b = result->bias;
++    const auto & y = result->sorted;
++    const std::array<uint32_t, 17> params{
++        x.element_offset, y.element_offset, experts, experts, experts, experts, experts, experts,
++        experts, 1, 1, experts, experts, 1, 1, b.element_offset, p.element_offset,
++    };
++    const auto entry = [](uint32_t index, const binding & tensor) {
++        return ggml_webgpu_make_bind_group_entry(index, tensor.buffer, tensor.offset, tensor.size);
++    };
++    std::array<wgpu::BindGroupEntry, 4> entries{entry(0, x), entry(1, b), entry(2, inplace ? y : p), {}};
++    if (!inplace) {
++        entries[3] = entry(3, y);
++    }
++    consumed = result->nodes;
++    return ggml_backend_webgpu_build(ctx, pipeline, params, std::span(entries.data(), inplace ? 3 : 4), 1);
++}
++
++} // namespace webgpu_router_sort
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -17,6 +17,7 @@
+     void invalidate() noexcept {
+         roots_.reset();
+         matmul_consumers_.reset();
++        elementwise_consumers_.reset();
+     }
+ 
+     bool contains(const ggml_tensor * source) {
+@@ -42,18 +43,38 @@
+         return std::binary_search(roots_->begin(), roots_->end(), source, order);
+     }
+ 
+-    // The visited set also includes readers outside a graph slice. Index
+-    // direct matmul uses once per graph; optional pipeline waits invalidate it.
+     bool has_other_matmul_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
++        return has_other_consumer(matmul_consumers_, source, allowed, [](const ggml_tensor * tensor) {
++            return tensor->op == GGML_OP_MUL_MAT || tensor->op == GGML_OP_MUL_MAT_ID;
++        });
++    }
++
++    bool has_other_elementwise_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
++        return has_other_consumer(elementwise_consumers_, source, allowed, [](const ggml_tensor * tensor) {
++            const auto * input = tensor->src[0];
++            return tensor->op == GGML_OP_PAD ||
++                   (tensor->op == GGML_OP_ADD && input && input->op == GGML_OP_UNARY &&
++                    ggml_get_unary_op(input) == GGML_UNARY_OP_SIGMOID);
++        });
++    }
++
++private:
++    using consumer_index = std::optional<std::vector<std::pair<const ggml_tensor *, const ggml_tensor *>>>;
++
++    // A slice retains the visit set. Index matching live edges once per graph
++    // so a stale use count after a pipeline wait cannot hide another reader.
++    template <typename Predicate>
++    bool has_other_consumer(consumer_index & index, const ggml_tensor * source, const ggml_tensor * allowed,
++                            Predicate matches) {
+         const std::less<const ggml_tensor *> order;
+-        if (!matmul_consumers_) {
+-            auto & edges = matmul_consumers_.emplace();
++        if (!index) {
++            auto & edges = index.emplace();
+             const auto & visited = graph_.visited_hash_set;
+             for (size_t word = 0; word < ggml_bitset_size(visited.size); ++word) {
+                 for (ggml_bitset_t used = visited.used[word]; used; used &= used - 1) {
+                     const auto * node = visited.keys[(word << BITSET_SHR) + std::countr_zero(used)];
+                     for (const auto * input : node->src) {
+-                        if (input && (input->op == GGML_OP_MUL_MAT || input->op == GGML_OP_MUL_MAT_ID)) {
++                        if (input && matches(input)) {
+                             edges.emplace_back(input, node);
+                         }
+                     }
+@@ -63,7 +84,7 @@
+                 return order(a.first, b.first);
+             });
+         }
+-        const auto & edges = *matmul_consumers_;
++        const auto & edges = *index;
+         auto it = std::lower_bound(edges.begin(), edges.end(), source,
+             [&](const auto & edge, const auto * target) { return order(edge.first, target); });
+         while (it != edges.end() && it->first == source) {
+@@ -73,8 +94,8 @@
+         return false;
+     }
+ 
+-private:
+     const ggml_cgraph & graph_;
+     std::optional<std::vector<const ggml_tensor *>> roots_;
+-    std::optional<std::vector<std::pair<const ggml_tensor *, const ggml_tensor *>>> matmul_consumers_;
++    consumer_index matmul_consumers_;
++    consumer_index elementwise_consumers_;
+ };
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-relative-bias.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-relative-bias.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-relative-bias.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-relative-bias.hpp
+@@ -153,6 +153,9 @@
+         }
+     }
+ 
++    if (views.has_other_elementwise_consumer(pad, dot) || views.has_other_matmul_consumer(dot, dst)) {
++        return std::nullopt;
++    }
+     plan result{};
+     result.projection = projection;
+     result.terminal = terminal;

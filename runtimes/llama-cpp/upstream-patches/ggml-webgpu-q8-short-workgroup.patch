@@ -1,9 +1,44 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -97,6 +97,32 @@
+@@ -98,6 +98,69 @@
      bool        supports_dot_product     = false;
      std::string vendor;
  };
++
++// Use the upstream row-length policy for formats without a guarded override.
++inline uint32_t ggml_webgpu_row_matvec_workgroup(const ggml_webgpu_shader_lib_context & context,
++                                                bool use_mmvq) {
++    if (use_mmvq) {
++        return WEBGPU_MUL_MAT_VEC_WG_SIZE;
++    }
++    uint32_t threads_per_block;
++    switch (context.src0->type) {
++        case GGML_TYPE_Q4_0:
++        case GGML_TYPE_Q4_1:
++        case GGML_TYPE_Q5_0:
++        case GGML_TYPE_Q5_1:
++        case GGML_TYPE_Q8_0:
++            threads_per_block = 4;
++            break;
++        case GGML_TYPE_Q2_K:
++        case GGML_TYPE_Q3_K:
++        case GGML_TYPE_Q4_K:
++        case GGML_TYPE_Q5_K:
++        case GGML_TYPE_Q6_K:
++            threads_per_block = 16;
++            break;
++        default:
++            return WEBGPU_MUL_MAT_VEC_WG_SIZE;
++    }
++    const uint64_t threads =
++        uint64_t(context.src0->ne[0] / ggml_blck_size(context.src0->type)) * threads_per_block;
++    uint32_t workgroup = 64;
++    while (workgroup < threads && workgroup < WEBGPU_MUL_MAT_VEC_WG_SIZE) {
++        workgroup <<= 1;
++    }
++    return workgroup;
++}
 +
 +// Keep the upstream Q8_0 arithmetic, output tiling and lane-to-block mapping.
 +// For K <= 1024, each useful lane visits exactly one block in both sizes;
@@ -14,8 +49,11 @@
 +    const int64_t k = context.src0->ne[0];
 +    const uint32_t sg_min = context.min_subgroup_size;
 +    const uint32_t sg_max = context.max_subgroup_size;
++    if (context.src0->type != GGML_TYPE_Q8_0) {
++        return ggml_webgpu_row_matvec_workgroup(context, use_mmvq);
++    }
 +    if (!context.supports_subgroups || use_mmvq || src_overlap ||
-+        context.src0->type != GGML_TYPE_Q8_0 || context.src1->type != GGML_TYPE_F32 ||
++        context.src1->type != GGML_TYPE_F32 ||
 +        context.dst->ne[1] != 1 || context.dst->ne[0] < 1024 ||
 +        k <= 0 || k > 1024 || k % 32 != 0 ||
 +        sg_min < 4 || sg_max > 128 || sg_min > sg_max ||
@@ -33,48 +71,91 @@
  
  struct webgpu_pipeline {
      wgpu::ComputePipeline pipeline;
-@@ -966,12 +992,14 @@
+@@ -1021,14 +1084,14 @@
      ggml_type src1_type;
      int       vectorized;
      uint32_t  num_cols;
 +    uint32_t  workgroup_size;
      bool      use_mmvq;
      bool      src_overlap;
+-    uint32_t  wg_size;
  
      bool operator==(const ggml_webgpu_mul_mat_vec_pipeline_key & other) const {
          return src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
--               num_cols == other.num_cols && use_mmvq == other.use_mmvq && src_overlap == other.src_overlap;
+-               num_cols == other.num_cols && use_mmvq == other.use_mmvq && src_overlap == other.src_overlap &&
+-               wg_size == other.wg_size;
 +               num_cols == other.num_cols && workgroup_size == other.workgroup_size &&
 +               use_mmvq == other.use_mmvq && src_overlap == other.src_overlap;
      }
  };
  
-@@ -982,6 +1010,7 @@
+@@ -1039,9 +1102,9 @@
          ggml_webgpu_hash_combine(seed, key.src1_type);
          ggml_webgpu_hash_combine(seed, key.vectorized);
          ggml_webgpu_hash_combine(seed, key.num_cols);
 +        ggml_webgpu_hash_combine(seed, key.workgroup_size);
          ggml_webgpu_hash_combine(seed, key.use_mmvq);
          ggml_webgpu_hash_combine(seed, key.src_overlap);
+-        ggml_webgpu_hash_combine(seed, key.wg_size);
          return seed;
-@@ -2060,6 +2089,7 @@
+     }
+ };
+@@ -2294,40 +2357,7 @@
          key.use_mmvq    = ggml_webgpu_can_use_mmvq(context.src0, context.src1, context.src1->ne[1],
                                                     context.supports_dot_product, context.vendor);
          key.src_overlap = src_overlap;
+-
+-        // short rows leave most threads idle (K = 1024 = 4 Q4_K blocks of 16 threads)
+-        // use the smallest power-of-two workgroup that covers the row
+-        key.wg_size = WEBGPU_MUL_MAT_VEC_WG_SIZE;
+-        if (!key.use_mmvq) {
+-            uint32_t threads_per_block = 0;
+-            switch (key.src0_type) {
+-                case GGML_TYPE_Q4_0:
+-                case GGML_TYPE_Q4_1:
+-                case GGML_TYPE_Q5_0:
+-                case GGML_TYPE_Q5_1:
+-                case GGML_TYPE_Q8_0:
+-                    threads_per_block = 4;
+-                    break;
+-                case GGML_TYPE_Q2_K:
+-                case GGML_TYPE_Q3_K:
+-                case GGML_TYPE_Q4_K:
+-                case GGML_TYPE_Q5_K:
+-                case GGML_TYPE_Q6_K:
+-                    threads_per_block = 16;
+-                    break;
+-                default:
+-                    break;
+-            }
+-            if (threads_per_block > 0) {
+-                const uint64_t threads =
+-                    (uint64_t) (context.src0->ne[0] / ggml_blck_size(key.src0_type)) * threads_per_block;
+-                uint32_t wg = 64;
+-                while (wg < threads && wg < WEBGPU_MUL_MAT_VEC_WG_SIZE) {
+-                    wg <<= 1;
+-                }
+-                key.wg_size = wg;
+-            }
+-        }
 +        key.workgroup_size = ggml_webgpu_q8_short_workgroup(context, key.use_mmvq, src_overlap);
  
          auto it = mul_mat_vec_pipelines.find(key);
          if (it != mul_mat_vec_pipelines.end()) {
-@@ -2170,7 +2200,7 @@
+@@ -2438,11 +2468,8 @@
          // VEC/SCALAR controls
          defines.push_back(key.vectorized ? "VEC" : "SCALAR");
  
--        uint32_t wg_size        = WEBGPU_MUL_MAT_VEC_WG_SIZE;
+-        uint32_t wg_size        = key.wg_size;
 +        uint32_t wg_size        = key.workgroup_size;
          uint32_t outputs_per_wg = WEBGPU_MUL_MAT_VEC_FLOAT_OUTPUTS_PER_WG;
+-        if (wg_size != WEBGPU_MUL_MAT_VEC_WG_SIZE) {
+-            variant += "_wg" + std::to_string(wg_size);
+-        }
  
          if (key.src0_type == GGML_TYPE_Q1_0) {
-@@ -2195,6 +2225,9 @@
+             outputs_per_wg = WEBGPU_MUL_MAT_VEC_LEGACY_Q_OUTPUTS_PER_WG;
+@@ -2466,6 +2493,9 @@
          defines.push_back(std::string("OUTPUTS_PER_WG=") + std::to_string(outputs_per_wg));
          defines.push_back(context.supports_subgroups ? "USE_SUBGROUP_REDUCTION" : "USE_WORKGROUP_REDUCTION");
          variant += context.supports_subgroups ? "_sg_reduce" : "_wg_reduce";

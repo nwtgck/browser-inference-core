@@ -1,0 +1,210 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -3056,15 +3056,28 @@
+                          ctx->profile_timestamp_query_count + 6 <= WEBGPU_MAX_PROFILE_QUERY_COUNT;
+ #endif
+     if (cold_attempt && live_grid && has_room_for_three && indirect_args->GetSize() >= WEBGPU_INDEXED_BINNED_GRID_ARGS_BYTES &&
+-        src0->type == GGML_TYPE_IQ4_NL && src0->ne[0] == 640 && src0->ne[1] == 2560 && src0->ne[2] == 512 &&
+-        src1->ne[1] == 10 && dst->ne[2] >= 39 && dst->ne[2] <= 90 &&
+-        tile_m_s == 128 && main_decisions.tile_k == 32 && shader_lib_ctx.indexed_src1_vec4_aligned &&
+-        !weight_windows && !ggml_webgpu_indexed_f32_accumulator(dst, src0->type)) {
+-        binned_pipelines = ctx->shader_lib->get_iq4_binned_pipelines(shader_lib_ctx.max_wg_size, *cold_attempt);
+-        if (*cold_attempt) {
+-            // Scoped creation can yield even on failure. The caller re-reads
+-            // the graph node before encoding with the ordinary path.
+-            return {};
++        src0->type == GGML_TYPE_IQ4_NL && tile_m_s == 128 &&
++        shader_lib_ctx.indexed_src1_vec4_aligned && !ggml_webgpu_indexed_f32_accumulator(dst, src0->type)) {
++        const auto tokens = dst->ne[2];
++        const bool wide_experts = src0->ne[0] == 640 && src0->ne[1] == 2560 && src0->ne[2] == 512 &&
++                                  src1->ne[1] == 10 && tokens >= 39 && tokens <= 90 && !weight_windows &&
++                                  main_decisions.tile_k == 32;
++        const auto precision = ggml_prec_get_acc(dst);
++        const bool short_experts =
++            src0->ne[0] == 1152 && src0->ne[1] == 2304 && src0->ne[2] == 128 && src1->ne[0] == 1152 &&
++            src1->ne[1] == 8 && dst->ne[0] == 2304 && dst->ne[1] == 8 && tokens >= 12 && tokens <= 32 &&
++            shader_lib_ctx.indexed_extra_weight_bindings <= 1 &&
++            (main_decisions.tile_k == 32 || main_decisions.tile_k == 64) &&
++            (precision == GGML_PREC_UNDEFINED || precision == GGML_PREC_F16);
++        if (wide_experts || short_experts) {
++            binned_pipelines = ctx->shader_lib->get_iq4_binned_pipelines(
++                shader_lib_ctx.max_wg_size, uint32_t(src0->ne[2]), uint32_t(src0->ne[0]),
++                shader_lib_ctx.indexed_extra_weight_bindings, *cold_attempt);
++            if (*cold_attempt) {
++                // Scoped creation can yield even on failure. The caller re-reads
++                // the graph node before encoding with the ordinary path.
++                return {};
++            }
+         }
+     }
+     const bool binned = binned_pipelines.gather.pipeline && binned_pipelines.sparse.pipeline;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2072,6 +2072,26 @@
+ struct ggml_webgpu_iq4_binned_pipelines {
+     webgpu_pipeline gather;
+     webgpu_pipeline sparse;
++};
++
++struct ggml_webgpu_iq4_binned_pipeline_key {
++    uint32_t gather_width;
++    uint32_t n_experts;
++    uint32_t k;
++    uint32_t extra_weight_bindings;
++
++    bool operator==(const ggml_webgpu_iq4_binned_pipeline_key &) const = default;
++};
++
++struct ggml_webgpu_iq4_binned_pipeline_key_hash {
++    size_t operator()(const ggml_webgpu_iq4_binned_pipeline_key & key) const {
++        size_t seed = 0;
++        ggml_webgpu_hash_combine(seed, key.gather_width);
++        ggml_webgpu_hash_combine(seed, key.n_experts);
++        ggml_webgpu_hash_combine(seed, key.k);
++        ggml_webgpu_hash_combine(seed, key.extra_weight_bindings);
++        return seed;
++    }
+ };
+ 
+ struct ggml_webgpu_mul_mat_id_gather_pipeline_key {
+@@ -2367,7 +2387,8 @@
+     std::unique_ptr<dense_swiglu_cache_type> optional_dense_swiglu;
+     std::unique_ptr<dense_swiglu_cache_type> optional_dense_q2_swiglu;
+     std::unique_ptr<dense_swiglu_cache_type> optional_iq3s_coacc;
+-    using iq4_binned_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
++    using iq4_binned_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline,
++        ggml_webgpu_iq4_binned_pipeline_key, ggml_webgpu_iq4_binned_pipeline_key_hash>;
+     std::unique_ptr<iq4_binned_cache_type> optional_iq4_binned;
+     std::unique_ptr<dense_swiglu_cache_type> optional_q4_prefill_geglu;
+     using flash_gqa_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+@@ -4740,38 +4761,55 @@
+         return mul_mat_fast_pipelines[key];
+     }
+ 
+-    ggml_webgpu_iq4_binned_pipelines get_iq4_binned_pipelines(uint32_t gather_width, bool & created) {
++    ggml_webgpu_iq4_binned_pipelines get_iq4_binned_pipelines(uint32_t gather_width, uint32_t n_experts, uint32_t k,
++                                                           uint32_t extra_weight_bindings, bool & created) {
+         created = false;
+         require_healthy_device();
+-        GGML_ASSERT(gather_width != 0);
++        GGML_ASSERT(gather_width != 0 && extra_weight_bindings <= 1);
+         if (!optional_iq4_binned) {
+             optional_iq4_binned = std::make_unique<iq4_binned_cache_type>(
+                 optional_device->control, optional_device->generation);
+         }
+         try {
+-            // Zero is the fixed sparse pipeline; gather is keyed by workgroup width.
+-            auto sparse = optional_iq4_binned->select(0u, true,
++            // The gather's geometry is independent of the weight layout.
++            const ggml_webgpu_iq4_binned_pipeline_key sparse_key{0, 0, k, extra_weight_bindings};
++            const ggml_webgpu_iq4_binned_pipeline_key gather_key{gather_width, n_experts, 0, 0};
++            auto sparse = optional_iq4_binned->select(sparse_key, true,
+                 [&] {
+                     created = true;
+-                    const auto source = preprocessor.preprocess(wgsl_mul_mat_id_iq4_nl_sparse, {});
+-                    return create_scoped_pipeline(source, "mul_mat_id_iq4_nl_sparse");
++                    std::vector<std::string> defines;
++                    std::string variant = "mul_mat_id_iq4_nl_sparse";
++                    if (k != 640) {
++                        defines.push_back("BICORE_IQ4_SPARSE_K=" + std::to_string(k) + "u");
++                        variant += "_k" + std::to_string(k);
++                    }
++                    if (extra_weight_bindings) {
++                        defines.push_back("BICORE_INDEXED_SPLIT_WEIGHTS");
++                        variant += "_split_weights";
++                    }
++                    const auto source = preprocessor.preprocess(wgsl_mul_mat_id_iq4_nl_sparse, defines);
++                    return create_scoped_pipeline(source, variant);
+                 },
+                 [] { return webgpu_pipeline{}; }).pipeline;
+             if (!sparse.pipeline) {
+                 return {};
+             }
+-            auto gather = optional_iq4_binned->select(gather_width, true,
++            auto gather = optional_iq4_binned->select(gather_key, true,
+                 [&] {
+                     created = true;
+                     const std::vector<std::string> defines = {
+                         "WG_SIZE=" + std::to_string(gather_width) + "u",
+-                        "N_EXPERT=512u",
++                        "N_EXPERT=" + std::to_string(n_experts) + "u",
+                         "TILE_N_SLOTS=" + std::to_string(WEBGPU_MUL_MAT_TILE_N * WEBGPU_MUL_MAT_WG_SIZE_N) + "u",
+                         "BICORE_INDEXED_LIVE_GRID",
+                         "BICORE_INDEXED_IQ4_BINNED",
+                     };
+                     const auto source = preprocessor.preprocess(wgsl_mul_mat_id_gather_logical32, defines);
+-                    return create_scoped_pipeline(source, "mul_mat_id_gather_iq4_binned");
++                    std::string variant = "mul_mat_id_gather_iq4_binned";
++                    if (n_experts != 512) {
++                        variant += "_e" + std::to_string(n_experts);
++                    }
++                    return create_scoped_pipeline(source, variant);
+                 },
+                 [] { return webgpu_pipeline{}; }).pipeline;
+             return {std::move(gather), std::move(sparse)};
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq4_nl_sparse.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq4_nl_sparse.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq4_nl_sparse.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_iq4_nl_sparse.wgsl
+@@ -21,6 +21,9 @@
+     stride_11: u32,
+     stride_02: u32,
+     stride_12: u32,
++#ifdef BICORE_INDEXED_SPLIT_WEIGHTS
++    split_word: u32,
++#endif
+ };
+ 
+ @group(0) @binding(0) var<storage, read_write> src0: array<u32>; // [cols, rows, n_expert]
+@@ -30,13 +33,28 @@
+ @group(0) @binding(3) var<storage, read_write> ids_slot_pos: array<u32>; // [n_expert_used * n_tokens]
+ @group(0) @binding(4) var<storage, read_write> ids_tiles: array<u32>; // [n_tiles, (expert, first slot, n slots) * n_tiles]
+ 
++#ifdef BICORE_INDEXED_SPLIT_WEIGHTS
++@group(0) @binding(5) var<storage, read_write> src0_high: array<u32>;
++@group(0) @binding(6) var<uniform> params: MulMatIdParams;
++
++fn indexed_src0_word(index: u32) -> u32 {
++    if (index < params.split_word) {
++        return src0[index];
++    }
++    return src0_high[index - params.split_word];
++}
++#else
+ @group(0) @binding(5) var<uniform> params: MulMatIdParams;
++#endif
+ 
+ // A tile covers 128 output rows. Its one or two columns share staged activations.
+ const WORKGROUP_SIZE = 64u;
+ const ROWS_PER_TILE = 2u * WORKGROUP_SIZE;
+-const PACKETS_PER_COLUMN = 640u / 4u;
+-const BLOCKS_PER_WEIGHT_ROW = 640u / 32u;
++#ifndef BICORE_IQ4_SPARSE_K
++#define BICORE_IQ4_SPARSE_K 640u
++#endif
++const PACKETS_PER_COLUMN = BICORE_IQ4_SPARSE_K / 4u;
++const BLOCKS_PER_WEIGHT_ROW = BICORE_IQ4_SPARSE_K / 32u;
+ 
+ var<workgroup> gathered_dst_offset: array<u32, 2u>;
+ var<workgroup> gathered_src1_offset: array<u32, 2u>;
+@@ -72,11 +90,19 @@
+ fn load_iq4_block(bytes: u32) -> Iq4Block {
+     // The scale and codes occupy five words at either halfword alignment.
+     let start = bytes / 4u;
++#ifdef BICORE_INDEXED_SPLIT_WEIGHTS
++    let first = indexed_src0_word(start);
++    let next0 = indexed_src0_word(start + 1u);
++    let next1 = indexed_src0_word(start + 2u);
++    let next2 = indexed_src0_word(start + 3u);
++    let next3 = indexed_src0_word(start + 4u);
++#else
+     let first = src0[start];
+     let next0 = src0[start + 1u];
+     let next1 = src0[start + 2u];
+     let next2 = src0[start + 3u];
+     let next3 = src0[start + 4u];
++#endif
+     let aligned_codes = (bytes & 2u) != 0u;
+     let scales = unpack2x16float(first);
+     let scale = select(scales.x, scales.y, aligned_codes);

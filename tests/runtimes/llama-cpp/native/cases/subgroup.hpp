@@ -163,6 +163,152 @@ static void requests(const std::filesystem::path & output) {
     }
 }
 
+static void q4_narrow_requests() {
+    for (const auto [type, k, m] : {std::tuple{GGML_TYPE_Q4_0, 7680, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 2048},
+                                    std::tuple{GGML_TYPE_Q4_K, 2048, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 1536},
+                                    std::tuple{GGML_TYPE_Q4_0, 4096, 1536}}) {
+        Fixture f(type);
+        f.a.ne[0] = f.x.ne[0] = k;
+        f.a.ne[1] = f.dst.ne[0] = m;
+        auto ctx = recording_context();
+        auto & library = *ctx->shader_lib;
+        auto requested_context = f.context(8, 32, true);
+        BICORE_CHECK(ggml_webgpu_q4_requested_subgroup_size(requested_context, false, false) == 16);
+        const auto requested = library.get_mul_mat_vec_pipeline(requested_context, false, false);
+        BICORE_CHECK(decisions(requested).requested_subgroup_size == 16 &&
+                     decisions(requested).logical_subgroup_size == 16 && decisions(requested).outputs_per_wg == 32);
+        const auto saved = std::tuple{created, pushes, waits};
+        BICORE_CHECK(library.get_mul_mat_vec_pipeline(requested_context, false, false).pipeline.Get() ==
+                     requested.pipeline.Get());
+        BICORE_CHECK((std::tuple{created, pushes, waits} == saved));
+        const auto fixed = library.get_mul_mat_vec_pipeline(f.context(16, 16, false), false, false);
+        BICORE_CHECK(without_size_control(requested.pipeline.Get()->code) == fixed.pipeline.Get()->code);
+        BICORE_CHECK(requested.pipeline.Get() != fixed.pipeline.Get());
+        auto canonical_context = requested_context;
+        canonical_context.subgroup_size_control_enabled = false;
+        BICORE_CHECK(ggml_webgpu_q4_requested_subgroup_size(canonical_context, false, false) == 0);
+        const auto canonical = library.get_mul_mat_vec_pipeline(canonical_context, false, false);
+        BICORE_CHECK(decisions(canonical).logical_subgroup_size == 0 && decisions(canonical).outputs_per_wg == 4);
+        auto rejected_ctx = recording_context();
+        auto & rejected = *rejected_ctx->shader_lib;
+        inject = WGPUErrorType_Validation;
+        const auto fallback = rejected.get_mul_mat_vec_pipeline(requested_context, false, false);
+        BICORE_CHECK(fallback.pipeline.Get()->code == canonical.pipeline.Get()->code &&
+                     fallback.name == canonical.name);
+        BICORE_CHECK(decisions(fallback).logical_subgroup_size == 0 &&
+                     decisions(fallback).requested_subgroup_size == 0 && decisions(fallback).outputs_per_wg == 4);
+        const auto rejected_saved = std::tuple{created, pushes, waits};
+        BICORE_CHECK(rejected.get_mul_mat_vec_pipeline(requested_context, false, false).pipeline.Get() ==
+                     fallback.pipeline.Get());
+        BICORE_CHECK((std::tuple{created, pushes, waits} == rejected_saved));
+        if (type == GGML_TYPE_Q4_K) {
+            // A rejected optional key can recur with different canonical geometry.
+            const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(requested_context, false, false);
+            f.a.ne[0] = f.x.ne[0] = 1024;
+            f.a.ne[1] = f.dst.ne[0] = 4097;
+            BICORE_CHECK(ggml_webgpu_shader_lib::make_mul_mat_vec_key(requested_context, false, false) == key);
+            const auto expected = library.get_mul_mat_vec_pipeline(canonical_context, false, false);
+            const auto shorter = rejected.get_mul_mat_vec_pipeline(requested_context, false, false);
+            BICORE_CHECK(decisions(shorter).wg_size == 64 &&
+                         shorter.pipeline.Get()->code == expected.pipeline.Get()->code);
+            BICORE_CHECK(pushes == std::get<1>(rejected_saved) && waits == std::get<2>(rejected_saved));
+            f.a.ne[0] = f.x.ne[0] = k;
+            f.a.ne[1] = f.dst.ne[0] = m;
+            BICORE_CHECK(rejected.get_mul_mat_vec_pipeline(requested_context, false, false).pipeline.Get() ==
+                         fallback.pipeline.Get());
+        }
+        if (type == GGML_TYPE_Q4_0 && m == 1536) {
+            // These two shapes share both the optional key and the canonical
+            // shader. A cached rejection must not start another validation.
+            const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(requested_context, false, false);
+            f.a.ne[0] = f.x.ne[0] = k == 2048 ? 4096 : 2048;
+            BICORE_CHECK(ggml_webgpu_shader_lib::make_mul_mat_vec_key(requested_context, false, false) == key);
+            const auto expected = library.get_mul_mat_vec_pipeline(canonical_context, false, false);
+            const auto other = rejected.get_mul_mat_vec_pipeline(requested_context, false, false);
+            BICORE_CHECK(other.pipeline.Get()->code == expected.pipeline.Get()->code && other.name == expected.name);
+            BICORE_CHECK(pushes == std::get<1>(rejected_saved) && waits == std::get<2>(rejected_saved));
+            f.a.ne[0] = f.x.ne[0] = k;
+        }
+        BICORE_CHECK(!ggml_webgpu_q4_requested_subgroup_size(requested_context, true, false));
+        BICORE_CHECK(!ggml_webgpu_q4_requested_subgroup_size(requested_context, false, true));
+        for (int axis = 2; axis < 4; ++axis) {
+            f.a.ne[axis] = f.x.ne[axis] = f.dst.ne[axis] = 2;
+            BICORE_CHECK(!ggml_webgpu_q4_requested_subgroup_size(requested_context, false, false));
+            f.a.ne[axis] = f.x.ne[axis] = f.dst.ne[axis] = 1;
+        }
+        BICORE_CHECK(futures.empty());
+    }
+}
+
+static void q4_512_requested(const std::filesystem::path & output) {
+    Fixture f(GGML_TYPE_Q4_0);
+    f.a.ne[0] = f.x.ne[0] = 2048;
+    f.a.ne[1] = f.dst.ne[0] = 512;
+    auto variable = f.context(8, 32, true);
+    BICORE_CHECK(ggml_webgpu_q4_requested_subgroup_size(variable, false, false) == 16);
+    const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(variable, false, false);
+    BICORE_CHECK(!key.subgroup_size && key.requested_subgroup_size == 16 && key.workgroup_size == 128);
+    auto ctx = recording_context();
+    auto & library = *ctx->shader_lib;
+    const auto requested = library.get_mul_mat_vec_pipeline(variable, false, false);
+    BICORE_CHECK(decisions(requested).logical_subgroup_size == 16 &&
+                 decisions(requested).requested_subgroup_size == 16 && decisions(requested).outputs_per_wg == 32);
+    BICORE_CHECK(requested.name.find("_requested16_independent_sg16_wg128") != std::string::npos);
+    emit(output, "q4_0-512-requested.wgsl", requested);
+    const auto saved = std::tuple{created, pushes, waits};
+    BICORE_CHECK(library.get_mul_mat_vec_pipeline(variable, false, false).pipeline.Get() == requested.pipeline.Get());
+    BICORE_CHECK((std::tuple{created, pushes, waits} == saved));
+    const auto fixed16 = library.get_mul_mat_vec_pipeline(f.context(16, 16, true), false, false);
+    const auto fixed32 = library.get_mul_mat_vec_pipeline(f.context(32, 32, true), false, false);
+    BICORE_CHECK(fixed16.pipeline.Get() != requested.pipeline.Get() &&
+                 fixed32.pipeline.Get() != requested.pipeline.Get());
+    BICORE_CHECK(!decisions(fixed16).requested_subgroup_size && !decisions(fixed32).requested_subgroup_size);
+    BICORE_CHECK(without_size_control(requested.pipeline.Get()->code) == fixed16.pipeline.Get()->code);
+    BICORE_CHECK((production_dispatch(variable, 65535, false) == std::array<uint32_t, 2>{16, 1}));
+    auto canonical_context = variable;
+    canonical_context.subgroup_size_control_enabled = false;
+    const auto canonical = library.get_mul_mat_vec_pipeline(canonical_context, false, false);
+    BICORE_CHECK(decisions(canonical).requested_subgroup_size == 0 && decisions(canonical).outputs_per_wg == 4);
+    auto rejected_ctx = recording_context();
+    auto & rejected = *rejected_ctx->shader_lib;
+    inject = WGPUErrorType_Validation;
+    const auto fallback = rejected.get_mul_mat_vec_pipeline(variable, false, false);
+    BICORE_CHECK(inject == WGPUErrorType_NoError && fallback.name == canonical.name &&
+                 fallback.pipeline.Get()->code == canonical.pipeline.Get()->code);
+    BICORE_CHECK(!decisions(fallback).requested_subgroup_size && decisions(fallback).outputs_per_wg == 4);
+    const auto after_rejection = std::tuple{created, pushes, waits};
+    BICORE_CHECK(rejected.get_mul_mat_vec_pipeline(variable, false, false).pipeline.Get() == fallback.pipeline.Get());
+    BICORE_CHECK((std::tuple{created, pushes, waits} == after_rejection));
+    inject = WGPUErrorType_Validation;
+    BICORE_CHECK((production_dispatch(variable, 65535, false) == std::array<uint32_t, 2>{128, 1}));
+    BICORE_CHECK(!ggml_webgpu_q4_requested_subgroup_size(variable, true, false));
+    BICORE_CHECK(!ggml_webgpu_q4_requested_subgroup_size(variable, false, true));
+    BICORE_CHECK(!ggml_webgpu_q4_requested_subgroup_size(canonical_context, false, false));
+    for (const auto [min, max] :
+         {std::pair{0u, 32u}, std::pair{16u, 16u}, std::pair{32u, 64u}, std::pair{4u, 8u}, std::pair{32u, 8u}}) {
+        auto invalid = f.context(min, max, true);
+        BICORE_CHECK(!ggml_webgpu_q4_requested_subgroup_size(invalid, false, false));
+    }
+    for (const int64_t rows : {511, 513}) {
+        f.a.ne[1] = f.dst.ne[0] = rows;
+        BICORE_CHECK(!ggml_webgpu_q4_requested_subgroup_size(variable, false, false));
+    }
+    f.a.ne[1] = f.dst.ne[0] = 512;
+    for (const int64_t k : {2016, 2080}) {
+        f.a.ne[0] = f.x.ne[0] = k;
+        BICORE_CHECK(!ggml_webgpu_q4_requested_subgroup_size(variable, false, false));
+    }
+    f.a.ne[0] = f.x.ne[0] = 2048;
+    for (int tensor = 0; tensor < 3; ++tensor)
+        for (int axis = 2; axis < 4; ++axis) {
+            auto & dimension = (tensor == 0 ? f.a : tensor == 1 ? f.x : f.dst).ne[axis];
+            dimension = 2;
+            BICORE_CHECK(!ggml_webgpu_q4_requested_subgroup_size(variable, false, false));
+            dimension = 1;
+        }
+    BICORE_CHECK(futures.empty());
+}
+
 static void q6(const std::filesystem::path & output) {
     Fixture f(GGML_TYPE_Q6_K);
     f.a.ne[1] = f.dst.ne[0] = 2048;
@@ -302,6 +448,8 @@ static void q6(const std::filesystem::path & output) {
 }
 static void all(const std::filesystem::path & output) {
     requests(output);
+    q4_narrow_requests();
+    q4_512_requested(output);
     q6(output);
 }
 } // namespace subgroup_cases

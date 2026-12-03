@@ -1,0 +1,137 @@
+diff --git a/src/models/gemma4.cpp b/src/models/gemma4.cpp
+--- a/src/models/gemma4.cpp
++++ b/src/models/gemma4.cpp
+@@ -197,23 +197,6 @@
+         llm_graph_context(params),
+         n_embd_per_layer(model.hparams.n_embd_per_layer) {
+     ggml_tensor * cur;
+-    ggml_tensor * inpL;
+-
+-    // do the PLE first to guarantee it is done in the host buffer
+-    // ref: https://github.com/ggml-org/llama.cpp/pull/30160
+-    ggml_tensor * inp_per_layer = nullptr;
+-    if (model.per_layer_tok_embd) {
+-        inp_per_layer = build_inp_per_layer();
+-        ggml_build_forward_expand(gf, inp_per_layer);
+-    }
+-
+-    // important: do not normalize weights for raw embeddings input (i.e. encoded image emdeddings)
+-    inpL = build_inp_embd(model.tok_embd, sqrtf(n_embd));
+-    cb(inpL, "inp_scaled", -1);
+-
+-    // inp_pos - contains the positions
+-    ggml_tensor * inp_pos = build_inp_pos();
+-
+     // TODO: is causal == true correct? might need some changes
+     auto * inp_attn = build_attn_inp_kv_iswa();
+ 
+@@ -264,33 +247,84 @@
+         res->add_input(std::move(prune_input));
+     }
+ 
++    ggml_tensor * inp_per_layer = nullptr;
++    ggml_tensor * prefix_tokens = nullptr;
++    ggml_tensor * tail_tokens = nullptr;
++    ggml_tensor * weights = model.per_layer_model_proj;
++    ggml_tensor * table = model.per_layer_tok_embd;
++    const bool split = table && inp_prune_ids && inp_prune_ids->ne[0] <= n_tokens / 2 &&
++        ubatch.token && !ubatch.embd && !cparams.pipeline_parallel && !cparams.training && !cparams.cb_eval &&
++        weights->type == GGML_TYPE_F16 && ggml_is_contiguous(weights) && !weights->extra && !weights->view_src &&
++        loras->empty() && (!hdmd || !hdmd->rot.count(weights)) && !get_weight_scale(weights) && !get_input_scale(weights);
++    const int64_t prefix_width = first_shared_layer * n_embd_per_layer;
++    const bool split_lookup = split && sched && backend_cpu && table->type == GGML_TYPE_Q6_K &&
++        table->buffer && ggml_backend_buffer_is_host(table->buffer) && ggml_is_matrix(table) &&
++        ggml_is_contiguous(table) && !table->extra && !table->view_src &&
++        prefix_width % ggml_blck_size(table->type) == 0;
++    if (table) {
++        // Keep all PLE lookups before the transformer graph so a host table
++        // does not have to be uploaded to the device.
++        inp_per_layer = build_inp_per_layer();
++        if (split_lookup) {
++            const auto lookup = [&](int64_t width, size_t offset, ggml_tensor * ids, const char * name) {
++                auto * rows = ggml_view_2d(ctx0, table, width, table->ne[1], table->nb[1], offset);
++                auto * result = ggml_get_rows(ctx0, rows, ids);
++                cb(result, name, -1);
++                ggml_backend_sched_set_tensor_backend(sched, result, backend_cpu);
++                ggml_build_forward_expand(gf, result);
++                return result;
++            };
++            ggml_tensor * token_ids = inp_per_layer->src[1];
++            prefix_tokens = lookup(prefix_width, 0, token_ids, "inp_per_layer_kv");
++            const int64_t tail_width = table->ne[0] - prefix_width;
++            if (inp_prune_ids->ne[0] > 0) {
++                // Reuse the exact positions (including padding) used by the
++                // shared KV masks and hidden states. Gather only integer IDs.
++                auto * selected = ggml_get_rows(ctx0, ggml_reshape_2d(ctx0, token_ids, 1, n_tokens), inp_prune_ids);
++                ggml_backend_sched_set_tensor_backend(sched, selected, backend_cpu);
++                tail_tokens = lookup(tail_width, ggml_row_size(table->type, prefix_width),
++                    ggml_reshape_1d(ctx0, selected, inp_prune_ids->ne[0]), "inp_per_layer_shared");
++            } else {
++                tail_tokens = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, tail_width, 0);
++            }
++        } else {
++            ggml_build_forward_expand(gf, inp_per_layer);
++        }
++    }
++
++    // Do not normalize the weights of raw embeddings such as encoded images.
++    ggml_tensor * inpL = build_inp_embd(model.tok_embd, sqrtf(n_embd));
++    cb(inpL, "inp_scaled", -1);
++    ggml_tensor * inp_pos = build_inp_pos();
++
+     ggml_tensor * inp_per_layer_tail = nullptr;
+     if (inp_per_layer) {
+         const float tok_embd_scale = sqrtf((float) n_embd_per_layer) / sqrtf(2.0f);
+-        // Share the original scaling stage so device consumers can read the same upload.
+-        inp_per_layer = ggml_scale(ctx0, inp_per_layer, tok_embd_scale);
+-        ggml_tensor * weights = model.per_layer_model_proj;
+-        const bool split = inp_prune_ids && inp_prune_ids->ne[0] <= n_tokens / 2 &&
+-            ubatch.token && !ubatch.embd && !cparams.pipeline_parallel && !cparams.training && !cparams.cb_eval &&
+-            weights->type == GGML_TYPE_F16 && ggml_is_contiguous(weights) && !weights->extra && !weights->view_src &&
+-            loras->empty() && (!hdmd || !hdmd->rot.count(weights)) && !get_weight_scale(weights) && !get_input_scale(weights);
++        if (!split_lookup) {
++            // Share the original scaling stage so device consumers can read the same upload.
++            inp_per_layer = ggml_scale(ctx0, inp_per_layer, tok_embd_scale);
++        }
+         if (split) {
+             ggml_tensor * norm = ggml_scale(ctx0, model.per_layer_proj_norm, 1.0f / sqrtf(2.0f));
+             ggml_build_forward_expand(gf, norm);
+             // Each layer's PLE normalization is independent. Keep the KV-writing
+             // prefix for all tokens and use the already padded IDs for shared layers.
+-            auto project = [&](int64_t first, int64_t count, ggml_tensor * ids) {
++            auto project = [&](int64_t first, int64_t count, ggml_tensor * ids, ggml_tensor * compact_tokens) {
+                 const int64_t offset = first * n_embd_per_layer;
+                 const int64_t size = count * n_embd_per_layer;
+                 ggml_tensor * weight_rows = ggml_view_2d(ctx0, weights, weights->ne[0], size,
+                     weights->nb[1], offset * weights->nb[1]);
+-                ggml_tensor * tokens = ggml_view_2d(ctx0, inp_per_layer, size, n_tokens,
+-                    inp_per_layer->nb[1], offset * inp_per_layer->nb[0]);
+-                ggml_tensor * embd = inpL;
+-                if (ids) {
+-                    tokens = ggml_get_rows(ctx0, tokens, ids);
+-                    embd = ggml_get_rows(ctx0, embd, ids);
++                ggml_tensor * tokens;
++                if (compact_tokens) {
++                    tokens = ggml_scale(ctx0, compact_tokens, tok_embd_scale);
++                } else {
++                    tokens = ggml_view_2d(ctx0, inp_per_layer, size, n_tokens,
++                        inp_per_layer->nb[1], offset * inp_per_layer->nb[0]);
++                    if (ids) {
++                        tokens = ggml_get_rows(ctx0, tokens, ids);
++                    }
+                 }
++                ggml_tensor * embd = ids ? ggml_get_rows(ctx0, inpL, ids) : inpL;
+                 ggml_tensor * projection = ggml_mul_mat(ctx0, weight_rows, embd);
+                 prec_policy.apply(projection, weights);
+                 projection = gemma4_normalize_ple(ctx0, hparams, projection, norm);
+@@ -299,8 +333,8 @@
+                     n_embd_per_layer * tokens->nb[0], tokens->nb[1], 0);
+                 return ggml_permute(ctx0, ggml_add(ctx0, projection, tokens), 0, 2, 1, 3);
+             };
+-            ggml_tensor * prefix = project(0, first_shared_layer, nullptr);
+-            inp_per_layer_tail = project(first_shared_layer, n_layer - first_shared_layer, inp_prune_ids);
++            ggml_tensor * prefix = project(0, first_shared_layer, nullptr, prefix_tokens);
++            inp_per_layer_tail = project(first_shared_layer, n_layer - first_shared_layer, inp_prune_ids, tail_tokens);
+             ggml_build_forward_expand(gf, prefix);
+             if (!ggml_is_empty(inp_per_layer_tail)) {
+                 ggml_build_forward_expand(gf, inp_per_layer_tail);

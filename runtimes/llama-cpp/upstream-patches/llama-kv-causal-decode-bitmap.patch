@@ -1,0 +1,82 @@
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -1734,6 +1734,20 @@
+     const T mask_keep = llama_cast<T>(0.0f);
+     const T mask_drop = llama_cast<T>(-INFINITY);
+ 
++    if constexpr (causal && !is_2d && !alibi) {
++        if (n_tps == 1 && n_stream == 1 && n_kv >= 64 && n_kv <= int64_t(INT32_MAX) + 1 &&
++            !rows_all && !args.block_uniform &&
++            (!swa || (swa_type == LLAMA_SWA_TYPE_STANDARD && n_swa > 0 && n_swa <= INT32_MAX))) {
++            const auto seq_id = ubatch->seq_id[0][0];
++            const llama_pos high = ubatch->pos[0];
++            const auto low = swa ? llama_pos(std::max<int64_t>(0, int64_t(high) - n_swa + 1)) : 0;
++            if (v_cells.at(seq_to_stream[seq_id]).fill_dense_mask(seq_id, uint32_t(n_kv), low, high,
++                                                                  mask_keep, mask_drop, data)) {
++                return;
++            }
++        }
++    }
++
+     // the min position in the batch for each sequence
+     llama_pos seq_pos_min[LLAMA_MAX_SEQ];
+     std::fill(seq_pos_min, seq_pos_min + LLAMA_MAX_SEQ, INT32_MAX);
+--- a/src/llama-kv-cells.h
++++ b/src/llama-kv-cells.h
+@@ -382,6 +382,56 @@
+         assert(seq_id >= 0);
+ 
+         return seq[i].test(seq_id);
++    }
++
++    template<class T>
++    bool fill_dense_mask(llama_seq_id seq_id, uint32_t columns, llama_pos low, llama_pos high,
++                         T keep, T drop, T * dst) const {
++        assert(seq_id >= 0 && seq_id < LLAMA_MAX_SEQ);
++        const auto & words = seq_bits[seq_id];
++        if (words.empty() || columns > pos.size()) {
++            // Temporary cell snapshots can carry positions without the live index.
++            return false;
++        }
++        const auto & sequence = seq_pos[seq_id];
++        if (sequence.empty() || sequence.begin()->first > high || sequence.rbegin()->first < low) {
++            std::fill_n(dst, columns, drop);
++            return true;
++        }
++        const uint32_t populated = used_max_p1();
++        const uint32_t active = std::min(columns, populated);
++        const bool all_visible = low <= sequence.begin()->first && sequence.rbegin()->first <= high;
++        // The sequence has one index entry per cell. If its count covers the
++        // whole live index span, every column in that span belongs to it.
++        if (all_visible && sequence.size() == populated) {
++            std::fill(dst, dst + active, keep);
++            std::fill(dst + active, dst + columns, drop);
++            return true;
++        }
++        const auto visible = [=](llama_pos p) { return (p >= low) & (p <= high); };
++        for (uint32_t i = 0; i < active;) {
++            const auto n = std::min(64u, active - i);
++            uint64_t bits = words[i / 64];
++            if (bits == UINT64_MAX) {
++                if (all_visible) {
++                    std::fill_n(dst + i, n, keep);
++                } else {
++                    for (uint32_t k = 0; k < n; ++k) {
++                        dst[i + k] = visible(pos[i + k]) ? keep : drop;
++                    }
++                }
++            } else {
++                std::fill_n(dst + i, n, drop);
++                for (; bits != 0; bits &= bits - 1) {
++                    const auto k = uint32_t(ctz64(bits));
++                    if (k >= n) { break; }
++                    if (all_visible || visible(pos[i + k])) { dst[i + k] = keep; }
++                }
++            }
++            i += n;
++        }
++        std::fill(dst + active, dst + columns, drop);
++        return true;
+     }
+ 
+     // the (pos, cell) pairs of sequence seq_id, ordered by position

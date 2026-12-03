@@ -1,3 +1,4 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 @@ -6,6 +6,7 @@
@@ -8,7 +9,7 @@
  #include "ggml-webgpu-depth-mix-shaders.hpp"
  #include "ggml-webgpu-l2-clip.hpp"
  #include "ggml-webgpu-moe-sum.hpp"
-@@ -4349,6 +4350,76 @@
+@@ -4536,6 +4537,76 @@
  }
  
  
@@ -85,14 +86,15 @@
  static std::optional<webgpu_encoded_op> ggml_webgpu_router_tail(webgpu_context & ctx,
                                                                 ggml_cgraph * graph, int index,
                                                                 int & num_encoded_ops) {
-@@ -4834,6 +4905,7 @@
+@@ -5030,6 +5101,7 @@
              return ggml_webgpu_get_rows(ctx, src0, src1, node);
          case GGML_OP_MUL_MAT:
              if (auto fused = ggml_webgpu_f32_matvec_epilogue(ctx, cgraph, node_idx, num_encoded_ops)) { return fused; }
 +            if (auto fused = ggml_webgpu_loop_controller(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
-             return ggml_webgpu_mul_mat(ctx, src0, src1, node);
+             return ggml_webgpu_apply_mul_mat_scale(ctx, node, ggml_webgpu_mul_mat(ctx, src0, src1, node));
          case GGML_OP_MUL_MAT_ID:
-             return ggml_webgpu_mul_mat_id(ctx, src0, src1, src2, node);
+             return ggml_webgpu_apply_mul_mat_scale(ctx, node, ggml_webgpu_mul_mat_id(ctx, src0, src1, src2, node));
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 @@ -13,6 +13,7 @@
@@ -103,7 +105,7 @@
  #include "ggml-webgpu-situ-shaders.hpp"
  #include "ggml-webgpu-short-conv-residual-shaders.hpp"
  #include "ggml-webgpu-mul-mat-id-group-shaders.hpp"
-@@ -1828,6 +1829,7 @@
+@@ -1887,6 +1888,7 @@
      std::unordered_map<bool, webgpu_pipeline> short_conv_residual_pipelines;
      webgpu_pipeline situ_pipeline;
      webgpu_pipeline short_conv_state_pipeline;
@@ -111,7 +113,7 @@
      std::unordered_map<int, webgpu_pipeline> rms_scale_pipelines;
      webgpu_pipeline l2_clip_pipelines[2];
      std::unordered_map<int, webgpu_pipeline> scale_unary_pipelines;
-@@ -2618,6 +2620,20 @@
+@@ -2683,6 +2685,20 @@
          return situ_pipeline;
      }
  
@@ -132,6 +134,8 @@
      webgpu_pipeline get_short_conv_state_pipeline() {
          if (!short_conv_state_pipeline.pipeline) {
              short_conv_state_pipeline = ggml_webgpu_create_pipeline(device, wgsl_short_conv_concat_state, "short_conv_concat_state_f32");
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-loop-controller.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-loop-controller.hpp
+new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-loop-controller.hpp
 @@ -0,0 +1,79 @@
@@ -214,6 +218,8 @@
 +}
 +
 +} // namespace webgpu_loop_controller
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/loop_controller.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/loop_controller.wgsl
+new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/loop_controller.wgsl
 @@ -0,0 +1,114 @@

@@ -1,0 +1,16 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4602,8 +4602,11 @@
+             context.src1->ne[3] == 1 && ids && ids->type == GGML_TYPE_I32 && ids->ne[0] == 8 &&
+             ids->ne[1] == tokens && ids->ne[2] == 1 && ids->ne[3] == 1 && context.dst->type == GGML_TYPE_F32 &&
+             context.dst->ne[0] == m && context.dst->ne[1] == 8 && context.dst->ne[3] == 1;
+-        const bool row_vector_type = (iq3_type && tokens == 128) || key.src0_type == GGML_TYPE_IQ2_XXS ||
+-                                     key.src0_type == GGML_TYPE_IQ2_XS || key.src0_type == GGML_TYPE_IQ2_S;
++        const bool iq1_full_prefill = (key.src0_type == GGML_TYPE_IQ1_S || key.src0_type == GGML_TYPE_IQ1_M) &&
++            tokens == 128 && key.extra_weight_bindings == 0;
++        const bool row_vector_type = iq1_full_prefill || (iq3_type && tokens == 128) ||
++                                     key.src0_type == GGML_TYPE_IQ2_XXS || key.src0_type == GGML_TYPE_IQ2_XS ||
++                                     key.src0_type == GGML_TYPE_IQ2_S;
+         // Pack consecutive output rows for long-input expert tiles.
+         key.prefill_row_vectors = wide_gate_prefill || (row_vector_type && key.src1_type == GGML_TYPE_F32 &&
+             !key.vectorized && !key.f32_accumulator && key.tile_k == 32 && key.tile_m == double_row_tile_m &&

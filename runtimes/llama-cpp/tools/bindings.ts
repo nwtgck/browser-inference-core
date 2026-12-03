@@ -14,11 +14,11 @@ export const bindingPolicy: BindingPolicy = {
   exclusions: {
     ggml_threadpool_get_n_threads: 'declared by upstream but not implemented in the pinned source set',
   },
-  // Upstream still implements these compatibility APIs. Keep existing callers
-  // working while the extended batch API remains available independently.
+  // Upstream still implements these compatibility APIs for existing callers.
   acceptedDeprecated: [
     'mtmd_helper_model_can_chat', 'mtmd_helper_support_video',
     'llama_batch_get_one', 'llama_batch_init', 'llama_batch_free', 'llama_encode', 'llama_decode',
+    'ggml_flash_attn_ext_add_indexed_bias', 'ggml_flash_attn_ext_add_sinks', 'ggml_flash_attn_ext_has_indexed_bias',
   ],
   synchronous: ['ggml_op_desc', 'ggml_backend_buffer_name', 'ggml_backend_buffer_is_host', 'ggml_backend_dev_count', 'ggml_backend_dev_get', 'ggml_backend_dev_name', 'ggml_backend_dev_supports_op', 'bicore_file_backed_rows_version', 'bicore_model_file_backed_shard', 'bicore_llama_get_webgpu_memory_v1'],
 };

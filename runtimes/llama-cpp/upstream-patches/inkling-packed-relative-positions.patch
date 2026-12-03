@@ -1,3 +1,4 @@
+diff --git a/ggml/src/ggml-cpu/flash-attn-indexed-mask.h b/ggml/src/ggml-cpu/flash-attn-indexed-mask.h
 --- a/ggml/src/ggml-cpu/flash-attn-indexed-mask.h
 +++ b/ggml/src/ggml-cpu/flash-attn-indexed-mask.h
 @@ -2,12 +2,24 @@
@@ -43,6 +44,7 @@
 -           indices->ne[0] == nc && indices->ne[1] == nq;
 +           indices->type == GGML_TYPE_I32 && ggml_is_contiguous(indices) && indices_match;
  }
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -9027,6 +9027,7 @@
@@ -102,9 +104,10 @@
                              if (round_indexed_mask) {
                                  m = GGML_CPU_FP16_TO_FP32(GGML_CPU_FP32_TO_FP16(m));
                              }
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
-@@ -1449,6 +1449,9 @@
+@@ -1453,6 +1453,9 @@
      if (self_rel_pos->buffer) {
          attn_ctx->get_base()->set_input_relative_pos(self_rel_pos, ubatch, extent);
      }
@@ -114,7 +117,7 @@
  
      // swa tensors may not be allocated if there are no SWA attention layers
      if (inp_attn->self_k_idxs_swa && inp_attn->self_k_idxs_swa->buffer) {
-@@ -1462,6 +1465,9 @@
+@@ -1466,6 +1469,9 @@
  
      if (self_rel_pos_swa->buffer) {
          attn_ctx->get_swa()->set_input_relative_pos(self_rel_pos_swa, ubatch, extent_swa);
@@ -124,7 +127,7 @@
      }
  
      const int64_t n_rs = mctx->get_recr()->get_n_rs();
-@@ -3162,6 +3168,10 @@
+@@ -3168,6 +3174,10 @@
             buckets->ne[0] == raw->ne[0] && buckets->ne[1] == flat_queries;
  }
  
@@ -135,30 +138,29 @@
  ggml_tensor * llm_graph_context::build_attn_mha(
           ggml_tensor * q,
           ggml_tensor * k,
-@@ -3250,10 +3260,18 @@
+@@ -3262,9 +3272,18 @@
              bool supported = false;
              if (kv_resident && !kv_rows && !v_mla &&
-                 relative_attention_bias_matches(q, k, kq_mask, bias_table, bias_indices)) {
--                ggml_flash_attn_ext_add_indexed_bias(cur, bias_table, bias_indices);
+                 relative_attention_bias_matches(q, k, kq_mask, bias, bias_idxs)) {
 -                // Preserve rounding after F32(raw) + bias and before the head slope.
 -                cur->op_params[5] = 2;
 -                supported = ggml_backend_dev_supports_op(device, cur);
 +                if (half_mask->positions) {
 +                    // The public indexed-bias helper accepts only precomputed IDs.
-+                    cur->src[6] = bias_table;
++                    cur->src[6] = bias;
 +                    cur->src[7] = half_mask->positions;
 +                    cur->op_params[5] = relative_half_positions_mode;
 +                    supported = ggml_backend_dev_supports_op(device, cur);
 +                }
 +                if (!supported) {
-+                    ggml_flash_attn_ext_add_indexed_bias(cur, bias_table, bias_indices);
++                    ggml_flash_attn_ext_set_bias(cur, bias, bias_idxs);
 +                    cur->op_params[5] = relative_half_bias_mode;
 +                    supported = ggml_backend_dev_supports_op(device, cur);
 +                }
              }
              if (supported) {
                  ggml_backend_sched_set_tensor_backend(sched, cur, half_mask->backend);
-@@ -4558,6 +4576,21 @@
+@@ -4586,6 +4605,21 @@
                  const auto current = ggml_backend_sched_get_backend(sched, i);
                  if (ggml_backend_get_device(current) == device) {
                      half_mask.backend = current;
@@ -166,7 +168,7 @@
 +                    // Smaller prefill tails use the same packed layout as long batches.
 +                    const uint32_t extent = is_swa ? inp->extent_swa : inp->extent;
 +                    if (attn_mask.raw->ne[3] == 1 && ubatch.n_tokens >= 2 &&
-+                            bias_table && bias_table->ne[0] == int64_t(extent) + 1) {
++                            bias && bias->ne[0] == int64_t(extent) + 1) {
 +                        auto * & positions = is_swa ? inp->self_rel_positions_swa : inp->self_rel_positions;
 +                        if (!positions) {
 +                            const auto * attention = inp->mctx->get_attn();
@@ -180,9 +182,10 @@
                      break;
                  }
              }
+diff --git a/src/llama-graph.h b/src/llama-graph.h
 --- a/src/llama-graph.h
 +++ b/src/llama-graph.h
-@@ -819,6 +819,10 @@
+@@ -826,6 +826,10 @@
      // distance from the token to the cell, extent for the empty, future and more distant cells
      ggml_tensor * self_rel_pos     = nullptr; // I32 [n_kv,     n_batch]
      ggml_tensor * self_rel_pos_swa = nullptr; // I32 [n_kv_swa, n_batch]
@@ -193,7 +196,7 @@
  
      const uint32_t extent;
      const uint32_t extent_swa;
-@@ -1101,6 +1105,7 @@
+@@ -1109,6 +1113,7 @@
  struct llm_graph_context {
      struct relative_half_mask {
          ggml_backend_t backend;
@@ -201,9 +204,10 @@
      };
  
      const llama_model & model;
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
 --- a/src/llama-kv-cache.cpp
 +++ b/src/llama-kv-cache.cpp
-@@ -2141,6 +2141,24 @@
+@@ -2156,6 +2156,24 @@
      ggml_backend_tensor_set(dst, data.data(), 0, ggml_nbytes(dst));
  }
  
@@ -228,7 +232,7 @@
  void llama_kv_cache::get_prev_tokens(const llama_ubatch & ubatch, uint32_t n, std::vector<llama_token> & res) const {
      const uint32_t n_tokens = ubatch.n_tokens;
  
-@@ -3253,6 +3271,16 @@
+@@ -3268,6 +3286,16 @@
      kv->set_input_relative_pos(dst, ubatch, extent);
  }
  
@@ -245,6 +249,7 @@
  void llama_kv_cache_context::get_prev_tokens(const llama_ubatch & ubatch, uint32_t n, std::vector<llama_token> & res) const {
      kv->get_prev_tokens(ubatch, n, res);
  }
+diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
 --- a/src/llama-kv-cache.h
 +++ b/src/llama-kv-cache.h
 @@ -259,6 +259,7 @@

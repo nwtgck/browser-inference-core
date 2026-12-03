@@ -1,0 +1,96 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2183,5 +2183,6 @@
+ 
+     // Get or create pipeline
+-    webgpu_pipeline                   pipeline;
++    webgpu_pipeline pipeline;
++    const webgpu_pipeline * selected_pipeline = &pipeline;
+     std::vector<webgpu_dispatch_desc> dispatches;
+     const bool src_overlap = ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, src1) && !use_mmvq;
+@@ -2211,5 +2212,6 @@
+             ggml_webgpu_quantize_q8_dispatch(ctx, src0, src1, dst, dispatches);
+         }
+-        pipeline = ctx->shader_lib->get_mul_mat_vec_pipeline(shader_lib_ctx, src_overlap, vec4_aligned);
++        selected_pipeline = &ctx->shader_lib->get_mul_mat_vec_pipeline_for_encode(
++            shader_lib_ctx, src_overlap, vec4_aligned, pipeline);
+     } else {
+         shader_lib_ctx.wg_mem_limit_bytes = ctx->global_ctx->capabilities.limits.maxComputeWorkgroupStorageSize;
+@@ -2222,9 +2224,11 @@
+                 limits.maxComputeWorkgroupStorageSize >= 6144 && limits.maxComputeWorkgroupsPerDimension >= 1088;
+         }
+-        pipeline = ctx->shader_lib->get_mul_mat_fast_pipeline(shader_lib_ctx, src_overlap,
+-                                                             vec4_aligned && offset_dst % 4 == 0);
+-    }
+-
+-    if (post && !pipeline.context) { return {}; }
++        selected_pipeline = &ctx->shader_lib->get_mul_mat_fast_pipeline(shader_lib_ctx, src_overlap,
++                                                                     vec4_aligned && offset_dst % 4 == 0);
++    }
++
++    // Both owners outlive synchronous parameter staging and command encoding.
++    const auto & pipeline_for_encode = *selected_pipeline;
++    if (post && !pipeline_for_encode.context) { return {}; }
+ 
+     // Build params
+@@ -2280,5 +2284,5 @@
+ 
+     if (use_mat_vec) {
+-        auto * decisions = static_cast<ggml_webgpu_mul_mat_vec_shader_decisions *>(pipeline.context.get());
++        auto * decisions = static_cast<ggml_webgpu_mul_mat_vec_shader_decisions *>(pipeline_for_encode.context.get());
+ 
+         uint32_t batches       = dst->ne[2] * dst->ne[3];
+@@ -2287,5 +2291,5 @@
+         compute_2d_workgroups(total_wg, max_wg_per_dim, wg_x, wg_y);
+     } else {
+-        auto * decisions = static_cast<ggml_webgpu_mul_mat_shader_decisions *>(pipeline.context.get());
++        auto * decisions = static_cast<ggml_webgpu_mul_mat_shader_decisions *>(pipeline_for_encode.context.get());
+ 
+         // Fast-path tiled/subgroup calculations
+@@ -2310,5 +2314,5 @@
+ 
+     if (dispatches.empty()) {
+-        return ggml_backend_webgpu_build(ctx, pipeline, params, entries, wg_x, wg_y);
++        return ggml_backend_webgpu_build(ctx, pipeline_for_encode, params, entries, wg_x, wg_y);
+     }
+     // The quantization descriptor owns its data until both dispatches have
+@@ -2317,5 +2321,5 @@
+     const std::array<webgpu_dispatch_view, 2> batch{{
+         { quantize.pipeline, quantize.params, quantize.bind_group_entries, quantize.workgroups },
+-        { pipeline, params, entries, { wg_x, wg_y } },
++        { pipeline_for_encode, params, entries, { wg_x, wg_y } },
+     }};
+     return ggml_backend_webgpu_build_impl(ctx, batch.data(), batch.size());
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -3648,2 +3648,22 @@
+ 
++    // For synchronous encoding only. A warm ordinary entry lives in the
++    // library; a cold or optional request uses the caller's pipeline storage.
++    const webgpu_pipeline & get_mul_mat_vec_pipeline_for_encode(const ggml_webgpu_shader_lib_context & context,
++        bool src_overlap, bool vec4_aligned, webgpu_pipeline & owned_pipeline) {
++        if (!ggml_webgpu_matvec_post_supported(context, context.matvec_epilogue, src_overlap)) {
++            owned_pipeline = {};
++            return owned_pipeline;
++        }
++        require_healthy_device();
++        const auto key = make_mul_mat_vec_key(context, src_overlap, vec4_aligned);
++        if (key.subgroup_mode != ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::requested_size) {
++            auto it = mul_mat_vec_pipelines.find(key);
++            if (it != mul_mat_vec_pipelines.end()) {
++                return it->second;
++            }
++        }
++        owned_pipeline = prepare_mul_mat_vec_pipeline(context, key);
++        return owned_pipeline;
++    }
++
+     webgpu_pipeline get_mul_mat_vec_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap, bool vec4_aligned) {
+@@ -3932,3 +3952,4 @@
+ 
+-    webgpu_pipeline get_mul_mat_fast_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap, bool vec4_aligned) {
++    // Entries are owned until this library dies; unordered-map growth preserves references.
++    const webgpu_pipeline & get_mul_mat_fast_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap, bool vec4_aligned) {
+         ggml_webgpu_mul_mat_pipeline_key key = {};

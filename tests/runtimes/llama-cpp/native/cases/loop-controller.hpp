@@ -14,11 +14,16 @@ enum class Guard {
     prefill
 };
 
-static void graph(bool natural, bool subgroup, Guard guard) {
+enum class Reduction { workgroup, variable_subgroup, subgroup16, subgroup32 };
+
+static void graph(bool natural, Reduction reduction, Guard guard) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     auto & caps = gpu.context->global_ctx->capabilities;
+    const bool subgroup = reduction != Reduction::workgroup;
+    const uint32_t direct_width = reduction == Reduction::subgroup16 ? 16 : reduction == Reduction::subgroup32 ? 32 : 0;
     caps.supports_subgroups = subgroup;
-    caps.min_subgroup_size = caps.max_subgroup_size = subgroup ? 32 : 0;
+    caps.min_subgroup_size = subgroup ? (direct_width ? direct_width : 16) : 0;
+    caps.max_subgroup_size = subgroup ? (direct_width ? direct_width : 32) : 0;
     caps.limits.maxBufferSize = caps.limits.maxStorageBufferBindingSize = 4 * 1024 * 1024;
     gpu.type.iface.get_max_size = [](ggml_backend_buffer_type_t) -> size_t { return 4 * 1024 * 1024; };
     const auto memory = transfer_cases::Memory(ggml_init({1024 * 1024, nullptr, true}), ggml_free);
@@ -76,14 +81,30 @@ static void graph(bool natural, bool subgroup, Guard guard) {
     if (guard == Guard::shared_limit)
         caps.limits.maxComputeWorkgroupStorageSize = 8191;
 
-    const bool fused = guard == Guard::ordinary || guard == Guard::weight_prefix || guard == Guard::final_view;
-    const auto pipeline = gpu.context->shader_lib->get_loop_controller_pipeline(natural, subgroup);
+    const bool fused = guard == Guard::ordinary || guard == Guard::weight_prefix || guard == Guard::final_view ||
+                       (guard == Guard::shared_limit && direct_width);
+    const auto pipeline = gpu.context->shader_lib->get_loop_controller_pipeline(natural, subgroup, direct_width);
+    const auto gate_pipeline = [&]() -> webgpu_pipeline {
+        if (tokens != 1)
+            return {};
+        const auto gate_context = ggml_webgpu_mat_context(gpu.context, down, joined, gate);
+        const auto gate_key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(gate_context, false, true);
+        BICORE_CHECK(gate_key.workgroup_size == (direct_width ? 32 : 256) && gate_key.vectorized);
+        using Mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
+        BICORE_CHECK(gate_key.subgroup_mode == (direct_width ? Mode::f32_gate_k4608 : Mode::legacy));
+        return gpu.context->shader_lib->get_mul_mat_vec_pipeline(gate_context, false, true);
+    }();
     const auto run = [&](ggml_cgraph * graph, unsigned extra) {
         commands = {};
         BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
         ggml_backend_synchronize(&gpu.backend);
         const unsigned expected = (fused ? 8u : 15u) + extra;
         BICORE_CHECK(commands.dispatches.size() == expected && commands.executed == expected);
+        if (gate_pipeline.pipeline) {
+            const auto & gate_dispatch = commands.dispatches[5];
+            BICORE_CHECK(gate_dispatch.pipeline == gate_pipeline.pipeline.Get()->id);
+            BICORE_CHECK(gate_dispatch.x == 16 && gate_dispatch.y == 1 && gate_dispatch.z == 1);
+        }
         const auto & dispatch = commands.dispatches[6];
         BICORE_CHECK((dispatch.pipeline == pipeline.pipeline.Get()->id) == fused);
         if (!fused)
@@ -140,12 +161,16 @@ static void graph(bool natural, bool subgroup, Guard guard) {
 }
 
 static void all() {
-    graph(false, true, Guard::ordinary);
-    graph(true, false, Guard::ordinary);
+    graph(false, Reduction::subgroup16, Guard::ordinary);
+    graph(true, Reduction::subgroup16, Guard::ordinary);
+    graph(false, Reduction::subgroup32, Guard::ordinary);
+    graph(false, Reduction::variable_subgroup, Guard::ordinary);
+    graph(true, Reduction::variable_subgroup, Guard::shared_limit);
+    graph(true, Reduction::workgroup, Guard::ordinary);
     for (auto guard :
          {Guard::ordinary, Guard::weight_prefix, Guard::scalar_weight, Guard::observed_projection,
           Guard::intermediate_view, Guard::final_view, Guard::partial_overlap, Guard::shared_limit, Guard::prefill}) {
-        graph(true, true, guard);
+        graph(true, Reduction::subgroup32, guard);
     }
 }
 

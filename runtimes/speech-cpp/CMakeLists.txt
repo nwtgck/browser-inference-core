@@ -109,6 +109,9 @@ else()
     set_property(TARGET core APPEND PROPERTY LINK_DEPENDS
         "${SPCB_GENERATED}/exports.json" "${SPCB_GENERATED}/jspi-exports.json"
         "${EMSCRIPTEN_ROOT_PATH}/src/lib/libasync.js")
+    set(dawn_link_input "${CMAKE_CURRENT_BINARY_DIR}/emdawnwebgpu-library-link-input.js")
+    configure_file("${EMDAWNWEBGPU_DIR}/webgpu/src/library_webgpu.js" "${dawn_link_input}" COPYONLY)
+    set_property(TARGET core APPEND PROPERTY LINK_DEPENDS "${dawn_link_input}")
     target_link_options(core PRIVATE --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1
         -sEXPORT_NAME=createSpeechCore "-sENVIRONMENT=${environment}"
         -sALLOW_MEMORY_GROWTH=1 "-sMAXIMUM_MEMORY=${SPCB_MAXIMUM_MEMORY}" -sINITIAL_HEAP=33554432

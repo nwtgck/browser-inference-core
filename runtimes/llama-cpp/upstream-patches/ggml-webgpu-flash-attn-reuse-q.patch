@@ -1,0 +1,138 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1509,13 +1509,14 @@
+     bool                                       skip_masked_tiles;
+     bool                                       indexed_half_bias;
+     bool                                       indexed_half_positions;
++    bool                                       reuse_q;
+     uint32_t                                   kv_tile;
+ 
+     bool operator==(const ggml_webgpu_flash_attn_pipeline_key & other) const {
+         return common == other.common && use_sg_matrix == other.use_sg_matrix &&
+                skip_masked_tiles == other.skip_masked_tiles && indexed_half_bias == other.indexed_half_bias &&
+                indexed_half_positions == other.indexed_half_positions &&
+-               kv_tile == other.kv_tile;
++               reuse_q == other.reuse_q && kv_tile == other.kv_tile;
+     }
+ };
+ 
+@@ -1527,6 +1528,7 @@
+         ggml_webgpu_hash_combine(seed, key.skip_masked_tiles);
+         ggml_webgpu_hash_combine(seed, key.indexed_half_bias);
+         ggml_webgpu_hash_combine(seed, key.indexed_half_positions);
++        ggml_webgpu_hash_combine(seed, key.reuse_q);
+         ggml_webgpu_hash_combine(seed, key.kv_tile);
+         return seed;
+     }
+@@ -5488,6 +5490,10 @@
+         const auto original_kv_tile = decisions.kv_tile;
+         decisions.kv_tile = ggml_webgpu_flash_attn_wider_scalar_kv_tile(context, decisions, key);
+         key.kv_tile = decisions.kv_tile;
++        key.reuse_q = key.indexed_half_positions && key.skip_masked_tiles && context.supports_subgroups &&
++                      context.min_subgroup_size == 16 && context.max_subgroup_size == 16 &&
++                      key.kv_tile == 64 && decisions.wg_size == 128 &&
++                      key.common.head_dim_qk == 128 && key.common.head_dim_v == 128;
+         auto it = flash_attn_pipelines.find(key);
+         if (it != flash_attn_pipelines.end()) {
+             return it->second;
+@@ -5518,6 +5524,10 @@
+             if (decisions.kv_tile != original_kv_tile) {
+                 variant += "_kv" + std::to_string(decisions.kv_tile);
+             }
++            if (key.reuse_q) {
++                defines.push_back("BICORE_FLASH_ATTN_REUSE_Q");
++                variant += "_reuse_q";
++            }
+         } else {
+             shader_src = wgsl_flash_attn;
+             defines.push_back(std::string("SG_MAT_M=") + std::to_string(context.sg_mat_m));
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl
+@@ -266,16 +266,14 @@
+ 
+         workgroupBarrier();
+ 
++#ifdef BICORE_FLASH_ATTN_REUSE_Q
++        let reuse_q = kv_count == 64u && subgroup_size == 16u && score_slots == 4u && full_subgroup;
++#endif
+         var local_max = FLOAT_MIN;
+         if (row_active) {
+-            for (var slot = 0u; slot < score_slots; slot += 1u) {
+-                let kv_local = sg_inv_id + slot * subgroup_size;
+-                if (kv_local >= kv_count) {
+-                    continue;
+-                }
+-
+-                let global_k_row = kv_tile + kv_local;
+-                var dot_val = 0.0;
++#ifdef BICORE_FLASH_ATTN_REUSE_Q
++            var dots = vec4<f32>(0.0);
++            if (reuse_q) {
+                 for (var chunk = 0u; chunk < Q_CHUNKS; chunk += 1u) {
+                     let q_off = q_base + chunk * 4u;
+                     let qv = vec4<Q_TYPE>(
+@@ -283,14 +281,56 @@
+                         q_shmem[q_off + 1u],
+                         q_shmem[q_off + 2u],
+                         q_shmem[q_off + 3u]);
+-                    let kv_off = kv_local * K_ROW_STRIDE + chunk * 4u;
+-                    let kv = vec4<f16>(
+-                        kv_shmem[kv_off + 0u],
+-                        kv_shmem[kv_off + 1u],
+-                        kv_shmem[kv_off + 2u],
+-                        kv_shmem[kv_off + 3u]);
+-                    dot_val += dot(vec4<f32>(qv), vec4<f32>(kv));
+-                }
++                    let offset_0 = (sg_inv_id + 0u) * K_ROW_STRIDE + chunk * 4u;
++                    let k0 = vec4<f16>(kv_shmem[offset_0 + 0u], kv_shmem[offset_0 + 1u],
++                                             kv_shmem[offset_0 + 2u], kv_shmem[offset_0 + 3u]);
++                    dots.x += dot(vec4<f32>(qv), vec4<f32>(k0));
++                    let offset_1 = (sg_inv_id + 16u) * K_ROW_STRIDE + chunk * 4u;
++                    let k1 = vec4<f16>(kv_shmem[offset_1 + 0u], kv_shmem[offset_1 + 1u],
++                                             kv_shmem[offset_1 + 2u], kv_shmem[offset_1 + 3u]);
++                    dots.y += dot(vec4<f32>(qv), vec4<f32>(k1));
++                    let offset_2 = (sg_inv_id + 32u) * K_ROW_STRIDE + chunk * 4u;
++                    let k2 = vec4<f16>(kv_shmem[offset_2 + 0u], kv_shmem[offset_2 + 1u],
++                                             kv_shmem[offset_2 + 2u], kv_shmem[offset_2 + 3u]);
++                    dots.z += dot(vec4<f32>(qv), vec4<f32>(k2));
++                    let offset_3 = (sg_inv_id + 48u) * K_ROW_STRIDE + chunk * 4u;
++                    let k3 = vec4<f16>(kv_shmem[offset_3 + 0u], kv_shmem[offset_3 + 1u],
++                                             kv_shmem[offset_3 + 2u], kv_shmem[offset_3 + 3u]);
++                    dots.w += dot(vec4<f32>(qv), vec4<f32>(k3));
++                }
++            }
++#endif
++            for (var slot = 0u; slot < score_slots; slot += 1u) {
++                let kv_local = sg_inv_id + slot * subgroup_size;
++                if (kv_local >= kv_count) {
++                    continue;
++                }
++
++                let global_k_row = kv_tile + kv_local;
++                var dot_val = 0.0;
++#ifdef BICORE_FLASH_ATTN_REUSE_Q
++                if (reuse_q) {
++                    dot_val = dots[slot];
++                } else {
++#endif
++                    for (var chunk = 0u; chunk < Q_CHUNKS; chunk += 1u) {
++                        let q_off = q_base + chunk * 4u;
++                        let qv = vec4<Q_TYPE>(
++                            q_shmem[q_off + 0u],
++                            q_shmem[q_off + 1u],
++                            q_shmem[q_off + 2u],
++                            q_shmem[q_off + 3u]);
++                        let kv_off = kv_local * K_ROW_STRIDE + chunk * 4u;
++                        let kv = vec4<f16>(
++                            kv_shmem[kv_off + 0u],
++                            kv_shmem[kv_off + 1u],
++                            kv_shmem[kv_off + 2u],
++                            kv_shmem[kv_off + 3u]);
++                        dot_val += dot(vec4<f32>(qv), vec4<f32>(kv));
++                    }
++#ifdef BICORE_FLASH_ATTN_REUSE_Q
++                }
++#endif
+ #ifdef LOGIT_SOFTCAP
+                 dot_val = params.logit_softcap * tanh(dot_val);
+ #endif

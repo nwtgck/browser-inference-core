@@ -1,0 +1,288 @@
+diff --git a/ggml/src/ggml-backend-tensor-get-batch.h b/ggml/src/ggml-backend-tensor-get-batch.h
+--- a/ggml/src/ggml-backend-tensor-get-batch.h
++++ b/ggml/src/ggml-backend-tensor-get-batch.h
+@@ -3,6 +3,7 @@
+ 
+ #define GGML_BACKEND_TENSOR_GET_BATCH_V1 "ggml_backend_try_tensor_get_batch_v1"
+ #define GGML_BACKEND_TENSOR_GET_SPLIT_BATCH_V1 "ggml_backend_try_tensor_get_split_batch_v1"
++#define GGML_BACKEND_CAN_DEFER_SPLIT_READBACK_V1 "ggml_backend_can_defer_split_readback_v1"
+ #define GGML_BACKEND_TENSOR_GET_BATCH_V1_MAX_REQUESTS 256
+ #define GGML_BACKEND_TENSOR_GET_BATCH_V1_MAX_BYTES (4 * 1024 * 1024)
+ 
+@@ -30,3 +31,10 @@
+ // backend. The successful and unsupported outcomes have the same contract.
+ typedef bool (*ggml_backend_try_tensor_get_split_batch_v1_t)(
+     ggml_backend_t source_backend, const struct ggml_backend_tensor_get_request_v1 * requests, size_t count);
++
++// Opt in only when the backend's ordinary same-queue prefetch is blocking.
++// Check the same admission as the split readback without enqueue, allocation
++// or host writes. The caller defers only a complete run with a current
++// producer dependency and stable source and destination allocations.
++typedef bool (*ggml_backend_can_defer_split_readback_v1_t)(
++    ggml_backend_t source_backend, const struct ggml_backend_tensor_get_request_v1 * requests, size_t count);
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -1205,6 +1205,7 @@
+     ggml_backend_t backends[GGML_SCHED_MAX_BACKENDS];
+     ggml_backend_copy_host_input_snapshot_v1_t host_input_snapshot[GGML_SCHED_MAX_BACKENDS];
+     ggml_backend_try_tensor_get_split_batch_v1_t split_input_readback[GGML_SCHED_MAX_BACKENDS];
++    ggml_backend_can_defer_split_readback_v1_t defer_split_readback[GGML_SCHED_MAX_BACKENDS];
+     ggml_backend_buffer_type_t bufts[GGML_SCHED_MAX_BACKENDS];
+     ggml_gallocr_t galloc;
+ 
+@@ -2242,21 +2243,23 @@
+     return false;
+ }
+ 
+-// Read one or more computed inputs in source-queue order. Do not cross
+-// other inputs: the allocator and copy callbacks depend on copy order.
+-static int ggml_backend_sched_readback_run(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split,
+-                                           int first) {
+-    const int source_id = tensor_backend_id(split->inputs[first]);
+-    if (source_id < 0 || !sched->split_input_readback[source_id]) {
+-        return 0;
+-    }
+-    const auto readback = sched->split_input_readback[source_id];
++static constexpr int split_readback_max_requests =
++    std::min(GGML_SCHED_MAX_SPLIT_INPUTS, GGML_BACKEND_TENSOR_GET_BATCH_V1_MAX_REQUESTS);
++
++static bool ggml_backend_sched_uses_ordered_readback(ggml_backend_sched_t sched, const ggml_backend_sched_split * split) {
++    auto * backend = sched->backends[split->backend_id];
++    return split->n_inputs > 0 && sched->n_copies == 1 && backend->iface.cpy_tensor_async == nullptr &&
++        ggml_backend_dev_type(ggml_backend_get_device(backend)) == GGML_BACKEND_DEVICE_TYPE_CPU;
++}
++
++// Form a contiguous run in copy order. The allocator and copy callbacks
++// depend on this order, so stop at any unsupported or prefetched input.
++static int ggml_backend_sched_readback_requests(ggml_backend_sched_t sched, const ggml_backend_sched_split * split,
++        int first, int source_id, ggml_backend_tensor_get_request_v1 * requests) {
+     constexpr size_t cap = GGML_BACKEND_TENSOR_GET_BATCH_V1_MAX_BYTES;
+-    constexpr int max_requests = std::min(GGML_SCHED_MAX_SPLIT_INPUTS, GGML_BACKEND_TENSOR_GET_BATCH_V1_MAX_REQUESTS);
+-    ggml_backend_tensor_get_request_v1 requests[max_requests];
+     size_t staging_bytes = 0;
+     int count = 0;
+-    for (int i = first; i < split->n_inputs && count < max_requests; ++i) {
++    for (int i = first; i < split->n_inputs && count < split_readback_max_requests; ++i) {
+         auto * input = split->inputs[i];
+         if ((input->flags & GGML_TENSOR_FLAG_INPUT) || tensor_backend_id(input) != source_id ||
+             ggml_backend_sched_is_prefetched(sched, split, input) ||
+@@ -2290,12 +2293,22 @@
+         staging_bytes += reserved;
+         requests[count++] = {input, target->data, 0, bytes};
+     }
++    return count;
++}
++
++static int ggml_backend_sched_readback_run(ggml_backend_sched_t sched, ggml_backend_sched_split * split, int first) {
++    const int source_id = tensor_backend_id(split->inputs[first]);
++    if (source_id < 0 || !sched->split_input_readback[source_id]) {
++        return 0;
++    }
++    ggml_backend_tensor_get_request_v1 requests[split_readback_max_requests];
++    const int count = ggml_backend_sched_readback_requests(sched, split, first, source_id, requests);
+     if (count == 0) {
+         return 0;
+     }
+ 
+     ggml_backend_synchronize(sched->backends[split->backend_id]);
+-    if (!readback(sched->backends[source_id], requests, count)) {
++    if (!sched->split_input_readback[source_id](sched->backends[source_id], requests, count)) {
+         for (int i = first; i < first + count; ++i) {
+             ggml_backend_sched_copy_input(sched, split, split->inputs[i]);
+         }
+@@ -2303,6 +2316,58 @@
+     return count;
+ }
+ 
++static bool ggml_backend_sched_split_writes(const ggml_backend_sched_split * split, const ggml_tensor * input) {
++    const auto * base = input->view_src ? input->view_src : input;
++    for (int j = 0; j < split->graph.n_nodes; ++j) {
++        const auto * node = split->graph.nodes[j];
++        if (!ggml_is_view_op(node->op) && (node == base || node->view_src == base)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static bool ggml_backend_sched_skip_prefetch(ggml_backend_sched_t sched,
++        const ggml_backend_sched_split * split, const ggml_backend_sched_split * next) {
++    const int source_id = split->backend_id;
++    const auto can_defer = sched->defer_split_readback[source_id];
++    if (!can_defer || sched->callback_eval || next->n_inputs < 2 || next->n_inputs > split_readback_max_requests ||
++        !ggml_backend_sched_uses_ordered_readback(sched, next)) {
++        return false;
++    }
++    if (sched->callback_copy) {
++        for (int i = 0; i < split->n_inputs; ++i) {
++            auto * input = split->inputs[i];
++            if (ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
++                return false;
++            }
++        }
++    }
++
++    ggml_backend_tensor_get_request_v1 requests[split_readback_max_requests];
++    const int count = ggml_backend_sched_readback_requests(sched, next, 0, source_id, requests);
++    // Only defer the complete run so the subsequent scheduler cannot prepend
++    // or append a different input to the checked batch.
++    if (count != next->n_inputs) {
++        return false;
++    }
++    bool earlier = false;
++    bool current = false;
++    for (int i = 0; i < count; ++i) {
++        if (ggml_backend_sched_split_writes(split, requests[i].tensor)) {
++            current = true;
++        } else {
++            earlier = true;
++        }
++        if (earlier && current) {
++            // The CPU needs the current GPU submission to finish anyway.
++            return can_defer(sched->backends[source_id], requests, count);
++        }
++    }
++    // When all inputs are produced here, there is nothing to prefetch.
++    return current;
++}
++
+ // the inputs of the next split that are computed on the backend of this split before it, and copied to host memory,
+ // are copied before this split computes, so that the next split waits for these copies instead of this split
+ // e.g. a CPU split runs while a GPU split computes, if it reads only the results of the earlier splits
+@@ -2315,7 +2380,7 @@
+     struct ggml_backend_sched_split * next  = &sched->splits[split_id + 1];
+     const int backend_id = split->backend_id;
+     ggml_backend_t backend = sched->backends[backend_id];
+-    if (backend->iface.get_tensor_async == NULL) {
++    if (backend->iface.get_tensor_async == NULL || ggml_backend_sched_skip_prefetch(sched, split, next)) {
+         return;
+     }
+ 
+@@ -2336,12 +2401,7 @@
+         }
+ 
+         // not if this split computes or writes the input
+-        bool written = false;
+-        for (int j = 0; j < split->graph.n_nodes && !written; j++) {
+-            const struct ggml_tensor * node = split->graph.nodes[j];
+-            written = !ggml_is_view_op(node->op) && (node == base || node->view_src == base);
+-        }
+-        if (written) {
++        if (ggml_backend_sched_split_writes(split, input)) {
+             continue;
+         }
+ 
+@@ -2387,9 +2447,7 @@
+ 
+         // copy the input tensors to the split backend
+         // the weights in host memory are copied last, so that the copy callback can read the other inputs of the split
+-        const bool ordered_readback = split->n_inputs > 0 && sched->n_copies == 1 &&
+-            split_backend->iface.cpy_tensor_async == nullptr &&
+-            ggml_backend_dev_type(ggml_backend_get_device(split_backend)) == GGML_BACKEND_DEVICE_TYPE_CPU;
++        const bool ordered_readback = ggml_backend_sched_uses_ordered_readback(sched, split);
+         bool host_read_pending = false;
+         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
+             if (ordered_readback) {
+@@ -2538,6 +2596,10 @@
+                     ggml_backend_reg_get_proc_address(reg, GGML_BACKEND_HOST_INPUT_SNAPSHOT_V1));
+                 sched->split_input_readback[b] = reinterpret_cast<ggml_backend_try_tensor_get_split_batch_v1_t>(
+                     ggml_backend_reg_get_proc_address(reg, GGML_BACKEND_TENSOR_GET_SPLIT_BATCH_V1));
++                if (sched->split_input_readback[b]) {
++                    sched->defer_split_readback[b] = reinterpret_cast<ggml_backend_can_defer_split_readback_v1_t>(
++                        ggml_backend_reg_get_proc_address(reg, GGML_BACKEND_CAN_DEFER_SPLIT_READBACK_V1));
++                }
+             }
+         }
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -9254,6 +9254,10 @@
+         ggml_backend_try_tensor_get_split_batch_v1_t get = ggml_backend_webgpu_try_tensor_get_split_batch_v1;
+         return reinterpret_cast<void *>(get);
+     }
++    if (name && strcmp(name, GGML_BACKEND_CAN_DEFER_SPLIT_READBACK_V1) == 0) {
++        ggml_backend_can_defer_split_readback_v1_t can_defer = ggml_backend_webgpu_can_defer_split_readback_v1;
++        return reinterpret_cast<void *>(can_defer);
++    }
+     if (name && strcmp(name, GGML_BACKEND_HOST_INPUT_SNAPSHOT_V1) == 0) {
+         // The typed assignment fixes the signature of this versioned contract.
+         ggml_backend_copy_host_input_snapshot_v1_t copy = ggml_backend_webgpu_copy_host_input_snapshot_v1;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-batch-readback.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-batch-readback.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-batch-readback.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-batch-readback.hpp
+@@ -5,6 +5,7 @@
+ static_assert(batch_readback::max_requests == GGML_BACKEND_TENSOR_GET_BATCH_V1_MAX_REQUESTS);
+ static_assert(batch_readback::staging_cap == GGML_BACKEND_TENSOR_GET_BATCH_V1_MAX_BYTES);
+ 
++template<bool validate_only = false>
+ static bool ggml_backend_webgpu_try_tensor_get_batch(
+     const ggml_backend_tensor_get_request_v1 * requests, size_t count, const webgpu_global_context & expected) {
+     using namespace batch_readback;
+@@ -29,7 +30,11 @@
+         if (!source || !source->global_ctx || !source->buffer) return false;
+         if (global && global != source->global_ctx) return false;
+         global = source->global_ctx;
+-        ggml_webgpu_require_healthy_global_device(global);
++        if constexpr (validate_only) {
++            if (!ggml_webgpu_device_is_healthy(global)) return false;
++        } else {
++            ggml_webgpu_require_healthy_global_device(global);
++        }
+         if ((source->buffer.GetUsage() & wgpu::BufferUsage::CopySrc) == wgpu::BufferUsage::None) return false;
+         const auto * root = request.tensor->view_src ? request.tensor->view_src : request.tensor;
+         const uintptr_t root_data = reinterpret_cast<uintptr_t>(root->data);
+@@ -49,12 +54,13 @@
+         sources[i] = source;
+         destinations[i] = static_cast<uint8_t *>(request.data);
+     }
+-    if (!global) return true;
++    if (validate_only || !global) return true;
+     std::lock_guard<std::recursive_mutex> lock(global->mutex);
+     cursor position;
+     while (position.request < count) {
+         const plan current = next(ranges.data(), count, position);
+         if (!current.count) break; // The remaining requests were empty.
++        WEBGPU_CPU_PROFILE_TOTAL_START(get_tensor);
+         ggml_webgpu_require_healthy_global_device(global);
+         GGML_ASSERT(current.bytes > 0 && current.bytes <= staging_cap && current.bytes % 4 == 0);
+         if (!global->get_tensor_staging_buf || global->get_tensor_staging_buf.GetSize() < current.bytes) {
+@@ -101,6 +107,7 @@
+         }
+         global->get_tensor_staging_buf.Unmap();
+         if (!okay) GGML_ABORT("ggml_webgpu: reading mapped batch data failed");
++        WEBGPU_CPU_PROFILE_TOTAL_END(get_tensor, global);
+     }
+     return true;
+ }
+@@ -112,12 +119,23 @@
+ }
+ #endif
+ 
++static webgpu_global_context ggml_backend_webgpu_split_readback_context(ggml_backend_t backend) {
++    if (!backend || backend->iface.get_name != ggml_backend_webgpu_name || !backend->context) {
++        return {};
++    }
++    const auto * source = static_cast<const ggml_backend_webgpu_context *>(backend->context);
++    return source->webgpu_ctx ? source->webgpu_ctx->global_ctx : webgpu_global_context{};
++}
++
+ static bool ggml_backend_webgpu_try_tensor_get_split_batch_v1(
+     ggml_backend_t source_backend, const ggml_backend_tensor_get_request_v1 * requests, size_t count) {
+-    if (!source_backend || source_backend->iface.get_name != ggml_backend_webgpu_name || !source_backend->context) {
+-        return false;
+-    }
+-    const auto * source = static_cast<const ggml_backend_webgpu_context *>(source_backend->context);
+-    return source->webgpu_ctx && source->webgpu_ctx->global_ctx &&
+-        ggml_backend_webgpu_try_tensor_get_batch(requests, count, source->webgpu_ctx->global_ctx);
++    const auto global = ggml_backend_webgpu_split_readback_context(source_backend);
++    return global && ggml_backend_webgpu_try_tensor_get_batch(requests, count, global);
++}
++
++static bool ggml_backend_webgpu_can_defer_split_readback_v1(
++    ggml_backend_t source_backend, const ggml_backend_tensor_get_request_v1 * requests, size_t count) {
++    const auto global = ggml_backend_webgpu_split_readback_context(source_backend);
++    return global && source_backend->iface.get_tensor_async == ggml_backend_webgpu_get_tensor_async &&
++        ggml_backend_webgpu_try_tensor_get_batch<true>(requests, count, global);
+ }

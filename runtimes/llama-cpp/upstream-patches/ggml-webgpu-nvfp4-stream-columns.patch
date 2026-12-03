@@ -1,0 +1,136 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2002,4 +2002,5 @@
+     bool      activation_vec4;
+     bool      iq3_stream_columns;
++    bool      nvfp4_stream_columns;
+     bool      prefill_row_vectors;
+ 
+@@ -2011,5 +2012,5 @@
+                extra_weight_bindings == other.extra_weight_bindings && iq4_paired_half == other.iq4_paired_half &&
+                activation_vec4 == other.activation_vec4 && iq3_stream_columns == other.iq3_stream_columns &&
+-               prefill_row_vectors == other.prefill_row_vectors;
++               nvfp4_stream_columns == other.nvfp4_stream_columns && prefill_row_vectors == other.prefill_row_vectors;
+     }
+ };
+@@ -2032,4 +2033,5 @@
+         ggml_webgpu_hash_combine(seed, key.activation_vec4);
+         ggml_webgpu_hash_combine(seed, key.iq3_stream_columns);
++        ggml_webgpu_hash_combine(seed, key.nvfp4_stream_columns);
+         ggml_webgpu_hash_combine(seed, key.prefill_row_vectors);
+         return seed;
+@@ -4510,4 +4512,16 @@
+             ((tokens >= 2 && tokens <= 32) || wide_gate_prefill) &&
+             context.wg_mem_limit_bytes >= stream_shared_bytes;
++        // Four 1152-value activation columns fit in the existing 128-row staging area.
++        const uint32_t nvfp4_stream_shared_bytes = wide_m_shared_bytes +
++                                                  sizeof(ggml_fp16_t) * key.tile_k * wide_rows + 16u;
++        key.nvfp4_stream_columns = key.src0_type == GGML_TYPE_NVFP4 && key.f32_accumulator && key.activation_vec4 &&
++            k == 1152 && m == 2304 && key.n_experts == 128 && (key.tile_k == 32 || key.tile_k == 64) &&
++            tokens >= 5 && tokens <= 128 && context.max_wg_size >= grouped_threads &&
++            context.wg_mem_limit_bytes >= nvfp4_stream_shared_bytes && context.indexed_src0_aligned &&
++            !context.src0->view_src && ggml_is_contiguous(context.src0) && context.src0->ne[3] == 1 &&
++            context.src1->ne[0] == k && context.src1->ne[1] == 8 && context.src1->ne[2] == tokens &&
++            context.src1->ne[3] == 1 && ids && ids->type == GGML_TYPE_I32 && ids->ne[0] == 8 &&
++            ids->ne[1] == tokens && ids->ne[2] == 1 && ids->ne[3] == 1 && context.dst->type == GGML_TYPE_F32 &&
++            context.dst->ne[0] == m && context.dst->ne[1] == 8 && context.dst->ne[3] == 1;
+         const bool row_vector_type = (iq3_type && tokens == 128) || key.src0_type == GGML_TYPE_IQ2_XXS ||
+                                      key.src0_type == GGML_TYPE_IQ2_XS || key.src0_type == GGML_TYPE_IQ2_S;
+@@ -4655,4 +4669,8 @@
+             defines.push_back("BICORE_IQ3_STREAM_COLUMNS");
+             variant += "_stream_columns";
++        }
++        if (key.nvfp4_stream_columns) {
++            defines.push_back("BICORE_NVFP4_STREAM_COLUMNS");
++            variant += "_nvfp4_stream4";
+         }
+         if (key.activation_vec4) {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+@@ -234,4 +234,51 @@
+ #endif
+ 
++#ifdef BICORE_NVFP4_STREAM_COLUMNS
++var<workgroup> nvfp4_column_count: u32;
++
++fn nvfp4_stream_activation(word: u32) -> vec4<f16> {
++    let start = word * 4u;
++    return vec4<f16>(shmem[start], shmem[start + 1u], shmem[start + 2u], shmem[start + 3u]);
++}
++
++fn nvfp4_accumulate_packet(acc: f32, weight: vec4<f16>, x: vec4<f16>) -> f32 {
++    var sum = acc;
++    sum += f32(weight.x) * f32(x.x);
++    sum += f32(weight.y) * f32(x.y);
++    sum += f32(weight.z) * f32(x.z);
++    sum += f32(weight.w) * f32(x.w);
++    return sum;
++}
++
++fn nvfp4_stream_row(row: u32, batch: u32, columns: u32) -> vec4<f32> {
++    var sums = vec4<f32>();
++    for (var block = 0u; block < params.k / BLOCK_SIZE; block++) {
++        let offset = (batch + row * params.stride_01 + block) * BLOCK_SIZE_BYTES;
++        let scales = load_u32_at_src0_aligned(offset);
++        for (var sub = 0u; sub < BLOCK_SIZE / SUB_BLOCK_SIZE; sub++) {
++            let scale = nvfp4_stage_scale(get_byte(scales, sub));
++            let raw = offset + 4u + sub * 8u;
++            let codes0 = nvfp4_stage_unpack(load_u32_at_src0_aligned(raw));
++            let codes1 = nvfp4_stage_unpack(load_u32_at_src0_aligned(raw + 4u));
++            let lo0 = nvfp4_stage_half_vec(codes0 & vec4<u32>(15u), scale);
++            let lo1 = nvfp4_stage_half_vec(codes1 & vec4<u32>(15u), scale);
++            let hi0 = nvfp4_stage_half_vec((codes0 >> vec4<u32>(4u)) & vec4<u32>(15u), scale);
++            let hi1 = nvfp4_stage_half_vec((codes1 >> vec4<u32>(4u)) & vec4<u32>(15u), scale);
++            let k = block * 16u + sub * 4u;
++            for (var c = 0u; c < columns; c++) {
++                let x = c * (params.k / 4u) + k;
++                var sum = sums[c];
++                sum = nvfp4_accumulate_packet(sum, lo0, nvfp4_stream_activation(x));
++                sum = nvfp4_accumulate_packet(sum, lo1, nvfp4_stream_activation(x + 1u));
++                sum = nvfp4_accumulate_packet(sum, hi0, nvfp4_stream_activation(x + 2u));
++                sum = nvfp4_accumulate_packet(sum, hi1, nvfp4_stream_activation(x + 3u));
++                sums[c] = sum;
++            }
++        }
++    }
++    return sums;
++}
++#endif
++
+ @compute @workgroup_size(TOTAL_WORKGROUP_SIZE)
+ fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
+@@ -302,4 +349,32 @@
+                 dst[output0 + row] = sums.x;
+                 dst[output1 + row] = sums.y;
++            }
++        }
++        return;
++    }
++#elif defined(BICORE_NVFP4_STREAM_COLUMNS)
++    if (thread_id == 0u) {
++        nvfp4_column_count = rest_token_n;
++    }
++    let columns = workgroupUniformLoad(&nvfp4_column_count);
++    if (columns > 0u && columns <= 4u) {
++        // Match the regular staging conversion before the F32 accumulation.
++        let packets = params.k / 4u;
++        for (var packet = thread_id; packet < columns * packets; packet += TOTAL_WORKGROUP_SIZE) {
++            let column = packet / packets;
++            let source = gathered_src1_offset[column] / 4u + packet % packets;
++            let activation = vec4<f16>(src1[source]);
++            let i = packet * 4u;
++            shmem[i] = activation.x;
++            shmem[i + 1u] = activation.y;
++            shmem[i + 2u] = activation.z;
++            shmem[i + 3u] = activation.w;
++        }
++        workgroupBarrier();
++        for (var local_row = thread_id; local_row < WORKGROUP_SIZE_M * TILE_M; local_row += TOTAL_WORKGROUP_SIZE) {
++            let row = offset_wg_m + local_row;
++            let sums = nvfp4_stream_row(row, src0_batch_offset, columns);
++            for (var c = 0u; c < columns; c++) {
++                dst[gathered_dst_offset[c] + row] = sums[c];
+             }
+         }

@@ -1,0 +1,273 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -484,7 +484,9 @@
+     const wgpu::Buffer *     graph_indexed_live_grid_args = nullptr;
+     bool                     graph_may_issue_indexed_live_grid = false;
+     std::optional<ggml_webgpu_optional::Attempt<webgpu_iq3s_prefill_resources>> iq3s_prefill;
++    std::optional<ggml_webgpu_optional::Attempt<webgpu_iq3s_prefill_resources>> iq3xxs_prefill;
+     webgpu_iq3s_prefill_graph_state graph_iq3s_prefill = webgpu_iq3s_prefill_graph_state::cold;
++    webgpu_iq3s_prefill_graph_state graph_iq3xxs_prefill = webgpu_iq3s_prefill_graph_state::cold;
+ 
+     std::unique_ptr<ggml_webgpu_shader_lib> shader_lib;
+ 
+@@ -6743,7 +6745,8 @@
+     };
+     if (created && !refresh_after_pipeline()) { return std::nullopt; }
+     if (node->op == GGML_OP_MUL_MAT_ID && webgpu_iq3s_prefill::should_try(ctx, *node)) {
+-        if (auto fused = webgpu_iq3s_prefill::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) {
++        if (auto fused = webgpu_iq3s_prefill::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops,
++                                                    node->src[0]->type)) {
+             return fused;
+         }
+     }
+@@ -7034,6 +7037,7 @@
+     ctx->graph_indexed_live_grid_args = ggml_webgpu_snapshot_indexed_live_grid_args(
+         *ctx->global_ctx, ctx->graph_may_issue_indexed_live_grid);
+     ctx->graph_iq3s_prefill = webgpu_iq3s_prefill::snapshot(ctx);
++    ctx->graph_iq3xxs_prefill = webgpu_iq3s_prefill::snapshot(ctx, GGML_TYPE_IQ3_XXS);
+     WEBGPU_CPU_PROFILE_TOTAL_START(graph_compute);
+     ctx->bind_group_cache.begin_graph(ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed));
+ 
+@@ -7042,6 +7046,7 @@
+     const auto submit_graph_batch = [&](const wgpu::CommandBuffer & commands) {
+         ggml_backend_webgpu_submit_commands(ctx, commands, num_inflight_batches);
+         webgpu_iq3s_prefill::issue_after_submit(ctx);
++        webgpu_iq3s_prefill::issue_after_submit(ctx, GGML_TYPE_IQ3_XXS);
+     };
+     bool     contains_set_rows    = false;
+     int      num_encoded_ops      = 1;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-iq3s-prefill.hpp
+@@ -23,14 +23,25 @@
+ constexpr uint32_t workgroup_size = 256;
+ constexpr int operations = 3;
+ 
+-static bool supports_tokens(int64_t tokens) {
+-    return tokens >= min_tokens && tokens <= max_tokens;
++static bool supports_tokens(ggml_type type, int64_t tokens) {
++    if (type == GGML_TYPE_IQ3_XXS) { return tokens >= 90 && tokens <= max_tokens; }
++    return type == GGML_TYPE_IQ3_S && tokens >= min_tokens && tokens <= max_tokens;
++}
++
++static auto & bundle_for(webgpu_context & ctx, ggml_type type) {
++    GGML_ASSERT(type == GGML_TYPE_IQ3_S || type == GGML_TYPE_IQ3_XXS);
++    return type == GGML_TYPE_IQ3_XXS ? ctx->iq3xxs_prefill : ctx->iq3s_prefill;
++}
++
++static graph_state & state_for(const webgpu_context & ctx, ggml_type type) {
++    GGML_ASSERT(type == GGML_TYPE_IQ3_S || type == GGML_TYPE_IQ3_XXS);
++    return type == GGML_TYPE_IQ3_XXS ? ctx->graph_iq3xxs_prefill : ctx->graph_iq3s_prefill;
+ }
+ 
+ static bool should_try(const webgpu_context & ctx, const ggml_tensor & node) {
+-    // Only a full batch bootstraps the pipeline bundle. Smaller graphs can reuse it.
+-    return node.src[0] && node.src[0]->type == GGML_TYPE_IQ3_S && supports_tokens(node.ne[2]) &&
+-           (node.ne[2] == max_tokens || ctx->graph_iq3s_prefill == graph_state::ready);
++    if (!node.src[0] || !supports_tokens(node.src[0]->type, node.ne[2])) { return false; }
++    // Only a full batch bootstraps either pipeline bundle. Smaller eligible graphs can reuse it.
++    return node.ne[2] == max_tokens || state_for(ctx, node.src[0]->type) == graph_state::ready;
+ }
+ 
+ struct routing_layout {
+@@ -49,10 +60,10 @@
+     return {short_offset, dense_offset, dense_offset + descriptor_bytes};
+ }
+ 
+-static bool supports(const webgpu_context & ctx) {
++static bool supports(const webgpu_context & ctx, ggml_type type) {
+     const auto & limits = ctx->global_ctx->capabilities.limits;
+     const uint32_t alignment = limits.minStorageBufferOffsetAlignment;
+-    const uint64_t bank_bytes = uint64_t(ggml_row_size(GGML_TYPE_IQ3_S, k)) * m * experts;
++    const uint64_t bank_bytes = uint64_t(ggml_row_size(type, k)) * m * experts;
+     if (alignment < sizeof(uint32_t) || !std::has_single_bit(alignment) ||
+         limits.maxStorageBufferBindingSize < bank_bytes) { return false; }
+     const uint64_t routing_bytes = layout(alignment).bytes;
+@@ -90,7 +101,7 @@
+ };
+ 
+ static std::optional<dispatch_plan> plan(webgpu_context & ctx, const ggml_cgraph & graph, int index,
+-                                        webgpu_fusion_view_sources & views) {
++                                        webgpu_fusion_view_sources & views, ggml_type type = GGML_TYPE_IQ3_S) {
+     if (index < 0 || index >= graph.n_nodes || graph.n_nodes - index < operations) { return std::nullopt; }
+     auto * first = graph.nodes[index];
+     auto * second = graph.nodes[index + 1];
+@@ -104,7 +115,7 @@
+     auto * gate = output->src[0];
+     auto * up = output->src[1];
+     if (!((gate == first && up == second) || (gate == second && up == first))) { return std::nullopt; }
+-    if (!supports_tokens(output->ne[2])) { return std::nullopt; }
++    if (!supports_tokens(type, output->ne[2])) { return std::nullopt; }
+     const uint32_t tokens = static_cast<uint32_t>(output->ne[2]);
+     for (const auto * node : {gate, up, output}) {
+         if (node->view_src || node->view_offs || !packed_shape(node, GGML_TYPE_F32, m, routes, tokens)) {
+@@ -115,12 +126,12 @@
+     const auto * up_bank = up->src[0];
+     const auto * input = gate->src[1];
+     const auto * ids = gate->src[2];
+-    if (!packed_shape(gate_bank, GGML_TYPE_IQ3_S, k, m, experts) ||
+-        !packed_shape(up_bank, GGML_TYPE_IQ3_S, k, m, experts) || gate_bank->view_src || up_bank->view_src ||
++    if (!packed_shape(gate_bank, type, k, m, experts) ||
++        !packed_shape(up_bank, type, k, m, experts) || gate_bank->view_src || up_bank->view_src ||
+         input != up->src[1] || !packed_shape(input, GGML_TYPE_F32, k, 1, tokens) ||
+         !ids || ids != up->src[2] || ids->type != GGML_TYPE_I32 || ids->ne[0] != routes ||
+         ids->ne[1] != tokens || ids->ne[2] != 1 || ids->ne[3] != 1 || ids->nb[0] != sizeof(uint32_t) ||
+-        (ids->nb[1] != routes * sizeof(uint32_t) && ids->nb[1] != experts * sizeof(uint32_t)) || !supports(ctx)) {
++        (ids->nb[1] != routes * sizeof(uint32_t) && ids->nb[1] != experts * sizeof(uint32_t)) || !supports(ctx, type)) {
+         return std::nullopt;
+     }
+     const int indices[] = {index, index + 1, index + 2};
+@@ -211,7 +222,8 @@
+     completion.done.store(true, std::memory_order_release);
+ }
+ 
+-static std::shared_ptr<pipeline_completion> issue_pipeline(wgpu::Device & device, const char * source, const char * name) {
++static std::shared_ptr<pipeline_completion> issue_pipeline(wgpu::Device & device, const char * source,
++                                                           const char * name, bool xxs) {
+     wgpu::ShaderSourceWGSL wgsl;
+     wgsl.code = source;
+     wgpu::ShaderModuleDescriptor module;
+@@ -229,7 +241,8 @@
+     if (future.id == 0) {
+         // The fixed Emdawn port returns zero before tracking an event.
+         delete ticket;
+-        throw std::runtime_error("Invalid IQ3_S prefill pipeline future");
++        throw std::runtime_error(xxs ? "Invalid IQ3_XXS prefill pipeline future" :
++                                       "Invalid IQ3_S prefill pipeline future");
+     }
+     return completion;
+ }
+@@ -237,8 +250,8 @@
+ 
+ // Snapshot availability once per graph. The first eligible graph uses its
+ // ordinary kernels even if all callbacks run during that encode.
+-static graph_state snapshot(webgpu_context & ctx) {
+-    auto & attempt = ctx->iq3s_prefill;
++static graph_state snapshot(webgpu_context & ctx, ggml_type type = GGML_TYPE_IQ3_S) {
++    auto & attempt = bundle_for(ctx, type);
+     if (!attempt) { return graph_state::cold; }
+     if (attempt->outcome == Outcome::pending) {
+         if (std::any_of(attempt->scopes.begin(), attempt->scopes.end(), [](const auto & scope) {
+@@ -259,7 +272,8 @@
+         ggml_webgpu_optional::finish_optional(*attempt, control, valid);
+ #endif
+         if (attempt->outcome == Outcome::terminal) {
+-            GGML_ABORT("ggml_webgpu: IQ3_S prefill bundle completion failed (reason %d)", int(attempt->fatal));
++            const char * format = type == GGML_TYPE_IQ3_XXS ? "IQ3_XXS" : "IQ3_S";
++            GGML_ABORT("ggml_webgpu: %s prefill bundle completion failed (reason %d)", format, int(attempt->fatal));
+         }
+         attempt->scopes = {};
+         if (attempt->outcome == Outcome::rejected) {
+@@ -269,17 +283,19 @@
+     return attempt->outcome == Outcome::ready ? graph_state::ready : graph_state::fallback;
+ }
+ 
+-static void issue_after_submit(webgpu_context & ctx) {
+-    if (ctx->graph_iq3s_prefill != graph_state::issue_after_submit) { return; }
++static void issue_after_submit(webgpu_context & ctx, ggml_type type = GGML_TYPE_IQ3_S) {
++    auto & state = state_for(ctx, type);
++    if (state != graph_state::issue_after_submit) { return; }
+     // Queue ordinary work first so it can run while the bundle is prepared.
+     // Only a later graph can select the finished bundle.
+-    ctx->graph_iq3s_prefill = graph_state::fallback;
++    state = graph_state::fallback;
+     auto & global = *ctx->global_ctx;
+     struct ops {
+         using Pipeline = webgpu_iq3s_prefill_resources;
+         wgpu::Device & device;
+         wgpu::Instance & instance;
+         uint64_t routing_bytes;
++        bool xxs;
+ 
+         uint64_t now_ns() const noexcept {
+             return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+@@ -288,26 +304,32 @@
+         void push(wgpu::ErrorFilter filter) { device.PushErrorScope(filter); }
+         Pipeline create() {
+             pre_wgsl::Preprocessor preprocessor;
+-            const auto short_main = preprocessor.preprocess(wgsl_mul_mat_id_iq3s_hybrid_main, {"BICORE_IQ3S_HYBRID_SHORT"});
+-            const auto dense_main = preprocessor.preprocess(wgsl_mul_mat_id_iq3s_hybrid_main, {});
++            const char * main = xxs ? wgsl_mul_mat_id_iq3xxs_hybrid_main : wgsl_mul_mat_id_iq3s_hybrid_main;
++            const auto short_main = preprocessor.preprocess(main, {"BICORE_IQ3S_HYBRID_SHORT"});
++            const auto dense_main = preprocessor.preprocess(main, {});
+             Pipeline bundle;
+             const char * sources[] = {wgsl_mul_mat_id_iq3s_hybrid_gather, short_main.c_str(), dense_main.c_str()};
+-            const char * names[] = {
++            constexpr std::array iq3s_names{
+                 "mul_mat_id_iq3s_hybrid_gather", "mul_mat_id_iq3s_hybrid_short", "mul_mat_id_iq3s_hybrid_dense",
+             };
++            constexpr std::array iq3xxs_names{
++                "mul_mat_id_iq3xxs_hybrid_gather", "mul_mat_id_iq3xxs_hybrid_short", "mul_mat_id_iq3xxs_hybrid_dense",
++            };
++            const auto & names = xxs ? iq3xxs_names : iq3s_names;
+             for (size_t i = 0; i < bundle.pipelines.size(); ++i) {
+ #if defined(__EMSCRIPTEN__) || defined(GGML_WEBGPU_TEST_IQ3S_PREFILL_ASYNC)
+                 bundle.pipelines[i].name = names[i];
+-                bundle.pending[i] = issue_pipeline(device, sources[i], names[i]);
++                bundle.pending[i] = issue_pipeline(device, sources[i], names[i], xxs);
+ #else
+                 bundle.pipelines[i] = ggml_webgpu_create_pipeline(device, sources[i], names[i]);
+ #endif
+             }
+             ggml_webgpu_create_buffer(device, bundle.routing, routing_bytes, wgpu::BufferUsage::Storage,
+-                                      "mul_mat_id IQ3_S prefill routing");
++                                      xxs ? "mul_mat_id IQ3_XXS prefill routing" : "mul_mat_id IQ3_S prefill routing");
+             ggml_webgpu_create_buffer(device, bundle.dispatch_args, dispatch_bytes,
+                                       wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect,
+-                                      "mul_mat_id IQ3_S prefill indirect dispatch");
++                                      xxs ? "mul_mat_id IQ3_XXS prefill indirect dispatch" :
++                                            "mul_mat_id IQ3_S prefill indirect dispatch");
+             return bundle;
+         }
+         wgpu::Future pop(wgpu::CallbackMode mode,
+@@ -318,13 +340,15 @@
+         }
+         wgpu::WaitStatus wait(wgpu::Future future, uint64_t timeout) { return instance.WaitAny(future, timeout); }
+         bool valid(const Pipeline & bundle) { return webgpu_iq3s_prefill::valid(bundle); }
+-    } api{global.device, global.instance, layout(global.capabilities.limits.minStorageBufferOffsetAlignment).bytes};
++    } api{global.device, global.instance, layout(global.capabilities.limits.minStorageBufferOffsetAlignment).bytes,
++          type == GGML_TYPE_IQ3_XXS};
+     auto attempt = ggml_webgpu_optional::create_optional(api, global.optional_device->control, 0, true,
+                                                         ggml_webgpu_optional::WaitBudget::after_issue);
+     if (attempt.outcome != Outcome::pending) {
+-        GGML_ABORT("ggml_webgpu: IQ3_S prefill bundle issue failed (reason %d)", int(attempt.fatal));
+-    }
+-    ctx->iq3s_prefill.emplace(std::move(attempt));
++        const char * format = type == GGML_TYPE_IQ3_XXS ? "IQ3_XXS" : "IQ3_S";
++        GGML_ABORT("ggml_webgpu: %s prefill bundle issue failed (reason %d)", format, int(attempt.fatal));
++    }
++    bundle_for(ctx, type).emplace(std::move(attempt));
+ }
+ 
+ static wgpu::BindGroupEntry entry(uint32_t index, const binding & bound) {
+@@ -344,20 +368,20 @@
+ };
+ 
+ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
+-                                               webgpu_fusion_view_sources & views, int & consumed) {
+-    const auto state = ctx->graph_iq3s_prefill;
++                                               webgpu_fusion_view_sources & views, int & consumed, ggml_type type) {
++    auto & state = state_for(ctx, type);
+     if (state == graph_state::fallback || state == graph_state::issue_after_submit) { return std::nullopt; }
+-    const auto dispatch = plan(ctx, graph, index, views);
++    const auto dispatch = plan(ctx, graph, index, views, type);
+     if (!dispatch) { return std::nullopt; }
+     if (state == graph_state::cold) {
+-        ctx->graph_iq3s_prefill = graph_state::issue_after_submit;
+-        return std::nullopt;
+-    }
+-
+-    const auto & resources = ctx->iq3s_prefill->pipeline;
++        state = graph_state::issue_after_submit;
++        return std::nullopt;
++    }
++
++    const auto & resources = bundle_for(ctx, type)->pipeline;
+     const auto & d = *dispatch;
+     const auto routing = layout(ctx->global_ctx->capabilities.limits.minStorageBufferOffsetAlignment);
+-    const uint32_t proj_stride = k / ggml_blck_size(GGML_TYPE_IQ3_S);
++    const uint32_t proj_stride = k / ggml_blck_size(type);
+     const std::array<uint32_t, 8> gather_params{
+         d.ids.element_offset, d.output.element_offset, experts, routes, d.tokens, d.ids_stride, m, row_groups,
+     };

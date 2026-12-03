@@ -130,7 +130,9 @@ const llamaNoticeOwners = new Map<string, readonly [string, string]>([
   ['ui/apps/chat/alias/LICENSE', ['llama-chat', 'llama-chat']],
   ['ui/apps/chat/src/lib/vendors/big-integer/LICENSE', ['big-integer', 'big-integer']],
   ['ui/apps/chat/src/lib/vendors/nerdamer-prime/LICENSE', ['nerdamer-prime', 'nerdamer-prime']],
+  ['ui/lib/demo/LICENSE', ['@ggml-org/llama-demo', '@ggml-org/llama-demo']],
   ['ui/lib/harness/LICENSE', ['@ggml-org/llama-harness', '@ggml-org/llama-harness']],
+  ['ui/lib/huggingface/LICENSE', ['@ggml-org/llama-huggingface', '@ggml-org/llama-huggingface']],
   ['ui/lib/ui/LICENSE', ['@ggml-org/llama-ui', '@ggml-org/llama-ui']],
   ['ui/lib/voice/LICENSE', ['@ggml-org/llama-voice', '@ggml-org/llama-voice']],
 ]);

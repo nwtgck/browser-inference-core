@@ -1,0 +1,30 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -659,7 +659,7 @@
+ // A later explicit-width caller must establish the same capability contract.
+ inline bool ggml_webgpu_q4_matvec_subgroup_eligible(const ggml_webgpu_shader_lib_context & context,
+                                                   bool use_mmvq, bool src_overlap,
+-                                                   bool allow_long_down_shape = false) {
++                                                   bool allow_long_down_shape = false, bool allow_q4_0_512 = false) {
+     const auto * a = context.src0;
+     const auto * x = context.src1;
+     const auto * dst = context.dst;
+@@ -682,7 +682,8 @@
+         const bool q4_0 = a->type == GGML_TYPE_Q4_0;
+         const bool compact_output =
+             (a->ne[1] == 2048 && (a->ne[0] == 2048 || (q4_0 && a->ne[0] == 7680))) ||
+-            (q4_0 && a->ne[1] == 1536 && (a->ne[0] == 2048 || a->ne[0] == 4096));
++            (q4_0 && a->ne[1] == 1536 && (a->ne[0] == 2048 || a->ne[0] == 4096)) ||
++            (allow_q4_0_512 && q4_0 && a->ne[0] == 2048 && a->ne[1] == 512);
+         if (!compact_output || a->ne[2] != 1 || a->ne[3] != 1 || x->ne[2] != 1 || x->ne[3] != 1 ||
+             dst->ne[2] != 1 || dst->ne[3] != 1) {
+             return false;
+@@ -715,7 +716,7 @@
+     if (!context.supports_subgroups || sg != context.max_subgroup_size || (sg != 16 && sg != 32)) {
+         return 0;
+     }
+-    return ggml_webgpu_q4_matvec_subgroup_eligible(context, use_mmvq, src_overlap, sg == 32) ? sg : 0;
++    return ggml_webgpu_q4_matvec_subgroup_eligible(context, use_mmvq, src_overlap, sg == 32, true) ? sg : 0;
+ }
+ 
+ // Keep the existing Q4 shape/layout admission and request a real logical width.

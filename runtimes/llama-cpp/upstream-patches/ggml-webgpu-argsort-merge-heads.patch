@@ -1,0 +1,63 @@
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/argsort_merge.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/argsort_merge.wgsl
+@@ -110,6 +110,19 @@
+     var i = low;
+     var j = k0 - i;
+     var k = k0;
++
++    // Keep the two current heads across this invocation's unchanged chunk.
++    // Only live runs are read, including after the other run is exhausted.
++    var idx0 = 0i;
++    var idx1 = 0i;
++    var value0 = 0.0f;
++    var value1 = 0.0f;
++    if (i < len0) { idx0 = idx_in[row_in + start + i]; }
++    if (j < len1) { idx1 = idx_in[row_in + start + params.len + j]; }
++    if (i < len0 && j < len1) {
++        value0 = src[row_src + u32(idx0)];
++        value1 = src[row_src + u32(idx1)];
++    }
+     while (k < k1) {
+         var take_l = false;
+         if (i >= len0) {
+@@ -117,18 +130,30 @@
+         } else if (j >= len1) {
+             take_l = true;
+         } else {
+-            let idx0 = idx_in[row_in + start + i];
+-            let idx1 = idx_in[row_in + start + params.len + j];
+-            take_l = take_left(idx0, idx1, row_src);
++#if ORDER == 0
++            take_l = value0 <= value1;
++#else
++            take_l = value0 >= value1;
++#endif
+         }
+ 
+-        let out_idx = select(
+-            idx_in[row_in + start + params.len + j],
+-            idx_in[row_in + start + i],
+-            take_l);
+-        idx_out[row_out + start + k] = out_idx;
+-        i = select(i, i + 1, take_l);
+-        j = select(j + 1, j, take_l);
++        // select evaluates both arguments, so select cached scalar heads,
++        // never a load from an exhausted run.
++        idx_out[row_out + start + k] = select(idx1, idx0, take_l);
+         k += 1;
++        if (k >= k1) { break; }
++        if (take_l) {
++            i += 1;
++            if (i < len0) {
++                idx0 = idx_in[row_in + start + i];
++                if (j < len1) { value0 = src[row_src + u32(idx0)]; }
++            }
++        } else {
++            j += 1;
++            if (j < len1) {
++                idx1 = idx_in[row_in + start + params.len + j];
++                if (i < len0) { value1 = src[row_src + u32(idx1)]; }
++            }
++        }
+     }
+ }

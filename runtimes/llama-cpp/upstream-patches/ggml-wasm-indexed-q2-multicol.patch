@@ -16,7 +16,7 @@
      // Expand exactly eight packed bytes, interleaving their two-bit codes in element order.
      const v128_t bits = wasm_v128_load64_zero(packed);
      const v128_t adjacent01 = wasm_i8x16_shuffle(bits, wasm_u16x8_shr(bits, 2),
-@@ -193,17 +200,61 @@
+@@ -193,17 +200,76 @@
          wasm_i16x8_shuffle(adjacent01, adjacent23, 0, 8, 1, 9, 2, 10, 3, 11), mask), bias);
      const v128_t hi = wasm_i8x16_sub(wasm_v128_and(
          wasm_i16x8_shuffle(adjacent01, adjacent23, 4, 12, 5, 13, 6, 14, 7, 15), mask), bias);
@@ -48,6 +48,20 @@
 +    return ggml_q2_0_wasm_dot32(ggml_q2_0_wasm_unpack32(packed), q8);
 +}
 +
++static inline int ggml_q2_0_wasm_group_dot32(ggml_q2_0_wasm_weights x, const int8_t * q8) {
++    const v128_t qlo = wasm_v128_load(q8);
++    const v128_t qhi = wasm_v128_load(q8 + 16);
++    // Four products per i16 lane, each between -256 and 254.
++    const v128_t products = wasm_i16x8_add(
++        wasm_i16x8_add(wasm_i16x8_mul(x.v0, wasm_i16x8_extend_low_i8x16(qlo)),
++                       wasm_i16x8_mul(x.v1, wasm_i16x8_extend_high_i8x16(qlo))),
++        wasm_i16x8_add(wasm_i16x8_mul(x.v2, wasm_i16x8_extend_low_i8x16(qhi)),
++                       wasm_i16x8_mul(x.v3, wasm_i16x8_extend_high_i8x16(qhi))));
++    const v128_t sums = wasm_i32x4_extadd_pairwise_i16x8(products);
++    return wasm_i32x4_extract_lane(sums, 0) + wasm_i32x4_extract_lane(sums, 1) +
++           wasm_i32x4_extract_lane(sums, 2) + wasm_i32x4_extract_lane(sums, 3);
++}
++
 +static inline __attribute__((always_inline)) void ggml_q2_0_wasm_dot_rows(
 +        int n, float * sums, const block_q2_0 * x, const void * const * row_pointers, int rows) {
 +    float acc[8] = {0};
@@ -62,8 +76,8 @@
 +        for (int col = 0; col < rows; ++col) {
 +            const block_q8_0 * yl = &y[col][2 * i];
 +            const block_q8_0 * yh = &y[col][2 * i + 1];
-+            const float a = GGML_CPU_FP16_TO_FP32(yl->d) * ggml_q2_0_wasm_dot32(lo, yl->qs);
-+            const float b = GGML_CPU_FP16_TO_FP32(yh->d) * ggml_q2_0_wasm_dot32(hi, yh->qs);
++            const float a = GGML_CPU_FP16_TO_FP32(yl->d) * ggml_q2_0_wasm_group_dot32(lo, yl->qs);
++            const float b = GGML_CPU_FP16_TO_FP32(yh->d) * ggml_q2_0_wasm_group_dot32(hi, yh->qs);
 +            acc[col] += scale * ((0.0f + a) + b);
 +        }
 +    }
@@ -76,6 +90,7 @@
 +    switch (rows) {
 +        case 8: ggml_q2_0_wasm_dot_rows(n, out, x, ys, 8); break;
 +        case 4: ggml_q2_0_wasm_dot_rows(n, out, x, ys, 4); break;
++        case 3: ggml_q2_0_wasm_dot_rows(n, out, x, ys, 3); break;
 +        case 2: ggml_q2_0_wasm_dot_rows(n, out, x, ys, 2); break;
 +        default: GGML_UNREACHABLE();
 +    }
@@ -96,9 +111,9 @@
  void ggml_vec_dot_q4_1_q8_1(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -1518,6 +1518,67 @@
-     int32_t i2;
- };
+@@ -1638,6 +1638,67 @@
+     }
+ }
  
 +#if defined(__wasm_simd128__)
 +// The scheduler already grouped source rows by expert. Share one unpack of
@@ -126,7 +141,7 @@
 +            const int row_count = MIN(tile_rows, out_end - row);
 +            for (int64_t col = start; col < stop;) {
 +                const int64_t remaining = stop - col;
-+                const int group = remaining >= 8 ? 8 : remaining >= 4 ? 4 : remaining >= 2 ? 2 : 1;
++                const int group = remaining >= 8 ? 8 : remaining >= 4 ? 4 : (int) remaining;
 +                const void * inputs[8];
 +                float * outputs[8];
 +                for (int c = 0; c < group; ++c) {
@@ -164,8 +179,8 @@
  static void ggml_compute_forward_mul_mat_id_one_chunk(
      struct ggml_tensor * dst,
      const struct ggml_tensor * src0,
-@@ -1532,11 +1593,23 @@
-     const struct mmid_row_mapping * matrix_rows,
+@@ -1650,11 +1711,23 @@
+     const struct mmid_row_mapping * expert_rows,
      const size_t row_size,
      const bool src1_cont,
 -    const void * wdata) {
@@ -179,7 +194,7 @@
 +#if defined(__wasm_simd128__)
 +    if (type == GGML_TYPE_Q2_0 && !use_ref && ir1_end - ir1_start >= 2) {
 +        ggml_compute_forward_mul_mat_id_q2_0_chunk(
-+            dst, src0, src1, &MMID_MATRIX_ROW(cur_a, ir1_start), src0_cur,
++            dst, src0, src1, expert_rows + ir1_start, src0_cur,
 +            wdata, row_size, src1_cont, ir0_start, ir0_end, ir1_end - ir1_start);
 +        return;
 +    }
@@ -189,12 +204,12 @@
  
      ggml_vec_dot_t const vec_dot      = type_traits_cpu[type].vec_dot;
      enum ggml_type const vec_dot_type = type_traits_cpu[type].vec_dot_type;
-@@ -1769,7 +1842,7 @@
+@@ -1944,7 +2017,7 @@
              ggml_compute_forward_mul_mat_id_one_chunk(
-                 dst, src0, src1, ids, cur_a,
+                 dst, src0, src1,
                  ir0_start, ir0_end, ir1_start, ir1_end,
--                src0_cur, matrix_rows, row_size, src1_cont, wdata
-+                src0_cur, matrix_rows, row_size, src1_cont, wdata, params->use_ref
+-                src0_cur, expert_rows, row_size, src1_cont, wdata
++                src0_cur, expert_rows, row_size, src1_cont, wdata, params->use_ref
              );
  
              if (nth >= nchunk0 * nchunk1) {

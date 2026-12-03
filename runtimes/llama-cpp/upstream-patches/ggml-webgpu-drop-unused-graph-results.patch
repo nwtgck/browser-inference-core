@@ -1,0 +1,24 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -6321,6 +6321,4 @@
+     ctx->bind_group_cache.begin_graph(ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed));
+ 
+-    std::vector<webgpu_encoded_op> commands;
+-
+     uint32_t num_batched_kernels  = 0;
+     uint32_t num_inflight_batches = 0;
+@@ -6348,3 +6346,2 @@
+-            commands.push_back(*cmd);
+             num_batched_kernels += cmd.value().num_kernels;
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+@@ -6373,3 +6370,2 @@
+             ctx->param_arena.reset();
+-            commands.clear();
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+@@ -6401,5 +6397,4 @@
+         ggml_backend_webgpu_submit_commands(ctx, batch_commands, num_inflight_batches);
+         ctx->param_arena.reset();
+-        commands.clear();
+     }
+     ctx->active_command_encoder = nullptr;

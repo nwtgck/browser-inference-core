@@ -4,7 +4,8 @@
 
 static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_context & input, uint32_t dimension,
                                                    bool overlap, std::optional<bool> expected_matvec = std::nullopt,
-                                                   uint32_t source_byte_offset = 0) {
+                                                   uint32_t source_byte_offset = 0,
+                                                   uint32_t activation_byte_offset = 0) {
     auto ctx = recording_context();
     auto & capabilities = ctx->global_ctx->capabilities;
     capabilities.limits.maxComputeInvocationsPerWorkgroup = input.max_wg_size;
@@ -31,7 +32,7 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
         tensor.nb[1] = ggml_row_size(tensor.type, tensor.ne[0]);
         tensor.nb[2] = tensor.nb[1] * tensor.ne[1];
         tensor.nb[3] = tensor.nb[2] * tensor.ne[2];
-        const uint32_t offset = i == 0 ? source_byte_offset : 0;
+        const uint32_t offset = i == 0 ? source_byte_offset : i == 1 ? activation_byte_offset : 0;
         tensor.data = reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(webgpu_ptr_base) + offset);
         tensor.view_src = nullptr;
         tensor.view_offs = 0;
@@ -50,7 +51,7 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
     BICORE_CHECK(encoded.num_kernels == commands.dispatches.size() && !commands.dispatches.empty());
     const auto dispatch = commands.dispatches.back();
     if (expected_matvec) {
-        const bool aligned = source_byte_offset == 0;
+        const bool aligned = source_byte_offset == 0 && activation_byte_offset % 16 == 0;
         const auto expected = *expected_matvec ? ctx->shader_lib->get_mul_mat_vec_pipeline(input, overlap, aligned)
                                                : ctx->shader_lib->get_mul_mat_fast_pipeline(input, overlap, aligned);
         BICORE_CHECK(dispatch.pipeline == expected.pipeline.Get()->id);
@@ -293,12 +294,16 @@ static void encoding_and_upload() {
 }
 
 #include "cases/host-encode.hpp"
+#include "cases/host-op-params.hpp"
 #include "cases/readback.hpp"
 #include "cases/copy.hpp"
 #include "cases/profile-query.hpp"
 #include "cases/subgroup.hpp"
+#include "cases/q4-narrow-encode.hpp"
 #include "cases/matrix.hpp"
+#include "cases/dense-q2-row-windows.hpp"
 #include "cases/argsort.hpp"
+#include "cases/argsort-buffer-size.hpp"
 #include "cases/cache.hpp"
 #include "cases/expert.hpp"
 #include "cases/attention.hpp"
@@ -313,6 +318,13 @@ static void export_q4_geglu_shaders(const std::filesystem::path & output) {
         shader << pipeline.pipeline.Get()->code;
         shader.close();
         BICORE_CHECK(shader.good());
+        created = false;
+        const auto swiglu = backend->shader_lib->get_q4_geglu_pipeline({width, false, true}, created);
+        BICORE_CHECK(created && swiglu.pipeline && swiglu.pipeline.Get() != pipeline.pipeline.Get());
+        std::ofstream swiglu_shader(output / ("q4-swiglu-sg" + std::to_string(width) + ".wgsl"));
+        swiglu_shader << swiglu.pipeline.Get()->code;
+        swiglu_shader.close();
+        BICORE_CHECK(swiglu_shader.good());
     }
 }
 
@@ -326,11 +338,15 @@ int main(int argc, char ** argv) {
     cache_identity_and_lifetime();
     encoding_and_upload();
     host_encoding_contracts();
+    host_op_params::all();
     readback_cases::scalar();
     copy_cases::all();
     subgroup_cases::all(argv[1]);
+    q4_narrow_encoder_cases::all();
     matrix_cases::all(argv[1]);
+    dense_q2_row_windows::all();
     argsort_cases::all(argv[1]);
+    argsort_buffer_size_cases::all(argv[1]);
     cache_cases::all();
     expert_cases::all(argv[1]);
     attention_cases::all(argv[1]);

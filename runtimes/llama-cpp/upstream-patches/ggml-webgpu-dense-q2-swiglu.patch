@@ -1,0 +1,187 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
+@@ -13,7 +13,13 @@
+ constexpr int operations = 3;
+ 
+ static bool matches_projection_weight(const ggml_tensor * weight) {
+-    if (!weight || weight->type != GGML_TYPE_Q4_K) {
++    if (!weight) {
++        return false;
++    }
++    if (weight->type == GGML_TYPE_Q2_0) {
++        return weight->ne[0] == 5120 && weight->ne[1] == 17408;
++    }
++    if (weight->type != GGML_TYPE_Q4_K) {
+         return false;
+     }
+     // Keep admission to complete, independently reduced projection pairs.
+@@ -46,6 +52,7 @@
+         ggml_get_glu_op(output) != GGML_GLU_OP_SWIGLU || !default_params(output, 1)) {
+         return std::nullopt;
+     }
++    const auto weight_type = first->src[0]->type;
+     const int64_t input_width = first->src[0]->ne[0];
+     const int64_t output_width = first->src[0]->ne[1];
+     auto * gate = output->src[0];
+@@ -54,8 +61,8 @@
+         return std::nullopt;
+     }
+     if (gate->src[1] != up->src[1] || !shape(gate->src[1], GGML_TYPE_F32, input_width, 1) ||
+-        !shape(gate->src[0], GGML_TYPE_Q4_K, input_width, output_width) ||
+-        !shape(up->src[0], GGML_TYPE_Q4_K, input_width, output_width) ||
++        !shape(gate->src[0], weight_type, input_width, output_width) ||
++        !shape(up->src[0], weight_type, input_width, output_width) ||
+         !default_params(gate, 0) || !default_params(up, 0)) {
+         return std::nullopt;
+     }
+@@ -81,9 +88,10 @@
+     uint32_t workgroups;
+     uint32_t input_width;
+     uint32_t output_width;
++    ggml_type weight_type;
+ 
+     bool use_aligned_weight_header() const {
+-        return input_width == 6656 && output_width == 19968;
++        return weight_type == GGML_TYPE_Q4_K && input_width == 6656 && output_width == 19968;
+     }
+ };
+ 
+@@ -102,6 +110,7 @@
+ 
+     dispatch_plan result{};
+     // match() admitted a bounded shape pair and checked both projections.
++    result.weight_type = matched->gate->src[0]->type;
+     result.input_width = static_cast<uint32_t>(matched->gate->src[0]->ne[0]);
+     result.output_width = static_cast<uint32_t>(matched->gate->src[0]->ne[1]);
+     for (auto * projection : {matched->gate, matched->up}) {
+@@ -153,8 +162,11 @@
+     }
+     bool created = false;
+     const uint32_t subgroup = dispatch->subgroup;
++    const auto weight_type = dispatch->weight_type;
+     const bool aligned_header = dispatch->use_aligned_weight_header();
+-    auto pipeline = ctx->shader_lib->get_dense_q4_swiglu_pipeline(subgroup, aligned_header, created);
++    auto pipeline = weight_type == GGML_TYPE_Q2_0
++        ? ctx->shader_lib->get_dense_q2_swiglu_pipeline(subgroup, created)
++        : ctx->shader_lib->get_dense_q4_swiglu_pipeline(subgroup, aligned_header, created);
+     if (created) {
+         // A cold optional attempt can yield even when it returns no pipeline.
+         // Refresh the shared view index before this or a later fusion uses it.
+@@ -165,7 +177,8 @@
+     }
+     if (created) {
+         dispatch = plan(ctx, graph, index, views);
+-        if (!dispatch || dispatch->subgroup != subgroup || dispatch->use_aligned_weight_header() != aligned_header) {
++        if (!dispatch || dispatch->subgroup != subgroup || dispatch->weight_type != weight_type ||
++            dispatch->use_aligned_weight_header() != aligned_header) {
+             return std::nullopt;
+         }
+     }
+@@ -174,7 +187,7 @@
+     // Use the revalidated plan after a cold optional pipeline attempt yields.
+     const uint32_t input_width = dispatch->input_width;
+     const uint32_t output_width = dispatch->output_width;
+-    const uint32_t weight_stride = input_width / 256;
++    const uint32_t weight_stride = input_width / ggml_blck_size(weight_type);
+     const uint32_t params[] = {
+         bindings[0].element_offset, bindings[1].element_offset, bindings[3].element_offset, output_width, 1, input_width,
+         weight_stride, input_width, weight_stride * output_width, input_width, weight_stride * output_width, input_width,
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2321,6 +2321,7 @@
+     using dense_swiglu_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t,
+         std::hash<uint32_t>>;
+     std::unique_ptr<dense_swiglu_cache_type> optional_dense_swiglu;
++    std::unique_ptr<dense_swiglu_cache_type> optional_dense_q2_swiglu;
+     using rms_scale_mul_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t,
+         std::hash<uint32_t>>;
+     std::unique_ptr<rms_scale_mul_cache_type> optional_rms_scale_mul;
+@@ -3222,6 +3223,30 @@
+             return select_pipeline(subgroup);
+         } catch (const std::exception & error) {
+             GGML_ABORT("ggml_webgpu: optional dense Q4 SwiGLU pipeline is terminal: %s", error.what());
++        }
++    }
++
++    webgpu_pipeline get_dense_q2_swiglu_pipeline(uint32_t subgroup, bool & created) {
++        created = false;
++        require_healthy_device();
++        GGML_ASSERT(subgroup == 16 || subgroup == 32);
++        if (!optional_dense_q2_swiglu) {
++            optional_dense_q2_swiglu = std::make_unique<dense_swiglu_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_dense_q2_swiglu->select(subgroup, true,
++                [&] {
++                    created = true;
++                    const std::vector<std::string> defines = {
++                        "LOGICAL_SUBGROUP_WIDTH=" + std::to_string(subgroup), "DENSE_SWIGLU_Q2_0",
++                    };
++                    const auto source = preprocessor.preprocess(wgsl_dense_q4_swiglu, defines);
++                    return create_scoped_pipeline(source, "dense_q2_swiglu_r4_sg" + std::to_string(subgroup));
++                },
++                [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional dense Q2 SwiGLU pipeline is terminal: %s", error.what());
+         }
+     }
+ 
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+@@ -140,6 +140,47 @@
+     up: array<array<f32, 4>, 1>,
+ };
+ 
++#ifdef DENSE_SWIGLU_Q2_0
++fn accumulate_gate_up(thread_id: u32, row_base: u32, src0_batch_offset: u32, src2_batch_offset: u32, src1_idx_base: u32) -> DualAccumulator {
++    var acc: DualAccumulator;
++
++    let num_blocks = params.k / 64u;
++    let thread_within_block = thread_id % 4u;
++    let block_step = LOGICAL_SUBGROUP_WIDTH / 4u;
++    for (var block = thread_id / 4u; block < num_blocks; block += block_step) {
++        let x_base = src1_idx_base + block * 64u + thread_within_block * 16u;
++        var x_block: array<f32, 16>;
++        for (var i = 0u; i < 16u; i++) {
++            x_block[i] = src1[x_base + i];
++        }
++        for (var row = 0u; row < 4u; row++) {
++            let output_row = row_base + row;
++            if (output_row < params.m) {
++                let row_block = output_row * params.stride_01 + block;
++                let gate_byte = (src0_batch_offset + row_block) * 18u;
++                let up_byte = (src2_batch_offset + row_block) * 18u;
++                let gate_d = f32(load_f16_at_src0(gate_byte));
++                let up_d = f32(load_f16_at_src2(up_byte));
++                let lane_byte = 2u + 4u * thread_within_block;
++                let gate_packed = load_u32_at_src0(gate_byte + lane_byte);
++                let up_packed = load_u32_at_src2(up_byte + lane_byte);
++                var gate_sum = 0.0;
++                var up_sum = 0.0;
++                for (var i = 0u; i < 16u; i++) {
++                    let gate_q = (gate_packed >> (2u * i)) & 3u;
++                    let up_q = (up_packed >> (2u * i)) & 3u;
++                    gate_sum += (f32(gate_q) - 1.0) * x_block[i];
++                    up_sum += (f32(up_q) - 1.0) * x_block[i];
++                }
++                acc.gate[0][row] += gate_d * gate_sum;
++                acc.up[0][row] += up_d * up_sum;
++            }
++        }
++    }
++
++    return acc;
++}
++#else
+ fn accumulate_gate_up(thread_id: u32, row_base: u32, src0_batch_offset: u32, src2_batch_offset: u32, src1_idx_base: u32) -> DualAccumulator {
+     var acc: DualAccumulator;
+ 
+@@ -308,6 +349,7 @@
+ 
+     return acc;
+ }
++#endif
+ 
+ 
+ 

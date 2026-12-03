@@ -1,0 +1,51 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_fwht_1024.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_fwht_1024.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_fwht_1024.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_fwht_1024.wgsl
+@@ -13,6 +13,13 @@
+ 
+ var<workgroup> values: array<f32, WIDTH>;
+ 
++fn butterfly4(input: vec4<f32>) -> vec4<f32> {
++    let first = vec4<f32>(input.x + input.y, input.x - input.y,
++                          input.z + input.w, input.z - input.w);
++    return vec4<f32>(first.x + first.z, first.y + first.w,
++                      first.x - first.z, first.y - first.w);
++}
++
+ @compute @workgroup_size(WG_SIZE)
+ fn main(@builtin(workgroup_id) group_id: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
+     let column = group_id.x * WIDTH;
+@@ -22,7 +29,7 @@
+     }
+     workgroupBarrier();
+ 
+-    for (var span = 1u; span < WIDTH; span <<= 1u) {
++    for (var span = 1u; span < WG_SIZE; span <<= 1u) {
+         for (var pair = lane; pair < WIDTH / 2u; pair += WG_SIZE) {
+             // Insert a zero bit at span; its paired index has that bit set.
+             let low = (pair & (span - 1u)) | ((pair & ~(span - 1u)) << 1u);
+@@ -35,7 +42,21 @@
+         workgroupBarrier();
+     }
+ 
+-    for (var i = lane; i < WIDTH; i += WG_SIZE) {
+-        result[params.dst_offset + column + i] = values[i];
+-    }
++    // The remaining partners differ by 128, 256 and 512, so all eight
++    // values belong to this lane. Preserve that stage order in private values.
++    let lower = butterfly4(vec4<f32>(values[lane], values[lane + WG_SIZE],
++                                     values[lane + 2u * WG_SIZE], values[lane + 3u * WG_SIZE]));
++    let upper = butterfly4(vec4<f32>(values[lane + 4u * WG_SIZE], values[lane + 5u * WG_SIZE],
++                                     values[lane + 6u * WG_SIZE], values[lane + 7u * WG_SIZE]));
++    let low = lower + upper;
++    let high = lower - upper;
++    let output = params.dst_offset + column + lane;
++    result[output] = low.x;
++    result[output + WG_SIZE] = low.y;
++    result[output + 2u * WG_SIZE] = low.z;
++    result[output + 3u * WG_SIZE] = low.w;
++    result[output + 4u * WG_SIZE] = high.x;
++    result[output + 5u * WG_SIZE] = high.y;
++    result[output + 6u * WG_SIZE] = high.z;
++    result[output + 7u * WG_SIZE] = high.w;
+ }

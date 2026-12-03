@@ -1,0 +1,94 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -309,19 +309,30 @@
+     return workgroup <= context.max_wg_size ? workgroup : fallback;
+ }
+ 
++inline uint32_t ggml_webgpu_matvec_logical_width(const ggml_webgpu_shader_lib_context & context) {
++    const uint32_t min = context.min_subgroup_size;
++    const uint32_t max = context.max_subgroup_size;
++    return (max == 16 || max == 32) && min >= 8 && min <= max ? max : 0;
++}
++
++inline bool ggml_webgpu_q8_short_wide_matvec(const ggml_tensor & weight) {
++    return weight.ne[0] == 320 && weight.ne[1] == 10240;
++}
++
+ inline bool ggml_webgpu_q8_narrow_matvec(const ggml_tensor & weight) {
+     return (weight.ne[0] == 10240 && weight.ne[1] == 320) ||
+            (weight.ne[0] == 2560 && (weight.ne[1] == 512 || weight.ne[1] == 640));
+ }
+ 
+-// Each subgroup owns four output rows and reuses the upstream Q8_0 decoder.
+-// A fixed reported subgroup width is required: WG_SIZE specializes its stride.
++// Independent row groups reuse the upstream Q8_0 decoder.
++// The short wide projection can also use logical lanes on a varying-width adapter.
+ inline uint32_t ggml_webgpu_q8_matvec_subgroup_size(const ggml_webgpu_shader_lib_context & context,
+                                                   bool use_mmvq, bool src_overlap) {
+     const auto * a = context.src0;
+     const auto * x = context.src1;
+     const auto * dst = context.dst;
+-    const uint32_t sg = context.min_subgroup_size;
++    const bool short_wide = a && ggml_webgpu_q8_short_wide_matvec(*a);
++    const uint32_t sg = short_wide ? ggml_webgpu_matvec_logical_width(context) : context.min_subgroup_size;
+     if (!a || !x || !dst || context.src2 || !context.supports_subgroups ||
+         context.max_wg_size < 128 || use_mmvq || src_overlap ||
+         sg != context.max_subgroup_size || sg < 4 || sg > 64 || (sg & (sg - 1)) != 0 ||
+@@ -341,7 +352,8 @@
+     if (a->ne[0] < 2048 || a->ne[0] > 8192) {
+         // In this short projection, independent subgroups cover more rows
+         // per workgroup. Retain the cooperative path for other short shapes.
+-        const bool short_projection = (sg == 16 || sg == 32) && a->ne[0] == 640 && a->ne[1] == 2560 &&
++        const bool short_projection = (sg == 16 || sg == 32) &&
++            (short_wide || (a->ne[0] == 640 && a->ne[1] == 2560)) &&
+             context.matvec_epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&
+             a->ne[2] == 1 && a->ne[3] == 1 && x->ne[2] == 1 && x->ne[3] == 1 &&
+             dst->ne[2] == 1 && dst->ne[3] == 1;
+@@ -3632,6 +3644,10 @@
+                 key.epilogue == post_op::none && context.src0->ne[1] < 1024 &&
+                 ggml_webgpu_q8_narrow_matvec(*context.src0);
+             key.workgroup_size = one_subgroup ? key.subgroup_size : 128;
++            if (key.src0_type == GGML_TYPE_Q8_0 && key.subgroup_size && key.epilogue == post_op::none &&
++                ggml_webgpu_q8_short_wide_matvec(*context.src0)) {
++                key.q8_rows_per_tile = 8;
++            }
+         } else if (key.src0_type == GGML_TYPE_Q4_K || key.src0_type == GGML_TYPE_Q6_K) {
+             key.workgroup_size = ggml_webgpu_q4_short_workgroup(context, false, key.use_mmvq, src_overlap);
+         } else if (key.src0_type == GGML_TYPE_Q4_0) {
+@@ -3671,19 +3687,31 @@
+             context.dst->type == GGML_TYPE_F32 && key.num_cols == 1 && !key.src_overlap &&
+             key.epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&
+             key.workgroup_size == 256 && context.max_wg_size >= 256 &&
+-            context.supports_subgroups && context.min_subgroup_size == context.max_subgroup_size &&
+-            (context.min_subgroup_size == 16 || context.min_subgroup_size == 32) &&
+-            WEBGPU_MUL_MAT_VEC_FLOAT_OUTPUTS_PER_WG == 4 && context.dst->ne[2] == 1 && context.dst->ne[3] == 1) {
++            context.supports_subgroups && WEBGPU_MUL_MAT_VEC_FLOAT_OUTPUTS_PER_WG == 4 &&
++            context.dst->ne[2] == 1 && context.dst->ne[3] == 1) {
+             const int64_t k = context.src0->ne[0];
+             const int64_t m = context.dst->ne[0];
++            const bool independent_shape = (k == 320 && m == 10240) || (k == 10240 && m == 320) ||
++                                           (k == 2560 && m == 512);
++            const bool single_batch = context.src0->ne[2] == 1 && context.src0->ne[3] == 1 &&
++                                      context.src1->ne[2] == 1 && context.src1->ne[3] == 1;
++            const uint32_t independent_width = independent_shape && single_batch && vec4_aligned &&
++                context.src0->ne[1] == m && context.src1->ne[0] == k && context.src1->ne[1] == 1
++                    ? ggml_webgpu_matvec_logical_width(context) : 0;
++            const bool fixed_width = context.min_subgroup_size == context.max_subgroup_size &&
++                                     (context.min_subgroup_size == 16 || context.min_subgroup_size == 32);
+             const bool compact_shape = (k == 320 && m == 10240) || (k == 10240 && (m == 4 || m == 320)) ||
+                 (k == 2560 && (m == 48 || m == 128 || m == 512));
+             const bool projection_2304 = k == 2304 && (m == 24 || m == 32 || m == 384);
+-            if ((compact_shape || (projection_2304 && vec4_aligned)) && ggml_is_contiguous(context.src0)) {
++            if ((fixed_width || independent_width) && (compact_shape || (projection_2304 && vec4_aligned)) &&
++                ggml_is_contiguous(context.src0)) {
+                 key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::compact_bf16;
+                 if (vec4_aligned) {
+                     key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16;
+-                    if (projection_2304) {
++                    if (independent_width) {
++                        key.subgroup_size = independent_width;
++                        key.workgroup_size = k == 320 ? 64u : independent_width;
++                    } else if (projection_2304) {
+                         // Retain more lanes per workgroup when the dispatch has only six or eight groups.
+                         key.workgroup_size = m == 384 ? 64 : 128;
+                     } else if (k == 320) {

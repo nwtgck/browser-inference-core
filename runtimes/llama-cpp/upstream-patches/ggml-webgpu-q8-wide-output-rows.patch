@@ -1,0 +1,44 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1909,7 +1909,7 @@
+ struct ggml_webgpu_mul_mat_pipeline_key {
+     enum class quant_shared_mode : uint32_t {
+         scalar, half_pairs, half_pairs_n8, half_pairs_n24,
+-        half_pairs_m8, half_pairs_m8_partial_n, half_pairs_m8_n8, half_pairs_m8_n16,
++        half_pairs_m8, half_pairs_m8_partial_n, half_pairs_m8_n8, half_pairs_m8_n16, half_pairs_m16,
+     };
+     quant_shared_mode shared_mode = quant_shared_mode::scalar;
+     // 0: existing geometry, 1/4: small-M register tiles.
+@@ -4102,6 +4102,12 @@
+                 key.shared_mode = shared_mode::half_pairs_m8_n16;
+             } else if (q8_short && q8_n24) {
+                 key.shared_mode = shared_mode::half_pairs_n24;
++            } else if (q8_extra_pairs && k == 320 && m == 10240 && n == 128 &&
++                       context.wg_mem_limit_bytes >= 10 * 1024 &&
++                       ggml_is_contiguous(context.src0) && ggml_is_contiguous(context.src1) &&
++                       ggml_is_contiguous(context.dst)) {
++                // Keep 320 independent groups while reusing each activation tile over twice as many rows.
++                key.shared_mode = shared_mode::half_pairs_m16;
+             } else {
+                 const bool q8_keep_tile_width = q8_c4 || (q8_extra_pairs &&
+                     (q8_extra_narrow || context.wg_mem_limit_bytes < 6 * 1024));
+@@ -4130,7 +4136,8 @@
+                             key.shared_mode == shared_mode::half_pairs_m8_partial_n ||
+                             key.shared_mode == shared_mode::half_pairs_m8_n8 ||
+                             key.shared_mode == shared_mode::half_pairs_m8_n16;
+-        const uint32_t tile_m = wide_m ? 8u :
++        const bool extra_rows = key.shared_mode == shared_mode::half_pairs_m16;
++        const uint32_t tile_m = extra_rows ? 16u : wide_m ? 8u :
+                                 (key.small_m_tile ? key.small_m_tile : WEBGPU_MUL_MAT_TILE_M);
+         const uint32_t tile_n = key.small_m_tile ? 1u :
+                                 short_columns_per_lane ? short_columns_per_lane :
+@@ -4290,7 +4297,7 @@
+         }
+ 
+         if (key.shared_mode != shared_mode::scalar) {
+-            variant += wide_m ? "_half_pairs_m8" : "_half_pairs";
++            variant += extra_rows ? "_half_pairs_m16" : wide_m ? "_half_pairs_m8" : "_half_pairs";
+         }
+         if (key.shared_mode == shared_mode::half_pairs_m8_partial_n || short_columns_per_lane) {
+             defines.push_back("PAIRED_PARTIAL_N_TILE");

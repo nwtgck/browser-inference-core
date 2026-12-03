@@ -1,0 +1,393 @@
+diff --git a/include/llama.h b/include/llama.h
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -555,7 +555,16 @@
+                                  size_t    n_paths,
+               struct llama_model_params    params);
+ 
+-    // Reload after optional WebGPU expert placement exhausted context memory.
++    // Allow optional placement for a separate output weight with a bound on the columns per graph.
++    // A single path uses normal split discovery. A zero bound uses ordinary loading.
++    // Using this placement requires a default decoder and effective n_ubatch and n_seq_max within the bound.
++    LLAMA_API struct llama_model * llama_model_load_with_output_limit(
++                             const char ** paths,
++                                 size_t    n_paths,
++        const struct llama_model_params * params,
++                               uint32_t    maximum_output_columns);
++
++    // Reload after optional WebGPU weight placement exhausted context memory.
+     // The model and its other placements use the same ordinary file-load rules.
+     LLAMA_API struct llama_model * llama_model_load_without_optional_expert_storage(
+                              const char ** paths,
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -323,6 +323,16 @@
+ 
+     cparams.n_ubatch = std::min(cparams.n_batch, params.n_ubatch == 0 ? params.n_batch : params.n_ubatch);
+ 
++    if (const uint32_t limit = model.maximum_output_columns; limit > 0) {
++        if (params.ctx_type != LLAMA_CONTEXT_TYPE_DEFAULT || llama_model_has_encoder(&model)) {
++            throw std::runtime_error("bounded output placement requires a default decoder context");
++        }
++        if (cparams.n_ubatch > limit || cparams.n_seq_max > limit) {
++            throw std::runtime_error(format("n_ubatch (%u) and n_seq_max (%u) must be within the output column limit (%u)",
++                    cparams.n_ubatch, cparams.n_seq_max, limit));
++        }
++    }
++
+     cparams.n_outputs_max = params.n_outputs_max == 0 || llama_model_has_encoder(&model) ? cparams.n_batch : params.n_outputs_max;
+     cparams.n_outputs_max_per_seq = params.n_outputs_max_per_seq == 0 ?
+             cparams.n_outputs_max : std::min(params.n_outputs_max_per_seq, cparams.n_outputs_max);
+@@ -1817,6 +1827,13 @@
+ }
+ 
+ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
++    if (const uint32_t limit = model.maximum_output_columns; limit > 0 && (ubatch.n_tokens > limit || n_outputs > limit)) {
++        LLAMA_LOG_ERROR("%s: ubatch has %u tokens and %u outputs, exceeds the output column limit (%u)\n",
++                __func__, ubatch.n_tokens, n_outputs, limit);
++        ret = GGML_STATUS_FAILED;
++        return nullptr;
++    }
++
+     if (mctx && !mctx->apply()) {
+         LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
+         ret = GGML_STATUS_FAILED;
+@@ -2997,6 +3014,11 @@
+     LLAMA_LOG_DEBUG("%s: reserving a graph for ubatch with n_tokens = %4u, n_seqs = %2u, n_outputs = %4u\n", __func__, n_tokens, n_seqs, n_outputs);
+     GGML_ASSERT(n_outputs >= 1);
+ 
++    if (const uint32_t limit = model.maximum_output_columns; limit > 0 && n_outputs > limit) {
++        LLAMA_LOG_ERROR("%s: %u outputs exceed the output column limit (%u)\n", __func__, n_outputs, limit);
++        return nullptr;
++    }
++
+     if (n_tokens % n_seqs != 0) {
+         n_tokens = ((n_tokens + (n_seqs - 1)) / n_seqs) * n_seqs; // round to next multiple of n_seqs
+         LLAMA_LOG_DEBUG("%s: making n_tokens a multiple of n_seqs - n_tokens = %u, n_seqs = %u, n_outputs = %u\n", __func__, n_tokens, n_seqs, n_outputs);
+@@ -3028,6 +3050,10 @@
+     res->reset();
+ 
+     auto * gf = model.build_graph(gparams);
++    if (!gf) {
++        this->n_outputs = save_n_outputs;
++        return nullptr;
++    }
+ 
+     // check the graph before scheduling: cross-backend copies break the producer chain that the check follows
+     if (!hadamard_verified && gf && (!model.hdmd.rot.empty() || !model.hdmd.inv.empty())) {
+@@ -4246,6 +4272,10 @@
+ }
+ 
+ void llama_context::opt_init(struct llama_model * model, struct llama_opt_params lopt_params) {
++    if (this->model.maximum_output_columns > 0) {
++        LLAMA_LOG_ERROR("%s: training requires ordinary output weight placement\n", __func__);
++        return;
++    }
+     GGML_ASSERT(!opt_ctx);
+     model->hparams.n_ctx_train = lopt_params.n_ctx_train > 0 ? lopt_params.n_ctx_train : n_ctx();
+     const uint32_t n_batch     = std::min(this->n_batch(),  model->hparams.n_ctx_train);
+@@ -4424,6 +4454,10 @@
+         int64_t                   idata_split,
+         ggml_opt_epoch_callback   callback_train,
+         ggml_opt_epoch_callback   callback_eval) {
++    if (model.maximum_output_columns > 0) {
++        LLAMA_LOG_ERROR("%s: training requires ordinary output weight placement\n", __func__);
++        return;
++    }
+     const uint32_t n_ctx    = this->n_ctx();
+     const uint32_t n_batch  = std::min(cparams.n_batch,  n_ctx);
+     const uint32_t n_ubatch = std::min(cparams.n_ubatch, n_batch);
+@@ -4664,7 +4698,7 @@
+                 api->exchange(previous);
+             }
+         }
+-    } storage(model->optional_expert_device);
++    } storage(model->optional_storage_device);
+     try {
+         auto * ctx = new llama_context(*model, params, storage.api ? &storage.current : nullptr);
+         const auto & cparams = ctx->get_cparams();
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -1014,7 +1014,8 @@
+ // checks if the weight tensor can be used with the specified buffer type and device
+ static bool weight_buft_supported(const llama_hparams & hparams, ggml_tensor * w, const ggml_tensor * scale_meta, ggml_op op,
+                                   ggml_backend_buffer_type_t buft, ggml_backend_dev_t dev,
+-                                  llama_expert_storage_map * expert_storage) {
++                                  llama_expert_storage_map * expert_storage,
++                                  llama_model_loader::bounded_output_placement * bounded_output) {
+     GGML_ASSERT(w != nullptr);
+ 
+     if (op == GGML_OP_NONE) {
+@@ -1157,14 +1158,21 @@
+     ggml_backend_buffer_ptr probe(ggml_backend_buft_alloc_buffer(buft, 0));
+     w->buffer = probe.get();
+     const bool op_supported = ggml_backend_dev_supports_op(dev, op_tensor);
++    const bool try_bounded_output = bounded_output &&
++        buft == ggml_backend_dev_buffer_type(dev) && buft != ggml_backend_dev_host_buffer_type(dev) &&
++        ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_CPU;
+     const ggml_webgpu_expert_storage_v1 * optional = nullptr;
+-    if (!op_supported && expert_storage && op == GGML_OP_MUL_MAT_ID) {
++    if (!op_supported && expert_storage && (op == GGML_OP_MUL_MAT_ID || try_bounded_output)) {
+         if (auto * reg = ggml_backend_dev_backend_reg(dev)) {
+             const auto get = reinterpret_cast<ggml_webgpu_get_expert_storage_v1_t>(
+                 ggml_backend_reg_get_proc_address(reg, GGML_WEBGPU_EXPERT_STORAGE_V1));
+             if (get) {
+                 const auto * api = get();
+-                if (api->supports(dev, op_tensor)) {
++                if (try_bounded_output) {
++                    auto * b = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, w->ne[0], bounded_output->maximum_columns);
++                    op_tensor = ggml_mul_mat(ctx, w, b);
++                }
++                if (api && api->supports(dev, op_tensor)) {
+                     optional = api;
+                 }
+             }
+@@ -1173,18 +1181,22 @@
+     w->buffer = nullptr;
+     if (optional) {
+         expert_storage->try_emplace(buft, optional);
++        if (try_bounded_output) {
++            bounded_output->selected_buft = buft;
++        }
+     }
+     return op_supported || optional;
+ }
+ 
+ // find the first buffer type in the list that can use the tensor
+ static ggml_backend_buffer_type_t select_weight_buft(const llama_hparams & hparams, ggml_tensor * tensor, const ggml_tensor * scale_meta, ggml_op op,
+-                                                     const buft_list_t * buft_list, llama_expert_storage_map * expert_storage) {
++                                                     const buft_list_t * buft_list, llama_expert_storage_map * expert_storage,
++                                                     llama_model_loader::bounded_output_placement * bounded_output = nullptr) {
+     GGML_ASSERT(!buft_list->empty());
+     for (const auto & cur : *buft_list) {
+         ggml_backend_dev_t cur_dev = cur.first;
+         ggml_backend_buffer_type_t cur_buft = cur.second;
+-        if (weight_buft_supported(hparams, tensor, scale_meta, op, cur_buft, cur_dev, expert_storage)) {
++        if (weight_buft_supported(hparams, tensor, scale_meta, op, cur_buft, cur_dev, expert_storage, bounded_output)) {
+             return cur_buft;
+         }
+     }
+@@ -1402,6 +1414,7 @@
+         }
+ 
+         ggml_backend_buffer_type_t buft = nullptr;
++        bool placement_overridden = false;
+ 
+         // check overrides
+         if (tensor_buft_overrides) {
+@@ -1409,6 +1422,7 @@
+             for (const auto * overrides = tensor_buft_overrides; overrides->pattern != nullptr; ++overrides) {
+                 std::regex pattern(overrides->pattern);
+                 if (std::regex_search(tensor_name, pattern)) {
++                    placement_overridden = true;
+                     if (overrides->buft == ggml_backend_cpu_buffer_type()) {
+                         // when overriding to a CPU buffer, consider the extra buffer types
+                         buft = select_weight_buft(hparams, t_meta, scale_meta, op, buft_list_cpu, nullptr);
+@@ -1432,8 +1446,21 @@
+         }
+ 
+         if (!buft) {
++            bounded_output_placement * output_probe = nullptr;
++            // The Qwen35 decoder gathers the requested rows before the output projection.
++            if (bounded_output.maximum_columns > 0 && !files.empty() && !placement_overridden &&
++                    tn.arch == LLM_ARCH_QWEN35 && !load_mtp &&
++                    tn.tensor == LLM_TENSOR_OUTPUT && is_matmul_weight && op == GGML_OP_MUL_MAT &&
++                    !(flags & (TENSOR_DUPLICATED | TENSOR_ALLOW_RESHAPE)) && !scale_meta &&
++                    t_meta->type == GGML_TYPE_Q2_0 && t_meta->ne[0] == 5120 && t_meta->ne[1] == 248320 &&
++                    ggml_is_matrix(t_meta) && ggml_is_contiguous(t_meta)) {
++                const auto name = LLM_TN_IMPL(tn.arch, tn.tensor, "input_scale", tn.bid, tn.xid).str();
++                if (!get_tensor_meta(name.c_str())) {
++                    output_probe = &bounded_output;
++                }
++            }
+             buft = select_weight_buft(hparams, t_meta, scale_meta, op, buft_list,
+-                                      try_expert_storage ? &expert_storage : nullptr);
++                                      try_expert_storage ? &expert_storage : nullptr, output_probe);
+             if (!buft) {
+                 throw std::runtime_error(format("failed to find a compatible buffer type for tensor %s", tn.str().c_str()));
+             }
+diff --git a/src/llama-model-loader.h b/src/llama-model-loader.h
+--- a/src/llama-model-loader.h
++++ b/src/llama-model-loader.h
+@@ -89,6 +89,11 @@
+     bool try_expert_storage = false;
+     llama_expert_storage_map expert_storage;
+ 
++    struct bounded_output_placement {
++        uint32_t maximum_columns = 0;
++        ggml_backend_buffer_type_t selected_buft = nullptr;
++    } bounded_output;
++
+     // handle TENSOR_READ_LAZY
+     // use case: keep PLE / engrams embd tensors on disk, read them on demand
+     struct lazy_read {
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2024,7 +2024,13 @@
+             if (!buffer) {
+                 throw std::runtime_error(format("unable to allocate %s buffer", ggml_backend_buft_name(key.buft)));
+             }
+-            optional_expert_device = ggml_backend_buft_get_device(key.buft);
++            if (key.buft == ml.bounded_output.selected_buft) {
++                GGML_ASSERT(output != nullptr);
++                maximum_output_columns = ml.bounded_output.maximum_columns;
++                optional_storage_device = ggml_backend_buft_get_device(key.buft);
++            } else if (maximum_output_columns == 0) {
++                optional_storage_device = ggml_backend_buft_get_device(key.buft);
++            }
+             checked_buffers.emplace(context.get(), std::move(buffer));
+         }
+     }
+@@ -3684,7 +3690,21 @@
+ 
+     llm->res->set_outputs(params);
+ 
+-    return llm->res->get_gf();
++    auto * gf = llm->res->get_gf();
++    if (maximum_output_columns > 0) {
++        for (int i = 0; i < ggml_graph_n_nodes(gf); ++i) {
++            const auto * node = ggml_graph_node(gf, i);
++            if (std::find(std::begin(node->src), std::end(node->src), output) == std::end(node->src)) {
++                continue;
++            }
++            if (node->op != GGML_OP_MUL_MAT || node->src[0] != output || node->ne[1] > maximum_output_columns ||
++                    !ggml_backend_dev_supports_op(optional_storage_device, node)) {
++                LLAMA_LOG_ERROR("%s: unsupported use of the bounded output weight in %s\n", __func__, node->name);
++                return nullptr;
++            }
++        }
++    }
++    return gf;
+ }
+ 
+ 
+diff --git a/src/llama-model.h b/src/llama-model.h
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -812,8 +812,9 @@
+ };
+ 
+ struct llama_model {
+-    // Only file loads that promoted oversized banks require checked context allocations.
+-    ggml_backend_dev_t optional_expert_device = nullptr;
++    // Only file loads that promoted weights require checked context allocations.
++    ggml_backend_dev_t optional_storage_device = nullptr;
++    uint32_t maximum_output_columns = 0;
+     llm_type type = LLM_TYPE_UNKNOWN;
+     llm_arch arch = LLM_ARCH_UNKNOWN;
+ 
+diff --git a/src/llama.cpp b/src/llama.cpp
+--- a/src/llama.cpp
++++ b/src/llama.cpp
+@@ -322,5 +322,5 @@
+ // An exhausted optional WebGPU allocation has its own retryable status.
+ static std::pair<int, llama_model *> llama_model_load(struct gguf_context * metadata, llama_model_set_tensor_data_t set_tensor_data, void * set_tensor_data_ud,
+         const std::string & fname, std::vector<std::string> & splits, FILE * file, llama_model_params & params,
+-        bool try_expert_storage) {
++        bool try_expert_storage, uint32_t maximum_output_columns) {
+     try {
+@@ -332,6 +332,7 @@
+ 
+         ml.lazy.mode = params.lazy_mode;
+         ml.try_expert_storage = try_expert_storage;
++        ml.bounded_output.maximum_columns = maximum_output_columns;
+ 
+         ml.print_info();
+         std::unique_ptr<llama_model> model_ptr(llama_model_create(ml, params));
+@@ -402,7 +403,8 @@
+         std::vector<std::string> & splits,
+         FILE * file,
+         struct llama_model_params params,
+-        bool allow_optional_expert_storage = true) {
++        bool allow_optional_expert_storage = true,
++        uint32_t maximum_output_columns = 0) {
+     {
+         int n_sources_defined = 0;
+         if (metadata != nullptr) {
+@@ -447,15 +449,15 @@
+     // Memory-fit probes estimate ordinary placement without making allocations.
+     const bool try_expert_storage = allow_optional_expert_storage && !path_model.empty() && !params.no_alloc;
+     auto [status, model] = llama_model_load(metadata, set_tensor_data, set_tensor_data_ud, path_model, splits, file,
+-                                           params, try_expert_storage);
++                                           params, try_expert_storage, try_expert_storage ? maximum_output_columns : 0);
+     if (status == llama_model_load_optional_storage_oom) {
+         // The first model and its provisional buffers have already unwound.
+         // Reopen the same files with the ordinary placement policy.
+         try {
+             if (params.progress_callback(0.0f, params.progress_callback_user_data)) {
+-                LLAMA_LOG_WARN("%s: insufficient WebGPU memory for optional expert weights; retrying model load\n", __func__);
++                LLAMA_LOG_WARN("%s: insufficient WebGPU memory for optional weights; retrying model load\n", __func__);
+                 const auto retry = llama_model_load(metadata, set_tensor_data, set_tensor_data_ud, path_model, splits, file,
+-                                                    params, false);
++                                                    params, false, 0);
+                 status = retry.first;
+                 model = retry.second;
+             } else {
+@@ -507,7 +509,8 @@
+         const char ** paths,
+         size_t n_paths,
+         struct llama_model_params params,
+-        bool allow_optional_expert_storage) {
++        bool allow_optional_expert_storage,
++        uint32_t maximum_output_columns = 0) {
+     std::vector<std::string> splits;
+     if (n_paths == 0) {
+         LLAMA_LOG_ERROR("%s: list of splits is empty\n", __func__);
+@@ -518,7 +521,7 @@
+         splits.push_back(paths[i]);
+     }
+     return llama_model_load_from_file_impl(nullptr, nullptr, nullptr, splits.front(), splits, /*file*/ nullptr, params,
+-                                           allow_optional_expert_storage);
++                                           allow_optional_expert_storage, maximum_output_columns);
+ }
+ 
+ struct llama_model * llama_model_load_from_splits(
+@@ -528,23 +531,41 @@
+     return llama_model_load_explicit_splits(paths, n_paths, params, true);
+ }
+ 
+-struct llama_model * llama_model_load_without_optional_expert_storage(
++static struct llama_model * llama_model_load_path_list(
+         const char ** paths,
+         size_t n_paths,
+-        const struct llama_model_params * params) {
++        const struct llama_model_params * params,
++        bool allow_optional_expert_storage,
++        uint32_t maximum_output_columns) {
+     if (!paths || !params || n_paths == 0) {
+         return nullptr;
+     }
+     if (n_paths == 1 && paths[0]) {
+         std::vector<std::string> splits;
+-        return llama_model_load_from_file_impl(nullptr, nullptr, nullptr, paths[0], splits, /*file*/ nullptr, *params, false);
++        return llama_model_load_from_file_impl(nullptr, nullptr, nullptr, paths[0], splits, /*file*/ nullptr, *params,
++                                               allow_optional_expert_storage, maximum_output_columns);
+     }
+     for (size_t i = 0; i < n_paths; ++i) {
+         if (!paths[i]) {
+             return nullptr;
+         }
+     }
+-    return llama_model_load_explicit_splits(paths, n_paths, *params, false);
++    return llama_model_load_explicit_splits(paths, n_paths, *params, allow_optional_expert_storage, maximum_output_columns);
++}
++
++struct llama_model * llama_model_load_with_output_limit(
++        const char ** paths,
++        size_t n_paths,
++        const struct llama_model_params * params,
++        uint32_t maximum_output_columns) {
++    return llama_model_load_path_list(paths, n_paths, params, true, maximum_output_columns);
++}
++
++struct llama_model * llama_model_load_without_optional_expert_storage(
++        const char ** paths,
++        size_t n_paths,
++        const struct llama_model_params * params) {
++    return llama_model_load_path_list(paths, n_paths, params, false, 0);
+ }
+ 
+ struct llama_model * llama_model_load_from_file_ptr(FILE * file, struct llama_model_params params) {

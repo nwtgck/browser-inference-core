@@ -1,0 +1,71 @@
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -1404,67 +1404,65 @@
+ #ifdef MUL_ACC_IQ3_XXS
+ #define BLOCK_SIZE 256
+ #define BLOCK_SIZE_BYTES 98
+ #define THREADS_PER_BLOCK 16
+ fn accumulate_vec_dot(thread_id: u32, row_base: u32, src0_batch_offset: u32, src1_idx_base: u32) -> array<array<f32, OUTPUTS_PER_WG>, NUM_COLS> {
+     var acc: array<array<f32, OUTPUTS_PER_WG>, NUM_COLS>;
+ 
+     let tid = thread_id % THREADS_PER_BLOCK;
+     let block_group = thread_id / THREADS_PER_BLOCK;
+     let num_block_groups: u32 = WG_SIZE / THREADS_PER_BLOCK;
+ 
+     let sub_blk = tid / 2u;
+     let half    = tid % 2u;
+     let slot0   = half * 2u;
+     let y_offset = sub_blk * 32u + slot0 * 8u;
+ 
+     let num_blocks = params.k / BLOCK_SIZE;
+ 
+     for (var block = block_group; block < num_blocks; block += num_block_groups) {
+         let x_base = src1_idx_base + block * BLOCK_SIZE + y_offset;
+         var x_block: array<array<f32, 16>, NUM_COLS>;
+         for (var col = 0u; col < NUM_COLS;col += 1) {
+             for (var i = 0u; i < 16u; i++) {
+                 x_block[col][i] = f32(SRC1[x_base + col * params.stride_11 + i]);
+             }
+         }
+         for (var row = 0u; row < OUTPUTS_PER_WG; row++) {
+             let output_row = row_base + row;
+             if (output_row < params.m) {
+                 let block_byte_base = (src0_batch_offset + output_row * params.stride_01 + block) * BLOCK_SIZE_BYTES;
+                 let d = f32(load_f16_at_src0(block_byte_base));
+-                let qs_lo = load_u32_at_src0(block_byte_base + 2u + sub_blk * 8u);
+-                let qs_hi = load_u32_at_src0(block_byte_base + 2u + sub_blk * 8u + 4u);
++                let qs_word = load_u32_at_src0(block_byte_base + 2u + sub_blk * 8u + half * 4u);
+                 let aux = load_u32_at_src0(block_byte_base + 66u + sub_blk * 4u);
+                 let ls = aux >> 28u;
+                 let db = d * (0.5 + f32(ls)) * 0.5;
+ 
+                 for (var col = 0u;col < NUM_COLS;col += 1) {
+                     var row_sum = 0.0;
+                     for (var ll = 0u; ll < 2u; ll++) {
+                         let l = slot0 + ll;
+-                        let qs_word = select(qs_hi, qs_lo, l < 2u);
+                         let byte_pos = (l % 2u) * 2u;
+                         let grid_idx_0 = (qs_word >> (byte_pos * 8u)) & 0xFFu;
+                         let grid_idx_1 = (qs_word >> ((byte_pos + 1u) * 8u)) & 0xFFu;
+                         let signs_idx = (aux >> (7u * l)) & 0x7Fu;
+                         let signs = (ksigns_iq2xs[signs_idx / 4u] >> ((signs_idx % 4u) * 8u)) & 0xFFu;
+                         let grid1 = iq3xxs_grid[grid_idx_0];
+                         let grid2 = iq3xxs_grid[grid_idx_1];
+                         for (var j = 0u; j < 4u; j++) {
+                             let b1 = f32((grid1 >> (j * 8u)) & 0xFFu);
+                             let b2 = f32((grid2 >> (j * 8u)) & 0xFFu);
+                             let s1 = select(1.0, -1.0, ((signs >> j) & 1u) != 0u);
+                             let s2 = select(1.0, -1.0, ((signs >> (j + 4u)) & 1u) != 0u);
+                             row_sum += db * b1 * s1 * x_block[col][ll * 8u + j];
+                             row_sum += db * b2 * s2 * x_block[col][ll * 8u + j + 4u];
+                         }
+                     }
+                     acc[col][row] += row_sum;
+                 }
+             }
+         }
+     }
+ 
+     return acc;
+ }
+ #endif

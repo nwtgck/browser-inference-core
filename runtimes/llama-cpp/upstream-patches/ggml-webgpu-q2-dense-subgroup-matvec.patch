@@ -1,6 +1,6 @@
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -488,6 +488,34 @@
+@@ -488,6 +488,35 @@
          context.min_subgroup_size == 0 || context.min_subgroup_size >= context.max_subgroup_size ||
          context.min_subgroup_size > 16 || context.max_subgroup_size < 16) { return 0; }
      return ggml_webgpu_q4_matvec_subgroup_eligible(context, use_mmvq, src_overlap) ? 16 : 0;
@@ -23,7 +23,8 @@
 +    }
 +    const int64_t k = a->ne[0];
 +    const int64_t m = a->ne[1];
-+    if (!((k == 5120 && m == 17408) || ((k == 6144 || k == 17408) && m == 5120))) {
++    if (!((k == 5120 && (m == 6144 || m == 10240 || m == 12288 || m == 17408 || m == 248320)) ||
++          ((k == 6144 || k == 17408) && m == 5120))) {
 +        return 0;
 +    }
 +    for (const auto * t : {a, x, dst}) {
@@ -35,7 +36,7 @@
  }
  
  
-@@ -2996,6 +3024,9 @@
+@@ -2996,6 +3025,9 @@
          if (!key.subgroup_size) {
              key.subgroup_size = ggml_webgpu_q6_matvec_subgroup_size(context, key.use_mmvq, src_overlap);
          }

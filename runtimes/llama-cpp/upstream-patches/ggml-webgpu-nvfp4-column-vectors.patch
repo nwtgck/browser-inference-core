@@ -1,0 +1,100 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2128,6 +2128,7 @@
+     bool      activation_vec4;
+     bool      iq3_stream_columns;
+     bool      nvfp4_stream_columns;
++    bool      nvfp4_column_vectors;
+     bool      iq4_stream_row_pairs;
+     bool      prefill_row_vectors;
+ 
+@@ -2139,6 +2140,7 @@
+                extra_weight_bindings == other.extra_weight_bindings && iq4_paired_half == other.iq4_paired_half &&
+                activation_vec4 == other.activation_vec4 && iq3_stream_columns == other.iq3_stream_columns &&
+                nvfp4_stream_columns == other.nvfp4_stream_columns &&
++               nvfp4_column_vectors == other.nvfp4_column_vectors &&
+                iq4_stream_row_pairs == other.iq4_stream_row_pairs && prefill_row_vectors == other.prefill_row_vectors;
+     }
+ };
+@@ -2161,6 +2163,7 @@
+         ggml_webgpu_hash_combine(seed, key.activation_vec4);
+         ggml_webgpu_hash_combine(seed, key.iq3_stream_columns);
+         ggml_webgpu_hash_combine(seed, key.nvfp4_stream_columns);
++        ggml_webgpu_hash_combine(seed, key.nvfp4_column_vectors);
+         ggml_webgpu_hash_combine(seed, key.iq4_stream_row_pairs);
+         ggml_webgpu_hash_combine(seed, key.prefill_row_vectors);
+         return seed;
+@@ -4924,6 +4927,11 @@
+                 };
+                 if (fits(double_row_tile_m)) {
+                     key.tile_m = double_row_tile_m;
++                    // Keep the existing F32 accumulation and assign the four
++                    // columns of each invocation to one register vector.
++                    key.nvfp4_column_vectors = key.src0_type == GGML_TYPE_NVFP4 && key.f32_accumulator &&
++                        context.indexed_src1_vec4_aligned && k == 2304 && m == 2304 && tokens == 128 &&
++                        context.src1->ne[1] == 1;
+                 } else if (key.tile_k == wide_tile_k) {
+                     for (const uint32_t tile_m : {12u, 10u}) {
+                         if (fits(tile_m)) {
+@@ -5191,6 +5199,11 @@
+             defines.push_back("BICORE_NVFP4_STREAM_COLUMNS");
+             variant += "_nvfp4_stream4";
+         }
++        if (key.nvfp4_column_vectors) {
++            static_assert(WEBGPU_MUL_MAT_TILE_N == 4);
++            defines.push_back("BICORE_NVFP4_COLUMN_VECTORS");
++            variant += "_nvfp4_columns4";
++        }
+         if (key.iq4_stream_row_pairs) {
+             defines.push_back("BICORE_IQ4_STREAM_ROW_PAIRS");
+             variant += "_iq4_stream_row_pairs";
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+@@ -14,6 +14,10 @@
+ #ifdef BICORE_INDEXED_ROW_VECTORS
+ fn store_val(acc: array<array<vec4<f16>, TILE_M / 4u>, TILE_N>, tn: u32, tm: u32) -> f32 {
+     return f32(acc[tn][tm / 4u][tm % 4u]);
++}
++#elif defined(BICORE_NVFP4_COLUMN_VECTORS)
++fn store_val(acc: array<vec4<f32>, TILE_M>, tn: u32, tm: u32) -> f32 {
++    return acc[tm][tn];
+ }
+ #elif defined(VEC)
+ fn store_val(acc: array<array<MUL_MAT_ID_ACC_TYPE, TILE_M>, TILE_N>, tn: u32, tm: u32) -> vec4<f32> {
+@@ -504,6 +508,8 @@
+ 
+ #ifdef BICORE_INDEXED_ROW_VECTORS
+     var acc: array<array<vec4<f16>, TILE_M / 4u>, TILE_N>;
++#elif defined(BICORE_NVFP4_COLUMN_VECTORS)
++    var acc: array<vec4<f32>, TILE_M>;
+ #else
+     var acc: array<array<MUL_MAT_ID_ACC_TYPE, TILE_M>, TILE_N>;
+ #endif
+@@ -622,6 +628,17 @@
+                     let src0_idx = k_inner + src0_m * TILE_K;
+                     src0_tile[tm] = shmem[src0_idx];
+                 }
++#ifdef BICORE_NVFP4_COLUMN_VECTORS
++                let src1_idx = local_n * TILE_N * TILE_K + k_inner;
++                let inputs = vec4<f32>(
++                    f32(shmem[TILE_SRC0_SHMEM + src1_idx]),
++                    f32(shmem[TILE_SRC0_SHMEM + src1_idx + TILE_K]),
++                    f32(shmem[TILE_SRC0_SHMEM + src1_idx + TILE_K * 2u]),
++                    f32(shmem[TILE_SRC0_SHMEM + src1_idx + TILE_K * 3u]));
++                for (var tm = 0u; tm < TILE_M; tm++) {
++                    acc[tm] += vec4<f32>(f32(src0_tile[tm])) * inputs;
++                }
++#else
+                 for (var tn = 0u; tn < TILE_N; tn++) {
+                     let src1_n = local_n * TILE_N + tn;
+                     let src1_idx = src1_n * TILE_K + k_inner;
+@@ -634,6 +651,7 @@
+ #endif
+                     }
+                 }
++#endif
+             }
+ #endif
+         }

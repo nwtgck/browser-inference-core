@@ -1,12 +1,17 @@
+#define GGML_WEBGPU_TEST_IQ3S_PREFILL_ASYNC
 #include "support/webgpu-recorder.hpp"
 #include "ggml-backend.cpp"
 #include "ggml-webgpu.cpp"
 #include "support/provider-context.hpp"
 #include "support/transfer-backend.hpp"
 #include "cases/scheduler.hpp"
+#include "cases/split-batch-readback.hpp"
 #include "cases/fusion.hpp"
 #include "cases/raw-view-fusions.hpp"
 #include "cases/indexed-decode.hpp"
+#include "cases/indexed-iq3s-coacc.hpp"
+#include "cases/indexed-iq3s-hybrid.hpp"
+#include "cases/indexed-iq3s-hybrid-topology.hpp"
 #include "cases/indexed-live-grid.hpp"
 #include "cases/indexed-q2.hpp"
 #include "cases/indexed-weight-windows.hpp"
@@ -19,6 +24,9 @@
 #include "cases/loop-controller.hpp"
 #include "cases/dense-q4-swiglu.hpp"
 #include "cases/q4-geglu.hpp"
+#include "cases/q4-prefill-geglu.hpp"
+#include "cases/relative-bias.hpp"
+#include "cases/router-sigmoid-bias-sort.hpp"
 #include "cases/rms-scale-mul.hpp"
 #include "cases/rms-mul-add.hpp"
 #include "cases/q8-sigmoid-mul.hpp"
@@ -31,9 +39,13 @@
 
 int main() {
     transfer_cases::all();
+    split_batch_cases::all();
     fusion_cases::all();
     raw_view_fusion_cases::all();
     indexed_decode_cases::all();
+    indexed_iq3s_coacc_cases::all();
+    indexed_iq3s_hybrid_cases::all();
+    indexed_iq3s_hybrid_topology::all();
     indexed_live_grid_cases::all();
     indexed_q2_cases::all();
     indexed_weight_window_cases::all();
@@ -46,6 +58,9 @@ int main() {
     loop_controller_cases::all();
     dense_q4_swiglu_cases::all();
     q4_geglu_cases::all();
+    q4_prefill_geglu_cases::all();
+    relative_bias_cases::all();
+    router_sigmoid_bias_sort_cases::all();
     rms_scale_mul_cases::all();
     rms_mul_add_cases::all({});
     q8_sigmoid_mul_cases::all();

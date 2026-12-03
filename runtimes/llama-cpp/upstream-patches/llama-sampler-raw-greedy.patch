@@ -1,0 +1,103 @@
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -23,6 +23,10 @@
+ #include <unordered_set>
+ #include <stdexcept>
+ 
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++#include <wasm_simd128.h>
++#endif
++
+ // the ring buffer works similarly to std::deque, but with a fixed capacity
+ template<typename T>
+ struct ring_buffer {
+@@ -895,6 +899,8 @@
+     return chain->n_nodes;
+ }
+ 
++static llama_token llama_sampler_try_raw_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab);
++
+ llama_token llama_sampler_sample(struct llama_sampler * smpl, struct llama_context * ctx, int32_t idx) {
+     // Settle all backends and evaluation metrics once before reading host outputs.
+     ctx->synchronize();
+@@ -944,6 +950,11 @@
+     } else {
+         const auto * logits = ctx->get_logits_ith(idx);
+         GGML_ASSERT(logits != nullptr);
++        const llama_token greedy_token = llama_sampler_try_raw_greedy(smpl, logits, n_vocab);
++        if (greedy_token != LLAMA_TOKEN_NULL) {
++            llama_sampler_accept(smpl, greedy_token);
++            return greedy_token;
++        }
+         cur.resize(n_vocab);
+         for (llama_token token_id = 0; token_id < n_vocab; token_id++) {
+             cur[token_id] = llama_token_data{token_id, logits[token_id], 0.0f};
+@@ -1116,6 +1127,68 @@
+     /* .copy_state        = */ llama_sampler_backend_copy_state<llama_sampler_greedy>,
+ };
+ 
++static llama_token llama_sampler_greedy_raw(const float * logits, size_t n_vocab) {
++    size_t i = 1;
++    llama_token best_token = 0;
++    float best_logit = logits[0];
++
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++    // Each lane starts at token 0, so a NaN at token 0 prevents any replacement.
++    v128_t best_logits = wasm_f32x4_splat(best_logit);
++    v128_t best_tokens = wasm_i32x4_splat(0);
++    v128_t tokens = wasm_i32x4_make(1, 2, 3, 4);
++    for (; i + 4 <= n_vocab; i += 4) {
++        const v128_t values = wasm_v128_load(logits + i);
++        const v128_t greater = wasm_f32x4_gt(values, best_logits);
++        best_logits = wasm_v128_bitselect(values, best_logits, greater);
++        best_tokens = wasm_v128_bitselect(tokens, best_tokens, greater);
++        tokens = wasm_i32x4_add(tokens, wasm_i32x4_splat(4));
++    }
++
++    float lane_logits[4];
++    llama_token lane_ids[4];
++    wasm_v128_store(lane_logits, best_logits);
++    wasm_v128_store(lane_ids, best_tokens);
++    for (int lane = 0; lane < 4; ++lane) {
++        if (lane_logits[lane] > best_logit || (lane_logits[lane] == best_logit && lane_ids[lane] < best_token)) {
++            best_logit = lane_logits[lane];
++            best_token = lane_ids[lane];
++        }
++    }
++#endif
++
++    for (; i < n_vocab; ++i) {
++        if (logits[i] > best_logit) {
++            best_logit = logits[i];
++            best_token = (llama_token) i;
++        }
++    }
++    return best_token;
++}
++
++static llama_token llama_sampler_try_raw_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab) {
++    if (n_vocab <= 0) {
++        return LLAMA_TOKEN_NULL;
++    }
++
++    if (smpl->iface == &llama_sampler_greedy_i) {
++        return llama_sampler_greedy_raw(logits, n_vocab);
++    }
++
++    if (smpl->iface == &llama_sampler_chain_i) {
++        auto * chain = (llama_sampler_chain *) smpl->ctx;
++        if (chain->samplers.size() == 1) {
++            const auto & entry = chain->samplers.front();
++            if (entry.ptr->iface == &llama_sampler_greedy_i && !(chain->is_init && entry.is_backend)) {
++                time_meas tm(chain->t_sample_us, chain->params.no_perf);
++                return llama_sampler_greedy_raw(logits, n_vocab);
++            }
++        }
++    }
++
++    return LLAMA_TOKEN_NULL;
++}
++
+ struct llama_sampler * llama_sampler_init_greedy() {
+     return llama_sampler_init(
+         /* .iface = */ &llama_sampler_greedy_i,

@@ -135,8 +135,10 @@ static int run_q8_short_cases(int argc, char ** argv) {
                 "factory F16 exclusion");
         b.type = GGML_TYPE_F32;
         a.type = GGML_TYPE_Q5_1;
-        require(static_cast<ggml_webgpu_mul_mat_vec_shader_decisions *>(get(320).context.get())->wg_size == 256,
-                "factory other quant exclusion");
+        const auto q5 = get(320);
+        require(static_cast<ggml_webgpu_mul_mat_vec_shader_decisions *>(q5.context.get())->wg_size == 64 &&
+                    q5.pipeline.Get() != p64.pipeline.Get(),
+                "upstream Q5 row sizing is independent of Q8");
         a.type = GGML_TYPE_Q8_0;
         require(get(320).pipeline.Get()->id == p64.pipeline.Get()->id, "type fallback must not pollute Q8 cache");
         for (const uint32_t sg : {16u, 32u}) {
@@ -151,7 +153,24 @@ static int run_q8_short_cases(int argc, char ** argv) {
             require(production_dispatch(c, 65535, false, true, 34) == grid, "short independent production grid");
             require(get(2560, 2560).pipeline.Get() == independent.pipeline.Get(), "reuse the existing long-K shader");
             require(get(640, 2561).pipeline.Get() == p128.pipeline.Get(), "other row counts keep the cooperative path");
-            require(get(320).pipeline.Get() == p64.pipeline.Get(), "K320 keeps the cooperative path");
+            const auto short_wide = get(320);
+            const auto & wide_decision =
+                *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(short_wide.context.get());
+            const uint32_t wide_rows = 8 * 128 / sg;
+            require(wide_decision.wg_size == 128 && wide_decision.logical_subgroup_size == sg &&
+                        wide_decision.outputs_per_wg == wide_rows && wide_decision.q8_rows_per_tile == 8 &&
+                        short_wide.pipeline.Get() != independent.pipeline.Get(),
+                    "short wide projection has its own eight-row subgroup pipeline");
+            const std::array<uint32_t, 2> wide_grid{10240 / wide_rows, 1};
+            require(production_dispatch(c, 65535, false, true, 34) == wide_grid, "short wide production grid");
+            c.min_subgroup_size = 8;
+            require(get(320).pipeline.Get() == short_wide.pipeline.Get() &&
+                        production_dispatch(c, 65535, false, true, 34) == wide_grid,
+                    "short wide projection accepts portable subgroup width");
+            c.min_subgroup_size = 4;
+            require(get(320).pipeline.Get() == p64.pipeline.Get(), "short wide subgroup lower bound");
+            c.min_subgroup_size = sg;
+            require(get(320, 10241).pipeline.Get() == p64.pipeline.Get(), "short wide output shape guard");
             c.max_subgroup_size = sg * 2;
             require(get(640, 2560).pipeline.Get() == p128.pipeline.Get(), "variable width keeps the cooperative path");
             c.max_subgroup_size = sg;
@@ -167,6 +186,50 @@ static int run_q8_short_cases(int argc, char ** argv) {
                 std::filesystem::create_directories(argv[1]);
                 std::ofstream(std::filesystem::path(argv[1]) / ("q8-independent-sg" + std::to_string(sg) + ".wgsl"))
                     << independent.pipeline.Get()->code;
+            }
+        }
+        for (const uint32_t sg : {16u, 32u}) {
+            c.min_subgroup_size = c.max_subgroup_size = sg;
+            const auto narrow = get(10240, 320);
+            const auto & decision =
+                *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(narrow.context.get());
+            require(decision.wg_size == sg && decision.logical_subgroup_size == sg && decision.outputs_per_wg == 4,
+                    "narrow projection uses one subgroup for four rows");
+            require(narrow.pipeline.Get()->code.find("@workgroup_size(" + std::to_string(sg) + ")") !=
+                        std::string::npos,
+                    "compiled narrow workgroup size differs from decision");
+            require(narrow.name ==
+                        "mul_mat_vec_q8_0_f32_independent_sg" + std::to_string(sg) + "_wg" + std::to_string(sg),
+                    "narrow projection profile label");
+            require(get(2560, 2560).pipeline.Get() != narrow.pipeline.Get(),
+                    "distinct narrow and wide subgroup pipelines");
+            for (const auto [k, m] : {std::pair{10240, 320}, {2560, 640}, {2560, 512}}) {
+                require(get(k, m).pipeline.Get() == narrow.pipeline.Get(), "reuse narrow projection pipeline");
+                const std::array<uint32_t, 2> grid{static_cast<uint32_t>(m / 4), 1};
+                require(production_dispatch(c, 65535, false, true, 34) == grid, "narrow projection production grid");
+                require(get(k, m + 1).pipeline.Get() == p256.pipeline.Get(),
+                        "adjacent rows retain the cooperative path");
+                require(get(k - 32, m).pipeline.Get() == p256.pipeline.Get(),
+                        "adjacent K retains the cooperative path");
+                require(get(k, m, 1, true).pipeline.Get() != narrow.pipeline.Get(), "shared binding retains fallback");
+                require(get(k, m, 2).pipeline.Get() != narrow.pipeline.Get(), "extra input column retains fallback");
+                c.max_subgroup_size = sg * 2;
+                c.subgroup_size_control_enabled = true;
+                require(get(k, m).pipeline.Get() == p256.pipeline.Get(),
+                        "variable subgroup retains the cooperative path");
+                c.subgroup_size_control_enabled = false;
+                c.max_subgroup_size = sg;
+                a.ne[2] = b.ne[2] = dst.ne[2] = 2;
+                require(get(k, m).pipeline.Get() == p256.pipeline.Get(), "extra batch retains the cooperative path");
+                a.ne[2] = b.ne[2] = dst.ne[2] = 1;
+                require(ggml_webgpu_q8_matvec_subgroup_size(c, true, false) == 0, "integer dot retains fallback");
+                c.matvec_epilogue = ggml_webgpu_shader_lib_context::matvec_post_op::q8_sigmoid_mul;
+                require(ggml_webgpu_q8_matvec_subgroup_size(c, false, false) == 0, "fused epilogue retains fallback");
+                c.matvec_epilogue = ggml_webgpu_shader_lib_context::matvec_post_op::none;
+            }
+            if (argc == 2) {
+                std::ofstream(std::filesystem::path(argv[1]) / ("q8-narrow-sg" + std::to_string(sg) + ".wgsl"))
+                    << narrow.pipeline.Get()->code;
             }
         }
         c.vendor = "nvidia";

@@ -28,7 +28,7 @@
          const int64_t m = context.dst->ne[0];
          const int64_t n = context.dst->ne[1];
 +        constexpr uint32_t packed_tile_k = 64;
-+        const bool packed_small_shape = key.small_m_tile == 4 && k == 10240;
++        const bool packed_small_shape = key.small_m_tile == 4 && m == 4 && k == 10240;
 +        const bool packed_standard_shape = (k == 4608 && m == 64) || (k == 2304 && m == 128) ||
 +            (k == 2048 && m == 256) || (k == 2560 && (m == 48 || m == 512)) || (k == 5120 && m == 48);
 +        constexpr uint32_t packed_standard_rows =

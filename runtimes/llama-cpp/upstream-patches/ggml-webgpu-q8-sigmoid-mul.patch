@@ -1,6 +1,7 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -5072,6 +5072,7 @@
+@@ -5260,6 +5260,7 @@
  }
  
  #include "ggml-webgpu-dense-q4-swiglu.hpp"
@@ -8,14 +9,15 @@
  
  // Returns the encoded command, or std::nullopt if the operation is a no-op
  static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
-@@ -5115,6 +5116,7 @@
+@@ -5303,6 +5304,7 @@
              return ggml_webgpu_get_rows(ctx, src0, src1, node);
          case GGML_OP_MUL_MAT:
              if (auto fused = webgpu_dense_q4_swiglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
 +            if (auto fused = webgpu_q8_sigmoid_mul::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
              if (auto fused = ggml_webgpu_f32_matvec_epilogue(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
              if (auto fused = ggml_webgpu_loop_controller(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
-             return ggml_webgpu_mul_mat(ctx, src0, src1, node);
+             return ggml_webgpu_apply_mul_mat_scale(ctx, node, ggml_webgpu_mul_mat(ctx, src0, src1, node));
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 @@ -98,7 +98,7 @@
@@ -27,7 +29,7 @@
      ggml_tensor * src0;
      ggml_tensor * src1;
      ggml_tensor * src2;
-@@ -1559,22 +1559,6 @@
+@@ -1618,22 +1618,6 @@
      uint32_t vec_size;
      bool     src_overlap = false;
  };
@@ -50,7 +52,7 @@
  
  struct ggml_webgpu_quantize_q8_pipeline_key {
      ggml_type src0_type;
-@@ -1830,6 +1814,33 @@
+@@ -1889,6 +1873,33 @@
          }
      }
      return false;
@@ -84,7 +86,7 @@
  }
  
  class ggml_webgpu_shader_lib {
-@@ -3019,10 +3030,15 @@
+@@ -3130,10 +3141,15 @@
          ggml_webgpu_optional::Attempt<webgpu_pipeline> * optional_result) {
          require_healthy_device();
          if (!ggml_webgpu_matvec_post_supported(context, key.epilogue, key.src_overlap)) { return {}; }
@@ -101,7 +103,7 @@
          auto it = mul_mat_vec_pipelines.find(key);
          if (it != mul_mat_vec_pipelines.end()) {
              return it->second;
-@@ -3180,7 +3196,16 @@
+@@ -3291,7 +3307,16 @@
          }
          defines.push_back(std::string("NUM_COLS=") + std::to_string(key.num_cols));
  
@@ -119,6 +121,7 @@
          auto processed            = preprocessor.preprocess(shader_src, defines);
          auto decisions            = std::make_shared<ggml_webgpu_mul_mat_vec_shader_decisions>();
          decisions->wg_size        = wg_size;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
 @@ -1,40 +1,18 @@
@@ -263,6 +266,7 @@
  }
  
  struct dispatch_plan {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
 --- a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
 @@ -26,13 +26,23 @@
@@ -306,6 +310,8 @@
          }
      }
  }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-q8-sigmoid-mul.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-q8-sigmoid-mul.hpp
+new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-q8-sigmoid-mul.hpp
 @@ -0,0 +1,121 @@
@@ -430,6 +436,8 @@
 +}
 +
 +}  // namespace webgpu_q8_sigmoid_mul
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp
+new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp
 @@ -0,0 +1,122 @@

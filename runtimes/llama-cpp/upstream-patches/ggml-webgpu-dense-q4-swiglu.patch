@@ -1,7 +1,7 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -4871,6 +4871,8 @@
+@@ -5059,6 +5059,8 @@
      return ggml_backend_webgpu_build(ctx, pipeline, params, entries, wg_x, wg_y);
  }
  
@@ -10,14 +10,14 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  // Returns the encoded command, or std::nullopt if the operation is a no-op
  static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
                                                             ggml_cgraph *  cgraph,
-@@ -4912,6 +4914,7 @@
+@@ -5100,6 +5102,7 @@
              if (auto fused = ggml_webgpu_router_tail(ctx, cgraph, node_idx, num_encoded_ops)) { return fused; }
              return ggml_webgpu_get_rows(ctx, src0, src1, node);
          case GGML_OP_MUL_MAT:
 +            if (auto fused = webgpu_dense_q4_swiglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
              if (auto fused = ggml_webgpu_f32_matvec_epilogue(ctx, cgraph, node_idx, num_encoded_ops)) { return fused; }
              if (auto fused = ggml_webgpu_loop_controller(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
-             return ggml_webgpu_mul_mat(ctx, src0, src1, node);
+             return ggml_webgpu_apply_mul_mat_scale(ctx, node, ggml_webgpu_mul_mat(ctx, src0, src1, node));
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
@@ -29,7 +29,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  #include "ggml-webgpu-loop-controller-shaders.hpp"
  #include "ggml-webgpu-situ-shaders.hpp"
  #include "ggml-webgpu-short-conv-residual-shaders.hpp"
-@@ -1823,6 +1824,9 @@
+@@ -1882,6 +1883,9 @@
      using optional_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline,
          ggml_webgpu_mul_mat_vec_pipeline_key, ggml_webgpu_mul_mat_vec_pipeline_key_hash>;
      std::unique_ptr<optional_cache_type> optional_matvec;
@@ -39,7 +39,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
      pre_wgsl::Preprocessor preprocessor;
  
      std::unordered_map<uint64_t, webgpu_pipeline> router_tail_pipelines;
-@@ -2634,6 +2638,27 @@
+@@ -2699,6 +2703,27 @@
          return pipeline;
      }
  
@@ -67,7 +67,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
      webgpu_pipeline get_short_conv_state_pipeline() {
          if (!short_conv_state_pipeline.pipeline) {
              short_conv_state_pipeline = ggml_webgpu_create_pipeline(device, wgsl_short_conv_concat_state, "short_conv_concat_state_f32");
-@@ -3139,25 +3164,7 @@
+@@ -3250,25 +3275,7 @@
  
          webgpu_pipeline pipeline;
          if (optional_result) {
@@ -94,7 +94,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
              if (optional_result->outcome != ggml_webgpu_optional::Outcome::ready) { return {}; }
              pipeline = optional_result->pipeline;
          } else {
-@@ -4733,6 +4740,29 @@
+@@ -4896,6 +4903,29 @@
      }
  
    private:

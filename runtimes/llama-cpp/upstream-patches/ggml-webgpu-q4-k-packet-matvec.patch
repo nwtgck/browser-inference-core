@@ -1,0 +1,141 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1903,3 +1903,3 @@
+     enum class subgroup_mode_kind : uint32_t {
+-        legacy, requested_size, compact_bf16, single_block_q8, single_block_q4_0, f32_projection_k2304, paired_bf16, f32_gate_k4608
++        legacy, requested_size, compact_bf16, single_block_q8, single_block_q4_0, f32_projection_k2304, paired_bf16, f32_gate_k4608, packed_q4_k
+     };
+@@ -3800,2 +3800,13 @@
+         }
++        if (key.src0_type == GGML_TYPE_Q4_K && key.subgroup_size && vec4_aligned &&
++            key.epilogue == post_op::none && context.src0->ne[2] == 1 && context.src0->ne[3] == 1 &&
++            context.src1->ne[2] == 1 && context.src1->ne[3] == 1 &&
++            context.dst->ne[2] == 1 && context.dst->ne[3] == 1) {
++            const int64_t k = context.src0->ne[0];
++            const int64_t m = context.dst->ne[0];
++            if ((k == 5120 && m == 17408) || (k == 17408 && m == 5120) ||
++                (k == 4096 && m == 6656 && key.subgroup_size == 16) || ggml_webgpu_matvec_long_down_shape(context)) {
++                key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::packed_q4_k;
++            }
++        }
+         key.q6_packed_vec4 = vec4_aligned && key.src0_type == GGML_TYPE_Q6_K &&
+@@ -4075,2 +4086,4 @@
+         if (key.src0_type == GGML_TYPE_Q8_0) { outputs_per_wg = key.q8_rows_per_tile; }
++        const bool packed_q4_k = key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::packed_q4_k;
++        if (packed_q4_k) { outputs_per_wg = 8; }
+ 
+@@ -4091,2 +4104,6 @@
+             defines.push_back("Q8_SUBGROUP_WORKGROUP_SIZE=" + std::to_string(wg_size));
++            if (packed_q4_k) {
++                defines.push_back("Q4_PACKED_VEC4");
++                variant += "_packed_vec4_r8";
++            }
+             if (key.q6_packed_vec4) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2447,5 +2447,6 @@
+         (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, dst) / ggml_type_size(dst->type));
+-    // The packed Q6 matvec uses a vector binding only for F32 activations.
+-    const bool q6_vec4_input = use_mat_vec && src0->type == GGML_TYPE_Q6_K && src1->type == GGML_TYPE_F32;
+-    const bool vec4_aligned = (q6_vec4_input || ggml_webgpu_mul_mat_vec4_aligned(src0, offset_src0, true)) &&
++    // The packed Q4_K and Q6_K matvecs only vectorize the F32 activation binding.
++    const bool packed_quant_input = use_mat_vec && src1->type == GGML_TYPE_F32 &&
++                                    (src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q6_K);
++    const bool vec4_aligned = (packed_quant_input || ggml_webgpu_mul_mat_vec4_aligned(src0, offset_src0, true)) &&
+                               ggml_webgpu_mul_mat_vec4_aligned(src1, offset_src1);
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
+@@ -36,7 +36,7 @@
+ };
+ 
+ @group(0) @binding(0) var<storage, read_write> src0: array<SRC0_TYPE>;
+-#ifdef Q6_PACKED_VEC4
++#if defined(Q4_PACKED_VEC4) || defined(Q6_PACKED_VEC4)
+ @group(0) @binding(1) var<storage, read_write> src1: array<vec4<f32>>;
+ #else
+ @group(0) @binding(1) var<storage, read_write> src1: array<SRC1_TYPE>;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -750,6 +750,22 @@
+     let num_blocks = params.k / BLOCK_SIZE;
+ 
+     for (var block = block_group; block < num_blocks; block += num_block_groups) {
++#ifdef Q4_PACKED_VEC4
++        let x_word = (src1_idx_base + block * BLOCK_SIZE + y_offset) / 4u;
++        let x0 = src1[x_word];
++        let x1 = src1[x_word + 8u];
++        let x2 = src1[x_word + 32u];
++        let x3 = src1[x_word + 40u];
++        let x_x = vec4<f32>(x0.x, x1.x, x2.x, x3.x);
++        let x_y = vec4<f32>(x0.y, x1.y, x2.y, x3.y);
++        let x_z = vec4<f32>(x0.z, x1.z, x2.z, x3.z);
++        let x_w = vec4<f32>(x0.w, x1.w, x2.w, x3.w);
++        var sumx = vec4<f32>(0.0);
++        sumx += x_x;
++        sumx += x_y;
++        sumx += x_z;
++        sumx += x_w;
++#else
+         let x_base = src1_idx_base + block * BLOCK_SIZE + y_offset;
+         var x_block: array<array<f32, 16>, NUM_COLS>;
+         for (var col = 0u; col < NUM_COLS;col += 1) {
+@@ -761,14 +777,21 @@
+                 x_block[col][i + 12u] = f32(SRC1[col_base + 160u + i]);
+             }
+         }
+-
+-        for (var row = 0u; row < OUTPUTS_PER_WG; row++) {
+-            let output_row = row_base + row;
+-            if (output_row < params.m) {
+-                let block_byte_base = (src0_batch_offset + output_row * params.stride_01 + block) * BLOCK_SIZE_BYTES;
+-
++#endif
++
++        for (var row = 0u; row < OUTPUTS_PER_WG; row++) {
++            let output_row = row_base + row;
++            if (output_row < params.m) {
++                let block_byte_base = (src0_batch_offset + output_row * params.stride_01 + block) * BLOCK_SIZE_BYTES;
++
++#ifdef Q4_PACKED_VEC4
++                let half_scales = unpack2x16float(src0[block_byte_base / 4u]);
++                let d = f32(f16(half_scales.x));
++                let dmin = f32(f16(half_scales.y));
++#else
+                 let d = f32(load_f16_at_src0(block_byte_base + 0u));
+                 let dmin = f32(load_f16_at_src0(block_byte_base + 2u));
++#endif
+ 
+                 let sc0_u32 = load_u32_at_src0_aligned(block_byte_base + sc0_byte);
+                 let sc0 = select(sc0_u32 & 0xFFFFu, sc0_u32 >> 16u, (sc0_byte & 2u) != 0u);
+@@ -794,6 +817,19 @@
+                 let q1_u32 = load_u32_at_src0_aligned(block_byte_base + 16u + q_offset);
+                 let q2_u32 = load_u32_at_src0_aligned(block_byte_base + 80u + q_offset);
+ 
++#ifdef Q4_PACKED_VEC4
++                let q0 = vec4<f32>(unpack4xU8(q1_u32 & 0x0f0f0f0fu));
++                let q1 = vec4<f32>(unpack4xU8((q1_u32 >> 4u) & 0x0f0f0f0fu));
++                let q2 = vec4<f32>(unpack4xU8(q2_u32 & 0x0f0f0f0fu));
++                let q3 = vec4<f32>(unpack4xU8((q2_u32 >> 4u) & 0x0f0f0f0fu));
++                var dot = vec4<f32>(0.0);
++                dot += x_x * vec4<f32>(q0.x, q1.x, q2.x, q3.x);
++                dot += x_y * vec4<f32>(q0.y, q1.y, q2.y, q3.y);
++                dot += x_z * vec4<f32>(q0.z, q1.z, q2.z, q3.z);
++                dot += x_w * vec4<f32>(q0.w, q1.w, q2.w, q3.w);
++                acc[0][row] += d * (dot[0] * scale0 + dot[1] * scale1 + dot[2] * scale2 + dot[3] * scale3)
++                          - dmin * (sumx[0] * min0 + sumx[1] * min1 + sumx[2] * min2 + sumx[3] * min3);
++#else
+                 for (var col = 0u;col < NUM_COLS;col += 1) {
+                     var dot = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+                     var sumx = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+@@ -813,6 +849,7 @@
+                     acc[col][row] += d * (dot[0] * scale0 + dot[1] * scale1 + dot[2] * scale2 + dot[3] * scale3)
+                               - dmin * (sumx[0] * min0 + sumx[1] * min1 + sumx[2] * min2 + sumx[3] * min3);
+                 }
++#endif
+             }
+         }
+     }

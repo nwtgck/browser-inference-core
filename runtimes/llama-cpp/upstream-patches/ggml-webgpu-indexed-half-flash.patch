@@ -1,3 +1,4 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 @@ -23,6 +23,7 @@
@@ -17,7 +18,7 @@
  
      webgpu_param_arena       param_arena;
      webgpu_bind_group_cache  bind_group_cache;
-@@ -2670,13 +2673,238 @@
+@@ -2842,13 +2845,243 @@
             kv_vec_head_dims_aligned && k_float_vec4_aligned && v_float_vec4_aligned;
  }
  
@@ -31,17 +32,18 @@
 +static void * ggml_backend_webgpu_buffer_get_base(ggml_backend_buffer_t buffer);
 +static uint32_t ggml_webgpu_flash_attn_vec_nwg(uint32_t vec_nwg_cap, uint32_t kv_tile, uint32_t seq_len_kv);
 +
-+static bool ggml_webgpu_flash_mask_binding_fits(const webgpu_global_context & global, const ggml_tensor * mask) {
++static bool ggml_webgpu_scalar_binding_fits(const webgpu_global_context & global, const ggml_tensor * tensor,
++                                            size_t element_bytes) {
 +    const auto & limits = global->capabilities.limits;
 +    const size_t alignment = limits.minStorageBufferOffsetAlignment;
-+    if (mask->type != GGML_TYPE_F16 || alignment < sizeof(ggml_fp16_t) || !std::has_single_bit(alignment)) {
++    if (alignment < element_bytes || !std::has_single_bit(alignment)) {
 +        return false;
 +    }
 +    const uint64_t limit = std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize) &
 +                           ~uint64_t(WEBGPU_STORAGE_BUF_BINDING_MULT - 1);
-+    const uint64_t bytes = ggml_nbytes(mask);
-+    const auto * root = mask->view_src ? mask->view_src : mask;
-+    size_t offset = mask->view_offs;
++    const uint64_t bytes = ggml_nbytes(tensor);
++    const auto * root = tensor->view_src ? tensor->view_src : tensor;
++    size_t offset = tensor->view_offs;
 +    if (root->buffer) {
 +        const auto * buffer = root->buffer->iface.get_base == ggml_backend_webgpu_buffer_get_base
 +            ? static_cast<const ggml_backend_webgpu_buffer_context *>(root->buffer->context) : nullptr;
@@ -49,11 +51,15 @@
 +            // The scheduler copies a tensor from an incompatible buffer into a new aligned tensor.
 +            offset = 0;
 +        } else if (root->data) {
-+            offset = ggml_webgpu_tensor_offset(mask);
++            offset = ggml_webgpu_tensor_offset(tensor);
 +        }
 +    }
 +    const auto prefix = offset % alignment;
-+    return offset % sizeof(ggml_fp16_t) == 0 && bytes <= limit && prefix <= limit - bytes;
++    return offset % element_bytes == 0 && bytes <= limit && prefix <= limit - bytes;
++}
++
++static bool ggml_webgpu_flash_mask_binding_fits(const webgpu_global_context & global, const ggml_tensor * mask) {
++    return mask->type == GGML_TYPE_F16 && ggml_webgpu_scalar_binding_fits(global, mask, sizeof(ggml_fp16_t));
 +}
 +
 +// Includes the existing vec partial-output and mask-block surfaces plus the
@@ -257,7 +263,7 @@
      float scale         = ggml_get_op_params_f32(dst, 0);
      float max_bias      = ggml_get_op_params_f32(dst, 1);
      float logit_softcap = ggml_get_op_params_f32(dst, 2);
-@@ -2767,6 +2995,15 @@
+@@ -2939,6 +3167,15 @@
          op.entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, binding_index++, sinks));
      }
      op.entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, binding_index++, dst));
@@ -273,7 +279,7 @@
  
      return op;
  }
-@@ -2795,7 +3032,8 @@
+@@ -2967,7 +3204,8 @@
                                                      ggml_tensor *             mask,
                                                      ggml_tensor *             sinks,
                                                      ggml_tensor *             dst,
@@ -283,7 +289,7 @@
      webgpu_pipeline pipeline  = ctx->shader_lib->get_flash_attn_vec_pipeline(op.shader_lib_ctx, op.kv_overlap);
      auto *          decisions = static_cast<ggml_webgpu_flash_attn_vec_decisions *>(pipeline.context.get());
  
-@@ -2956,6 +3194,12 @@
+@@ -3128,6 +3366,12 @@
      GGML_ASSERT(split_wg_total <= UINT32_MAX);
  
      std::vector<webgpu_dispatch_desc> dispatches;
@@ -296,7 +302,7 @@
  
      if (op.has_mask) {
          dispatches.push_back({
-@@ -2974,6 +3218,29 @@
+@@ -3146,6 +3390,29 @@
      return ggml_backend_webgpu_build_multi(ctx, dispatches);
  }
  
@@ -326,7 +332,7 @@
  static webgpu_encoded_op ggml_webgpu_flash_attn(webgpu_context & ctx,
                                                  ggml_tensor *    Q,
                                                  ggml_tensor *    K,
-@@ -2981,11 +3248,32 @@
+@@ -3153,11 +3420,32 @@
                                                  ggml_tensor *    mask,
                                                  ggml_tensor *    sinks,
                                                  ggml_tensor *    dst) {
@@ -364,7 +370,7 @@
  }
  
  static webgpu_encoded_op ggml_webgpu_unary_op(webgpu_context & ctx, ggml_tensor * src, ggml_tensor * dst) {
-@@ -6237,6 +6525,11 @@
+@@ -6431,6 +6719,11 @@
                  // longest vec batch and the size stays monotonic in the batch length
                  const int64_t       n_q = std::min<int64_t>(Q->ne[1], GGML_WEBGPU_FLASH_ATTN_VEC_MAX_SEQ_LEN - 1);
                  if (ggml_webgpu_flash_attn_use_vec_path(ctx->webgpu_global_ctx, Q, K, V, n_q)) {
@@ -376,11 +382,13 @@
                      const uint32_t kv_tile = ggml_webgpu_flash_attn_get_vec_kv_tile(
                          capabilities.limits.maxComputeWorkgroupStorageSize, (uint32_t) Q->ne[0], (uint32_t) V->ne[0],
                          mask != nullptr,
-@@ -7071,7 +7364,16 @@
+@@ -7265,8 +7558,17 @@
+             {
                  // conservative support checks for whether the more resource-intensive shader paths
                  // can be used, to avoid cases where flash_attn is assigned to the CPU later on
-                 // K/V row lists and indexed bias are not supported
--                supports_op = op->src[5] == nullptr && !ggml_flash_attn_ext_has_indexed_bias(op) &&
+-                // K/V row lists and bias are not supported
+-                supports_op = op->src[5] == nullptr && !ggml_flash_attn_ext_has_bias(op) &&
++                // K/V row lists and unhandled bias layouts are not supported.
 +                const bool indexed_half = ggml_webgpu_flash_indexed_half_bias(op);
 +                if (op->src[3] && !ggml_webgpu_flash_mask_binding_fits(ctx->webgpu_global_ctx, op->src[3])) {
 +                    supports_op = false;
@@ -390,11 +398,11 @@
 +                    supports_op = false;
 +                    break;
 +                }
-+                supports_op = op->src[5] == nullptr && (!ggml_flash_attn_ext_has_indexed_bias(op) || indexed_half) &&
++                supports_op = op->src[5] == nullptr && (!ggml_flash_attn_ext_has_bias(op) || indexed_half) &&
                                src0->type == GGML_TYPE_F32 &&
                                (src1->type == GGML_TYPE_F32 || src1->type == GGML_TYPE_F16 ||
                                 src1->type == GGML_TYPE_Q4_0 || src1->type == GGML_TYPE_Q8_0) &&
-@@ -7090,7 +7392,7 @@
+@@ -7285,7 +7587,7 @@
                  const size_t storage_offset_alignment = capabilities.limits.minStorageBufferOffsetAlignment;
  
                  // subgroup matrix path requirements
@@ -403,9 +411,10 @@
                      capabilities.supports_subgroup_matrix, capabilities.sg_mat_k, capabilities.sg_mat_n, src0, src2);
  
                  // tile path requirements
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -1133,15 +1133,24 @@
+@@ -1192,15 +1192,24 @@
      }
  };
  
@@ -431,7 +440,7 @@
      }
  };
  
-@@ -1151,6 +1160,7 @@
+@@ -1210,6 +1219,7 @@
          ggml_webgpu_flash_attn_hash_common_pipeline_key(seed, key.common);
          ggml_webgpu_hash_combine(seed, key.use_sg_matrix);
          ggml_webgpu_hash_combine(seed, key.skip_masked_tiles);
@@ -439,7 +448,7 @@
          ggml_webgpu_hash_combine(seed, key.kv_tile);
          return seed;
      }
-@@ -4243,7 +4253,8 @@
+@@ -4398,7 +4408,8 @@
      }
  
      webgpu_pipeline get_flash_attn_pipeline(const ggml_webgpu_shader_lib_context & context, bool kv_overlap) {
@@ -449,7 +458,7 @@
              context.supports_subgroup_matrix, context.sg_mat_k, context.sg_mat_n, context.src0, context.src2);
          ggml_webgpu_flash_attn_decisions decisions = {};
          decisions.use_sg_matrix                    = can_use_subgroup_matrix;
-@@ -4255,6 +4266,7 @@
+@@ -4410,6 +4421,7 @@
          key.common.k_direct &= decisions.use_sg_matrix && key.common.k_type == GGML_TYPE_F16;
          key.common.v_direct &= decisions.use_sg_matrix && key.common.v_type == GGML_TYPE_F16;
          key.use_sg_matrix = decisions.use_sg_matrix;
@@ -457,7 +466,7 @@
  
          uint32_t max_kv_tile = ggml_webgpu_flash_attn_max_kv_tile(
              context.wg_mem_limit_bytes, decisions.q_tile, decisions.use_sg_matrix ? context.sg_mat_n : 1u,
-@@ -4307,6 +4319,10 @@
+@@ -4462,6 +4474,10 @@
          const char *             shader_src = nullptr;
          if (!key.use_sg_matrix) {
              shader_src = wgsl_flash_attn_tile;
@@ -468,9 +477,10 @@
              defines.push_back("MIN_SUBGROUP_SIZE=" + std::to_string(context.min_subgroup_size) + "u");
              defines.push_back("MAX_SUBGROUP_SIZE=" + std::to_string(context.max_subgroup_size) + "u");
              variant += "_tile_sg" + std::to_string(context.min_subgroup_size) + "_" +
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl
 --- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl
-@@ -31,6 +31,22 @@
+@@ -34,6 +34,22 @@
  #ifdef SKIP_MASKED_TILES
  var<workgroup> mask_tile_rows: array<u32, Q_TILE>;
  var<workgroup> mask_tile_any: u32;
@@ -493,7 +503,7 @@
  #endif
  
  @compute @workgroup_size(WG_SIZE)
-@@ -68,7 +84,7 @@
+@@ -71,7 +87,7 @@
      let global_q_row = q_row_start + subgroup_id;
      let row_active = subgroup_id < Q_TILE && global_q_row < params.seq_len_q;
  
@@ -502,7 +512,7 @@
      let mask_global_offset = params.offset_mask + (batch_idx % params.mask_ne3) * params.stride_mask3 + (head_idx % params.mask_ne2) * params.stride_mask2 + q_row_start * params.seq_len_kv;
  #endif
  
-@@ -95,9 +111,16 @@
+@@ -98,9 +114,16 @@
  #ifdef SKIP_MASKED_TILES
      // A partial subgroup may not have an active lane 0. Default its vote to
      // visible before the existing Q staging barrier.
@@ -519,7 +529,7 @@
  #endif
      workgroupBarrier();
  
-@@ -114,10 +137,75 @@
+@@ -117,10 +140,75 @@
  #ifdef SKIP_MASKED_TILES
      let full_subgroup = subgroupAdd(1u) == subgroup_size;
  #endif
@@ -595,7 +605,7 @@
  #ifdef SKIP_MASKED_TILES
          if (params.max_bias == 0.0 && params.seq_len_kv > KV_TILE) {
              // Partial subgroups cannot vote on every score slot. Keep their tile.
-@@ -126,8 +214,12 @@
+@@ -129,8 +217,12 @@
                  for (var slot = 0u; slot < score_slots; slot += 1u) {
                      let kv_local = sg_inv_id + slot * subgroup_size;
                      if (kv_local < kv_count) {
@@ -608,7 +618,7 @@
                          visible = visible || (raw & 0xffffu) != 0xfc00u;
                      }
                  }
-@@ -190,8 +282,12 @@
+@@ -193,8 +285,12 @@
                  dot_val = params.logit_softcap * tanh(dot_val);
  #endif
  #ifdef MASK
@@ -621,6 +631,7 @@
  #endif
                  local_scores[slot] = dot_val;
                  local_max = max(local_max, dot_val);
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl
 --- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl
 @@ -79,6 +79,11 @@
@@ -647,6 +658,8 @@
  #define PARAMS_BINDING (DST_BINDING + 1)
 +#endif
  @group(0) @binding(PARAMS_BINDING) var<uniform> params: Params;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/indexed_vec_mask.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/indexed_vec_mask.wgsl
+new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/indexed_vec_mask.wgsl
 @@ -0,0 +1,42 @@

@@ -15,8 +15,14 @@ test('concrete normal/profile recipes preserve order and isolate dedicated templ
   const profile = webgpuPatches({ mode: 'profile' });
   for (const patches of [normal, profile]) {
     assert.equal(patches.length, new Set(patches.map(patch => patch.file)).size);
-    assert.ok(patches.findIndex(patch => patch.file === 'llama-sampler-single-sync.patch') < patches.findIndex(patch => patch.file.includes('matmul-vec4-layout')));
+    const singleSync = patches.findIndex(patch => patch.file === 'llama-sampler-single-sync.patch');
+    const rawGreedy = patches.findIndex(patch => patch.file === 'llama-sampler-raw-greedy.patch');
+    assert.ok(singleSync >= 0 && singleSync < rawGreedy && rawGreedy < patches.findIndex(patch => patch.file.includes('matmul-vec4-layout')));
+    const splitReadback = patches.findIndex(patch => patch.file === 'ggml-webgpu-split-batch-readback.patch');
+    assert.ok(splitReadback >= 0 && splitReadback < patches.findIndex(patch => patch.file === 'ggml-webgpu-defer-split-readback.patch'));
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-iq3s-row-split.patch')?.target, 'iq3s');
+    assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-indexed-iq2-s-field-loads.patch')?.target, 'iq3s');
+    assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-indexed-iq3-xxs-selected-code.patch')?.target, 'iq3s');
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-aligned-word-load.patch')?.target, 'word-template');
   }
   assert.equal(normal.some(patch => patch.file.endsWith('-profile.patch')), false);
@@ -37,7 +43,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     options: { target: 'native', webgpu: true, gpuProfile: false, fileRows: false, qsa: false, mtmdMode: 'cpu' },
     python: 'python3',
   });
-  for (const name of ['argsort.wgsl', 'mul_mat_fwht_1024.wgsl', 'flash_attn_tile.wgsl', 'flash_attn_vec_split.wgsl', 'flash_attn_decls.tmpl',
+  for (const name of ['argsort.wgsl', 'argsort_merge.wgsl', 'mul_mat_fwht_1024.wgsl', 'flash_attn_tile.wgsl', 'flash_attn_vec_split.wgsl', 'flash_attn_decls.tmpl',
     'row_norm.wgsl', 'mul_mat_reg_tile.wgsl', 'mul_mat_decls.tmpl', 'mul_mat_vec.wgsl']) {
     const shader = `ggml/src/ggml-webgpu/wgsl-shaders/${name}`;
     const prepared = receipt.outputs[shader];
@@ -51,10 +57,14 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     ['short_conv_concat_state.wgsl', 'ggml-webgpu-short-conv-residual-shaders.hpp'],
     ['indexed_vec_mask.wgsl', 'ggml-webgpu-indexed-vec-mask-shaders.hpp'],
     ['indexed_vec_mask_block.wgsl', 'ggml-webgpu-indexed-vec-mask-shaders.hpp'],
+    ['flash_attn_gqa.wgsl', 'ggml-webgpu-flash-attn-gqa-shaders.hpp'],
+    ['q4_prefill_geglu.wgsl', 'ggml-webgpu-q4-prefill-geglu-shaders.hpp'],
+    ['q4_k_half_pairs_stage.tmpl', 'ggml-webgpu-quant-half-pairs-shaders.hpp'],
     ['mul_mat_vec_acc.tmpl', 'ggml-webgpu-q8-subgroup-shaders.hpp'],
     ['q8_subgroup_matvec.wgsl', 'ggml-webgpu-q8-subgroup-shaders.hpp'],
     ['mul_mat_id_vec.wgsl', 'ggml-webgpu-aligned-word-load-shaders.hpp'],
     ['iq3s_id_subgroup.wgsl', 'ggml-webgpu-iq3s-id-subgroup-shaders.hpp'],
+    ['iq3s_coacc.wgsl', 'ggml-webgpu-iq3s-coacc-shaders.hpp'],
     ['mul_mat_id_group.wgsl', 'ggml-webgpu-mul-mat-id-group-shaders.hpp'],
     ['mul_mat_id_group_decls.tmpl', 'ggml-webgpu-mul-mat-id-group-shaders.hpp'],
   ] as const) {
@@ -91,11 +101,15 @@ test('coherent source preparation preserves previous output and unchanged mtimes
   await cp(join(sourceRoot, upstreamPath, 'src'), join(upstream, 'src'), { recursive: true });
   await cp(join(sourceRoot, upstreamPath, 'tools/mtmd'), join(upstream, 'tools/mtmd'), { recursive: true });
   await cp(join(sourceRoot, upstreamPath, 'common/chat.cpp'), join(upstream, 'common/chat.cpp'), { recursive: true });
+  const cpuSource = 'ggml/src/ggml-cpu/ggml-cpu.c';
+  await cp(join(sourceRoot, upstreamPath, cpuSource), join(upstream, cpuSource));
   const changedHeader = join(upstream, 'tools/mtmd/mtmd-model.h');
   await writeFile(changedHeader, `${await readFile(changedHeader, 'utf8')}\n// harmless upstream comment\n`);
   const args = { inputs: { compileRoot: ownedSource, upstreamRoots: { llama: upstream } }, output: join(temporary, 'prepared'), options: { target: 'native' as const, webgpu: false, gpuProfile: false, fileRows: true, qsa: true, mtmdMode: 'cpu' as const }, python: 'python3' };
   const first = await prepareSources(args);
   await verifyPreparedSources({ prepared: first });
+  assert.ok(first.receipt.outputs[cpuSource]);
+  assert.notEqual(first.receipt.outputs[cpuSource].sha256, first.receipt.inputs[cpuSource]?.sha256);
   assert.deepEqual(first.receipt.patches.filter(entry => entry.file.startsWith('qwen4exp-')).map(entry => entry.file), [
     'qwen4exp-file-backed-rows.patch', 'qwen4exp-all-pools-selection.patch', 'qwen4exp-host-all-pools-mask.patch',
   ]);

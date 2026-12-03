@@ -1,0 +1,541 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -6494,6 +6494,7 @@
+ #include "ggml-webgpu-dense-q4-swiglu.hpp"
+ #include "ggml-webgpu-iq3s-coacc.hpp"
+ #include "ggml-webgpu-q4-geglu.hpp"
++#include "ggml-webgpu-q4-prefill-geglu.hpp"
+ #include "ggml-webgpu-q8-sigmoid-mul.hpp"
+ #include "ggml-webgpu-rms-mul-add.hpp"
+ 
+@@ -6568,16 +6569,19 @@
+             return fused;
+         }
+     }
+-    if (created) {
+-        // The optional pipeline attempt may have yielded before the ordinary dispatch.
+-        if (node_idx >= cgraph->n_nodes) {
+-            return std::nullopt;
+-        }
++    const auto refresh_after_pipeline = [&]() {
++        if (node_idx >= cgraph->n_nodes) { return false; }
+         nodes = cgraph->nodes;
+         node = nodes[node_idx];
+-        if (!node || ggml_is_empty(node) || (node->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
+-            return std::nullopt;
+-        }
++        return node && !ggml_is_empty(node) && (node->flags & GGML_TENSOR_FLAG_COMPUTE) != 0;
++    };
++    if (created && !refresh_after_pipeline()) { return std::nullopt; }
++    if (node->op == GGML_OP_MUL_MAT && node->ne[1] == webgpu_q4_prefill_geglu::n) {
++        bool prefill_created = false;
++        if (auto fused = webgpu_q4_prefill_geglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, prefill_created)) {
++            return fused;
++        }
++        if (prefill_created && !refresh_after_pipeline()) { return std::nullopt; }
+     }
+     WEBGPU_LOG_DEBUG("ggml_webgpu_encode(" << node << ", " << ggml_op_name(node->op) << ")");
+ 
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -17,6 +17,7 @@
+ #include "ggml-webgpu-router-tail-shaders.hpp"
+ #include "ggml-webgpu-dense-q4-swiglu-shaders.hpp"
+ #include "ggml-webgpu-q4-geglu-shaders.hpp"
++#include "ggml-webgpu-q4-prefill-geglu-shaders.hpp"
+ #include "ggml-webgpu-loop-controller-shaders.hpp"
+ #include "ggml-webgpu-situ-shaders.hpp"
+ #include "ggml-webgpu-short-conv-residual-shaders.hpp"
+@@ -2342,6 +2343,7 @@
+     std::unique_ptr<dense_swiglu_cache_type> optional_dense_swiglu;
+     std::unique_ptr<dense_swiglu_cache_type> optional_dense_q2_swiglu;
+     std::unique_ptr<dense_swiglu_cache_type> optional_iq3s_coacc;
++    std::unique_ptr<dense_swiglu_cache_type> optional_q4_prefill_geglu;
+     using flash_gqa_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+     std::unique_ptr<flash_gqa_cache_type> optional_flash_gqa;
+     using rms_scale_mul_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t,
+@@ -3299,6 +3301,25 @@
+                 [] { return webgpu_pipeline{}; }).pipeline;
+         } catch (const std::exception & error) {
+             GGML_ABORT("ggml_webgpu: optional IQ3_S paired matvec pipeline is terminal: %s", error.what());
++        }
++    }
++
++    webgpu_pipeline get_q4_prefill_geglu_pipeline(bool & created) {
++        created = false;
++        require_healthy_device();
++        if (!optional_q4_prefill_geglu) {
++            optional_q4_prefill_geglu = std::make_unique<dense_swiglu_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_q4_prefill_geglu->select(0u, true,
++                [&] {
++                    created = true;
++                    return create_scoped_pipeline(wgsl_q4_prefill_geglu, "q4_0_prefill_geglu_m64_n32_k32");
++                },
++                [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional Q4 prefill GEGLU pipeline is terminal: %s", error.what());
+         }
+     }
+ 
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -7,6 +7,7 @@
+ #include <functional>
+ #include <iterator>
+ #include <optional>
++#include <utility>
+ #include <vector>
+ 
+ class webgpu_fusion_view_sources {
+@@ -15,6 +16,7 @@
+ 
+     void invalidate() noexcept {
+         roots_.reset();
++        matmul_consumers_.reset();
+     }
+ 
+     bool contains(const ggml_tensor * source) {
+@@ -40,7 +42,37 @@
+         return std::binary_search(roots_->begin(), roots_->end(), source, order);
+     }
+ 
++    // The visited set also includes readers outside a graph slice. Index
++    // direct matmul uses once per graph; optional pipeline waits invalidate it.
++    bool has_other_matmul_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
++        const std::less<const ggml_tensor *> order;
++        if (!matmul_consumers_) {
++            auto & edges = matmul_consumers_.emplace();
++            const auto & visited = graph_.visited_hash_set;
++            for (size_t word = 0; word < ggml_bitset_size(visited.size); ++word) {
++                for (ggml_bitset_t used = visited.used[word]; used; used &= used - 1) {
++                    const auto * node = visited.keys[(word << BITSET_SHR) + std::countr_zero(used)];
++                    for (const auto * input : node->src) {
++                        if (input && input->op == GGML_OP_MUL_MAT) { edges.emplace_back(input, node); }
++                    }
++                }
++            }
++            std::sort(edges.begin(), edges.end(), [&](const auto & a, const auto & b) {
++                return order(a.first, b.first);
++            });
++        }
++        const auto & edges = *matmul_consumers_;
++        auto it = std::lower_bound(edges.begin(), edges.end(), source,
++            [&](const auto & edge, const auto * target) { return order(edge.first, target); });
++        while (it != edges.end() && it->first == source) {
++            if (it->second != allowed) { return true; }
++            ++it;
++        }
++        return false;
++    }
++
+ private:
+     const ggml_cgraph & graph_;
+     std::optional<std::vector<const ggml_tensor *>> roots_;
++    std::optional<std::vector<std::pair<const ggml_tensor *, const ggml_tensor *>>> matmul_consumers_;
+ };
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp
+@@ -0,0 +1,118 @@
++#pragma once
++
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++
++namespace webgpu_q4_prefill_geglu {
++
++using namespace webgpu_checked_tensor_binding;
++constexpr uint32_t k = 2560, m = 10240, n = 128;
++constexpr uint32_t workgroup_size = 64, shared_bytes = 10240, groups = 640;
++constexpr int operations = 3;
++
++struct pattern {
++    ggml_tensor * gate;
++    ggml_tensor * up;
++    ggml_tensor * output;
++};
++
++static bool zero_params(const ggml_tensor * tensor, size_t skip) {
++    return std::all_of(std::begin(tensor->op_params) + skip, std::end(tensor->op_params),
++                       [](int32_t word) { return word == 0; });
++}
++
++static std::optional<pattern> match(const ggml_cgraph & graph, int index) {
++    if (index < 0 || index >= graph.n_nodes || graph.n_nodes - index < operations) { return std::nullopt; }
++    auto * first = graph.nodes[index];
++    auto * second = graph.nodes[index + 1];
++    auto * output = graph.nodes[index + 2];
++    if (!first || !second || !output || first == second || first->op != GGML_OP_MUL_MAT ||
++        second->op != GGML_OP_MUL_MAT || output->op != GGML_OP_GLU ||
++        ggml_get_glu_op(output) != GGML_GLU_OP_GEGLU || !zero_params(output, 1) ||
++        !zero_params(first, 0) || !zero_params(second, 0) ||
++        ggml_get_src_scale(first, 0) || ggml_get_src_scale(second, 0)) { return std::nullopt; }
++    auto * gate = output->src[0];
++    auto * up = output->src[1];
++    if (!((gate == first && up == second) || (gate == second && up == first)) ||
++        !shape(gate->src[0], GGML_TYPE_Q4_0, k, m) || !shape(up->src[0], GGML_TYPE_Q4_0, k, m) ||
++        gate->src[1] != up->src[1] || !shape(gate->src[1], GGML_TYPE_F32, k, n)) { return std::nullopt; }
++    for (const auto * node : {gate, up, output}) {
++        if (node->view_src || node->view_offs || !shape(node, GGML_TYPE_F32, m, n) ||
++            std::any_of(std::begin(node->src) + 2, std::end(node->src),
++                        [](const ggml_tensor * src) { return src != nullptr; })) { return std::nullopt; }
++    }
++    const int indices[] = {index, index + 1, index + 2};
++    const int outputs[] = {index + 2};
++    const ggml_op ops[] = {GGML_OP_MUL_MAT, GGML_OP_MUL_MAT, GGML_OP_GLU};
++    if (!ggml_can_fuse_subgraph_ext(&graph, indices, operations, ops, outputs, 1)) {
++        return std::nullopt;
++    }
++    return pattern{gate, up, output};
++}
++
++struct dispatch_plan {
++    std::array<binding, 4> bindings; // gate, input, output, up
++};
++
++static std::optional<dispatch_plan> plan(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                         webgpu_fusion_view_sources & views) {
++    const auto matched = match(graph, index);
++    if (!matched) { return std::nullopt; }
++    const auto & caps = ctx->global_ctx->capabilities;
++    const auto & limits = caps.limits;
++    if (caps.supports_subgroup_matrix || limits.maxComputeInvocationsPerWorkgroup < workgroup_size ||
++        limits.maxComputeWorkgroupSizeX < workgroup_size || limits.maxComputeWorkgroupStorageSize < shared_bytes ||
++        limits.maxComputeWorkgroupsPerDimension < groups || limits.maxStorageBuffersPerShaderStage < 4 ||
++        limits.maxBindingsPerBindGroup < 5 || limits.maxUniformBuffersPerShaderStage < 1 ||
++        ctx->param_arena.slot_size < 16 * sizeof(uint32_t) ||
++        limits.maxUniformBufferBindingSize < ctx->param_arena.slot_size) { return std::nullopt; }
++    // Cached use counts can lag direct edge changes during an optional pipeline wait.
++    // Validate live readers even if the same graph is encoded with a warm pipeline.
++    if (views.contains(matched->gate) || views.contains(matched->up) ||
++        views.has_other_matmul_consumer(matched->gate, matched->output) ||
++        views.has_other_matmul_consumer(matched->up, matched->output)) {
++        return std::nullopt;
++    }
++    const ggml_tensor * tensors[] = {matched->gate->src[0], matched->gate->src[1], matched->output, matched->up->src[0]};
++    dispatch_plan result{};
++    std::array<buffer_facts, 4> facts{};
++    for (size_t i = 0; i < result.bindings.size(); ++i) {
++        const auto * root = tensors[i]->view_src;
++        if (root && (root == matched->gate || root == matched->up || root == matched->output)) { return std::nullopt; }
++        if (!get_binding(ctx, tensors[i], facts, result.bindings[i])) { return std::nullopt; }
++        for (size_t j = 0; j < i; ++j) {
++            if (bindings_overlap(result.bindings[i], result.bindings[j])) { return std::nullopt; }
++        }
++    }
++    // The measured shader uses the same block prefix for both weights.
++    if (result.bindings[0].element_offset != result.bindings[3].element_offset) { return std::nullopt; }
++    return result;
++}
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                                webgpu_fusion_view_sources & views, int & consumed, bool & created) {
++    created = false;
++    auto dispatch = plan(ctx, graph, index, views);
++    if (!dispatch) { return std::nullopt; }
++    const auto pipeline = ctx->shader_lib->get_q4_prefill_geglu_pipeline(created);
++    if (created) { views.invalidate(); }
++    if (!pipeline.pipeline) { return std::nullopt; }
++    if (created) {
++        dispatch = plan(ctx, graph, index, views);
++        if (!dispatch) { return std::nullopt; }
++    }
++    const auto & b = dispatch->bindings;
++    const std::array<uint32_t, 16> params = {b[0].element_offset, b[1].element_offset, b[2].element_offset,
++        m, n, k, k / 32, k, (k / 32) * m, k * n, (k / 32) * m, k * n, 1, 1, 1, 1};
++    const std::array<wgpu::BindGroupEntry, 4> entries = {
++        ggml_webgpu_make_bind_group_entry(0, b[0].buffer, b[0].offset, b[0].size),
++        ggml_webgpu_make_bind_group_entry(1, b[1].buffer, b[1].offset, b[1].size),
++        ggml_webgpu_make_bind_group_entry(2, b[2].buffer, b[2].offset, b[2].size),
++        ggml_webgpu_make_bind_group_entry(3, b[3].buffer, b[3].offset, b[3].size),
++    };
++    auto encoded = ggml_backend_webgpu_build(ctx, pipeline, params, entries, groups);
++    GGML_ASSERT(encoded.num_kernels == 1);
++    consumed = operations;
++    return encoded;
++}
++
++} // namespace webgpu_q4_prefill_geglu
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/q4_prefill_geglu.wgsl
+@@ -0,0 +1,279 @@
++// Paired Q4_0 GEMM and split GEGLU for the full 64 x 32 prefill tiles.
++enable f16;
++
++fn get_byte(value: u32, index: u32) -> u32 {
++    return (value >> (index * 8)) & 0xFF;
++}
++
++// Each 18-byte Q4_0 block can start on either half of a word.
++fn load_u32_at_src0(byte_offset: u32) -> u32 {
++    let word_idx = byte_offset / 4u;
++    let shift = (byte_offset & 0x3u) * 8u;
++    let lo = src0[word_idx];
++    let hi = src0[word_idx + select(0u, 1u, shift != 0u)];
++    return (lo >> shift) | (hi << ((32u - shift) & 31u));
++}
++
++fn load_f16_as_f32_at_src0(byte_offset: u32) -> f32 {
++    let word = src0[byte_offset / 4u];
++    let shift = (byte_offset & 0x2u) * 8u;
++    let d_bits = (word >> shift) & 0xFFFFu;
++    return unpack2x16float(d_bits)[0];
++}
++
++fn load_u32_at_src_up(byte_offset: u32) -> u32 {
++    let word_idx = byte_offset / 4u;
++    let shift = (byte_offset & 0x3u) * 8u;
++    let lo = src_up[word_idx];
++    let hi = src_up[word_idx + select(0u, 1u, shift != 0u)];
++    return (lo >> shift) | (hi << ((32u - shift) & 31u));
++}
++
++fn load_f16_as_f32_at_src_up(byte_offset: u32) -> f32 {
++    let word = src_up[byte_offset / 4u];
++    let shift = (byte_offset & 0x2u) * 8u;
++    let d_bits = (word >> shift) & 0xFFFFu;
++    return unpack2x16float(d_bits)[0];
++}
++
++fn dequant_q4_0_packed_to_shmem(q_packed: u32, d: f32, dst_idx: u32) {
++    let q0 = get_byte(q_packed, 0u);
++    let q1 = get_byte(q_packed, 1u);
++    let q2 = get_byte(q_packed, 2u);
++    let q3 = get_byte(q_packed, 3u);
++    let lo = vec4<f16>(f16((f32(q0 & 15u) - 8.0) * d), f16((f32(q1 & 15u) - 8.0) * d),
++                       f16((f32(q2 & 15u) - 8.0) * d), f16((f32(q3 & 15u) - 8.0) * d));
++    let hi = vec4<f16>(f16((f32((q0 >> 4u) & 15u) - 8.0) * d), f16((f32((q1 >> 4u) & 15u) - 8.0) * d),
++                       f16((f32((q2 >> 4u) & 15u) - 8.0) * d), f16((f32((q3 >> 4u) & 15u) - 8.0) * d));
++    shmem[dst_idx / 4u] = lo;
++    shmem[(dst_idx + 16u) / 4u] = hi;
++}
++
++fn init_shmem_src1(thread_id: u32, batch_offset: u32, offset_n: u32, k_outer: u32) {
++    for (var elem_idx = thread_id * 4u; elem_idx < TILE_SRC1_SHMEM; elem_idx += TOTAL_WORKGROUP_SIZE * 4u) {
++        let tile_n = elem_idx / 32u;
++        let tile_k = elem_idx % 32u;
++        let global_n = offset_n + tile_n;
++        var values = vec4<f16>(0.0h);
++        if (global_n < params.n) {
++            let src1_idx = batch_offset + global_n * params.stride_11 + k_outer + tile_k;
++            values = vec4<f16>(f16(src1[src1_idx]), f16(src1[src1_idx + 1u]),
++                               f16(src1[src1_idx + 2u]), f16(src1[src1_idx + 3u]));
++        }
++        shmem[(2u * TILE_SRC0_SHMEM + elem_idx) / 4u] = values;
++    }
++}
++
++const BLOCK_SIZE = 32u;
++override BLOCKS_K = 32u/BLOCK_SIZE;
++const NQ = 16u;
++const BYTES_PER_THREAD = 8u; // NQ(16) weights use 8 bytes of q
++const BYTES_PER_INNER_LOOP = 4u; // == sizeof(q_packed)
++
++fn init_shmem_src0(thread_id: u32, batch_offset: u32, offset_m: u32, k_outer: u32) {
++    for (var i = thread_id * NQ; i < TILE_SRC0_SHMEM; i += TOTAL_WORKGROUP_SIZE * NQ) {
++        let block_idx = i / BLOCK_SIZE;
++        let block_offset = (i % BLOCK_SIZE) / NQ;
++        let shmem_idx = block_idx * BLOCK_SIZE + block_offset * BYTES_PER_THREAD;
++
++        let tile_m = block_idx / BLOCKS_K;
++        let global_m = offset_m + tile_m;
++        let block_k = block_idx % BLOCKS_K;
++        let global_block_k = k_outer / BLOCK_SIZE + block_k;
++
++        if (global_m < params.m && global_block_k < params.k / BLOCK_SIZE) {
++            let src0_idx = batch_offset + global_m * params.stride_01 + global_block_k;
++
++            let block_byte_base = src0_idx * 18u; // BLOCK_SIZE_BYTES = 18u;
++            let d = load_f16_as_f32_at_src0(block_byte_base);
++
++            // load NQ(16) weights
++            for (var j = 0u; j < BYTES_PER_THREAD / BYTES_PER_INNER_LOOP; j += 1) {
++                let q_byte_offset = block_byte_base + 2u + block_offset * BYTES_PER_THREAD + j * BYTES_PER_INNER_LOOP;
++                let q_packed = load_u32_at_src0(q_byte_offset);
++                dequant_q4_0_packed_to_shmem(q_packed, d, shmem_idx + j * BYTES_PER_INNER_LOOP);
++            }
++
++        }
++    }
++}
++
++fn init_shmem_up(thread_id: u32, batch_offset: u32, offset_m: u32, k_outer: u32) {
++    for (var i = thread_id * NQ; i < TILE_SRC0_SHMEM; i += TOTAL_WORKGROUP_SIZE * NQ) {
++        let block_idx = i / BLOCK_SIZE;
++        let block_offset = (i % BLOCK_SIZE) / NQ;
++        let shmem_idx = block_idx * BLOCK_SIZE + block_offset * BYTES_PER_THREAD;
++
++        let tile_m = block_idx / BLOCKS_K;
++        let global_m = offset_m + tile_m;
++        let block_k = block_idx % BLOCKS_K;
++        let global_block_k = k_outer / BLOCK_SIZE + block_k;
++
++        if (global_m < params.m && global_block_k < params.k / BLOCK_SIZE) {
++            let src0_idx = batch_offset + global_m * params.stride_01 + global_block_k;
++
++            let block_byte_base = src0_idx * 18u; // BLOCK_SIZE_BYTES = 18u;
++            let d = load_f16_as_f32_at_src_up(block_byte_base);
++
++            // load NQ(16) weights
++            for (var j = 0u; j < BYTES_PER_THREAD / BYTES_PER_INNER_LOOP; j += 1) {
++                let q_byte_offset = block_byte_base + 2u + block_offset * BYTES_PER_THREAD + j * BYTES_PER_INNER_LOOP;
++                let q_packed = load_u32_at_src_up(q_byte_offset);
++                dequant_q4_0_packed_to_shmem(q_packed, d, TILE_SRC0_SHMEM + shmem_idx + j * BYTES_PER_INNER_LOOP);
++            }
++
++        }
++    }
++}
++
++fn store_val(acc: array<array<f32, 4u>, 8u>, tn: u32, tm: u32) -> f32 {
++    return acc[tm][tn];
++}
++
++struct MulMatParams {
++    offset_src0: u32,
++    offset_src1: u32,
++    offset_dst: u32,
++    m: u32,
++    n: u32,
++    k: u32,
++    stride_01: u32,
++    stride_11: u32,
++    stride_02: u32,
++    stride_12: u32,
++    stride_03: u32,
++    stride_13: u32,
++    bs02: u32,
++    bs03: u32,
++    broadcast2: u32,
++    broadcast3: u32
++};
++
++@group(0) @binding(0) var<storage, read_write> src0: array<u32>; // M rows, K columns
++@group(0) @binding(1) var<storage, read_write> src1: array<f32>; // K rows, N columns (transposed)
++
++@group(0) @binding(2) var<storage, read_write> dst: array<f32>; // M rows, N columns (transposed)
++@group(0) @binding(4) var<uniform> params: MulMatParams;
++@group(0) @binding(3) var<storage, read_write> src_up: array<u32>;
++
++fn get_local_n(thread_id: u32) -> u32 {
++    return thread_id / 8u;
++}
++fn get_local_m(thread_id: u32) -> u32 {
++    return thread_id % 8u;
++}
++
++const TOTAL_WORKGROUP_SIZE = 8u * 8u;
++const TILE_SRC0_SHMEM = 32u * 8u * 8u;
++const TILE_SRC1_SHMEM = 32u * 8u * 4u;
++
++var<workgroup> shmem: array<vec4<f16>, (2u * TILE_SRC0_SHMEM + TILE_SRC1_SHMEM) / 4u>;
++
++@compute @workgroup_size(TOTAL_WORKGROUP_SIZE)
++fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
++        @builtin(local_invocation_id) local_id: vec3<u32>,
++        @builtin(num_workgroups) num_wg: vec3<u32>) {
++
++    let thread_id = local_id.x;
++    let local_m = get_local_m(thread_id);
++    let local_n = get_local_n(thread_id);
++
++    let wg_n_count = (params.n + 8u * 4u - 1u) / (8u * 4u);
++    let wg_m_count = (params.m + 8u * 8u - 1u) / (8u * 8u);
++    let wg_per_matrix = wg_m_count * wg_n_count;
++
++    let wg_linear = wg_id.y * num_wg.x + wg_id.x;
++
++    let batch_idx = wg_linear / wg_per_matrix;
++
++    let total_batches = params.bs02 * params.broadcast2 * params.bs03 * params.broadcast3;
++    if (batch_idx >= total_batches) {
++        return;
++    }
++
++    let wg_in_batch = wg_linear % wg_per_matrix;
++    let wg_m = wg_in_batch % wg_m_count;
++    let wg_n = wg_in_batch / wg_m_count;
++
++    let output_row_base = wg_m * 8u * 8u + local_m * 8u;
++    let output_col_base = wg_n * 8u * 4u + local_n * 4u;
++
++    let dst2_stride = params.m * params.n;
++    let dst3_stride = dst2_stride * params.bs02 * params.broadcast2;
++
++    let dst3_idx = batch_idx / (params.bs02 * params.broadcast2);
++    let src03_idx = dst3_idx / params.broadcast3;
++    let src13_idx = dst3_idx;
++    let dst2_idx = batch_idx % (params.bs02 * params.broadcast2);
++    let src02_idx = dst2_idx / params.broadcast2;
++    let src12_idx = dst2_idx;
++
++    let src0_batch_offset = params.offset_src0 + src03_idx * params.stride_03 + src02_idx * params.stride_02;
++    let src1_batch_offset = params.offset_src1 + src13_idx * params.stride_13 + src12_idx * params.stride_12;
++
++    let offset_m = wg_m * 8u * 8u;
++    let offset_n = wg_n * 8u * 4u;
++
++    var acc: array<array<f32, 4u>, 8u>;
++    var acc_up: array<array<f32, 4u>, 8u>;
++
++    for (var k_outer = 0u; k_outer < params.k; k_outer += 32u) {
++
++        init_shmem_src0(thread_id, src0_batch_offset, offset_m, k_outer);
++        init_shmem_up(thread_id, src0_batch_offset, offset_m, k_outer);
++        init_shmem_src1(thread_id, src1_batch_offset, offset_n, k_outer);
++
++        workgroupBarrier();
++
++        let k_end = min(32u, params.k - k_outer);
++
++        // Every admitted reduction tile has 32 Q4_0 elements.
++        for (var k_inner = 0u; k_inner < k_end; k_inner += 4u) {
++            var src0_vector: array<vec4<f16>, 8u>;
++            var up_vector: array<vec4<f16>, 8u>;
++            for (var tm = 0u; tm < 8u; tm++) {
++                let src0_m = local_m * 8u + tm;
++                let src0_idx = k_inner + src0_m * 32u;
++                src0_vector[tm] = shmem[src0_idx / 4u];
++                up_vector[tm] = shmem[(TILE_SRC0_SHMEM + src0_idx) / 4u];
++            }
++            for (var tn = 0u; tn < 4u; tn++) {
++                let src1_n = local_n * 4u + tn;
++                let src1_idx = src1_n * 32u + k_inner;
++                let src1_vector = shmem[(2u * TILE_SRC0_SHMEM + src1_idx) / 4u];
++                for (var tm = 0u; tm < 8u; tm++) {
++                    let weight = src0_vector[tm];
++                    acc[tm][tn] += f32(weight.x) * f32(src1_vector.x);
++                    acc[tm][tn] += f32(weight.y) * f32(src1_vector.y);
++                    acc[tm][tn] += f32(weight.z) * f32(src1_vector.z);
++                    acc[tm][tn] += f32(weight.w) * f32(src1_vector.w);
++                    let up_weight = up_vector[tm];
++                    acc_up[tm][tn] += f32(up_weight.x) * f32(src1_vector.x);
++                    acc_up[tm][tn] += f32(up_weight.y) * f32(src1_vector.y);
++                    acc_up[tm][tn] += f32(up_weight.z) * f32(src1_vector.z);
++                    acc_up[tm][tn] += f32(up_weight.w) * f32(src1_vector.w);
++                }
++            }
++        }
++
++        workgroupBarrier();
++    }
++
++    let dst_batch_offset = params.offset_dst + dst3_idx * dst3_stride + dst2_idx * dst2_stride;
++
++    for (var tn = 0u; tn < 4u; tn++) {
++        let global_col = output_col_base + tn;
++        if (global_col < params.n) {
++            for (var tm = 0u; tm < 8u; tm += 1) {
++                let global_row = output_row_base + tm;
++                if (global_row < params.m) {
++                    let dst_idx = dst_batch_offset + global_col * params.m + global_row;
++                    let a = store_val(acc, tn, tm);
++                    let b = store_val(acc_up, tn, tm);
++                    let val = 0.79788456080286535587989211986876 * a * (1.0 + 0.044715 * a * a);
++                    dst[dst_idx] = 0.5 * a * (2.0 - 2.0 / (exp(2.0 * val) + 1.0)) * b;
++                }
++            }
++        }
++    }
++}

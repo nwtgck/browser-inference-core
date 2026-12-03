@@ -1,0 +1,149 @@
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+@@ -155,9 +155,13 @@
+ 
+     let y_offset = 64u * im + l0;
+     let q_offset = 32u * im + l0;
++#ifdef DENSE_Q4_SWIGLU_ALIGNED_HEADER
++    let scale_half_shift = im * 16u;
++#else
+     let sc0_byte = 4u + im * 2u;
+     let sc2_byte = 4u + (im + 2u) * 2u;
+     let sc4_byte = 4u + (im + 4u) * 2u;
++#endif
+ 
+     let num_blocks = params.k / 256;
+ 
+@@ -187,6 +191,16 @@
+             if (output_row < params.m) {
+                 let block_byte_base = (src0_batch_offset + output_row * params.stride_01 + block) * 144;
+ 
++#ifdef DENSE_Q4_SWIGLU_ALIGNED_HEADER
++                let header_word = block_byte_base / 4u;
++                let dm = unpack2x16float(src0[header_word]);
++                let d = f32(f16(dm.x));
++                let dmin = f32(f16(dm.y));
++
++                let sc0 = (src0[header_word + 1u] >> scale_half_shift) & 0xFFFFu;
++                let sc2 = (src0[header_word + 2u] >> scale_half_shift) & 0xFFFFu;
++                let sc4 = (src0[header_word + 3u] >> scale_half_shift) & 0xFFFFu;
++#else
+                 let d = f32(load_f16_at_src0(block_byte_base + 0u));
+                 let dmin = f32(load_f16_at_src0(block_byte_base + 2u));
+ 
+@@ -196,6 +210,7 @@
+                 let sc2 = select(sc2_u32 & 0xFFFFu, sc2_u32 >> 16u, (sc2_byte & 2u) != 0u);
+                 let sc4_u32 = load_u32_at_src0_aligned(block_byte_base + sc4_byte);
+                 let sc4 = select(sc4_u32 & 0xFFFFu, sc4_u32 >> 16u, (sc4_byte & 2u) != 0u);
++#endif
+ 
+                 let sc16_0 = sc0 & 0x3F3Fu;
+                 let sc16_1 = sc2 & 0x3F3Fu;
+@@ -235,6 +250,16 @@
+             if (output_row < params.m) {
+                 let block_byte_base = (src2_batch_offset + output_row * params.stride_01 + block) * 144;
+ 
++#ifdef DENSE_Q4_SWIGLU_ALIGNED_HEADER
++                let header_word = block_byte_base / 4u;
++                let dm = unpack2x16float(src2[header_word]);
++                let d = f32(f16(dm.x));
++                let dmin = f32(f16(dm.y));
++
++                let sc0 = (src2[header_word + 1u] >> scale_half_shift) & 0xFFFFu;
++                let sc2 = (src2[header_word + 2u] >> scale_half_shift) & 0xFFFFu;
++                let sc4 = (src2[header_word + 3u] >> scale_half_shift) & 0xFFFFu;
++#else
+                 let d = f32(load_f16_at_src2(block_byte_base + 0u));
+                 let dmin = f32(load_f16_at_src2(block_byte_base + 2u));
+ 
+@@ -244,6 +269,7 @@
+                 let sc2 = select(sc2_u32 & 0xFFFFu, sc2_u32 >> 16u, (sc2_byte & 2u) != 0u);
+                 let sc4_u32 = load_u32_at_src2_aligned(block_byte_base + sc4_byte);
+                 let sc4 = select(sc4_u32 & 0xFFFFu, sc4_u32 >> 16u, (sc4_byte & 2u) != 0u);
++#endif
+ 
+                 let sc16_0 = sc0 & 0x3F3Fu;
+                 let sc16_1 = sc2 & 0x3F3Fu;
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
+@@ -81,6 +81,10 @@
+     uint32_t workgroups;
+     uint32_t input_width;
+     uint32_t output_width;
++
++    bool use_aligned_weight_header() const {
++        return input_width == 6656 && output_width == 19968;
++    }
+ };
+ 
+ static std::optional<dispatch_plan> plan(webgpu_context & ctx, const ggml_cgraph & graph,
+@@ -149,7 +153,8 @@
+     }
+     bool created = false;
+     const uint32_t subgroup = dispatch->subgroup;
+-    auto pipeline = ctx->shader_lib->get_dense_q4_swiglu_pipeline(subgroup, created);
++    const bool aligned_header = dispatch->use_aligned_weight_header();
++    auto pipeline = ctx->shader_lib->get_dense_q4_swiglu_pipeline(subgroup, aligned_header, created);
+     if (created) {
+         // A cold optional attempt can yield even when it returns no pipeline.
+         // Refresh the shared view index before this or a later fusion uses it.
+@@ -160,7 +165,7 @@
+     }
+     if (created) {
+         dispatch = plan(ctx, graph, index, views);
+-        if (!dispatch || dispatch->subgroup != subgroup) {
++        if (!dispatch || dispatch->subgroup != subgroup || dispatch->use_aligned_weight_header() != aligned_header) {
+             return std::nullopt;
+         }
+     }
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -3167,7 +3167,7 @@
+         return pipeline;
+     }
+ 
+-    webgpu_pipeline get_dense_q4_swiglu_pipeline(uint32_t subgroup, bool & created) {
++    webgpu_pipeline get_dense_q4_swiglu_pipeline(uint32_t subgroup, bool aligned_header, bool & created) {
+         require_healthy_device();
+         GGML_ASSERT(subgroup == 16 || subgroup == 32);
+         if (!optional_dense_swiglu) {
+@@ -3175,14 +3175,31 @@
+                 optional_device->control, optional_device->generation);
+         }
+         try {
+-            return optional_dense_swiglu->select(subgroup, true,
+-                [&] {
+-                    created = true;
+-                    const auto source = preprocessor.preprocess(wgsl_dense_q4_swiglu,
+-                        {"LOGICAL_SUBGROUP_WIDTH=" + std::to_string(subgroup)});
+-                    return create_scoped_pipeline(source, "dense_q4_swiglu_r4_sg" + std::to_string(subgroup));
+-                },
+-                [] { return webgpu_pipeline{}; }).pipeline;
++            // Preserve the existing width-only keys for the ordinary shader.
++            constexpr uint32_t aligned_header_key_bit = 1u << 6;
++            const auto select_pipeline = [&](uint32_t key) {
++                return optional_dense_swiglu->select(key, true,
++                    [&] {
++                        created = true;
++                        std::vector<std::string> defines = {"LOGICAL_SUBGROUP_WIDTH=" + std::to_string(subgroup)};
++                        std::string variant = "dense_q4_swiglu_r4_sg" + std::to_string(subgroup);
++                        if ((key & aligned_header_key_bit) != 0u) {
++                            defines.push_back("DENSE_Q4_SWIGLU_ALIGNED_HEADER");
++                            variant += "_aligned_header";
++                        }
++                        const auto source = preprocessor.preprocess(wgsl_dense_q4_swiglu, defines);
++                        return create_scoped_pipeline(source, variant);
++                    },
++                    [] { return webgpu_pipeline{}; }).pipeline;
++            };
++            if (aligned_header) {
++                const uint32_t aligned_key = subgroup | aligned_header_key_bit;
++                auto pipeline = select_pipeline(aligned_key);
++                if (pipeline.pipeline || !optional_dense_swiglu->rejected(aligned_key)) {
++                    return pipeline;
++                }
++            }
++            return select_pipeline(subgroup);
+         } catch (const std::exception & error) {
+             GGML_ABORT("ggml_webgpu: optional dense Q4 SwiGLU pipeline is terminal: %s", error.what());
+         }

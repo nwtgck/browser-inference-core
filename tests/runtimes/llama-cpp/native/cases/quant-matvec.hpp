@@ -94,7 +94,8 @@ static void factory(Fixture & f, bool selected, bool overlap, const std::filesys
         }
     }
     for (const uint32_t dimension : {65535u, 64u}) {
-        const auto grid = production_dispatch(f.context<ggml_webgpu_shader_lib_context>(), dimension, overlap);
+        const auto grid =
+            production_dispatch(f.context<ggml_webgpu_shader_lib_context>(), dimension, overlap, std::nullopt, 0, 4);
         const uint64_t groups =
             (f.dst.ne[0] + after->outputs_per_wg - 1) / after->outputs_per_wg * f.dst.ne[2] * f.dst.ne[3];
         if (!(grid[0] <= dimension && grid[1] <= dimension && uint64_t(grid[0]) * grid[1] >= groups)) {
@@ -326,10 +327,6 @@ size_t run(ggml_webgpu_shader_lib & library, ggml_webgpu_shader_lib & scalar, co
         require(!f.eligible() && f.select() == 0, "Q4_K below the old long-K M floor only admits M=2048");
     }
     {
-        Fixture q4_0(GGML_TYPE_Q4_0, 7680, 2048);
-        require(!q4_0.eligible() && q4_0.select() == 0, "The long-K Q4_0 row floor stays at M=2560");
-        factory(q4_0, false, false, {});
-
         Fixture f(GGML_TYPE_Q4_K, 7680, 2048);
         require(!f.eligible(true) && !f.eligible(false, true), "Q4_K at M=2048 rejects MMVQ and overlap");
         f.x.ne[1] = f.dst.ne[1] = 2;
@@ -340,6 +337,115 @@ size_t run(ggml_webgpu_shader_lib & library, ggml_webgpu_shader_lib & scalar, co
         f.a.ne[2] = f.x.ne[2] = f.dst.ne[2] = 1;
         f.post = 1;
         require(!f.eligible(), "Q4_K at M=2048 rejects epilogues");
+    }
+    // The newly admitted ordinary singleton-batch shapes use the existing
+    // independent shader and keep all unrelated guard and device policies.
+    for (const auto [type, k, m] : {std::tuple{GGML_TYPE_Q4_0, 7680, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 2048},
+                                    std::tuple{GGML_TYPE_Q4_K, 2048, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 1536},
+                                    std::tuple{GGML_TYPE_Q4_0, 4096, 1536}}) {
+        for (const uint32_t sg : {16u, 32u}) {
+            Fixture f(type, k, m);
+            f.min_sg = f.max_sg = sg;
+            require(f.eligible() && f.select() == sg, "Measured Q4 shape uses its fixed width");
+            factory(f, true, false, {});
+            require(!f.eligible(true) && !f.eligible(false, true), "Q4 shape rejects MMVQ and overlap");
+            for (int which = 0; which < 8; ++which) {
+                Fixture rejected(type, k, m);
+                switch (which) {
+                case 0:
+                    rejected.x.type = GGML_TYPE_F16;
+                    break;
+                case 1:
+                    rejected.dst.type = GGML_TYPE_F16;
+                    break;
+                case 2:
+                    rejected.indexed = true;
+                    break;
+                case 3:
+                    rejected.post = 1;
+                    break;
+                case 4:
+                    rejected.x.ne[1] = rejected.dst.ne[1] = 2;
+                    break;
+                case 5:
+                    rejected.max_wg = 127;
+                    break;
+                case 6:
+                    rejected.dst.ne[0] = m - 1;
+                    break;
+                case 7:
+                    rejected.x.ne[0]--;
+                    break;
+                }
+                require(!rejected.eligible(), "Measured Q4 shape preserves ordinary admission exclusions");
+            }
+            for (int axis = 2; axis < 4; ++axis) {
+                Fixture batched(type, k, m);
+                batched.a.ne[axis] = batched.x.ne[axis] = batched.dst.ne[axis] = 2;
+                require(!batched.eligible(), "New admission excludes otherwise valid broadcast/batches");
+            }
+        }
+        Fixture unsupported(type, k, m);
+        unsupported.subgroups = false;
+        require(unsupported.select() == 0, "New shape requires subgroup support");
+        for (const auto [min_sg, max_sg] : {std::pair{8u, 8u}, std::pair{64u, 64u}, std::pair{8u, 32u}}) {
+            Fixture variable(type, k, m);
+            variable.min_sg = min_sg;
+            variable.max_sg = max_sg;
+            require(variable.eligible() && variable.select() == 0, "Fixed selection never fabricates a width");
+        }
+        for (const int64_t adjacent_m : {m - 1, m + 1}) {
+            Fixture adjacent(type, k, adjacent_m);
+            require(!adjacent.eligible(), "New shape does not admit neighboring row counts");
+        }
+    }
+    // Fixed-width 512-row admission is intentionally unavailable to requested16.
+    for (const uint32_t sg : {16u, 32u}) {
+        Fixture f(GGML_TYPE_Q4_0, 2048, 512);
+        f.min_sg = f.max_sg = sg;
+        require(!f.eligible() && f.select() == sg, "Q4_0 512 rows is fixed-width only");
+        factory(f, true, false, {});
+        require(!f.select(true, false) && !f.select(false, true), "MMVQ and source overlap fall back");
+        for (const int axis : {2, 3}) {
+            Fixture batched(GGML_TYPE_Q4_0, 2048, 512);
+            batched.min_sg = batched.max_sg = sg;
+            batched.a.ne[axis] = batched.x.ne[axis] = batched.dst.ne[axis] = 2;
+            require(!batched.select(), "Both batch axes remain excluded");
+        }
+        for (const int64_t rows : {511, 513}) {
+            Fixture other(GGML_TYPE_Q4_0, 2048, rows);
+            other.min_sg = other.max_sg = sg;
+            require(!other.select(), "Adjacent M stays on canonical path");
+        }
+        for (const int64_t k : {2016, 2080}) {
+            Fixture other(GGML_TYPE_Q4_0, k, 512);
+            other.min_sg = other.max_sg = sg;
+            require(!other.select(), "Adjacent complete-block K stays canonical");
+        }
+        Fixture other_type(GGML_TYPE_Q4_K, 2048, 512);
+        other_type.min_sg = other_type.max_sg = sg;
+        require(!other_type.select(), "Q4_K 512 rows stays canonical");
+        Fixture other_column(GGML_TYPE_Q4_0, 2048, 512);
+        other_column.min_sg = other_column.max_sg = sg;
+        other_column.x.ne[1] = other_column.dst.ne[1] = 2;
+        require(!other_column.select(), "Multiple columns stay canonical");
+        Fixture unsupported(GGML_TYPE_Q4_0, 2048, 512);
+        unsupported.subgroups = false;
+        require(!unsupported.select(), "Subgroup capability remains required");
+    }
+    for (const auto [type, k] :
+         {std::pair{GGML_TYPE_Q4_0, 2016}, std::pair{GGML_TYPE_Q4_0, 2080}, std::pair{GGML_TYPE_Q4_0, 7648},
+          std::pair{GGML_TYPE_Q4_0, 7712}, std::pair{GGML_TYPE_Q4_K, 1792}, std::pair{GGML_TYPE_Q4_K, 2304}}) {
+        Fixture adjacent(type, k, 2048);
+        require(!adjacent.eligible(), "New admission does not cover other complete K blocks");
+    }
+    for (const int64_t k : {2016, 2080, 4064, 4128}) {
+        Fixture adjacent(GGML_TYPE_Q4_0, k, 1536);
+        require(!adjacent.eligible(), "Narrow Q4_0 admission does not cover adjacent K blocks");
+    }
+    for (const int64_t k : {2048, 4096}) {
+        Fixture other_type(GGML_TYPE_Q4_K, k, 1536);
+        require(!other_type.eligible(), "Narrow M=1536 admission is specific to Q4_0");
     }
     for (const auto type : {GGML_TYPE_Q8_0, GGML_TYPE_Q6_K, GGML_TYPE_F32, GGML_TYPE_F16}) {
         for (const auto sg : {8u, 16u, 32u, 64u}) {
@@ -511,22 +617,48 @@ size_t run(wgpu::Device device, wgpu::Instance instance, const std::filesystem::
 }
 
 static void packed_vec4(const std::filesystem::path & output) {
+    enum class packet { scalar, packed4, packed8, vector8 };
+    using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
     for (const uint32_t subgroup : {16u, 32u}) {
         auto ctx = recording_context();
-        const uint32_t rows = (128u / subgroup) * 4u;
-        const auto check = [&](int64_t k, int64_t m, bool aligned, bool packed) {
+        const auto check = [&](int64_t k, int64_t m, bool aligned, packet expected) {
             q4_current::Fixture fixture(GGML_TYPE_Q6_K, k, m);
             fixture.min_sg = fixture.max_sg = subgroup;
-            const auto input = fixture.context<ggml_webgpu_shader_lib_context>();
+            auto input = fixture.context<ggml_webgpu_shader_lib_context>();
+            const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(input, false, aligned);
+            const bool packed = expected != packet::scalar;
+            const bool wide = expected == packet::packed8 || expected == packet::vector8;
+            require(key.q6_packed_vec4 == packed);
+            require((key.subgroup_mode == mode::packed_q6_k_r8) == (expected == packet::packed8));
+            require((key.subgroup_mode == mode::vector_q6_k_r8) == (expected == packet::vector8));
+            const uint32_t rows = (128u / subgroup) * (wide ? 8u : 4u);
             const auto pipeline = ctx->shader_lib->get_mul_mat_vec_pipeline(input, false, aligned);
             require((pipeline.name.find("_packed_vec4_") != std::string::npos) == packed);
+            require((pipeline.name.find("_packed_vec4_r8_") != std::string::npos) == wide);
+            require((pipeline.name.find("_vector_dot_") != std::string::npos) == (expected == packet::vector8));
             const auto & shape = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(pipeline.context.get());
-            require(shape.vec_size == 1 && shape.wg_size == 128 && shape.outputs_per_wg == rows);
+            require(shape.vec_size == 1 && shape.wg_size == 128 && shape.logical_subgroup_size == subgroup &&
+                    shape.outputs_per_wg == rows);
             require(ctx->shader_lib->get_mul_mat_vec_pipeline(input, false, aligned).pipeline.Get() ==
                     pipeline.pipeline.Get());
             if (aligned) {
-                require(production_dispatch(input, 65535, false, true) ==
-                        std::array<uint32_t, 2>{uint32_t(CEIL_DIV(m, rows)), 1});
+                for (const uint32_t offset : {0u, 16u}) {
+                    require(production_dispatch(input, 65535, false, true, 0, offset) ==
+                            std::array<uint32_t, 2>{uint32_t(CEIL_DIV(m, rows)), 1});
+                }
+                require(production_dispatch(input, 65535, false, true, 0, 4) ==
+                        std::array<uint32_t, 2>{uint32_t(CEIL_DIV(m, 4u * (128u / subgroup))), 1});
+            }
+            if (wide) {
+                require(!ggml_webgpu_shader_lib::make_mul_mat_vec_key(input, true, true).q6_packed_vec4);
+                input.supports_dot_product = true;
+                input.vendor = "intel";
+                require(!ggml_webgpu_shader_lib::make_mul_mat_vec_key(input, false, true).q6_packed_vec4);
+                input.supports_dot_product = false;
+                input.min_subgroup_size = 16;
+                input.max_subgroup_size = 32;
+                input.subgroup_size_control_enabled = true;
+                require(!ggml_webgpu_shader_lib::make_mul_mat_vec_key(input, false, true).q6_packed_vec4);
             }
             if (!output.empty() && k == 2560 && m == 8193) {
                 std::ofstream shader(output / (pipeline.name + ".wgsl"));
@@ -535,12 +667,18 @@ static void packed_vec4(const std::filesystem::path & output) {
             }
             return pipeline.pipeline.Get();
         };
-        require(check(2560, 8193, true, true) != check(2560, 8193, false, false));
-        check(1536, 8192, true, true);
-        check(5120, 8192, true, true);
-        check(5376, 8192, true, false);
-        check(2560, 8191, true, false);
-        check(2560, 8193, true, true);
+        require(check(2560, 8193, true, packet::packed4) != check(2560, 8193, false, packet::scalar));
+        check(1536, 8192, true, packet::packed4);
+        check(5120, 8192, true, packet::packed4);
+        check(5376, 8192, true, packet::scalar);
+        check(2560, 8191, true, packet::scalar);
+        check(6144, 5119, true, packet::scalar);
+        check(6144, 5120, true, packet::vector8);
+        check(6144, 2560, true, subgroup == 32 ? packet::packed4 : packet::scalar);
+        check(2560, 6144, true, subgroup == 32 ? packet::vector8 : packet::packed4);
+        if (subgroup == 32) {
+            check(19968, 6656, true, packet::packed8);
+        }
     }
 }
 
@@ -559,7 +697,7 @@ static void check_long_k_matvecs(ggml_webgpu_shader_lib & library, const std::fi
         const auto pipeline = library.get_mul_mat_vec_pipeline(c, false, false);
         const auto & decisions = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(pipeline.context.get());
         BICORE_CHECK(decisions.wg_size == 128 && decisions.outputs_per_wg == 16);
-        BICORE_CHECK((production_dispatch(c, 65535, false) == std::array<uint32_t, 2>{416, 1}));
+        BICORE_CHECK((production_dispatch(c, 65535, false, true, 0, 4) == std::array<uint32_t, 2>{416, 1}));
         BICORE_CHECK(pipeline.name.find("_independent_sg32_wg128") != std::string::npos);
         std::ofstream shader(output / (std::string(ggml_type_name(type)) + "-long-k-sg32.wgsl"));
         shader << pipeline.pipeline.Get()->code;
@@ -588,8 +726,48 @@ static void check_long_k_matvecs(ggml_webgpu_shader_lib & library, const std::fi
     }
 }
 
+static void check_q4_packed_vec4(ggml_webgpu_shader_lib & library) {
+    constexpr auto packed_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::packed_q4_k;
+    for (const auto [k, m, sg] : {std::tuple{4096, 6656, 16u},
+                                  {19968, 6656, 32u},
+                                  {5120, 17408, 16u},
+                                  {5120, 17408, 32u},
+                                  {17408, 5120, 16u},
+                                  {17408, 5120, 32u}}) {
+        q4_current::Fixture f(GGML_TYPE_Q4_K, k, m);
+        f.min_sg = f.max_sg = sg;
+        auto context = f.context<ggml_webgpu_shader_lib_context>();
+        const auto & packed = library.get_mul_mat_vec_pipeline(context, false, true);
+        const auto & scalar = library.get_mul_mat_vec_pipeline(context, false, false);
+        BICORE_CHECK(packed.pipeline.Get() != scalar.pipeline.Get());
+        BICORE_CHECK(library.get_mul_mat_vec_pipeline(context, false, true).pipeline.Get() == packed.pipeline.Get());
+        BICORE_CHECK(packed.name.find("_packed_vec4_r8") != std::string::npos);
+        const auto & shape = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(packed.context.get());
+        const uint32_t rows = 8 * (128 / sg);
+        BICORE_CHECK(shape.logical_subgroup_size == sg && shape.outputs_per_wg == rows);
+        const uint32_t groups = uint32_t(m) / rows;
+        for (const uint32_t offset : {0u, 16u}) {
+            BICORE_CHECK(
+                (production_dispatch(context, 65535, false, true, 0, offset) == std::array<uint32_t, 2>{groups, 1}));
+        }
+        BICORE_CHECK(
+            (production_dispatch(context, 65535, false, true, 0, 4) == std::array<uint32_t, 2>{2 * groups, 1}));
+        const auto tiled = production_dispatch(context, 31, false, true);
+        BICORE_CHECK(tiled[0] <= 31 && tiled[1] <= 31 && tiled[0] * tiled[1] >= groups);
+        BICORE_CHECK(library.make_mul_mat_vec_key(context, true, true).subgroup_mode != packed_mode);
+        context.supports_dot_product = true;
+        context.vendor = "intel";
+        BICORE_CHECK(library.make_mul_mat_vec_key(context, false, true).subgroup_mode != packed_mode);
+    }
+    q4_current::Fixture f(GGML_TYPE_Q4_K, 4096, 6656);
+    f.min_sg = f.max_sg = 32;
+    BICORE_CHECK(library.make_mul_mat_vec_key(f.context<ggml_webgpu_shader_lib_context>(), false, true).subgroup_mode !=
+                 packed_mode);
+}
+
 static void check_dense_q2_matvecs(ggml_webgpu_shader_lib & library, const std::filesystem::path & output) {
-    constexpr std::pair<int64_t, int64_t> shapes[] = {{5120, 17408}, {17408, 5120}, {6144, 5120}};
+    constexpr std::pair<int64_t, int64_t> shapes[] = {{5120, 6144},   {5120, 10240}, {5120, 12288}, {5120, 17408},
+                                                      {5120, 248320}, {6144, 5120},  {17408, 5120}};
     for (const uint32_t sg : {16u, 32u}) {
         wgpu::ComputePipeline shared;
         for (const auto [k, m] : shapes) {
@@ -733,6 +911,7 @@ static int run_quant_matvec_cases(int argc, char ** argv) {
         const size_t q6_checks = q6_current::run(device, instance, argv[1]);
         q6_current::packed_vec4(argv[1]);
         check_long_k_matvecs(library, argv[1]);
+        check_q4_packed_vec4(library);
         check_dense_q2_matvecs(library, argv[1]);
         check_quantized_projection(library, GGML_TYPE_Q5_K, 6656, 202048);
         check_quantized_projection(library, GGML_TYPE_Q5_K, 2304, 201024);

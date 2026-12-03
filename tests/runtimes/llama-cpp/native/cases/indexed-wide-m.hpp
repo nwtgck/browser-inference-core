@@ -35,7 +35,8 @@ static void indexed_wide_m(const std::filesystem::path & output) {
         auto * weights = ggml_new_tensor_3d(graph.get(), type, k, m, experts);
         auto * input = ggml_new_tensor_3d(graph.get(), GGML_TYPE_F32, k, activation_slots, 128);
         auto * ids = ggml_new_tensor_2d(graph.get(), GGML_TYPE_I32, selected, 128);
-        auto * dst = ggml_mul_mat_id(graph.get(), weights, input, ids);
+        auto * scale = ggml_needs_scale(type) ? ggml_new_tensor_1d(graph.get(), GGML_TYPE_F32, 1) : nullptr;
+        auto * dst = ggml_mul_mat_id_ext(graph.get(), weights, input, ids, scale, nullptr);
         if (type == GGML_TYPE_NVFP4) {
             BICORE_CHECK(ggml_prec_set_acc(dst, GGML_PREC_F32));
         }
@@ -68,8 +69,7 @@ static void indexed_wide_m(const std::filesystem::path & output) {
         }
         if (type == GGML_TYPE_NVFP4) {
             BICORE_CHECK(ggml_prec_set_acc(dst, GGML_PREC_UNDEFINED));
-            const auto pipeline = select(6400, 32);
-            BICORE_CHECK(pipeline.pipeline.Get() != chosen.pipeline.Get());
+            BICORE_CHECK(select(6400, 64).pipeline.Get() == chosen.pipeline.Get());
             BICORE_CHECK(ggml_prec_set_acc(dst, GGML_PREC_F32));
         }
 

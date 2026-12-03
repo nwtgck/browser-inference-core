@@ -52,7 +52,9 @@ test('llama.cpp UI notices retain their original bytes under each upstream packa
     ['ui/apps/chat/alias/LICENSE', 'llama-chat'],
     ['ui/apps/chat/src/lib/vendors/big-integer/LICENSE', 'big-integer'],
     ['ui/apps/chat/src/lib/vendors/nerdamer-prime/LICENSE', 'nerdamer-prime'],
+    ['ui/lib/demo/LICENSE', '@ggml-org/llama-demo'],
     ['ui/lib/harness/LICENSE', '@ggml-org/llama-harness'],
+    ['ui/lib/huggingface/LICENSE', '@ggml-org/llama-huggingface'],
     ['ui/lib/ui/LICENSE', '@ggml-org/llama-ui'],
     ['ui/lib/voice/LICENSE', '@ggml-org/llama-voice'],
   ] as const;

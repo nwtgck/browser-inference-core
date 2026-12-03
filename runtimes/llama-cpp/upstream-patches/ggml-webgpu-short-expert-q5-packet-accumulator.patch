@@ -1,0 +1,70 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -365,6 +365,58 @@
+ #endif
+ 
+ #ifdef MUL_ACC_Q5_1
++#ifdef INDEXED_Q5_PACKET_INPUT
++fn dot_q5_1_packet(byte_base: u32, lane: u32, x_lo: vec4<f32>, x_hi: vec4<f32>) -> f32 {
++    let word = byte_base / 4u;
++    let scalars = unpack2x16float(src0[word]);
++    let d = f32(f16(scalars.x));
++    let m = f32(f16(scalars.y));
++    let high_bits = src0[word + 1u];
++    let codes = src0[word + 2u + lane];
++    var sum = 0.0;
++    let h = high_bits >> (lane * 4u);
++    let byte_x = (codes >> 0u) & 255u;
++    let lo_x = (byte_x & 15u) | (((h >> 0u) & 1u) << 4u);
++    let hi_x = (byte_x >> 4u) | (((h >> 16u) & 1u) << 4u);
++    sum += (f32(lo_x) * d + m) * x_lo.x;
++    sum += (f32(hi_x) * d + m) * x_hi.x;
++    let byte_y = (codes >> 8u) & 255u;
++    let lo_y = (byte_y & 15u) | (((h >> 1u) & 1u) << 4u);
++    let hi_y = (byte_y >> 4u) | (((h >> 17u) & 1u) << 4u);
++    sum += (f32(lo_y) * d + m) * x_lo.y;
++    sum += (f32(hi_y) * d + m) * x_hi.y;
++    let byte_z = (codes >> 16u) & 255u;
++    let lo_z = (byte_z & 15u) | (((h >> 2u) & 1u) << 4u);
++    let hi_z = (byte_z >> 4u) | (((h >> 18u) & 1u) << 4u);
++    sum += (f32(lo_z) * d + m) * x_lo.z;
++    sum += (f32(hi_z) * d + m) * x_hi.z;
++    let byte_w = (codes >> 24u) & 255u;
++    let lo_w = (byte_w & 15u) | (((h >> 3u) & 1u) << 4u);
++    let hi_w = (byte_w >> 4u) | (((h >> 19u) & 1u) << 4u);
++    sum += (f32(lo_w) * d + m) * x_lo.w;
++    sum += (f32(hi_w) * d + m) * x_hi.w;
++    return sum;
++}
++
++fn accumulate_vec_dot(thread_id: u32, row_base: u32, src0_batch_offset: u32,
++                      src1_idx_base: u32) -> array<array<f32, OUTPUTS_PER_WG>, 1> {
++    var acc: array<array<f32, OUTPUTS_PER_WG>, 1>;
++    let lane = thread_id % 4u;
++    for (var block = thread_id / 4u; block < params.k / 32u; block += WG_SIZE / 4u) {
++        let x_base = (src1_idx_base + block * 32u + lane * 4u) / 4u;
++        let x_lo = src1[x_base];
++        let x_hi = src1[x_base + 4u];
++        for (var row = 0u; row < OUTPUTS_PER_WG; row++) {
++            let output_row = row_base + row;
++            if (output_row < params.m) {
++                let byte_base = (src0_batch_offset + output_row * params.stride_01 + block) * 24u;
++                acc[0][row] += dot_q5_1_packet(byte_base, lane, x_lo, x_hi);
++            }
++        }
++    }
++    return acc;
++}
++#else
+ #define BLOCK_SIZE 32
+ #define BLOCK_SIZE_BYTES 24
+ #define THREADS_PER_BLOCK 4
+@@ -411,6 +463,7 @@
+ 
+     return acc;
+ }
++#endif
+ #endif
+ 
+ #ifdef MUL_ACC_Q8_0

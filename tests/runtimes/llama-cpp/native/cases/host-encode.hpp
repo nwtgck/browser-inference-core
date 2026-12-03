@@ -253,14 +253,27 @@ static void matmul_callers(bool mmvq) {
         BICORE_CHECK(result.num_kernels == kernels && commands.dispatches.size() == kernels);
         if (warm) {
             BICORE_CHECK(created == compiled && resources.groups_created == groups);
-            // One staging list per dispatch and two batch arrays. Each caller
-            // owns params, entries and at most one label allocation per dispatch,
-            // with one extra descriptor vector for the MMVQ pair.
-            size_t budget = 2 + 4 * kernels + size_t(mmvq);
+            // MMVQ still owns its quantization descriptor, including its
+            // name, parameters, binding entries and descriptor vector.
+            size_t budget = mmvq ? 4 : 0;
 #ifdef GGML_WEBGPU_GPU_PROFILE
             budget += 2 * kernels;
 #endif
             BICORE_CHECK(allocation_fault::state.allocations <= budget);
+            auto & control = ctx->global_ctx->optional_device->control;
+            for (auto * flag : {&control.lost, &control.terminal}) {
+                const auto encoded_slots = ctx->param_arena.next_slot;
+                flag->store(true, std::memory_order_release);
+                bool rejected = false;
+                try {
+                    (void)ggml_webgpu_mul_mat(ctx, weight, input, output);
+                } catch (const std::runtime_error &) {
+                    rejected = true;
+                }
+                flag->store(false, std::memory_order_release);
+                BICORE_CHECK(rejected && ctx->param_arena.next_slot == encoded_slots &&
+                             commands.dispatches.size() == kernels);
+            }
         }
         const auto & slots = ctx->bind_group_cache.slots;
         const auto & main = slots.back().group.Get()->bindings;
@@ -302,10 +315,73 @@ static void matmul_callers(bool mmvq) {
             BICORE_CHECK(std::memcmp(bytes.data(), quant.data(), sizeof(quant)) == 0);
         }
         const auto encoded = ctx->active_command_encoder.Finish();
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        std::vector<std::string> labels;
+        for (const auto & slot : slots)
+            labels.push_back(slot.pipeline.Get()->name);
+#endif
+        // After staging, only the queue and recorded command own the bytes
+        // and dispatch handles they will consume.
+        std::fill(ctx->param_arena.upload_data.begin(), ctx->param_arena.upload_data.end(), uint8_t(0xee));
+        if (warm) {
+            ctx->bind_group_cache.slots.clear();
+            ctx->shader_lib.reset();
+        }
+        size_t consumed = 0;
+        commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+            const auto & uniform = group.bindings.back();
+            BICORE_CHECK(
+                uniform.offset == 256 * consumed && uniform.size == 128 &&
+                std::memcmp(uniform.buffer->bytes.data() + uniform.offset, bytes.data() + uniform.offset, 256) == 0);
+            ++consumed;
+        };
         ctx->global_ctx->queue.Submit(1, &encoded);
         drain_queue(ctx->global_ctx->queue.Get());
-        BICORE_CHECK(commands.executed == kernels);
+        BICORE_CHECK(commands.executed == kernels && consumed == kernels);
+        commands.on_direct_dispatch = {};
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        BICORE_CHECK(result.pipeline_names == labels);
+#endif
     }
+}
+
+static void matrix_pipeline_cache_lifetime() {
+    auto ctx = recording_context();
+    ctx->global_ctx->capabilities.limits.maxComputeInvocationsPerWorkgroup = 256;
+    const transfer_cases::Memory memory(ggml_init({128 * 1024, nullptr, true}), ggml_free);
+    auto * q4 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_Q4_K, 2048, 256);
+    auto * x = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, 2048, 1);
+    auto * y = ggml_mul_mat(memory.get(), q4, x);
+    const auto context = ggml_webgpu_mat_context(ctx, q4, x, y);
+    const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(context, false, false);
+    auto & library = *ctx->shader_lib;
+    const auto owner = library.prepare_mul_mat_vec_pipeline(context, key);
+    webgpu_pipeline vec_storage;
+    const auto & borrowed = library.get_mul_mat_vec_pipeline_for_encode(context, false, false, vec_storage);
+    BICORE_CHECK(!vec_storage.pipeline && borrowed.pipeline.Get() == owner.pipeline.Get());
+    auto * matrix_input = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, 2048, 17);
+    auto * matrix_output = ggml_mul_mat(memory.get(), q4, matrix_input);
+    const auto matrix_context = ggml_webgpu_mat_context(ctx, q4, matrix_input, matrix_output);
+    const auto & matrix = library.get_mul_mat_fast_pipeline(matrix_context, false, false);
+    const auto matrix_handle = matrix.pipeline.Get();
+    const auto before = created;
+    for (const auto type : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_Q4_K, GGML_TYPE_Q6_K}) {
+        auto * w = ggml_new_tensor_2d(memory.get(), type, 2048, 256);
+        for (int64_t columns = 1; columns <= 4; ++columns) {
+            auto * a = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, 2048, columns);
+            auto * b = ggml_mul_mat(memory.get(), w, a);
+            const auto other = ggml_webgpu_mat_context(ctx, w, a, b);
+            for (bool overlap : {false, true}) {
+                (void)library.get_mul_mat_vec_pipeline(other, overlap, false);
+                (void)library.get_mul_mat_fast_pipeline(other, overlap, false);
+            }
+        }
+    }
+    BICORE_CHECK(created >= before + 32 &&
+                 &library.get_mul_mat_vec_pipeline_for_encode(context, false, false, vec_storage) == &borrowed &&
+                 !vec_storage.pipeline && borrowed.pipeline.Get() == owner.pipeline.Get() &&
+                 &library.get_mul_mat_fast_pipeline(matrix_context, false, false) == &matrix &&
+                 matrix.pipeline.Get() == matrix_handle);
 }
 } // namespace host_encoding
 
@@ -338,5 +414,6 @@ static void host_encoding_contracts() {
     host_encoding::guards();
     host_encoding::matmul_callers(false);
     host_encoding::matmul_callers(true);
+    host_encoding::matrix_pipeline_cache_lifetime();
     std::cout << "Host-encoding allocation/order/upload/lifetime cases passed\n";
 }

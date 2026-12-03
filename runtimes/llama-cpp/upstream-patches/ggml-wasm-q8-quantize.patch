@@ -1,0 +1,95 @@
+diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
+--- a/ggml/src/ggml-cpu/quants.c
++++ b/ggml/src/ggml-cpu/quants.c
+@@ -47,12 +47,91 @@
+     quantize_row_q5_1_ref(x, y, k);
+ }
+ 
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++static inline v128_t ggml_wasm_q8_round(v128_t values, v128_t inverse) {
++    const v128_t scaled = wasm_f32x4_mul(values, inverse);
++    const v128_t integral = wasm_f32x4_trunc(scaled);
++    const v128_t fraction = wasm_f32x4_abs(wasm_f32x4_sub(scaled, integral));
++    // Match roundf, including values immediately below a half-integer.
++    const v128_t increment = wasm_v128_and(wasm_f32x4_ge(fraction, wasm_f32x4_splat(0.5f)), wasm_f32x4_splat(1.0f));
++    const v128_t correction = wasm_v128_bitselect(scaled, increment, wasm_i32x4_splat(INT32_MIN));
++    return wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(integral, correction));
++}
++
++static inline bool ggml_wasm_quantize_q8_block(const float * input, float * scale, v128_t packed[2]) {
++    v128_t values[8];
++    v128_t amax = wasm_f32x4_splat(0.0f);
++    for (int lane = 0; lane < 8; ++lane) {
++        values[lane] = wasm_v128_load(input + 4 * lane);
++        amax = wasm_f32x4_max(amax, wasm_f32x4_abs(values[lane]));
++    }
++    amax = wasm_f32x4_max(amax, wasm_i32x4_shuffle(amax, amax, 2, 3, 0, 1));
++    amax = wasm_f32x4_max(amax, wasm_i32x4_shuffle(amax, amax, 1, 0, 3, 2));
++    const float maximum = wasm_f32x4_extract_lane(amax, 0);
++    const float d = maximum / 127.0f;
++    const float inverse = d ? 1.0f / d : 0.0f;
++    if (!isfinite(maximum) || !isfinite(inverse)) {
++        return false;
++    }
++
++    // A finite reciprocal keeps rounded values in [-127, 127].
++    const v128_t multipliers = wasm_f32x4_splat(inverse);
++    for (int i = 0; i < 2; ++i) {
++        const v128_t q0 = ggml_wasm_q8_round(values[4 * i + 0], multipliers);
++        const v128_t q1 = ggml_wasm_q8_round(values[4 * i + 1], multipliers);
++        const v128_t q2 = ggml_wasm_q8_round(values[4 * i + 2], multipliers);
++        const v128_t q3 = ggml_wasm_q8_round(values[4 * i + 3], multipliers);
++        packed[i] = wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(q0, q1), wasm_i16x8_narrow_i32x4(q2, q3));
++    }
++    *scale = d;
++    return true;
++}
++#endif
++
+ void quantize_row_q8_0_generic(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++    assert(k % QK8_0 == 0);
++    block_q8_0 * out = y;
++    for (int64_t i = 0; i < k / QK8_0; ++i) {
++        float d;
++        v128_t packed[2];
++        if (ggml_wasm_quantize_q8_block(x + i * QK8_0, &d, packed)) {
++            out[i].d = GGML_FP32_TO_FP16(d);
++            wasm_v128_store(out[i].qs, packed[0]);
++            wasm_v128_store(out[i].qs + 16, packed[1]);
++        } else {
++            quantize_row_q8_0_ref(x + i * QK8_0, out + i, QK8_0);
++        }
++    }
++#else
+     quantize_row_q8_0_ref(x, y, k);
++#endif
+ }
+ 
+ void quantize_row_q8_1_generic(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++    assert(k % QK8_1 == 0);
++    block_q8_1 * out = y;
++    for (int64_t i = 0; i < k / QK8_1; ++i) {
++        float d;
++        v128_t packed[2];
++        if (ggml_wasm_quantize_q8_block(x + i * QK8_1, &d, packed)) {
++            const v128_t pairs = wasm_i16x8_add(wasm_i16x8_extadd_pairwise_i8x16(packed[0]),
++                                               wasm_i16x8_extadd_pairwise_i8x16(packed[1]));
++            const v128_t sums = wasm_i32x4_extadd_pairwise_i16x8(pairs);
++            const int sum = wasm_i32x4_extract_lane(sums, 0) + wasm_i32x4_extract_lane(sums, 1) +
++                            wasm_i32x4_extract_lane(sums, 2) + wasm_i32x4_extract_lane(sums, 3);
++            out[i].d = GGML_FP32_TO_FP16(d);
++            out[i].s = GGML_FP32_TO_FP16(sum * d);
++            wasm_v128_store(out[i].qs, packed[0]);
++            wasm_v128_store(out[i].qs + 16, packed[1]);
++        } else {
++            quantize_row_q8_1_ref(x + i * QK8_1, out + i, QK8_1);
++        }
++    }
++#else
+     quantize_row_q8_1_ref(x, y, k);
++#endif
+ }
+ 
+ void quantize_row_mxfp4(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
