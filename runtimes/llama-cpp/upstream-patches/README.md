@@ -776,6 +776,22 @@ not establish target-device speed.
   WebGPU replays compare numerical results and timing. Remove when upstream
   provides equivalent short expert decode.
 
+## Packed activation reads for ordinary Q4_K matvecs
+
+- `ggml-webgpu-q4-k-packet-matvec.patch` applies to the existing fixed-width
+  subgroup path at llama.cpp `7dca4a8daa`. Single-batch F32 activation
+  packets aligned to 16 bytes serve eight output rows per subgroup.
+- The selected K/M projections are 5120/17408 and 17408/5120 at fixed
+  width 16 or 32, 19968/6656 at width 32, and 4096/6656 at width 16.
+  Existing subgroup, binding and overlap checks remain in force.
+- Read activation vectors and packed coefficients directly, compute
+  activation sums once per packet, and preserve the per-lane F32
+  addition order and subgroup reduction. GPU buffer allocations stay
+  the same. Scalar, MMVQ, epilogue and requested-width paths are unchanged.
+- Native provider fixtures cover selection, dispatch, cache reuse and
+  alignment fallback. Software WebGPU checks the emitted shaders.
+  Remove when upstream covers the same projections.
+
 ## Packed coefficient decode for independent NVFP4 matvecs
 
 - **Patch** `ggml-webgpu-indexed-nvfp4-packed-decode.patch` against llama.cpp
