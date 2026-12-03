@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { runtimeNameSchema } from '#dto-internal/shared/artifacts';
+import { semanticAbiSchema } from '#dto-internal/shared/semantic-abi';
 
 export const kindSchema = z.enum(['void', 'pointer', 'record', 'array', 'boolean', 'signed', 'unsigned', 'u64', 'i64', 'float']);
 export type Kind = z.infer<typeof kindSchema>;
@@ -77,6 +78,7 @@ export const abiSchemaSchema = z.object({
   capabilities: z.record(z.string(), z.number()).optional(),
   extensions: z.record(z.string(), abiExtensionSchema).optional(),
   extensionDeclarations: z.array(extensionDeclarationSchema).optional(),
+  semantic: semanticAbiSchema.optional(),
 });
 export type AbiSchema = z.infer<typeof abiSchemaSchema>;
 const abiCatalogSchema = abiSchemaSchema.extend({ targets: z.record(z.string(), abiSchemaSchema) });

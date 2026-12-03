@@ -53,6 +53,9 @@ export async function assembleRuntimePackage<P extends Provenance, M extends Run
           first ??= data;
           info.variants[variant] = data;
           const schema = await readMetadata({ path: join(build, 'generated/schema.json'), decode: decodeAbiSchema });
+          if (!schema.semantic) {
+            throw new Error(`Missing compiler C type contracts for ${profile}/${variant}`);
+          }
           const key = `${profile}/${variant}`;
           targets.set(key, schema);
           for (const extensionId of Object.keys(schema.extensions ?? {})) {

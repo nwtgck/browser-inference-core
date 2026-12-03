@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { artifactDirectories } from '#tools/shared/contracts';
-import { decodeAbiSchema, type RuntimeName, type AbiSchema, type AbiExtension, type AbiExtensionDeclaration, type PatchReceipt, type FileEntry, type TreeFingerprint } from '#dto/shared';
+import { decodeAbiSchema, type RuntimeName, type AbiFunction, type AbiSchema, type AbiExtension, type AbiExtensionDeclaration, type AbiType, type CSemanticType, type PatchReceipt, type FileEntry, type TreeFingerprint } from '#dto/shared';
 import { decodeLlamaManifest, decodeLlamaProvenance, type LlamaProvenance, type LlamaManifest } from '#dto/llama-cpp';
 import { decodeStableDiffusionManifest, decodeStableDiffusionProvenance, type StableDiffusionProvenance, type StableDiffusionManifest, type Upstreams } from '#dto/stable-diffusion-cpp';
 import { decodeSpeechManifest, decodeSpeechProvenance, type SpeechManifest, type SpeechProvenance, type Upstreams as SpeechUpstreams } from '#dto/speech-cpp';
@@ -56,6 +56,62 @@ export function fixtureWasm({ names }: { names: readonly string[] }): Buffer {
   return Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, ...leb({ value: functions.length }), ...functions, 7, ...leb({ value: exports.length }), ...exports, 10, ...leb({ value: code.length }), ...code]);
 }
 
+function cFunction({ result, parameters }: { result: CSemanticType; parameters: CSemanticType[] }): CSemanticType {
+  return { kind: 'function', result, parameters, convention: 'cdecl', variadic: false, prototype: true };
+}
+
+function addFixtureSemanticApi({ schema, versionName }: { schema: AbiSchema; versionName: string }): void {
+  const state: CSemanticType = { kind: 'record', name: 'fixture_state' };
+  const options: CSemanticType = { kind: 'record', name: 'fixture_options' };
+  const mode: CSemanticType = { kind: 'enum', name: 'fixture_mode' };
+  const flag: CSemanticType = { kind: 'enum', name: 'fixture_flag' };
+  const int: CSemanticType = { kind: 'builtin', name: 'int' };
+  const uint: CSemanticType = { kind: 'builtin', name: 'unsigned int' };
+  const wide: CSemanticType = { kind: 'builtin', name: 'unsigned long long' };
+  const statePointer: CSemanticType = { kind: 'pointer', target: state };
+  const constStatePointer: CSemanticType = { kind: 'pointer', target: { kind: 'qualified', qualifiers: ['const'], target: state } };
+  const callback: CSemanticType = { kind: 'pointer', target: cFunction({ result: int, parameters: [statePointer] }) };
+  const pointerAbi: AbiType = { kind: 'pointer', bits: schema.pointerBytes * 8 };
+  const signedAbi: AbiType = { kind: 'integer', bits: 32, signed: true };
+  const lookup: AbiFunction = {
+    name: 'fixture_state_lookup',
+    export: '_fixture_state_lookup',
+    returnType: 'struct fixture_state *',
+    returnKind: 'pointer',
+    abiType: pointerAbi,
+    bridge: false,
+    parameters: [
+      { name: 'state', cType: 'const struct fixture_state *', kind: 'pointer', abiType: pointerAbi },
+      { name: 'mode', cType: 'enum fixture_mode', kind: 'signed', abiType: signedAbi },
+      { name: 'ticket', cType: 'uint64_t', kind: 'u64', abiType: { kind: 'integer', bits: 64, signed: false } },
+      { name: 'callback', cType: 'fixture_callback', kind: 'pointer', abiType: pointerAbi },
+    ],
+  };
+  schema.functions = [...schema.functions, lookup];
+  schema.exports.push(lookup.export);
+  schema.callbacks.push({ name: 'fixture_callback', cType: 'int (*)(struct fixture_state *)', returnType: 'int', returnKind: 'signed', abiType: signedAbi, parameters: [{ name: 'state', cType: 'struct fixture_state *', kind: 'pointer', abiType: pointerAbi }] });
+  schema.constants.push('FIXTURE_MODE_ACTIVE', 'FIXTURE_FLAG_FAST');
+  schema.constantValues.FIXTURE_MODE_ACTIVE = '1';
+  schema.constantValues.FIXTURE_FLAG_FAST = '1';
+  schema.records = [
+    { id: 0, name: 'fixture_state', cType: 'struct fixture_state', size: 4, alignment: 4, fields: [{ id: 0, name: 'mode', cType: 'enum fixture_mode', kind: 'signed', offset: 0, size: 4, abiType: signedAbi }] },
+    { id: 1, name: 'fixture_options', cType: 'struct fixture_options', size: 4, alignment: 4, fields: [{ id: 0, name: 'mode', cType: 'int', kind: 'signed', offset: 0, size: 4, abiType: signedAbi }] },
+  ];
+  schema.semantic = {
+    version: 1,
+    functions: {
+      [versionName]: { declaration: cFunction({ result: uint, parameters: [] }) },
+      [lookup.name]: { declaration: cFunction({ result: statePointer, parameters: [constStatePointer, mode, wide, callback] }) },
+    },
+    records: {
+      fixture_state: { type: state, fields: { mode } },
+      fixture_options: { type: options, fields: { mode: int } },
+    },
+    aliases: { uint32_t: uint, fixture_callback: callback },
+    enumConstants: { FIXTURE_MODE_ACTIVE: mode, FIXTURE_FLAG_FAST: flag },
+  };
+}
+
 export function fixtureAbi({ runtime, memory64, gpuProfile }: { runtime: RuntimeName; memory64: boolean; gpuProfile: boolean }): AbiSchema {
   const name = runtime === 'stable-diffusion-cpp' ? 'sd_browser_bf16_retention_version' : runtime === 'speech-cpp' ? 'speech_api_version_major' : 'fixture_version';
   const schema: AbiSchema = { abiVersion: 3, runtime, pointerRepresentation: 'bigint_native', pointerBytes: memory64 ? 8 : 4, schemaSha256: '0'.repeat(64), functions: [{ name, export: '_' + name, returnType: 'uint32_t', returnKind: 'unsigned', abiType: { kind: 'integer', bits: 32, signed: false }, parameters: [], bridge: false }], records: [], callbacks: [], constants: runtime === 'llama-cpp' ? [] : ['SD_TYPE_BF16'], constantValues: runtime === 'llama-cpp' ? {} : { SD_TYPE_BF16: '30' }, excluded: [], exports: ['_' + name], suspendingExports: [], callbackMetadata: { version: 2, getters: [] }, ...(runtime === 'stable-diffusion-cpp' ? { capabilities: { ggufFileOffsetBits: 64, safetensorsFileOffsetBits: 64, callerOwnedRandomAccess: 1, upstreamApi: 1, ggufShards: 1, ggufOriginalShapes: 1, bf16WeightRetention: 1, modelIoMask: 7 } } : {}) };
@@ -85,6 +141,7 @@ export function fixtureAbi({ runtime, memory64, gpuProfile }: { runtime: Runtime
     }
     schema.extensions = extensions;
   }
+  addFixtureSemanticApi({ schema, versionName: name });
   schema.schemaSha256 = abiSchemaFingerprint({ schema });
   return schema;
 }

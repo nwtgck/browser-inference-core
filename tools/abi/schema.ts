@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { AbiCatalog, AbiSchema, Kind } from '#dto/shared';
+import { renderSemanticInterface, safeConstantNames } from './semantic-render.js';
+
+type FunctionSchema = Pick<AbiSchema, 'functions'> | AbiSchema;
 
 /** Canonicalize owned JSON data, never C/C++ source text. */
 export function canonicalJson({ value }: { value: unknown }): string {
@@ -19,8 +22,16 @@ export function canonicalJson({ value }: { value: unknown }): string {
   return encode({ entry: value });
 }
 
+function runtimeAbi({ schema }: { schema: AbiSchema | AbiCatalog }): AbiSchema | AbiCatalog {
+  const { semantic: _semantic, ...abi } = schema;
+  if ('targets' in schema) {
+    return { ...abi, targets: Object.fromEntries(Object.entries(schema.targets).map(([name, target]) => [name, runtimeAbi({ schema: target })])) };
+  }
+  return abi;
+}
+
 export function abiSchemaFingerprint({ schema }: { schema: AbiSchema | AbiCatalog }): string {
-  const { schemaSha256: _schemaSha256, ...data } = schema;
+  const { schemaSha256: _schemaSha256, ...data } = runtimeAbi({ schema });
   return createHash('sha256').update(canonicalJson({ value: data })).digest('hex');
 }
 
@@ -30,6 +41,9 @@ export function publicDeclarations({ schema }: { schema: AbiSchema }) {
     functions: schema.functions.map(({ name, returnType, returnKind, parameters }) => ({ name, returnType, returnKind, parameters: parameters.map(({ name: parameterName, cType, kind }) => ({ name: parameterName, cType, kind })) })),
     records: schema.records.map(({ name, cType, fields }) => ({ name, cType, fields: fields.map(({ name: fieldName, cType: fieldType, kind }) => ({ name: fieldName, cType: fieldType, kind })) })),
     constants: schema.constants,
+    safeConstantNames: schema.semantic && safeConstantNames({ schema }),
+    callbacks: schema.semantic && schema.callbacks.map(({ name, returnKind, parameters }) => ({ name, returnKind, parameters: parameters.map(parameter => parameter.kind) })),
+    semantic: schema.semantic,
   };
 }
 
@@ -59,7 +73,7 @@ export function assembleAbiCatalog({ schemas }: { schemas: readonly AbiSchema[] 
 }
 
 export function renderSchemaModule({ schema }: { schema: AbiSchema | AbiCatalog }): string {
-  return 'export default ' + JSON.stringify(schema) + ';\n';
+  return 'export default ' + JSON.stringify(runtimeAbi({ schema })) + ';\n';
 }
 
 export function jsType({ kind }: { kind: Kind }): string {
@@ -83,37 +97,60 @@ export function loweredReturn({ kind }: { kind: Kind }): { kind: Kind; output: b
   }
 }
 
-export function renderFunctionTypes({ schema }: { schema: Pick<AbiSchema, 'functions'> }): string {
-  const lines = ['/** Public C API. Pointers and pointer-sized integers are normalized to bigint. */', 'export interface LowLevelFunctions {'];
-  for (const fn of schema.functions) {
+function semanticInterface({ schema }: { schema: FunctionSchema }) {
+  return 'semantic' in schema && schema.semantic ? renderSemanticInterface({ schema, semantic: schema.semantic }) : undefined;
+}
+
+export function renderFunctionTypes({ schema }: { schema: FunctionSchema }): string {
+  const semantic = semanticInterface({ schema });
+  const lines = semantic ? [semantic.declarations] : [];
+  lines.push('/** Public C API. Pointers and pointer-sized integers are normalized to bigint. */', 'export interface LowLevelFunctions {');
+  for (const [index, fn] of schema.functions.entries()) {
+    const signature = semantic?.functions[index];
     const result = loweredReturn({ kind: fn.returnKind });
-    const parameters: string[] = result.output ? ['out: bigint'] : [];
+    const parameters: string[] = result.output ? [`out: ${signature?.parameterTypes[0] ?? 'bigint'}`] : [];
     for (const [index, parameter] of fn.parameters.entries()) {
-      parameters.push(`arg${index}: ${jsType({ kind: parameter.kind })}`);
+      const name = signature ? parameterLabel({ name: parameter.name, index }) : `arg${index}`;
+      parameters.push(`${name}: ${signature?.parameterTypes[index + Number(result.output)] ?? jsType({ kind: parameter.kind })}`);
     }
-    lines.push(`  ${fn.name}(${parameters.join(', ')}): Promise<${jsType({ kind: result.kind })}>;`);
+    lines.push(`  ${fn.name}(${parameters.join(', ')}): Promise<${signature?.resultType ?? jsType({ kind: result.kind })}>;`);
   }
   lines.push('}', 'export type NativeScalar = number | bigint;', 'export type NativeCall = {', '  name: keyof LowLevelFunctions;', '  args: readonly NativeScalar[];', '};', 'export interface NativeInvoker {', '  number(call: NativeCall): Promise<number>;', '  bigint(call: NativeCall): Promise<bigint>;', '  void(call: NativeCall): Promise<void>;', '}', 'export function createLowLevelFunctions({ invoker }: { invoker: NativeInvoker }): LowLevelFunctions;', '');
+  if (semantic) {
+    lines.push(semantic.host);
+  }
   return lines.join('\n');
 }
 
+const reservedParameters = new Set('arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if implements import in instanceof interface let new null out package private protected public return static super switch this throw true try typeof var void while with yield'.split(' '));
+
+function parameterLabel({ name, index }: { name: string; index: number }): string {
+  return /^[A-Za-z_]\w*$/u.test(name) && !reservedParameters.has(name) && !/^arg\d+$/u.test(name) ? name : `arg${index}`;
+}
+
 /** A typed JS facade, derived from the same declarations as its interface.
- * The generic native caller owns ABI conversion; this facade checks the exact
- * public result type instead of casting a dynamic map to an interface. */
-export function renderFunctionModule({ schema }: { schema: Pick<AbiSchema, 'functions'> }): string {
-  const lines = [
+ * The invoker checks the transport. Each scalar result retains the specific C
+ * type checked by the generator, without wrapping or replacing the Promise. */
+export function renderFunctionModule({ schema }: { schema: FunctionSchema }): string {
+  const semantic = semanticInterface({ schema });
+  const lines = semantic ? ['/** @type {readonly import("./functions.js").NativeCallbackName[]} */', `export const callbackNames = Object.freeze(${JSON.stringify(semantic.callbackNames)});`, ''] : [];
+  lines.push(
     '/** @param {{ invoker: import("./functions.js").NativeInvoker }} options @returns {import("./functions.js").LowLevelFunctions} */',
     'export function createLowLevelFunctions({ invoker }) {',
     '  return {',
-  ];
-  for (const fn of schema.functions) {
+  );
+  for (const [index, fn] of schema.functions.entries()) {
     const result = loweredReturn({ kind: fn.returnKind });
     const args = fn.parameters.map((_, index) => `arg${index}`);
     if (result.output) {
       args.unshift('out');
     }
-    const returns = jsType({ kind: result.kind });
-    lines.push(`    ${JSON.stringify(fn.name)}: (${args.join(', ')}) => invoker.${returns}({ name: ${JSON.stringify(fn.name)}, args: [${args.join(', ')}] }),`);
+    const returns = semantic?.functions[index]?.transport ?? jsType({ kind: result.kind });
+    const invocation = `invoker.${returns}({ name: ${JSON.stringify(fn.name)}, args: [${args.join(', ')}] })`;
+    const typed = semantic && returns !== 'void'
+      ? `/** @type {ReturnType<import("./functions.js").LowLevelFunctions[${JSON.stringify(fn.name)}]>} */ (${invocation})`
+      : invocation;
+    lines.push(`    ${JSON.stringify(fn.name)}: (${args.join(', ')}) => ${typed},`);
   }
   lines.push('  };', '}', '');
   return lines.join('\n');

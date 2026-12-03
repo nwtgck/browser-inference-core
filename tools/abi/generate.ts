@@ -6,6 +6,7 @@ import { isContained } from '#tools/shared/files';
 import { childNodes, compilerMacros, inspectAst, inspectLayouts, readCompilation, type AstEntry, type AstNode, type AstScope } from './clang.js';
 import { Declarations } from './declarations.js';
 import { abiSchemaFingerprint, canonicalJson, jsType, loweredReturn, renderFunctionModule, renderFunctionTypes, renderSchemaModule } from './schema.js';
+import { inspectSemanticAbi } from './semantic-metadata.js';
 
 export type BindingPolicy = {
   runtime: RuntimeName;
@@ -309,6 +310,7 @@ export async function generateBindings({ policy, compileRoot, compilationDatabas
     throw new Error(String(exhaustive));
   }
   }
+  schema.semantic = await inspectSemanticAbi({ schema, declarations, compilation, bridgeCompilation });
   schema.schemaSha256 = abiSchemaFingerprint({ schema });
   await withOutputDirectories({
     destinations: [output],

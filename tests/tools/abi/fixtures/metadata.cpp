@@ -63,6 +63,9 @@ double ggml_fixture_float(double value) {
 int32_t ggml_fixture_callback_call(ggml_fixture_callback callback, int32_t value) {
     return callback(value);
 }
+void * ggml_fixture_pointer_callback_call(ggml_fixture_pointer_callback callback, void * value) {
+    return callback(value);
+}
 int32_t ggml_fixture_getter(void) {
     return 11;
 }

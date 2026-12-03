@@ -66,6 +66,27 @@ test('32-bit integers, pointers and floats are accessed without handwritten offs
   assert.throws(() => core.setField('params', p, 'count', 2 ** 32), RangeError);
   assert.throws(() => core.getField('params', p, 'values'), TypeError);
 });
+test('data-pointer slots use the target width and the current little-endian memory', () => {
+  for (const pointerBytes of [4, 8]) {
+    const { module, core } = fixture(pointerBytes);
+    module.HEAPU8.fill(0xab, 64, 80);
+    const slot = core.allocPointer();
+    assert.equal(core.readPointer(slot), 0n);
+    assert.equal(module.HEAPU8[Number(slot) + pointerBytes], 0xab);
+
+    const value = pointerBytes === 4 ? 0x9234_5678n : 0xfedc_ba98_9234_5678n;
+    core.writePointer(slot, value);
+    assert.deepEqual([...core.bytes(slot, pointerBytes)], [0x78, 0x56, 0x34, 0x92, 0x98, 0xba, 0xdc, 0xfe].slice(0, pointerBytes));
+    assert.equal(core.readPointer(slot), value);
+    assert.throws(() => core.writePointer(slot, 1n << BigInt(pointerBytes * 8)), RangeError);
+    assert.equal(core.readPointer(slot), value);
+
+    module.HEAPU8 = new Uint8Array(2048);
+    assert.equal(core.readPointer(slot), 0n);
+    assert.throws(() => core.readPointer(0n), RangeError);
+    assert.throws(() => core.writePointer(2047n, value), RangeError);
+  }
+});
 test('heap replacement is observed instead of keeping stale views', () => {
   const { module, core } = fixture();
   const old = core.bytes(64n, 4);
@@ -141,6 +162,8 @@ test('concurrent and reentrant native calls are rejected rather than queued', as
   assert.equal(core.busy, true);
   await assert.rejects(core.api.llama_echo(2n), /serialize/);
   assert.throws(() => core.free(64n), /serialize/);
+  assert.throws(() => core.allocPointer(), /serialize/);
+  assert.throws(() => core.writePointer(64n, 1n), /serialize/);
   finish(7n);
   assert.equal(await first, 7n);
   assert.equal(core.busy, false);

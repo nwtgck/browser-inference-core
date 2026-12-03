@@ -4,31 +4,43 @@ import { cp, mkdir, access, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { checkPublicExports } from '#tools/package/public-exports';
+import { artifactDirectories } from '#tools/shared/contracts';
 import { packageFixture } from './fixtures.test-support.js';
 
-test('generated package exports resolve in a real browser consumer and reject wrong profiles and signatures', async () => {
+test('generated package exports resolve for browser TypeScript consumers and reject wrong profiles and signatures', async () => {
   await using fixture = await packageFixture();
   const consumer = join(fixture.root, 'consumer');
   await mkdir(join(consumer, 'node_modules'), { recursive: true });
   await cp(fixture.directory, join(consumer, 'node_modules/browser-inference-core'), { recursive: true });
   await assert.rejects(access(join(consumer, 'node_modules/browser-inference-core/runtimes/llama-cpp-browser-core/profiles/webgpu-wasm64-jspi-gpu-profile')));
   await writeFile(join(consumer, 'package.json'), '{"name":"package-type-consumer","type":"module","private":true}');
-  function compile({ file }: { file: string }): readonly ts.Diagnostic[] {
-    const program = ts.createProgram([file], { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, strict: true, noEmit: true, skipLibCheck: false, types: [], lib: ['lib.es2023.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'] });
+  function compile({ file, facades, bundler }: { file: string; facades: readonly string[]; bundler: boolean }): readonly ts.Diagnostic[] {
+    const program = ts.createProgram([file, ...facades], {
+      target: ts.ScriptTarget.ES2023,
+      module: bundler ? ts.ModuleKind.ESNext : ts.ModuleKind.NodeNext,
+      moduleResolution: bundler ? ts.ModuleResolutionKind.Bundler : ts.ModuleResolutionKind.NodeNext,
+      strict: true,
+      noEmit: true,
+      allowJs: true,
+      checkJs: true,
+      skipLibCheck: false,
+      types: [],
+      lib: ['lib.es2023.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'],
+    });
     return ts.getPreEmitDiagnostics(program);
   }
   const positive = join(consumer, 'positive.ts');
   await writeFile(positive, `\
 import imageCatalog from 'browser-inference-core/stable-diffusion-cpp/api/schema.mjs';
 import llamaCatalog from 'browser-inference-core/llama-cpp/api/schema.mjs';
-import { createCore, type ModuleByProfile, type Profile } from 'browser-inference-core/llama-cpp/host';
-import type { LowLevelFunctions as LlamaFunctions } from 'browser-inference-core/llama-cpp/api/functions';
+import { createCore, type Core as LlamaCore, type ModuleByProfile, type Profile } from 'browser-inference-core/llama-cpp/host';
+import type { CFixtureState, LowLevelFunctions as LlamaFunctions, NullablePtr } from 'browser-inference-core/llama-cpp/api/functions';
 import type { ModelGraphNativeExports, Q8DiagnosticFunctions } from 'browser-inference-core/llama-cpp/api/extensions';
-import type { CoreModule as ImageModule, ModuleByProfile as ImageModules } from 'browser-inference-core/stable-diffusion-cpp/host';
+import type { Core as ImageCore, CoreModule as ImageModule, ModuleByProfile as ImageModules } from 'browser-inference-core/stable-diffusion-cpp/host';
 import type { LowLevelFunctions as ImageFunctions } from 'browser-inference-core/stable-diffusion-cpp/api/functions';
 import imageFactory from 'browser-inference-core/stable-diffusion-cpp/profiles/webgpu-wasm32-jspi/browser/core.mjs';
 import speechFactory from 'browser-inference-core/speech-cpp/profiles/webgpu-wasm32-jspi/browser/core.mjs';
-import { attachCore as attachSpeech, schema as speechCatalog, type CoreModule as SpeechModule, type ModuleByProfile as SpeechModules, type FactoryByProfile as SpeechFactories, type CoreFactory as SpeechFactory } from 'browser-inference-core/speech-cpp/host';
+import { attachCore as attachSpeech, schema as speechCatalog, type Core as SpeechCore, type CoreModule as SpeechModule, type ModuleByProfile as SpeechModules, type FactoryByProfile as SpeechFactories, type CoreFactory as SpeechFactory } from 'browser-inference-core/speech-cpp/host';
 import type { LowLevelFunctions as SpeechFunctions } from 'browser-inference-core/speech-cpp/api/functions';
 const profile: Profile = 'cpu-wasm32';
 void createCore({ profile });
@@ -61,10 +73,65 @@ declare const speechFunctions: SpeechFunctions;
 const speechResult: Promise<number> = speechFunctions.speech_api_version_major();
 void attachSpeech(speech, speechCatalog, { suspension: 'jspi' });
 void speechFactory({ locateFile: path => path });
+declare const llamaCore: LlamaCore;
+declare const imageCore: ImageCore;
+declare const speechCore: SpeechCore;
+function owned<Pointer extends bigint>(allocate: () => Pointer, free: (pointer: Pointer) => void) {
+  const pointer = allocate();
+  return { pointer, release: () => free(pointer) };
+}
+const llamaStorage = owned(() => llamaCore.utf8('path'), pointer => llamaCore.free(pointer));
+const speechStorage = owned(() => speechCore.utf8('path'), pointer => speechCore.free(pointer));
+llamaCore.readUtf8(llamaStorage.pointer);
+speechCore.readUtf8(speechStorage.pointer);
+// @ts-expect-error Generic allocation helpers preserve the originating runtime.
+llamaCore.readUtf8(speechStorage.pointer);
+llamaStorage.release();
+speechStorage.release();
+const state = llamaCore.allocRecord('fixture_state');
+const options = llamaCore.allocRecord('fixture_options');
+const mode = llamaCore.constant('FIXTURE_MODE_ACTIVE');
+const imageState = imageCore.allocRecord('fixture_state');
+const speechState = speechCore.allocRecord('fixture_state');
+const callback = llamaCore.addCallback('fixture_callback', value => value === 0n ? 0 : llamaCore.getField('fixture_state', value, 'mode'));
+const nativeState: NullablePtr<CFixtureState> = await llamaCore.api.fixture_state_lookup(state, mode, 1n, callback);
+llamaCore.removeCallback(callback);
+const slot = llamaCore.allocPointer<CFixtureState>();
+llamaCore.writePointer(slot, nativeState);
+const stored: NullablePtr<CFixtureState> = llamaCore.readPointer(slot);
+llamaCore.free(slot);
+llamaCore.setField('fixture_state', state, 'mode', mode);
+if (nativeState !== 0n) {
+  llamaCore.getField('fixture_state', nativeState, 'mode');
+  // @ts-expect-error Native handles use the release operation for their C API.
+  llamaCore.free(nativeState);
+}
+llamaCore.free(state);
+void imageCore.api.fixture_state_lookup(imageState, imageCore.constant('FIXTURE_MODE_ACTIVE'), 1n, 0n);
+void speechCore.api.fixture_state_lookup(speechState, speechCore.constant('FIXTURE_MODE_ACTIVE'), 1n, 0n);
+// @ts-expect-error Callbacks must complete synchronously.
+llamaCore.addCallback('fixture_callback', async () => 1);
+// @ts-expect-error Registered callbacks belong to their own runtime's table.
+imageCore.removeCallback(callback);
+// @ts-expect-error Emscripten scalar representations do not erase runtime identity.
+void llamaCore.api.fixture_state_lookup(imageState, mode, 1n, 0n);
+// @ts-expect-error An enum can share a numeric value with a different enum.
+void llamaCore.api.fixture_state_lookup(state, llamaCore.constant('FIXTURE_FLAG_FAST'), 1n, 0n);
+// @ts-expect-error An address is not an unsigned 64-bit ticket.
+void llamaCore.api.fixture_state_lookup(state, mode, state, 0n);
+// @ts-expect-error A data address is not a function-table reference.
+void llamaCore.api.fixture_state_lookup(state, mode, 1n, state);
+// @ts-expect-error Two records can have a common field name.
+llamaCore.getField('fixture_state', options, 'mode');
+// @ts-expect-error A native address can be NULL.
+llamaCore.getField('fixture_state', nativeState, 'mode');
 void [nativeResult, graph, diagnosticVersion, diagnosticRun, llamaResult, target, imageNativeResult, imageResult, catalogs, speechModule, speechNativeResult, speechResult];
 `);
-  const diagnostics = compile({ file: positive });
-  assert.equal(diagnostics.length, 0, ts.formatDiagnosticsWithColorAndContext(diagnostics, { getCanonicalFileName: file => file, getCurrentDirectory: () => consumer, getNewLine: () => '\n' }));
+  const facades = Object.values(artifactDirectories).map(directory => join(fixture.directory, directory, 'api/functions.mjs'));
+  for (const bundler of [false, true]) {
+    const diagnostics = compile({ file: positive, facades, bundler });
+    assert.equal(diagnostics.length, 0, ts.formatDiagnosticsWithColorAndContext(diagnostics, { getCanonicalFileName: file => file, getCurrentDirectory: () => consumer, getNewLine: () => '\n' }));
+  }
   const negative = join(consumer, 'negative.ts');
   await writeFile(negative, `\
 import type { Profile } from 'browser-inference-core/llama-cpp/host';
@@ -83,7 +150,7 @@ declare const diagnostic: Q8DiagnosticFunctions;
 diagnostic.version(1);
 const wrongDiagnostic: number = diagnostic.runV1(1n, 2n, 3n, 4n, 128);
 `);
-  const failures = compile({ file: negative });
+  const failures = compile({ file: negative, facades: [], bundler: false });
   assert(failures.every(item => item.file?.fileName === negative), ts.formatDiagnosticsWithColorAndContext(failures, { getCanonicalFileName: file => file, getCurrentDirectory: () => consumer, getNewLine: () => '\n' }));
   assert.deepEqual(failures.map(item => item.code).sort(), [2322, 2322, 2322, 2322, 2339, 2339, 2345, 2554].sort());
 });
