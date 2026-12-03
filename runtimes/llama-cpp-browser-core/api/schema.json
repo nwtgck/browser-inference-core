@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "1c52aec10090f429aeefc77223d35892cfcbb87f3eb4152a3086b43bee1b4975",
+  "schemaSha256": "780d6eb836342a8a3644796f423e1358c5fb2d09de9bc72430dac22b21e824c4",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -14044,7 +14044,7 @@
           }
         },
         {
-          "name": "scale_weight",
+          "name": "scale_a",
           "cType": "struct ggml_tensor *",
           "kind": "pointer",
           "abiType": {
@@ -14053,7 +14053,7 @@
           }
         },
         {
-          "name": "scale_activations",
+          "name": "scale_b",
           "cType": "struct ggml_tensor *",
           "kind": "pointer",
           "abiType": {
@@ -14160,7 +14160,7 @@
           }
         },
         {
-          "name": "scale_weight",
+          "name": "scale_as",
           "cType": "struct ggml_tensor *",
           "kind": "pointer",
           "abiType": {
@@ -14169,7 +14169,7 @@
           }
         },
         {
-          "name": "scale_activations",
+          "name": "scale_b",
           "cType": "struct ggml_tensor *",
           "kind": "pointer",
           "abiType": {
@@ -43384,6 +43384,35 @@
       ]
     },
     {
+      "name": "ggml_backend_dev_graph_preprocess_t",
+      "cType": "void (*)(ggml_backend_dev_t, const struct ggml_cgraph *)",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "arg0",
+          "cType": "ggml_backend_dev_t",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "arg1",
+          "cType": "const struct ggml_cgraph *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ]
+    },
+    {
       "name": "ggml_backend_eval_callback",
       "cType": "bool (*)(int, struct ggml_tensor *, struct ggml_tensor *, void *)",
       "returnType": "bool",
@@ -48383,12 +48412,12 @@
     }
   ],
   "targets": {
-    "5c3bb4d406c289f23ee998c9a3aa1ac34c3479652c34d30421ad146388d8b0cf": {
+    "7f1f5319ff0a844d8e6f6cb9b277cd2524573adac75020b2e9d7985f627463c4": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 4,
-      "schemaSha256": "5c3bb4d406c289f23ee998c9a3aa1ac34c3479652c34d30421ad146388d8b0cf",
+      "schemaSha256": "7f1f5319ff0a844d8e6f6cb9b277cd2524573adac75020b2e9d7985f627463c4",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -62429,7 +62458,7 @@
               }
             },
             {
-              "name": "scale_weight",
+              "name": "scale_a",
               "cType": "struct ggml_tensor *",
               "kind": "pointer",
               "abiType": {
@@ -62438,7 +62467,7 @@
               }
             },
             {
-              "name": "scale_activations",
+              "name": "scale_b",
               "cType": "struct ggml_tensor *",
               "kind": "pointer",
               "abiType": {
@@ -62545,7 +62574,7 @@
               }
             },
             {
-              "name": "scale_weight",
+              "name": "scale_as",
               "cType": "struct ggml_tensor *",
               "kind": "pointer",
               "abiType": {
@@ -62554,7 +62583,7 @@
               }
             },
             {
-              "name": "scale_activations",
+              "name": "scale_b",
               "cType": "struct ggml_tensor *",
               "kind": "pointer",
               "abiType": {
@@ -91769,6 +91798,35 @@
           ]
         },
         {
+          "name": "ggml_backend_dev_graph_preprocess_t",
+          "cType": "void (*)(ggml_backend_dev_t, const struct ggml_cgraph *)",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "arg0",
+              "cType": "ggml_backend_dev_t",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "arg1",
+              "cType": "const struct ggml_cgraph *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ]
+        },
+        {
           "name": "ggml_backend_eval_callback",
           "cType": "bool (*)(int, struct ggml_tensor *, struct ggml_tensor *, void *)",
           "returnType": "bool",
@@ -96768,12 +96826,12 @@
         }
       ]
     },
-    "2abb14b0fd75fcfb60dfb19e91dcc4580c5805d3d5bcfe7052db6766e7200c29": {
+    "bf70898579c1a95fe70a988653f077a1f5c6cd2420c734ad0f17370cd29c83f1": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "2abb14b0fd75fcfb60dfb19e91dcc4580c5805d3d5bcfe7052db6766e7200c29",
+      "schemaSha256": "bf70898579c1a95fe70a988653f077a1f5c6cd2420c734ad0f17370cd29c83f1",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -110814,7 +110872,7 @@
               }
             },
             {
-              "name": "scale_weight",
+              "name": "scale_a",
               "cType": "struct ggml_tensor *",
               "kind": "pointer",
               "abiType": {
@@ -110823,7 +110881,7 @@
               }
             },
             {
-              "name": "scale_activations",
+              "name": "scale_b",
               "cType": "struct ggml_tensor *",
               "kind": "pointer",
               "abiType": {
@@ -110930,7 +110988,7 @@
               }
             },
             {
-              "name": "scale_weight",
+              "name": "scale_as",
               "cType": "struct ggml_tensor *",
               "kind": "pointer",
               "abiType": {
@@ -110939,7 +110997,7 @@
               }
             },
             {
-              "name": "scale_activations",
+              "name": "scale_b",
               "cType": "struct ggml_tensor *",
               "kind": "pointer",
               "abiType": {
@@ -140145,6 +140203,35 @@
             {
               "name": "arg0",
               "cType": "ggml_backend_dev_t",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ]
+        },
+        {
+          "name": "ggml_backend_dev_graph_preprocess_t",
+          "cType": "void (*)(ggml_backend_dev_t, const struct ggml_cgraph *)",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "arg0",
+              "cType": "ggml_backend_dev_t",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "arg1",
+              "cType": "const struct ggml_cgraph *",
               "kind": "pointer",
               "abiType": {
                 "kind": "pointer",
@@ -145153,12 +145240,12 @@
         }
       ]
     },
-    "513706d6223f981ab5e0a560c8e494ab35665a62f939624817853b7eeeda5b92": {
+    "02c17c46ded4973236f764f74f25c86bee65b115c39509de94ebac0861c809fe": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "513706d6223f981ab5e0a560c8e494ab35665a62f939624817853b7eeeda5b92",
+      "schemaSha256": "02c17c46ded4973236f764f74f25c86bee65b115c39509de94ebac0861c809fe",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -159199,7 +159286,7 @@
               }
             },
             {
-              "name": "scale_weight",
+              "name": "scale_a",
               "cType": "struct ggml_tensor *",
               "kind": "pointer",
               "abiType": {
@@ -159208,7 +159295,7 @@
               }
             },
             {
-              "name": "scale_activations",
+              "name": "scale_b",
               "cType": "struct ggml_tensor *",
               "kind": "pointer",
               "abiType": {
@@ -159315,7 +159402,7 @@
               }
             },
             {
-              "name": "scale_weight",
+              "name": "scale_as",
               "cType": "struct ggml_tensor *",
               "kind": "pointer",
               "abiType": {
@@ -159324,7 +159411,7 @@
               }
             },
             {
-              "name": "scale_activations",
+              "name": "scale_b",
               "cType": "struct ggml_tensor *",
               "kind": "pointer",
               "abiType": {
@@ -188530,6 +188617,35 @@
             {
               "name": "arg0",
               "cType": "ggml_backend_dev_t",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ]
+        },
+        {
+          "name": "ggml_backend_dev_graph_preprocess_t",
+          "cType": "void (*)(ggml_backend_dev_t, const struct ggml_cgraph *)",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "arg0",
+              "cType": "ggml_backend_dev_t",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "arg1",
+              "cType": "const struct ggml_cgraph *",
               "kind": "pointer",
               "abiType": {
                 "kind": "pointer",

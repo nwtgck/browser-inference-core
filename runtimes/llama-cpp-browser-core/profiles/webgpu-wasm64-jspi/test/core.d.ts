@@ -841,10 +841,16 @@ interface WasmModule {
   _ggml_rwkv_wkv7(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint, _7: bigint): Promise<bigint>;
   _ggml_backend_buffer_is_host(_0: bigint): number;
   _ggml_fp32_to_fp16(_0: number): Promise<number>;
-  _ggml_dsv4_hc_comb(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: number, _5: number): Promise<bigint>;
-  _ggml_rope_ext_back(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: number, _5: number, _6: number, _7: number, _8: number, _9: number, _10: number, _11: number, _12: number): Promise<bigint>;
-  _ggml_is_quantized(_0: number): Promise<number>;
   _ggml_gated_delta_net_ext(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint, _7: bigint, _8: bigint, _9: bigint, _10: bigint, _11: number): Promise<bigint>;
+  _ggml_argsort_top_k(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
+  _ggml_out_prod(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
+  _ggml_ssm_scan(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint, _7: bigint, _8: bigint): Promise<bigint>;
+  _ggml_cont_1d(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
+  _ggml_rope_ext_back(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: number, _5: number, _6: number, _7: number, _8: number, _9: number, _10: number, _11: number, _12: number): Promise<bigint>;
+  _ggml_dsv4_hc_comb(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: number, _5: number): Promise<bigint>;
+  _ggml_is_quantized(_0: number): Promise<number>;
+  _ggml_xielu(_0: bigint, _1: bigint, _2: number, _3: number, _4: number, _5: number): Promise<bigint>;
+  _ggml_set_1d(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<bigint>;
   _llama_flash_attn_type_name(_0: number): Promise<bigint>;
   _llama_load_mode_name(_0: number): Promise<bigint>;
   _llama_load_mode_from_str(_0: bigint): Promise<number>;
@@ -948,7 +954,6 @@ interface WasmModule {
   _ggml_geglu(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_geglu_erf(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_reglu(_0: bigint, _1: bigint): Promise<bigint>;
-  _ggml_argsort_top_k(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
   _ggml_add_id(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<bigint>;
   _ggml_backend_dev_supports_buft(_0: bigint, _1: bigint): Promise<number>;
   _ggml_flash_attn_ext_rows(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: number, _7: number, _8: number): Promise<bigint>;
@@ -979,7 +984,6 @@ interface WasmModule {
   _ggml_is_scalar(_0: bigint): Promise<number>;
   _ggml_validate_row_data(_0: number, _1: bigint, _2: bigint): Promise<number>;
   _ggml_backend_tensor_alloc(_0: bigint, _1: bigint, _2: bigint): Promise<number>;
-  _ggml_ssm_scan(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint, _7: bigint, _8: bigint): Promise<bigint>;
   _gguf_set_val_i32(_0: bigint, _1: bigint, _2: number): Promise<void>;
   _gguf_set_val_u64(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _gguf_set_arr_str(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<void>;
@@ -989,8 +993,6 @@ interface WasmModule {
   _ggml_backend_dev_buffer_from_host_ptr(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<bigint>;
   _ggml_backend_reg_dev_count(_0: bigint): Promise<bigint>;
   _ggml_backend_reg_dev_get(_0: bigint, _1: bigint): Promise<bigint>;
-  _ggml_out_prod(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
-  _ggml_cont_1d(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
   _llama_model_n_head(_0: bigint): Promise<number>;
   _llama_model_n_head_kv(_0: bigint): Promise<number>;
   _llama_model_n_swa(_0: bigint): Promise<number>;
@@ -1007,10 +1009,8 @@ interface WasmModule {
   _llama_model_is_diffusion(_0: bigint): Promise<number>;
   _ggml_fp16_to_fp32_row(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_conv_1d_dw_ph(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: number): Promise<bigint>;
-  _ggml_xielu(_0: bigint, _1: bigint, _2: number, _3: number, _4: number, _5: number): Promise<bigint>;
-  _ggml_set_1d(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<bigint>;
-  _ggml_add_inplace(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
   _ggml_is_empty(_0: bigint): Promise<number>;
+  _ggml_add_inplace(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
   _llama_model_quantize(_0: bigint, _1: bigint, _2: bigint): Promise<number>;
   _gguf_set_kv(_0: bigint, _1: bigint): Promise<void>;
   _gguf_remove_key(_0: bigint, _1: bigint): Promise<bigint>;

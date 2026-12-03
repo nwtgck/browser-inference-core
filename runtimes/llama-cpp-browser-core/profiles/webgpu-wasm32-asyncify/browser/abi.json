@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "5c3bb4d406c289f23ee998c9a3aa1ac34c3479652c34d30421ad146388d8b0cf",
+  "schemaSha256": "7f1f5319ff0a844d8e6f6cb9b277cd2524573adac75020b2e9d7985f627463c4",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -14044,7 +14044,7 @@
           }
         },
         {
-          "name": "scale_weight",
+          "name": "scale_a",
           "cType": "struct ggml_tensor *",
           "kind": "pointer",
           "abiType": {
@@ -14053,7 +14053,7 @@
           }
         },
         {
-          "name": "scale_activations",
+          "name": "scale_b",
           "cType": "struct ggml_tensor *",
           "kind": "pointer",
           "abiType": {
@@ -14160,7 +14160,7 @@
           }
         },
         {
-          "name": "scale_weight",
+          "name": "scale_as",
           "cType": "struct ggml_tensor *",
           "kind": "pointer",
           "abiType": {
@@ -14169,7 +14169,7 @@
           }
         },
         {
-          "name": "scale_activations",
+          "name": "scale_b",
           "cType": "struct ggml_tensor *",
           "kind": "pointer",
           "abiType": {
@@ -43375,6 +43375,35 @@
         {
           "name": "arg0",
           "cType": "ggml_backend_dev_t",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ]
+    },
+    {
+      "name": "ggml_backend_dev_graph_preprocess_t",
+      "cType": "void (*)(ggml_backend_dev_t, const struct ggml_cgraph *)",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "arg0",
+          "cType": "ggml_backend_dev_t",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "arg1",
+          "cType": "const struct ggml_cgraph *",
           "kind": "pointer",
           "abiType": {
             "kind": "pointer",
