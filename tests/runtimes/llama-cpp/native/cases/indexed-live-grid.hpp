@@ -570,14 +570,21 @@ static void check_short_binned_iq4() {
 }
 
 static void check_nvfp4_stream_columns() {
-    const auto run = [](const Matrix & matrix, std::string_view vendor, uint32_t memory, bool expected) {
+    const auto run = [](const Matrix & matrix, std::string_view vendor, uint32_t memory, bool stream,
+                        bool column_vectors = false) {
         Graph fixture(matrix, vendor);
         auto & global = *fixture.gpu.context->global_ctx;
         global.capabilities.limits.maxComputeWorkgroupStorageSize = memory;
         global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
         fixture.run(Grid::direct);
         const auto & pipeline = fixture.gpu.context->bind_group_cache.slots[1].pipeline;
-        BICORE_CHECK((pipeline.Get()->name.find("_nvfp4_stream4") != std::string::npos) == expected);
+        BICORE_CHECK((pipeline.Get()->name.find("_nvfp4_stream4") != std::string::npos) == stream);
+        BICORE_CHECK((pipeline.Get()->name.find("_nvfp4_columns4") != std::string::npos) == column_vectors);
+        if (column_vectors) {
+            BICORE_CHECK((pipeline.Get()->name.find("_tk64") != std::string::npos) == (vendor == "intel"));
+        }
+        const auto & shader = pipeline.Get()->code;
+        BICORE_CHECK((shader.find("var acc: array<vec4<f32>, 16u>;") != std::string::npos) == column_vectors);
     };
     auto down = nvfp4_per_slot;
     down.row_tile = 128;
@@ -593,7 +600,11 @@ static void check_nvfp4_stream_columns() {
     run(down, "apple", 10512, false);
     auto gate = nvfp4_broadcast;
     gate.row_tile = 128;
-    run(gate, "apple", 10512, false);
+    run(gate, "apple", 10496, false, true);
+    run(gate, "intel", 20736, false, true);
+    gate.tokens = 127;
+    gate.max_tiles = 155;
+    run(gate, "apple", 10496, false);
 }
 
 static void check_iq4_stream_row_pairs() {

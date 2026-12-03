@@ -3327,6 +3327,16 @@ transpose with equivalent precision and dispatch behavior.
   output bits. The replay measures kernel time on the software adapter.
   Remove this patch when upstream provides equivalent indexed staging.
 
+The additional `ggml-webgpu-nvfp4-column-vectors.patch` uses four F32
+accumulator lanes for adjacent input columns in the existing 128-row K32/K64
+tile. Enable it for K2304/M2304, 128 experts, and top-eight broadcast-input
+prefill at N128 with aligned activations and F32 accumulation.
+Each lane keeps its ascending K order. Weight windows, workgroup memory,
+dispatches, and buffer sizes are unchanged. The pipeline key separates this
+layout from the ordinary scalar path. Check the emitted normal and profiling
+shaders and compare whole output tiles on a software WebGPU adapter. Remove
+when the upstream kernel provides an equivalent column layout.
+
 ## Compact relative-position bias for Inkling Flash Attention
 
 - **Patches** `inkling-indexed-half-flash.patch`, `ggml-webgpu-indexed-half-flash.patch`,
