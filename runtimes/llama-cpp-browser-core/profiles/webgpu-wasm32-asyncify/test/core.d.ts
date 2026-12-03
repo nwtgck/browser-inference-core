@@ -1010,6 +1010,7 @@ interface WasmModule {
   _ggml_rwkv_wkv7(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number, _6: number, _7: number): number;
   _ggml_set_1d(_0: number, _1: number, _2: number, _3: number): number;
   _ggml_add_inplace(_0: number, _1: number, _2: number): number;
+  _ggml_is_empty(_0: number): number;
   _llama_model_quantize(_0: number, _1: number, _2: number): number;
   _gguf_set_kv(_0: number, _1: number): void;
   _gguf_remove_key(_0: number, _1: number): bigint;
@@ -1062,7 +1063,6 @@ interface WasmModule {
   _ggml_threadpool_pause(_0: number): void;
   _ggml_threadpool_resume(_0: number): void;
   _ggml_unravel_index(_0: number, _1: bigint, _2: number, _3: number, _4: number, _5: number): void;
-  _ggml_is_empty(_0: number): number;
   _ggml_get_unary_op(_0: number): number;
   _ggml_get_glu_op(_0: number): number;
   _ggml_threadpool_new(_0: number): number;

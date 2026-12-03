@@ -1010,6 +1010,7 @@ interface WasmModule {
   _ggml_xielu(_0: bigint, _1: bigint, _2: number, _3: number, _4: number, _5: number): Promise<bigint>;
   _ggml_set_1d(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<bigint>;
   _ggml_add_inplace(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
+  _ggml_is_empty(_0: bigint): Promise<number>;
   _llama_model_quantize(_0: bigint, _1: bigint, _2: bigint): Promise<number>;
   _gguf_set_kv(_0: bigint, _1: bigint): Promise<void>;
   _gguf_remove_key(_0: bigint, _1: bigint): Promise<bigint>;
@@ -1062,7 +1063,6 @@ interface WasmModule {
   _ggml_threadpool_pause(_0: bigint): Promise<void>;
   _ggml_threadpool_resume(_0: bigint): Promise<void>;
   _ggml_unravel_index(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint): Promise<void>;
-  _ggml_is_empty(_0: bigint): Promise<number>;
   _ggml_get_unary_op(_0: bigint): Promise<number>;
   _ggml_get_glu_op(_0: bigint): Promise<number>;
   _ggml_threadpool_new(_0: bigint): Promise<bigint>;

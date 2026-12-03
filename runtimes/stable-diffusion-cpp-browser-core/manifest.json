@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "stable-diffusion-cpp",
   "abiVersion": 3,
-  "sourceCommit": "999d7efb2aeee9953bef4229e322c36059945c0a",
+  "sourceCommit": "8809894a335aa3373f4783c0ea56e2eb8a4c182d",
   "schemaSha256": "5dbd61cc33911c2d66ebbc0bc928341e6193544fc44190dbdbf03bf43cb41fff",
   "upstreams": {
     "stable-diffusion": {
@@ -544,8 +544,8 @@
       "path": "profiles/webgpu-wasm32-asyncify/browser/core.d.ts"
     },
     {
-      "bytes": 253805,
-      "sha256": "dc52995709454bf7fba9a8adf6b8a6839504c6e3121b8c2dd2e3992254eeb9db",
+      "bytes": 253750,
+      "sha256": "f8c263bcd0e7d185d38729e1b04de78ce76011bb03ba4c3975f50d6bec40b083",
       "path": "profiles/webgpu-wasm32-asyncify/browser/core.mjs"
     },
     {
@@ -569,8 +569,8 @@
       "path": "profiles/webgpu-wasm32-asyncify/test/core.d.ts"
     },
     {
-      "bytes": 529486,
-      "sha256": "2846137fe54f3fd91f2c6be23ea5c7dfc164a6348db94badb6f8fefa93840c63",
+      "bytes": 529431,
+      "sha256": "393f5e43c184ba5de76b8473147491cafa8e9651a6049b27e8b6e3f9319ffd13",
       "path": "profiles/webgpu-wasm32-asyncify/test/core.mjs"
     },
     {
@@ -594,8 +594,8 @@
       "path": "profiles/webgpu-wasm32-jspi/browser/core.d.ts"
     },
     {
-      "bytes": 203973,
-      "sha256": "104013cadf1e75efaf992090486ae1c39900c0263067907f8cf6a5d966e58d07",
+      "bytes": 203918,
+      "sha256": "1ef483d447da341a1effc02d73269b6778d56cf344196e1c3e28cbd92a526f7c",
       "path": "profiles/webgpu-wasm32-jspi/browser/core.mjs"
     },
     {
@@ -619,8 +619,8 @@
       "path": "profiles/webgpu-wasm32-jspi/test/core.d.ts"
     },
     {
-      "bytes": 415172,
-      "sha256": "aaf8498bfab463acf06fdec2b64a68b8234674e086f6669112b2b7309d2fa101",
+      "bytes": 415117,
+      "sha256": "2869372b77df90aade14ef8c9a09c16c635ad0dd91f7e183ca447f85d87ae98b",
       "path": "profiles/webgpu-wasm32-jspi/test/core.mjs"
     },
     {
@@ -644,8 +644,8 @@
       "path": "profiles/webgpu-wasm64-jspi/browser/core.d.ts"
     },
     {
-      "bytes": 206773,
-      "sha256": "e1cb6fa705b22d20239e588136cf6ea5b3519c81014f3b2aa16ea53417c83636",
+      "bytes": 206718,
+      "sha256": "5e2cb21238fb1fe934e5a440851477ab81a9d13164fcc9ab6f312cdd6bd027dc",
       "path": "profiles/webgpu-wasm64-jspi/browser/core.mjs"
     },
     {
@@ -669,8 +669,8 @@
       "path": "profiles/webgpu-wasm64-jspi/test/core.d.ts"
     },
     {
-      "bytes": 418710,
-      "sha256": "9dfbd06b923df8e7e4ef05cffe685e3e91f7aae1d4345a2e9b21454477f93134",
+      "bytes": 418655,
+      "sha256": "429bc6ca42dd87c4d9cc034141e05578393da335fcfaec0965f5aef415ecce91",
       "path": "profiles/webgpu-wasm64-jspi/test/core.mjs"
     },
     {
@@ -691,7 +691,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "browser",
-          "sourceCommit": "999d7efb2aeee9953bef4229e322c36059945c0a",
+          "sourceCommit": "8809894a335aa3373f4783c0ea56e2eb8a4c182d",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -1584,11 +1584,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "999d7efb2aeee9953bef4229e322c36059945c0a",
+            "sourceCommit": "8809894a335aa3373f4783c0ea56e2eb8a4c182d",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
-                "bytes": 9419,
-                "sha256": "0d9903579b5a53ebd9ab83b5f99b100b7a62f4bfa03b553c71817732f4799ab7"
+                "bytes": 9734,
+                "sha256": "e286add8fc78ba020e910add71707bb0aaa37040178867afa9f089a82f8f81e1"
               },
               "runtimes/stable-diffusion-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -4031,11 +4031,20 @@
             "nodeVersion": "22.16.0",
             "dawnTag": "v20260908.214631",
             "dawnSha256": "9c36eb46ada070b9cc0de2bdfd04c1fa1a1fd852cc1ebb371e96e68e1efe6c3c",
-            "typescriptVersion": "6.0.3"
+            "dawnCompletedFuturesPatch": {
+              "file": "toolchain/patches/emdawnwebgpu-completed-futures.patch",
+              "bytes": 759,
+              "sha256": "7ba81b607c935211430498ad2bc3344593e4f5a5b735c47804356b47ec0fc80d"
+            },
+            "typescriptVersion": "6.0.3",
+            "dawnLibrary": {
+              "bytes": 134970,
+              "sha256": "d91e20c70c2f65a48b3dcfc1e93dacb342043b69dd27a06ec7b1964f25d06299"
+            }
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "b59547ae6939839a9edc50af0edf8e1b",
+            "identity": "26f36e5b8c3867d573041063b6628b2f",
             "compilerWrapper": "ccache"
           },
           "validation": {
@@ -4053,7 +4062,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "test",
-          "sourceCommit": "999d7efb2aeee9953bef4229e322c36059945c0a",
+          "sourceCommit": "8809894a335aa3373f4783c0ea56e2eb8a4c182d",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -4946,11 +4955,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "999d7efb2aeee9953bef4229e322c36059945c0a",
+            "sourceCommit": "8809894a335aa3373f4783c0ea56e2eb8a4c182d",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
-                "bytes": 9419,
-                "sha256": "0d9903579b5a53ebd9ab83b5f99b100b7a62f4bfa03b553c71817732f4799ab7"
+                "bytes": 9734,
+                "sha256": "e286add8fc78ba020e910add71707bb0aaa37040178867afa9f089a82f8f81e1"
               },
               "runtimes/stable-diffusion-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -7441,11 +7450,20 @@
             "nodeVersion": "22.16.0",
             "dawnTag": "v20260908.214631",
             "dawnSha256": "9c36eb46ada070b9cc0de2bdfd04c1fa1a1fd852cc1ebb371e96e68e1efe6c3c",
-            "typescriptVersion": "6.0.3"
+            "dawnCompletedFuturesPatch": {
+              "file": "toolchain/patches/emdawnwebgpu-completed-futures.patch",
+              "bytes": 759,
+              "sha256": "7ba81b607c935211430498ad2bc3344593e4f5a5b735c47804356b47ec0fc80d"
+            },
+            "typescriptVersion": "6.0.3",
+            "dawnLibrary": {
+              "bytes": 134970,
+              "sha256": "d91e20c70c2f65a48b3dcfc1e93dacb342043b69dd27a06ec7b1964f25d06299"
+            }
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "50b2e99b0e10bdf7ee078d7797dd896c",
+            "identity": "471c5b9d18ca19c43403960bc9c02207",
             "compilerWrapper": "ccache"
           },
           "validation": {
@@ -7462,7 +7480,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "999d7efb2aeee9953bef4229e322c36059945c0a",
+          "sourceCommit": "8809894a335aa3373f4783c0ea56e2eb8a4c182d",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -8355,11 +8373,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "999d7efb2aeee9953bef4229e322c36059945c0a",
+            "sourceCommit": "8809894a335aa3373f4783c0ea56e2eb8a4c182d",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
-                "bytes": 9419,
-                "sha256": "0d9903579b5a53ebd9ab83b5f99b100b7a62f4bfa03b553c71817732f4799ab7"
+                "bytes": 9734,
+                "sha256": "e286add8fc78ba020e910add71707bb0aaa37040178867afa9f089a82f8f81e1"
               },
               "runtimes/stable-diffusion-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -10802,11 +10820,20 @@
             "nodeVersion": "22.16.0",
             "dawnTag": "v20260908.214631",
             "dawnSha256": "9c36eb46ada070b9cc0de2bdfd04c1fa1a1fd852cc1ebb371e96e68e1efe6c3c",
-            "typescriptVersion": "6.0.3"
+            "dawnCompletedFuturesPatch": {
+              "file": "toolchain/patches/emdawnwebgpu-completed-futures.patch",
+              "bytes": 759,
+              "sha256": "7ba81b607c935211430498ad2bc3344593e4f5a5b735c47804356b47ec0fc80d"
+            },
+            "typescriptVersion": "6.0.3",
+            "dawnLibrary": {
+              "bytes": 134970,
+              "sha256": "d91e20c70c2f65a48b3dcfc1e93dacb342043b69dd27a06ec7b1964f25d06299"
+            }
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "e93a9d43ef82d23c8aa85ddb13af1479",
+            "identity": "d65ea6c8faeb4aa123e62cf452a09811",
             "compilerWrapper": "ccache"
           },
           "validation": {
@@ -10824,7 +10851,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "999d7efb2aeee9953bef4229e322c36059945c0a",
+          "sourceCommit": "8809894a335aa3373f4783c0ea56e2eb8a4c182d",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -11717,11 +11744,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "999d7efb2aeee9953bef4229e322c36059945c0a",
+            "sourceCommit": "8809894a335aa3373f4783c0ea56e2eb8a4c182d",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
-                "bytes": 9419,
-                "sha256": "0d9903579b5a53ebd9ab83b5f99b100b7a62f4bfa03b553c71817732f4799ab7"
+                "bytes": 9734,
+                "sha256": "e286add8fc78ba020e910add71707bb0aaa37040178867afa9f089a82f8f81e1"
               },
               "runtimes/stable-diffusion-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -14212,11 +14239,20 @@
             "nodeVersion": "22.16.0",
             "dawnTag": "v20260908.214631",
             "dawnSha256": "9c36eb46ada070b9cc0de2bdfd04c1fa1a1fd852cc1ebb371e96e68e1efe6c3c",
-            "typescriptVersion": "6.0.3"
+            "dawnCompletedFuturesPatch": {
+              "file": "toolchain/patches/emdawnwebgpu-completed-futures.patch",
+              "bytes": 759,
+              "sha256": "7ba81b607c935211430498ad2bc3344593e4f5a5b735c47804356b47ec0fc80d"
+            },
+            "typescriptVersion": "6.0.3",
+            "dawnLibrary": {
+              "bytes": 134970,
+              "sha256": "d91e20c70c2f65a48b3dcfc1e93dacb342043b69dd27a06ec7b1964f25d06299"
+            }
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "75da0389a6066b90cf11471d7adf2cc9",
+            "identity": "c3e812db5ae990e703fb335aea6ca7b0",
             "compilerWrapper": "ccache"
           },
           "validation": {
@@ -14233,7 +14269,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "browser",
-          "sourceCommit": "999d7efb2aeee9953bef4229e322c36059945c0a",
+          "sourceCommit": "8809894a335aa3373f4783c0ea56e2eb8a4c182d",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -15126,11 +15162,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "999d7efb2aeee9953bef4229e322c36059945c0a",
+            "sourceCommit": "8809894a335aa3373f4783c0ea56e2eb8a4c182d",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
-                "bytes": 9419,
-                "sha256": "0d9903579b5a53ebd9ab83b5f99b100b7a62f4bfa03b553c71817732f4799ab7"
+                "bytes": 9734,
+                "sha256": "e286add8fc78ba020e910add71707bb0aaa37040178867afa9f089a82f8f81e1"
               },
               "runtimes/stable-diffusion-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -17573,11 +17609,20 @@
             "nodeVersion": "22.16.0",
             "dawnTag": "v20260908.214631",
             "dawnSha256": "9c36eb46ada070b9cc0de2bdfd04c1fa1a1fd852cc1ebb371e96e68e1efe6c3c",
-            "typescriptVersion": "6.0.3"
+            "dawnCompletedFuturesPatch": {
+              "file": "toolchain/patches/emdawnwebgpu-completed-futures.patch",
+              "bytes": 759,
+              "sha256": "7ba81b607c935211430498ad2bc3344593e4f5a5b735c47804356b47ec0fc80d"
+            },
+            "typescriptVersion": "6.0.3",
+            "dawnLibrary": {
+              "bytes": 134970,
+              "sha256": "d91e20c70c2f65a48b3dcfc1e93dacb342043b69dd27a06ec7b1964f25d06299"
+            }
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "9d69667370b4e3513445098a9c868d4a",
+            "identity": "30e953ff7846d5f336c98b1d03f713a8",
             "compilerWrapper": "ccache"
           },
           "validation": {
@@ -17595,7 +17640,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "test",
-          "sourceCommit": "999d7efb2aeee9953bef4229e322c36059945c0a",
+          "sourceCommit": "8809894a335aa3373f4783c0ea56e2eb8a4c182d",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -18488,11 +18533,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "999d7efb2aeee9953bef4229e322c36059945c0a",
+            "sourceCommit": "8809894a335aa3373f4783c0ea56e2eb8a4c182d",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
-                "bytes": 9419,
-                "sha256": "0d9903579b5a53ebd9ab83b5f99b100b7a62f4bfa03b553c71817732f4799ab7"
+                "bytes": 9734,
+                "sha256": "e286add8fc78ba020e910add71707bb0aaa37040178867afa9f089a82f8f81e1"
               },
               "runtimes/stable-diffusion-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -20983,11 +21028,20 @@
             "nodeVersion": "22.16.0",
             "dawnTag": "v20260908.214631",
             "dawnSha256": "9c36eb46ada070b9cc0de2bdfd04c1fa1a1fd852cc1ebb371e96e68e1efe6c3c",
-            "typescriptVersion": "6.0.3"
+            "dawnCompletedFuturesPatch": {
+              "file": "toolchain/patches/emdawnwebgpu-completed-futures.patch",
+              "bytes": 759,
+              "sha256": "7ba81b607c935211430498ad2bc3344593e4f5a5b735c47804356b47ec0fc80d"
+            },
+            "typescriptVersion": "6.0.3",
+            "dawnLibrary": {
+              "bytes": 134970,
+              "sha256": "d91e20c70c2f65a48b3dcfc1e93dacb342043b69dd27a06ec7b1964f25d06299"
+            }
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "1a8a04aaec2a5c0f8c13ff3291477843",
+            "identity": "0b8e9c40723c7862a711aeaab0627d2f",
             "compilerWrapper": "ccache"
           },
           "validation": {
