@@ -2663,6 +2663,37 @@ transpose with equivalent precision and dispatch behavior.
   Remove when upstream's generic Wasm CPU configuration provides an
   equivalent dot.
 
+## Wasm SIMD IQ4_XS and IQ4_NL CPU dots
+
+- **Patch** `ggml-wasm-iq4-dot.patch` against llama.cpp `7dca4a8daa`,
+  after `ggml-wasm-iq3-s-dot.patch`.
+- **Scope** Use standard SIMD128 in the generic CPU IQ4_XS by Q8_K and
+  IQ4_NL by Q8_0 dots. Keep the existing loop on other builds and with
+  fast math.
+- **Contract** Decode low and high nibbles with the shared IQ4 codebook.
+  Keep all dot accumulation in signed 32-bit lanes and preserve the
+  32-value groups, the per-group scales and floating-point update order.
+  The original layouts and graph workspace remain in use.
+- **Validation and removal** Compare packed dots and complete dense and
+  indexed GGML products in Wasm32 and Wasm64, including extreme codes and
+  signed Q8 bytes. Remove when the generic upstream Wasm CPU configuration
+  provides equivalent vectorized dots.
+
+## Wasm SIMD Q6_K CPU dot
+
+- **Patch** `ggml-wasm-q6-k-dot.patch` against llama.cpp `7dca4a8daa`,
+  after `ggml-wasm-iq4-dot.patch`.
+- **Scope** Specialize generic CPU Q6_K by Q8_K dots for standard
+  SIMD128 without fast math. Other configurations keep the existing loop.
+- **Contract** Assemble the two weight planes in vector registers and fold
+  the original two products per lane within each 16-value scale group.
+  Preserve the eight integer accumulation lanes and their floating-point
+  updates, activation and weight layouts, and graph workspace.
+- **Validation and removal** Compare packed dots and complete dense and
+  indexed GGML products with the generic loop in both Wasm widths, including
+  maximal signed codes and scales. Remove when the generic upstream Wasm
+  CPU configuration provides an equivalent vectorized dot.
+
 ## Indexed Q2_0 decode subgroups
 
 - **Patch** `ggml-webgpu-indexed-q2-subgroup-matvec.patch` against llama.cpp

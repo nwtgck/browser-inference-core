@@ -2219,6 +2219,16 @@ export const wasmCpuPatches: readonly Patch[] = [{
   target: 'llama',
   reason: 'Compute IQ3_S by Q8_K generic CPU dots using Wasm SIMD.',
   files: ['ggml/src/ggml-cpu/quants.c'],
+}, {
+  file: 'ggml-wasm-iq4-dot.patch',
+  target: 'llama',
+  reason: 'Use a Wasm SIMD codebook lookup for generic CPU IQ4_XS and IQ4_NL dots.',
+  files: ['ggml/src/ggml-cpu/quants.c'],
+}, {
+  file: 'ggml-wasm-q6-k-dot.patch',
+  target: 'llama',
+  reason: 'Decode packed Q6_K weight planes directly in generic CPU dots using Wasm SIMD.',
+  files: ['ggml/src/ggml-cpu/quants.c'],
 }];
 
 export function mtmdPatches({ mode }: { mode: 'cpu' | 'webgpu' }): Patch[] {

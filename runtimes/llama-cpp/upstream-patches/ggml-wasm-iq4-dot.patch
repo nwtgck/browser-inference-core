@@ -1,0 +1,87 @@
+diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
+--- a/ggml/src/ggml-cpu/quants.c
++++ b/ggml/src/ggml-cpu/quants.c
+@@ -1703,6 +1703,25 @@
+     *s = sumf;
+ }
+ 
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++static inline v128_t ggml_wasm_iq4_dot_16(v128_t weights, v128_t activations) {
++    return wasm_i32x4_add(
++        wasm_i32x4_dot_i16x8(wasm_i16x8_extend_low_i8x16(weights), wasm_i16x8_extend_low_i8x16(activations)),
++        wasm_i32x4_dot_i16x8(wasm_i16x8_extend_high_i8x16(weights), wasm_i16x8_extend_high_i8x16(activations)));
++}
++
++static inline int32_t ggml_wasm_iq4_dot_32(const uint8_t * qs, const int8_t * q8, v128_t table) {
++    const v128_t packed = wasm_v128_load(qs);
++    const v128_t lower = wasm_i8x16_swizzle(table, wasm_v128_and(packed, wasm_i8x16_splat(0xf)));
++    const v128_t upper = wasm_i8x16_swizzle(table, wasm_u8x16_shr(packed, 4));
++    v128_t sums = wasm_i32x4_add(ggml_wasm_iq4_dot_16(lower, wasm_v128_load(q8)),
++                                 ggml_wasm_iq4_dot_16(upper, wasm_v128_load(q8 + 16)));
++    sums = wasm_i32x4_add(sums, wasm_i32x4_shuffle(sums, sums, 2, 3, 0, 1));
++    sums = wasm_i32x4_add(sums, wasm_i32x4_shuffle(sums, sums, 1, 0, 3, 2));
++    return wasm_i32x4_extract_lane(sums, 0);
++}
++#endif
++
+ void ggml_vec_dot_iq4_nl_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+     assert(nrc == 1);
+     UNUSED(nrc);
+@@ -1717,17 +1736,25 @@
+ 
+     const int nb = n / QK4_NL;
+ 
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++    const v128_t table = wasm_v128_load(kvalues_iq4nl);
++#endif
+     int ib = 0;
+     float sumf = 0;
+ 
+     for (; ib < nb; ++ib) {
+         const float d = GGML_CPU_FP16_TO_FP32(y[ib].d)*GGML_CPU_FP16_TO_FP32(x[ib].d);
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++        const int sumi = ggml_wasm_iq4_dot_32(x[ib].qs, y[ib].qs, table);
++#else
+         int sumi1 = 0, sumi2 = 0;
+         for (int j = 0; j < QK4_NL/2; ++j) {
+             sumi1 += y[ib].qs[j+       0] * kvalues_iq4nl[x[ib].qs[j] & 0xf];
+             sumi2 += y[ib].qs[j+QK4_NL/2] * kvalues_iq4nl[x[ib].qs[j] >>  4];
+         }
+-        sumf += d * (sumi1 + sumi2);
++        const int sumi = sumi1 + sumi2;
++#endif
++        sumf += d * sumi;
+     }
+     *s = sumf;
+ }
+@@ -1745,6 +1772,9 @@
+ 
+     const int nb = n / QK_K;
+ 
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++    const v128_t table = wasm_v128_load(kvalues_iq4nl);
++#endif
+     float sumf = 0;
+     for (int ibl = 0; ibl < nb; ++ibl) {
+         const float d4d8 = GGML_CPU_FP16_TO_FP32(x[ibl].d) * y[ibl].d;
+@@ -1757,6 +1787,12 @@
+             h >>= 4;
+             const float d1 = d4d8*(ls1 - 32);
+             const float d2 = d4d8*(ls2 - 32);
++#if defined(__wasm_simd128__) && !defined(__FAST_MATH__)
++            sumf += d1 * ggml_wasm_iq4_dot_32(qs, q8, table);
++            sumf += d2 * ggml_wasm_iq4_dot_32(qs + 16, q8 + 32, table);
++            qs += 32;
++            q8 += 64;
++#else
+             int sumi1 = 0, sumi2 = 0;
+             for (int j = 0; j < 16; ++j) {
+                 sumi1 += q8[j+ 0] * kvalues_iq4nl[qs[j] & 0xf];
+@@ -1773,6 +1809,7 @@
+             sumf += d2 * (sumi1 + sumi2);
+             qs += 16;
+             q8 += 32;
++#endif
+         }
+     }
+     *s = sumf;
