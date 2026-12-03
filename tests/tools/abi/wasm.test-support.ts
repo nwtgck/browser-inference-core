@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createAbiCaller, attachAbiCore, fromNativePointer, type NativeModule } from '#runtimes/shared/host/abi.mjs';
+import { createAbiCaller, attachAbiCore, type NativeModule } from '#runtimes/shared/host/abi.mjs';
 
 const [directory, suspension] = process.argv.slice(2);
 assert.ok(directory);
 assert.ok(suspension === 'direct' || suspension === 'jspi' || suspension === 'asyncify');
 const schema = JSON.parse(readFileSync(path.join(directory, 'generated/schema.json'), 'utf8'));
 const factory = (await import(pathToFileURL(path.join(directory, 'fixture.mjs')).href)).default;
-const { createLowLevelFunctions } = await import(pathToFileURL(path.join(directory, 'generated/functions.mjs')).href);
+const { callbackNames, createLowLevelFunctions } = await import(pathToFileURL(path.join(directory, 'generated/functions.mjs')).href);
 const module: NativeModule & {
   addFunction(callback: (value: number) => number, signature: string): number | bigint;
   removeFunction(pointer: number | bigint): void;
@@ -61,16 +61,25 @@ assert.throws(() => caller.callSync({ name: 'ggml_fixture_i32', args: [0] }), /s
 const callback = module.addFunction(value => {
   assert.equal(busy, true);
   const metadata = caller.callSync({ name: 'ggml_fixture_getter', args: [] });
-  assert.equal(typeof metadata, 'number');
   assert.ok(typeof metadata === 'number');
   return value + metadata;
 }, 'ii');
 try {
-  assert.equal(await api.ggml_fixture_callback_call(fromNativePointer({ value: callback, pointerBytes: schema.pointerBytes }), 5), 16);
+  assert.equal(await api.ggml_fixture_callback_call(BigInt(callback), 5), 16);
 } finally {
   module.removeFunction(callback);
 }
-const core = attachAbiCore({ module, schema, suspension, createApi: ({ invoker }) => createLowLevelFunctions({ invoker }) });
+const core = attachAbiCore({ module, schema, suspension, callbackNames, createApi: ({ invoker }) => createLowLevelFunctions({ invoker }) });
+const pointerCallback = core.addCallback('ggml_fixture_pointer_callback', value => {
+  assert.equal(core.busy, true);
+  assert.equal(value, highPointer);
+  return highPointer - 1n;
+});
+try {
+  assert.equal(await core.api.ggml_fixture_pointer_callback_call(pointerCallback, highPointer), highPointer - 1n);
+} finally {
+  core.removeCallback(pointerCallback);
+}
 assert.equal(core.recordSize('ggml_bf16_t'), 2);
 const bf16 = core.allocRecord('ggml_bf16_t');
 try {

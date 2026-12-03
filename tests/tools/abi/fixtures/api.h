@@ -33,6 +33,7 @@ struct ggml_fixture_record {
 
 enum ggml_fixture_mode { GGML_FIXTURE_NEGATIVE = -3, GGML_FIXTURE_POSITIVE = 7 };
 typedef int32_t (*ggml_fixture_callback)(int32_t value);
+typedef void * (*ggml_fixture_pointer_callback)(void * value);
 
 extern "C" {
 static inline int32_t ggml_fixture_header_local(int32_t value) {
@@ -49,6 +50,7 @@ void * ggml_fixture_pointer(void * value);
 enum ggml_fixture_mode ggml_fixture_enum(enum ggml_fixture_mode value);
 double ggml_fixture_float(double value);
 int32_t ggml_fixture_callback_call(ggml_fixture_callback callback, int32_t value);
+void * ggml_fixture_pointer_callback_call(ggml_fixture_pointer_callback callback, void * value);
 int32_t ggml_fixture_getter(void);
 int32_t ggml_fixture_wait(int32_t value);
 struct ggml_fixture_record ggml_fixture_record_default(void);

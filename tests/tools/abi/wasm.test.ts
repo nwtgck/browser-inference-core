@@ -65,25 +65,43 @@ for (const variant of [
       // The consumer imports the emitted public declaration and the real shared
       // caller contract. These negative calls must remain compile errors.
       await writeFile(path.join(build, 'consumer.mts'), `\
-import { createLowLevelFunctions } from './generated/functions.mjs';
+import { createLowLevelFunctions, type CVoid, type NativeMemory, type NullablePtr } from './generated/functions.mjs';
 import { createAbiCaller } from './abi.mjs';
 declare const module: Parameters<typeof createAbiCaller>[0]['module'];
+declare const memory: NativeMemory;
 const caller = createAbiCaller({ module, schema: {}, suspension: 'direct', gate: undefined });
 const api = createLowLevelFunctions({ invoker: caller.invoker });
 const token: Promise<number> = api.ggml_fixture_i32(1);
-const pointer: Promise<bigint> = api.ggml_fixture_pointer(1n);
+const pointer: Promise<NullablePtr<CVoid>> = api.ggml_fixture_pointer(memory.utf8('text'));
+const record = memory.allocRecord('ggml_fixture_record');
+const nested = memory.fieldAddress('ggml_fixture_record', record, 'nested');
+const payload: number = memory.getField('ggml_fixture_record.nested', nested, 'payload');
+memory.setField('ggml_fixture_record', record, 'active', 1);
+void api.ggml_fixture_record_default(record);
+void api.ggml_fixture_record_sum(record);
+void api.ggml_fixture_enum(memory.constant('GGML_FIXTURE_POSITIVE'));
 // @ts-expect-error unknown API cannot be called
 api.missing_function();
 // @ts-expect-error wasm pointers use bigint in the public API
 api.ggml_fixture_pointer(1);
+// @ts-expect-error an arbitrary bigint does not identify typed storage
+api.ggml_fixture_pointer(1n);
+// @ts-expect-error the aggregate bridge dereferences its input storage
+api.ggml_fixture_record_sum(0n);
+// @ts-expect-error a data address is not a function-table reference
+api.ggml_fixture_callback_call(record, 1);
+// @ts-expect-error enum values come from the matching C enum
+api.ggml_fixture_enum(memory.constant('GGML_FIXTURE_WIDTH'));
+// @ts-expect-error a Boolean write accepts only 0 or 1
+memory.setField('ggml_fixture_record', record, 'active', 2);
 // @ts-expect-error scalar token result is not a bigint
 const invalid: Promise<bigint> = api.ggml_fixture_i32(1);
-void [token, pointer, invalid];
+void [token, pointer, payload, invalid];
 `);
       // Native ESM uses .mjs; TypeScript resolves its declaration as .d.mts.
       await cp(path.join(build, 'generated/functions.d.ts'), path.join(build, 'generated/functions.d.mts'));
       await cp(path.join(checkout, 'runtimes/shared/host/abi.d.ts'), path.join(build, 'abi.d.mts'));
-      await runProcess({ command: process.execPath, args: [path.join(checkout, 'node_modules/typescript/bin/tsc'), '--noEmit', '--strict', '--target', 'ES2023', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--lib', 'ES2023,DOM', path.join(build, 'consumer.mts')], cwd: checkout, capture: 'file' });
+      await runProcess({ command: process.execPath, args: [path.join(checkout, 'node_modules/typescript/bin/tsc'), '--noEmit', '--allowJs', '--checkJs', '--strict', '--target', 'ES2023', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--lib', 'ES2023,DOM', path.join(build, 'consumer.mts'), path.join(build, 'generated/functions.mjs')], cwd: checkout, capture: 'file' });
       if (READ_ENV_BICORE_ABI_KEEP_OUTPUT()) {
         process.stderr.write(`ABI fixture retained at ${build}\n`);
       }

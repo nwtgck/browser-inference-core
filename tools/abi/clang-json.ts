@@ -27,8 +27,8 @@ function utf8({ label }: { label: string }): Transform {
 
 /** Clang emits a sequence of JSON documents for a filtered dump. Existing jq
  * owns JSON syntax and compact JSONL output; no Clang pretty-print framing. */
-export async function readClangJson({ command, args, cwd, onDocument }: {
-  command: string; args: readonly string[]; cwd: string;
+export async function readClangJson({ command, args, cwd, input, onDocument }: {
+  command: string; args: readonly string[]; cwd: string; input?: string;
   onDocument: ({ input }: { input: unknown }) => void;
 }): Promise<void> {
   const compiler = startProcess({ command, args, cwd });
@@ -36,11 +36,11 @@ export async function readClangJson({ command, args, cwd, onDocument }: {
   const compilerUtf8 = utf8({ label: 'Clang AST' });
   const jsonlUtf8 = utf8({ label: 'jq JSONL' });
   const lines = createInterface({ input: jsonlUtf8, crlfDelay: Infinity });
-  compiler.stdin.end();
+  compiler.stdin.end(input);
   const consume = async (): Promise<void> => {
     for await (const line of lines) {
-      const input: unknown = JSON.parse(line);
-      onDocument({ input });
+      const document: unknown = JSON.parse(line);
+      onDocument({ input: document });
     }
   };
   const pending = [

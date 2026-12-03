@@ -2,8 +2,10 @@ export type { RuntimeName, FileIdentity, SourceIdentity, FileEntry, TreeIdentity
 export { decodeRootManifest, decodeStringArray } from '#dto-internal/shared/artifacts';
 export type { Kind, AbiType, AbiParameter, AbiFunction, AbiField, AbiRecord, AbiCallback, AbiExtension, AbiExtensionDeclaration, AbiSchema, AbiCatalog, AbiExtensionSidecar } from '#dto-internal/shared/abi';
 export { decodeAbiSchema, decodeAbiCatalog, decodeAbiExtensionSidecar } from '#dto-internal/shared/abi';
+export type { SemanticAbi } from '#dto-internal/shared/semantic-abi';
 export type { CompileEntry, AstNode, EmscriptenReleases, BrowserSession } from '#dto-internal/shared/external';
 export { decodeCompilationDatabase, decodeClangAst, decodeEmscriptenReleases } from '#dto-internal/shared/external';
+export type { CSemanticType } from '#dto-internal/shared/semantic-type';
 export type { LicenseNotice, LicenseComponent, LicenseIndex, PackageMetadata, NpmPackResult, NpmPackageEntry, NpmLock, PatchSummary, SourceFacts, ReportData, FrozenPublication } from '#dto-internal/shared/publication';
 export { decodeLicenseIndex, decodePackageMetadata, decodeNpmPack, decodeNpmLock, decodeFrozenPublication } from '#dto-internal/shared/publication';
 export type { ArtifactIntegrity, TreeFingerprint } from '#dto-internal/shared/integrity';
