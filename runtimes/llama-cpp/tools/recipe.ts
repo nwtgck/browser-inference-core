@@ -2311,6 +2311,12 @@ export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
 }
 
 export const modelPatches = {
+  allocatorUnusedLeaves: {
+    file: 'ggml-alloc-unused-leaf-reuse.patch',
+    target: 'llama',
+    reason: 'Validate all graph leaf allocations before reusing cached buffer reservations.',
+    files: ['ggml/src/ggml-alloc.c'],
+  },
   grammarCandidateStaging: {
     file: 'llama-grammar-candidate-staging.patch',
     target: 'llama',

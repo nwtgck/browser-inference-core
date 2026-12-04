@@ -439,6 +439,20 @@ commit with different bytes or invent a future artifact identity.
 - **No-patch alternative:** retain the existing scheduler waits and narrow async-copy hook or wait for equivalent upstream support.
 - **Removal:** equivalent upstream support or withdrawal of the optimization; remove patch, preparation, target replacement, tests and provenance together.
 
+## Reusing graph reservations with explicitly included leaves
+
+`ggml-alloc-unused-leaf-reuse.patch` uses the existing tensor-capacity check on
+graph leaves before reusing a reservation. Explicit graph inputs may be reserved
+without a reading node. Their size and ownership can change while the graph's
+node and leaf counts stay the same.
+
+The check runs in all prepared profiles. Single-buffer allocation can reserve
+again automatically. The existing multi-buffer path reports that a new
+reservation is needed, preserving caller-supplied buffer assignment. The native
+fixture covers growth, reuse within capacity and externally allocated leaves
+that become allocator-owned. Remove the overlay when upstream implements the
+equivalent leaf check.
+
 ## Destination wait for active inputs
 
 - **Patch:** `ggml-scheduler-host-input-anchor.patch`, after the ordered
