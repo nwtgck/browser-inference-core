@@ -64,6 +64,17 @@ comparisons, when retained by tests, own their reference inputs separately.
   embed. Remove the patch when upstream provides equivalent writes and
   preserves the same graph observations.
 
+- `ggml-webgpu-gdn-t1-state-reload.patch` extends that in-place path against
+  llama.cpp `78ab1ed`. For 32 heads of width 128, each invocation reads its
+  own cache row for the first dot product, then reads and updates its entries
+  during the second. This removes the thread-local state array and a trailing
+  barrier while keeping the reduction order, persistent storage, ownership,
+  uniforms and dispatch grid. It can read more bytes from device storage if
+  the second pass misses cache. Other configurations keep the existing shader.
+  Verify the in-place admission and replay the emitted shader against the
+  ordinary recurrence. Remove when the upstream path has an equivalent
+  single-token schedule.
+
 ## WebGPU decay gate
 
 - **Patch** `ggml-webgpu-add-softplus-mul.patch` combines a short F32 row's

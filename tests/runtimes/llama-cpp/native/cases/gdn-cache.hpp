@@ -6,13 +6,11 @@ namespace gdn_cache_cases {
 
 enum class Consumer { none, snapshot, whole_output, cpu_snapshot, cpu_whole_output, inactive_copy };
 
-static void verify(bool alias, Consumer consumer) {
+static void verify(bool alias, Consumer consumer, int64_t width = 16, int64_t heads = 2) {
     using namespace transfer_cases;
-    constexpr int64_t width = 16;
-    constexpr int64_t heads = 2;
-    constexpr int64_t state_elements = width * width * heads;
-    constexpr size_t cell_bytes = state_elements * sizeof(float);
-    constexpr size_t scores_bytes = width * heads * sizeof(float);
+    const int64_t state_elements = width * width * heads;
+    const size_t cell_bytes = state_elements * sizeof(float);
+    const size_t scores_bytes = width * heads * sizeof(float);
     const bool fuse = consumer == Consumer::none;
     const bool inactive = consumer == Consumer::inactive_copy;
     const bool cpu_reader = consumer == Consumer::cpu_snapshot || consumer == Consumer::cpu_whole_output;
@@ -22,6 +20,10 @@ static void verify(bool alias, Consumer consumer) {
 
     Backend gpu(BackendKind::webgpu);
     Backend cpu(BackendKind::host);
+    auto & limits = gpu.context->global_ctx->capabilities.limits;
+    limits.maxStorageBufferBindingSize =
+        std::max<uint64_t>(limits.maxStorageBufferBindingSize, scores_bytes + cell_bytes + 256);
+    limits.maxBufferSize = std::max<uint64_t>(limits.maxBufferSize, 3 * cell_bytes + 256);
     const Memory persistent(ggml_init({32768, nullptr, true}), ggml_free);
     const Memory graph_memory(ggml_init({65536, nullptr, true}), ggml_free);
     auto * ctx = graph_memory.get();
@@ -102,10 +104,13 @@ static void verify(bool alias, Consumer consumer) {
     BICORE_CHECK(consumed == (fuse ? slice.n_nodes : 1));
     const auto & slot = webgpu->bind_group_cache.slots.front();
     const auto & pipeline = *slot.pipeline.Get();
+    const bool reload = fuse && alias && width == 128 && heads == 32;
     const auto * expected = !fuse   ? "gated_delta_net_f32"
+                            : reload ? "gated_delta_net_f32_fused_cache_inplace_t1_reload"
                             : alias ? "gated_delta_net_f32_fused_cache_inplace"
                                     : "gated_delta_net_f32_fused_cache";
     BICORE_CHECK(pipeline.name == expected);
+    BICORE_CHECK(commands.dispatches[0].x == uint32_t(heads) && commands.dispatches[0].y == 1);
     if (fuse && alias) {
         BICORE_CHECK(slot.bindings.size() == 8 && slot.bindings[6].binding_index == 6 &&
                      slot.bindings[7].binding_index == 7);
@@ -114,7 +119,10 @@ static void verify(bool alias, Consumer consumer) {
         std::memcpy(&state_offset,
                     webgpu->param_arena.upload_data.data() + slot.bindings[7].offset + 18 * sizeof(uint32_t),
                     sizeof(state_offset));
-        BICORE_CHECK(state_offset == 7 && pipeline.code.find("state[i] = dst_fuse[snap_off") != std::string::npos);
+        BICORE_CHECK(state_offset == 7);
+        if (!reload) {
+            BICORE_CHECK(pipeline.code.find("state[i] = dst_fuse[snap_off") != std::string::npos);
+        }
     }
 #ifdef GGML_WEBGPU_GPU_PROFILE
     BICORE_CHECK(encoded->pipeline_names.size() == 1 && encoded->pipeline_names[0] == expected);
@@ -143,6 +151,9 @@ static void all() {
             verify(alias, consumer);
         }
     }
+    verify(true, Consumer::none, 128, 32);
+    verify(false, Consumer::none, 128, 32);
+    verify(true, Consumer::snapshot, 128, 32);
 }
 
 } // namespace gdn_cache_cases
