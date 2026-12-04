@@ -3417,6 +3417,30 @@ transpose with equivalent precision and dispatch behavior.
 - **Removal:** use the ordinary projections when the optimization is
   dropped. Remove the overlay when upstream supplies equivalent fusion.
 
+### Indexed Q4_K gate/up and SwiGLU
+
+- **Patch:** `ggml-webgpu-indexed-q4-swiglu.patch` against llama.cpp `78ab1ed`,
+  applied after the cooperative dense SwiGLU overlay.
+- **Scope:** fuse adjacent K2048/M512 Q4_K projections with 256 experts,
+  eight selected routes and one shared F32 input token. Both projections
+  must use the same IDs and the ordinary fixed SG32 independent matvec.
+  Each packed weight bank must fit in one storage binding. Smaller limits
+  use the ordinary split-weight matvecs and SwiGLU.
+- **Contract:** keep the ordinary lane assignment, F32 accumulation and
+  subgroup sums. Skip `-1` routes as in the separate projections. Check
+  the closure, raw tensor views and physical ranges, and revalidate after
+  optional pipeline creation. The fused path writes only the SwiGLU result
+  and introduces no new persistent allocations or weight copies. The graph
+  allocator still reserves the ordinary intermediate tensors.
+- **Validation:** normal and profiling transfer tests exercise bindings,
+  fallback, cold revalidation and reuse of the compiled pipeline. A recorded
+  WebGPU device and the real scheduler admit all 40 Q4_K pairs in the
+  inspected Qwen4 Q4_K_M graph. Software WebGPU replay over selected real
+  expert weights preserves F32 output bits for the tested subgroup geometry.
+  Physical-device and full-model throughput are unmeasured.
+- **Removal:** use the separate indexed matvecs and split SwiGLU when the
+  optimization is removed or upstream supplies equivalent checked fusion.
+
 ### Aligned headers for wide Q4_K SwiGLU
 
 - **Patch** `ggml-webgpu-dense-q4-swiglu-aligned-headers.patch` against

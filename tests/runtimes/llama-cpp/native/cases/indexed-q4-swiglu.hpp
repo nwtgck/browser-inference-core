@@ -1,0 +1,285 @@
+#pragma once
+
+namespace indexed_q4_swiglu_cases {
+
+enum class Guard {
+    ordinary,
+    reverse,
+    different_input,
+    different_ids,
+    observed_gate,
+    raw_view,
+    final_view,
+    input_alias,
+    weight_alias,
+    disjoint_weights,
+    split_weights,
+    subgroup_range,
+    truncated,
+    rejection,
+    cold_input,
+    cold_raw_view,
+    cold_rebase,
+    cold_subgroup,
+};
+
+static void run(Guard guard, const std::filesystem::path & output) {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    auto & caps = gpu.context->global_ctx->capabilities;
+    auto & limits = caps.limits;
+    caps.supports_subgroups = true;
+    caps.min_subgroup_size = caps.max_subgroup_size = 32;
+    limits.maxStorageBufferBindingSize = limits.maxBufferSize = 512u * 1024 * 1024;
+
+    const auto memory = transfer_cases::Memory(ggml_init({256 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(memory);
+    auto * ctx = memory.get();
+    auto * gate_weight = ggml_new_tensor_3d(ctx, GGML_TYPE_Q4_K, 2048, 512, 256);
+    auto * up_weight = ggml_new_tensor_3d(ctx, GGML_TYPE_Q4_K, 2048, 512, 256);
+    auto * input = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 2048, 1, 1);
+    auto * other_input = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 2048, 1, 1);
+    auto * router = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 256, 1);
+    auto * ids = ggml_argsort_top_k(ctx, router, 8);
+    auto * other_ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, 8, 1);
+    auto * gate = ggml_mul_mat_id(ctx, gate_weight, input, ids);
+    auto * up = ggml_mul_mat_id(ctx, up_weight, guard == Guard::different_input ? other_input : input,
+                                guard == Guard::different_ids ? other_ids : ids);
+    auto * dst = ggml_swiglu_split(ctx, gate, up);
+    ggml_set_output(dst);
+    if (guard == Guard::observed_gate) {
+        ggml_set_output(gate);
+    }
+    BICORE_CHECK(ids->view_src && ids->nb[1] == 256 * sizeof(int32_t) && ggml_nbytes(ids) == 32);
+
+    const std::array roots{gate_weight, up_weight, input, ids->view_src, gate, up, dst, other_input, other_ids};
+    const std::array<size_t, roots.size()> prefixes{144, 288, 20, 12, 28, 52, 84, 68, 36};
+    std::array<ggml_backend_buffer, roots.size()> buffers{};
+    std::vector<ggml_backend_webgpu_buffer_context> storage;
+    storage.reserve(roots.size());
+    const auto address = [](size_t offset) { return reinterpret_cast<void *>(uintptr_t(webgpu_ptr_base) + offset); };
+    for (size_t i = 0; i < roots.size(); ++i) {
+        auto * raw = new WGPUBufferImpl;
+        raw->logical_size = std::max<size_t>(ggml_nbytes(roots[i]) + 1024, 64 * 1024);
+        raw->usage = WGPUBufferUsage_Storage;
+        storage.emplace_back(wgpu::Buffer::Acquire(raw), "metadata-only indexed Q4 SwiGLU", gpu.context->global_ctx);
+        buffers[i].buft = &gpu.type;
+        buffers[i].iface.get_base = ggml_backend_webgpu_buffer_get_base;
+        buffers[i].context = &storage.back();
+        buffers[i].size = raw->logical_size;
+        roots[i]->buffer = &buffers[i];
+        roots[i]->data = address(prefixes[i]);
+    }
+    BICORE_CHECK(ggml_backend_view_init(ids) == GGML_STATUS_SUCCESS);
+    auto * layout = ggml_new_graph_custom(ctx, 32, false);
+    ggml_build_forward_expand(layout, dst);
+    const auto * first = std::find(layout->nodes, layout->nodes + layout->n_nodes, gate);
+    BICORE_CHECK(first != layout->nodes + layout->n_nodes);
+    const int start = int(first - layout->nodes);
+    const int stop = layout->n_nodes;
+    auto slice = ggml_graph_view(layout, start, stop - int(guard == Guard::truncated));
+    BICORE_CHECK(slice.nodes[0] == gate && slice.nodes[1] == up);
+    if (guard == Guard::reverse) {
+        std::swap(slice.nodes[0], slice.nodes[1]);
+    }
+    const auto append_reader = [&](ggml_tensor * root) {
+        auto * view = ggml_view_tensor(ctx, root);
+        BICORE_CHECK(view->view_src == root && !view->src[0]);
+        auto * observer = ggml_dup(ctx, view);
+        ggml_set_output(observer);
+        ggml_build_forward_expand(layout, observer);
+        BICORE_CHECK(ggml_graph_n_nodes(layout) > stop);
+    };
+    if (guard == Guard::raw_view || guard == Guard::final_view) {
+        append_reader(guard == Guard::raw_view ? gate : dst);
+    }
+    if (guard == Guard::input_alias) {
+        storage[6].buffer = storage[2].buffer;
+    }
+    if (guard == Guard::weight_alias) {
+        storage[1].buffer = storage[0].buffer;
+    }
+    if (guard == Guard::disjoint_weights) {
+        // Loader banks can share one physical buffer. Keep the entire aligned
+        // binding intervals disjoint, including each quantized rebase prefix.
+        const size_t bank_bytes = ggml_nbytes(gate_weight);
+        storage[0].buffer.Get()->logical_size = 2 * bank_bytes + 4096;
+        storage[1].buffer = storage[0].buffer;
+        buffers[0].size = buffers[1].size = storage[0].buffer.Get()->logical_size;
+        up_weight->data = address(bank_bytes + 2304 + 288);
+        BICORE_CHECK(gate_weight->buffer != up_weight->buffer &&
+                     ggml_webgpu_tensor_buf(gate_weight).Get() == ggml_webgpu_tensor_buf(up_weight).Get());
+    }
+    if (guard == Guard::split_weights) {
+        limits.maxStorageBufferBindingSize = 128u * 1024 * 1024;
+        gate_weight->data = webgpu_ptr_base;
+        up_weight->data = webgpu_ptr_base;
+    }
+    if (guard == Guard::subgroup_range) {
+        caps.min_subgroup_size = 8;
+    }
+
+    if (guard == Guard::ordinary) {
+        using webgpu_indexed_q4_swiglu::match;
+        BICORE_CHECK(match(slice, 0));
+        for (const auto * node : {gate, up}) {
+            BICORE_CHECK(!ggml_get_src_scale(node, 0) && !ggml_get_src_scale(node, 1));
+        }
+        auto * scale = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 1);
+        for (auto * projection : {gate, up}) {
+            for (int source : {3, 4}) {
+                projection->src[source] = scale;
+                BICORE_CHECK(!match(slice, 0));
+                projection->src[source] = nullptr;
+            }
+            projection->op_params[0] = 1;
+            BICORE_CHECK(!match(slice, 0));
+            projection->op_params[0] = 0;
+        }
+        const auto reject_dimension = [&](int64_t & field, int64_t value) {
+            const auto before = field;
+            field = value;
+            BICORE_CHECK(!match(slice, 0));
+            field = before;
+        };
+        reject_dimension(gate_weight->ne[0], 1792);
+        reject_dimension(up_weight->ne[1], 508);
+        reject_dimension(gate_weight->ne[2], 128);
+        reject_dimension(up_weight->ne[3], 2);
+        reject_dimension(input->ne[1], 8);
+        reject_dimension(dst->ne[2], 2);
+        reject_dimension(ids->ne[0], 7);
+        const auto precision = ggml_get_op_params_i32(dst, 0);
+        ggml_set_op_params_i32(dst, 0, GGML_GLU_OP_SWIGLU_OAI);
+        BICORE_CHECK(!match(slice, 0));
+        ggml_set_op_params_i32(dst, 0, precision);
+        BICORE_CHECK(match(slice, 0));
+
+        webgpu_fusion_view_sources views(slice);
+        const auto check_plan = [&] { return webgpu_indexed_q4_swiglu::plan(gpu.context, slice, 0, views); };
+        BICORE_CHECK(check_plan());
+        const auto reject_limit = [&](auto & field, auto value) {
+            const auto before = field;
+            field = value;
+            BICORE_CHECK(!check_plan());
+            field = before;
+        };
+        reject_limit(limits.maxStorageBuffersPerShaderStage, 4u);
+        reject_limit(limits.maxBindingsPerBindGroup, 5u);
+        reject_limit(limits.maxComputeWorkgroupSizeX, 127u);
+        reject_limit(limits.maxComputeInvocationsPerWorkgroup, 127u);
+        reject_limit(limits.maxStorageBufferBindingSize, 128u * 1024 * 1024);
+        reject_limit(limits.maxUniformBufferBindingSize, uint64_t(gpu.context->param_arena.slot_size - 1));
+        const auto bank_size = storage[0].buffer.Get()->logical_size;
+        storage[0].buffer.Get()->logical_size = prefixes[0] + ggml_nbytes(gate_weight) - 4;
+        BICORE_CHECK(!check_plan());
+        storage[0].buffer.Get()->logical_size = bank_size;
+        const auto old_data = gate_weight->data;
+        gate_weight->data = address(2);
+        BICORE_CHECK(!check_plan());
+        gate_weight->data = old_data;
+        const auto stride = up_weight->nb[1];
+        up_weight->nb[1] += 144;
+        BICORE_CHECK(!check_plan());
+        up_weight->nb[1] = stride;
+        BICORE_CHECK(check_plan());
+    }
+
+    const auto before = pushes;
+    if (guard == Guard::rejection) {
+        inject = WGPUErrorType_Validation;
+    }
+    if (guard == Guard::cold_input) {
+        on_wait_once = [&] { gate->src[1] = other_input; };
+    }
+    if (guard == Guard::cold_raw_view) {
+        on_wait_once = [&] { append_reader(gate); };
+    }
+    if (guard == Guard::cold_rebase) {
+        on_wait_once = [&] { up_weight->data = address(432); };
+    }
+    if (guard == Guard::cold_subgroup) {
+        on_wait_once = [&] { caps.min_subgroup_size = 8; };
+    }
+    const bool fused = guard == Guard::ordinary || guard == Guard::reverse || guard == Guard::final_view ||
+                       guard == Guard::cold_rebase || guard == Guard::disjoint_weights;
+    unsigned fused_pipeline = 0;
+    for (unsigned iteration = 0; iteration < 2; ++iteration) {
+        if (iteration) {
+            limits.maxComputeWorkgroupsPerDimension = 97;
+        }
+        commands = {};
+        BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, &slice) == GGML_STATUS_SUCCESS);
+        ggml_backend_synchronize(&gpu.backend);
+        const size_t expected = fused ? 1 : guard == Guard::truncated ? 2 : 3;
+        BICORE_CHECK(commands.dispatches.size() == expected && commands.executed == expected);
+        BICORE_CHECK(!on_wait_once && futures.empty());
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        BICORE_CHECK(commands.timestamp_pairs.size() == expected);
+#endif
+        const auto & slots = gpu.context->bind_group_cache.slots;
+        for (size_t i = 0; i < commands.dispatches.size(); ++i) {
+            const auto & command = commands.dispatches[i];
+            const auto slot = std::find_if(slots.begin(), slots.end(), [&](const auto & value) {
+                return value.group && value.group.Get()->id == command.group;
+            });
+            BICORE_CHECK(slot != slots.end());
+            if (!output.empty()) {
+                std::ofstream shader(output / (slot->pipeline.Get()->name + ".wgsl"));
+                shader << slot->pipeline.Get()->code;
+                BICORE_CHECK(bool(shader));
+            }
+            if (!fused) {
+                const auto & name = slot->pipeline.Get()->name;
+                if (i == 2) {
+                    BICORE_CHECK(name == "glu_swiglu_f32_split");
+                } else if (guard == Guard::split_weights) {
+                    BICORE_CHECK(name == "mul_mat_id_vec_q4_K_f32_independent_sg32_wg128_split_weights");
+                } else {
+                    BICORE_CHECK(name == "mul_mat_id_vec_q4_K_f32_independent_sg32_wg128");
+                }
+                continue;
+            }
+            BICORE_CHECK(slot->pipeline.Get()->name == "indexed_q4_swiglu_r4_sg32_wg128");
+            BICORE_CHECK(slot->bindings.size() == 6);
+            uint32_t gx, gy;
+            compute_2d_workgroups(256, limits.maxComputeWorkgroupsPerDimension, gx, gy);
+            BICORE_CHECK(command.x == gx && command.y == gy && command.z == 1);
+            if (iteration) {
+                BICORE_CHECK(slot->pipeline.Get()->id == fused_pipeline);
+            }
+            fused_pipeline = slot->pipeline.Get()->id;
+            const std::array bound{gate_weight, input, up_weight, dst, ids};
+            for (size_t j = 0; j < bound.size(); ++j) {
+                const auto & entry = slot->bindings[j];
+                BICORE_CHECK(entry.binding_index == j && entry.buffer.Get() == ggml_webgpu_tensor_buf(bound[j]).Get());
+                BICORE_CHECK(entry.offset == ggml_webgpu_tensor_align_offset(gpu.context, bound[j]));
+                BICORE_CHECK(entry.size == ggml_webgpu_tensor_binding_size(gpu.context, bound[j]));
+            }
+            const uint32_t up_offset = guard == Guard::cold_rebase ? 3u : 2u;
+            const std::array<uint32_t, 12> expected_params{1, 5, 21, 512, 8, 2048, 8, 2048, 4096, up_offset, 3, 256};
+            const auto & uniform = slot->bindings.back();
+            BICORE_CHECK(uniform.binding_index == 5);
+            BICORE_CHECK(std::memcmp(uniform.buffer.Get()->bytes.data() + uniform.offset, expected_params.data(),
+                                     sizeof(expected_params)) == 0);
+        }
+    }
+    const bool attempted = fused || guard == Guard::rejection || guard == Guard::cold_input ||
+                           guard == Guard::cold_raw_view || guard == Guard::cold_subgroup;
+    BICORE_CHECK(pushes == before + (attempted ? 3 : 0));
+}
+
+static void all(const std::filesystem::path & output = {}) {
+    if (!output.empty()) {
+        std::filesystem::create_directories(output);
+    }
+    for (const auto guard :
+         {Guard::ordinary, Guard::reverse, Guard::different_input, Guard::different_ids, Guard::observed_gate,
+          Guard::raw_view, Guard::final_view, Guard::input_alias, Guard::weight_alias, Guard::disjoint_weights,
+          Guard::split_weights, Guard::subgroup_range, Guard::truncated, Guard::rejection, Guard::cold_input,
+          Guard::cold_raw_view, Guard::cold_rebase, Guard::cold_subgroup}) {
+        run(guard, output);
+    }
+    std::cout << "indexed Q4 SwiGLU closure, binding, cache, cold-yield and dispatch contracts passed\n";
+}
+
+} // namespace indexed_q4_swiglu_cases
