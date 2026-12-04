@@ -3579,6 +3579,25 @@ transpose with equivalent precision and dispatch behavior.
   covers finite and nonfinite keys, query limits, and interleaved KV strides.
   Remove when upstream handles masked scores with equivalent semantics.
 
+## Masked dot products in partial paired vector Flash Attention
+
+- **Patch** `ggml-webgpu-vector-attention-partial-masked-dot.patch` against
+  llama.cpp b12973, after the paired masked-dot patch in normal and GPU profile
+  builds.
+- **Scope** The same long single-query F16 KV path on a reported fixed SG32.
+  Use the optimization only when the query subgroup selects a contiguous
+  16-lane run from two subgroups. All other layouts use the ordinary dot
+  arithmetic. Variable-width adapters remain outside the head-pair selection.
+- **Contract** A stripe leader reads the exact mask value and shuffles it
+  relative to the first selected lane. Preserve the query bound, dense mixed
+  tile requirement, and entire stripe's dot for any nonfinite key component.
+  Keep the late mask load, softmax, V pass, bindings and dispatch. A validation
+  rejection uses the ordinary head-pair pipeline.
+- **Validation and removal** Use the normal and profile provider tests for
+  eligibility, fallback, bindings and dispatch. Software replay exercises two
+  16-lane subgroups, nonfinite keys, and a partial KV tile. Remove when upstream
+  handles this topology with equivalent semantics.
+
 ## Wider tiles for long BF16 prefill projections
 
 - **Patch** `ggml-webgpu-bf16-prefill-wide-columns.patch` against llama.cpp

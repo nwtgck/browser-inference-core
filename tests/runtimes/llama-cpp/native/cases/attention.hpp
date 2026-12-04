@@ -216,7 +216,10 @@ static void vector_mask_dispatch(const std::filesystem::path & output) {
     }
 }
 
-static void vector_head_pair_dispatch(const std::filesystem::path & output, uint32_t subgroup, bool reject = false) {
+enum class HeadPairRejection { none, masked_dot, both };
+
+static void vector_head_pair_dispatch(const std::filesystem::path & output, uint32_t subgroup,
+                                      HeadPairRejection rejection = HeadPairRejection::none) {
     constexpr int64_t dim = 256, keys = 16384, heads = 16, kv_heads = 2;
     constexpr uint32_t shared_bytes = 5520;
     auto ctx = recording_context();
@@ -334,13 +337,16 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     const auto stock = encode(false);
     limits.maxComputeWorkgroupStorageSize = shared_bytes;
     const auto pushes_before = pushes;
-    if (reject) {
-        const bool reject_masked_dot = subgroup == 16u;
+    if (rejection != HeadPairRejection::none) {
+        const bool paired_fallback = rejection == HeadPairRejection::masked_dot;
         inject = WGPUErrorType_Validation;
-        const auto fallback = encode(reject_masked_dot, true);
-        const auto pushes_after = pushes_before + (reject_masked_dot ? 6 : 3);
-        BICORE_CHECK(inject == WGPUErrorType_NoError && pushes == pushes_after);
-        if (reject_masked_dot) {
+        if (!paired_fallback) {
+            on_wait_once = [] { inject = WGPUErrorType_Validation; };
+        }
+        const auto fallback = encode(paired_fallback, true);
+        const auto pushes_after = pushes_before + 6;
+        BICORE_CHECK(!on_wait_once && inject == WGPUErrorType_NoError && pushes == pushes_after);
+        if (paired_fallback) {
             BICORE_CHECK(fallback[1].pipeline.Get()->name.ends_with(suffix));
             save("-main", fallback[1]);
         } else {
@@ -349,7 +355,7 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
         for (size_t i = 0; i < stock.size(); ++i) {
             BICORE_CHECK(fallback[i].buffers == stock[i].buffers && fallback[i].params == stock[i].params);
         }
-        BICORE_CHECK(encode(reject_masked_dot)[1].pipeline.Get() == fallback[1].pipeline.Get() && pushes == pushes_after);
+        BICORE_CHECK(encode(paired_fallback)[1].pipeline.Get() == fallback[1].pipeline.Get() && pushes == pushes_after);
         return;
     }
     auto moved_q = *q;
@@ -360,7 +366,8 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     BICORE_CHECK(moved[1].params[0] == stock[1].params[0] + 4);
     dst->src[0] = q;
     const auto paired = encode(true);
-    BICORE_CHECK(paired[1].pipeline.Get()->name.ends_with(suffix + (subgroup == 16u ? "_masked_dot" : "")) &&
+    BICORE_CHECK(paired[1].pipeline.Get()->name.ends_with(suffix + (subgroup == 16u ? "_masked_dot" :
+                                                                                    "_partial_masked_dot")) &&
                  stock[1].pipeline.Get() != paired[1].pipeline.Get());
     BICORE_CHECK(paired[0].pipeline.Get() == stock[0].pipeline.Get() &&
                  paired[2].pipeline.Get() == stock[2].pipeline.Get());
@@ -400,6 +407,10 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     ineligible(true);
     shape.min_subgroup_size /= 2u;
     ineligible();
+    if (subgroup == 32u) {
+        shape.min_subgroup_size = 8u;
+        ineligible();
+    }
     shape = op.shader_lib_ctx;
     ggml_set_op_params_f32(dst, 1, 8.0f);
     ineligible();
@@ -420,7 +431,7 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     ineligible();
 
     save("-stock", stock[1]);
-    save(subgroup == 16u ? "-masked-dot" : "-main", paired[1]);
+    save(subgroup == 16u ? "-masked-dot" : "-partial-masked-dot", paired[1]);
     save("-reduce", paired[2]);
 
 #ifdef GGML_WEBGPU_GPU_PROFILE
@@ -1108,8 +1119,9 @@ static void vector_qk_pair_dispatch(const std::filesystem::path & output, uint32
 static void all(const std::filesystem::path & output) {
     vector_head_pair_dispatch(output, 16);
     vector_head_pair_dispatch(output, 32);
-    vector_head_pair_dispatch(output, 16, true);
-    vector_head_pair_dispatch(output, 32, true);
+    vector_head_pair_dispatch(output, 16, HeadPairRejection::masked_dot);
+    vector_head_pair_dispatch(output, 32, HeadPairRejection::masked_dot);
+    vector_head_pair_dispatch(output, 32, HeadPairRejection::both);
     vector_qk_pair_factory(output);
     vector_qk_pair_dispatch(output, 1280, true);
     vector_qk_pair_dispatch(output, 1536, false);

@@ -1,0 +1,131 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -6561,8 +6561,9 @@
+                         variant += "_blk_dsplit4_block_bitset_head_pair_sg" + std::to_string(subgroup);
+                         defines.insert(defines.end(), {"BLK", "D_SPLIT=4", "BICORE_MASK_BLOCK_BITSET", "BICORE_VEC_HEAD_PAIR"});
+                         if (masked_dot) {
+-                            defines.push_back("BICORE_VEC_MASKED_DOT");
+-                            variant += "_masked_dot";
++                            const bool partial = subgroup == 32u;
++                            defines.push_back(partial ? "BICORE_VEC_PARTIAL_MASKED_DOT" : "BICORE_VEC_MASKED_DOT");
++                            variant += partial ? "_partial_masked_dot" : "_masked_dot";
+                         }
+                         const auto source = preprocessor.preprocess(wgsl_flash_attn_vec_split, defines);
+                         auto result = create_scoped_pipeline(source, variant);
+@@ -6574,7 +6575,7 @@
+                     },
+                     [] { return webgpu_pipeline{}; }).pipeline;
+             };
+-            if (prefer_masked_dot && subgroup == 16u) {
++            if (prefer_masked_dot) {
+                 auto masked = select(true);
+                 if (created || masked.pipeline) {
+                     return masked;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+@@ -198,7 +198,11 @@
+ #endif
+ fn compute_query(wg_id: vec3<u32>, local_id: vec3<u32>, subgroup_size: u32,
+                  first_lane: u32, query_subgroup: bool, selected_lane: bool,
++#ifdef BICORE_VEC_PARTIAL_MASKED_DOT
++                 sg_inv_id: u32, d_split: u32, full_subgroup: bool, partial_masked_dot: bool) {
++#else
+                  sg_inv_id: u32, d_split: u32, full_subgroup: bool) {
++#endif
+ #ifdef BICORE_VEC_PAIR_QK
+     let pair_qk_full_width = full_subgroup && subgroup_size == 16u;
+ #endif
+@@ -266,6 +270,9 @@
+ 
+ #ifdef BICORE_VEC_MASKED_DOT
+     let full_masked_dot_subgroup = full_subgroup && subgroup_size == 16u;
++    var q_checked = false;
++    var q_can_skip = false;
++#elif defined(BICORE_VEC_PARTIAL_MASKED_DOT)
+     var q_checked = false;
+     var q_can_skip = false;
+ #endif
+@@ -315,6 +322,22 @@
+                 q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[HEAD_DIM_QK + i]) & 0x7fffffffu);
+             }
+             // With |Q| <= 2^100 and finite F16 K, 256 terms stay below 2^124.
++            q_can_skip = subgroupAll(q_abs_bits <= 0x71800000u) &&
++                         params.scale > 0.0 && params.scale <= 1.0 &&
++                         params.max_bias == 0.0 && params.logit_softcap == 0.0;
++            q_checked = true;
++        }
++#elif defined(BICORE_VEC_PARTIAL_MASKED_DOT)
++        let dense_mixed = countOneBits(states.x & states.y) >= 4u;
++        let inspect_keys = partial_masked_dot && dense_mixed && query_subgroup;
++        if (inspect_keys && !q_checked) {
++            var q_abs_bits = 0u;
++            if (selected_lane) {
++                for (var i = sg_inv_id; i < 256u; i += subgroup_size) {
++                    q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[i]) & 0x7fffffffu);
++                    q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[256u + i]) & 0x7fffffffu);
++                }
++            }
+             q_can_skip = subgroupAll(q_abs_bits <= 0x71800000u) &&
+                          params.scale > 0.0 && params.scale <= 1.0 &&
+                          params.max_bias == 0.0 && params.logit_softcap == 0.0;
+@@ -473,6 +496,32 @@
+                     need_dot = !check_bits || stripe != 0u;
+                   }
+                   if (kv_valid && need_dot) {
++#elif defined(BICORE_VEC_PARTIAL_MASKED_DOT)
++                  var need_dot = kv_valid;
++                  if (inspect_keys && blk_state != 2u) {
++                    // The stripe leader reads one exact mask value for its key.
++                    var mask_bits = 0u;
++                    if (kv_valid && tx == 0u) {
++                        mask_bits = bitcast<u32>(f32(mask[mask_global_offset + kv_tile + kv_idx]));
++                    }
++                    mask_bits = subgroupShuffle(mask_bits, first_lane + ty * 4u);
++                    let check_bits = kv_valid && q_can_skip && mask_bits == 0xff800000u;
++                    var nonfinite = vec2<u32>(0u);
++                    if (check_bits) {
++                        for (var i = tx; i < (256u / 4u); i += num_of_threads) {
++                            let idx = k_head_offset + (kv_tile + kv_idx) * params.stride_k1 + (i * 4u);
++                            let words = bitcast<vec2<u32>>(K[idx >> 2u]);
++                            let exponents = words & vec2<u32>(0x7c007c00u);
++                            nonfinite |= (exponents + vec2<u32>(0x04000400u)) & vec2<u32>(0x80008000u);
++                        }
++                    }
++                    // Address peers relative to the selected run, even at a nonzero first_lane.
++                    let flag = select(0u, 1u, any(nonfinite != vec2<u32>(0u)));
++                    let pair = flag | subgroupShuffle(flag, first_lane + (sg_inv_id ^ 1u));
++                    let stripe = pair | subgroupShuffle(pair, first_lane + (sg_inv_id ^ 2u));
++                    need_dot = kv_valid && (!check_bits || stripe != 0u);
++                  }
++                  if (need_dot) {
+ #else
+                   if (kv_valid) {
+ #endif
+@@ -877,7 +926,11 @@
+     // Give the full subgroup constant lane geometry so the compiler
+     // can retain the original inner loops and specialize the reductions.
+     if (num_subgroups == 1u && reported_subgroup_size == WG_SIZE) {
++#ifdef BICORE_VEC_PARTIAL_MASKED_DOT
++        compute_query(wg_id, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true, false);
++#else
+         compute_query(wg_id, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true);
++#endif
+         return;
+     }
+     // Restrict shuffle reductions to a contiguous power-of-two run of lanes
+@@ -895,6 +948,13 @@
+     let selected_lane = physical_lane >= first_lane && physical_lane < first_lane + subgroup_size;
+     let sg_inv_id = select(0u, physical_lane - first_lane, selected_lane);
+     let d_split = min(u32(D_SPLIT), subgroup_size);
++#ifdef BICORE_VEC_PARTIAL_MASKED_DOT
++    compute_query(wg_id, local_id, subgroup_size, first_lane, query_subgroup, selected_lane,
++                  sg_inv_id, d_split, false,
++                  reported_subgroup_size == 32u && num_subgroups == 2u &&
++                  subgroup_size == 16u && d_split == 4u);
++#else
+     compute_query(wg_id, local_id, subgroup_size, first_lane, query_subgroup, selected_lane,
+                   sg_inv_id, d_split, false);
++#endif
+ }

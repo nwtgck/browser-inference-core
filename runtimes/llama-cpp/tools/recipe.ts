@@ -2462,6 +2462,16 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-vector-attention-partial-masked-dot.patch',
+    target: 'llama-webgpu',
+    reason: 'Allow paired masked dot omission in a 16-lane run of a reported fixed SG32.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-bf16-prefill-wide-columns.patch',
     target: 'llama-webgpu',
     reason: 'Share long BF16 projection weights across two groups of prefill columns and stage complete 128-element K tiles.',
