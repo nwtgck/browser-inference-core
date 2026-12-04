@@ -10,10 +10,13 @@ static void all(const std::filesystem::path & output) {
         uint32_t max_x = 1024;
         uint32_t max_invocations = 1024;
         uint32_t max_storage = 32768;
+        bool cache_scores = false;
     };
     constexpr Case cases[] = {
         {1024, 128, 128, GGML_SORT_ORDER_DESC},
-        {1024, 256, 256, GGML_SORT_ORDER_DESC},
+        {1024, 256, 256, GGML_SORT_ORDER_DESC, false, 1024, 1024, 32768, true},
+        {1024, 256, 256, GGML_SORT_ORDER_DESC, true},
+        {1024, 256, 256, GGML_SORT_ORDER_ASC},
         {1024, 512, 512, GGML_SORT_ORDER_DESC},
         {1024, 128, 128, GGML_SORT_ORDER_ASC},
         {1024, 64, 1024, GGML_SORT_ORDER_DESC},
@@ -22,8 +25,10 @@ static void all(const std::filesystem::path & output) {
         {512, 128, 128, GGML_SORT_ORDER_DESC, false, 512},
         {512, 128, 128, GGML_SORT_ORDER_DESC, false, 600},
         {512, 128, 128, GGML_SORT_ORDER_ASC, false, 1024, 512},
-        {512, 256, 256, GGML_SORT_ORDER_DESC, false, 1024, 1024, 2048},
+        {512, 256, 256, GGML_SORT_ORDER_DESC, false, 1024, 1024, 2048, true},
         {256, 128, 128, GGML_SORT_ORDER_DESC, false, 256},
+        {256, 256, 256, GGML_SORT_ORDER_DESC, false, 256, 256, 32768, true},
+        {256, 256, 256, GGML_SORT_ORDER_DESC, false, 1024, 1024, 2047},
         {128, 128, 128, GGML_SORT_ORDER_DESC, false, 128},
         {1024, 128, 128, GGML_SORT_ORDER_DESC, true},
         {64, 128, 64, GGML_SORT_ORDER_DESC, true, 64},
@@ -41,7 +46,7 @@ static void all(const std::filesystem::path & output) {
     ggml_backend_buffer_type buffer_type{};
     buffer_type.device = &device;
 
-    std::map<std::tuple<uint32_t, uint32_t, ggml_sort_order>, unsigned> seen;
+    std::map<std::tuple<uint32_t, uint32_t, ggml_sort_order, bool>, unsigned> seen;
     for (const auto & c : cases) {
         limits.maxComputeWorkgroupSizeX = c.max_x;
         limits.maxComputeInvocationsPerWorkgroup = c.max_invocations;
@@ -69,7 +74,8 @@ static void all(const std::filesystem::path & output) {
         const auto pipeline = ctx->shader_lib->get_argsort_pipeline(context);
         const auto & decisions = *static_cast<const ggml_webgpu_generic_shader_decisions *>(pipeline.context.get());
         BICORE_CHECK(decisions.wg_size == c.workgroup);
-        const auto key = std::tuple{c.network, c.workgroup, c.order};
+        BICORE_CHECK(pipeline.name.ends_with("_score_cache") == c.cache_scores);
+        const auto key = std::tuple{c.network, c.workgroup, c.order, c.cache_scores};
         const auto [position, inserted] = seen.emplace(key, pipeline.pipeline.Get()->id);
         BICORE_CHECK(inserted || position->second == pipeline.pipeline.Get()->id);
         for (const auto & [old_key, id] : seen)
@@ -106,7 +112,7 @@ static void all(const std::filesystem::path & output) {
         ctx->param_arena.reset();
         if (inserted) {
             const auto name = "argsort-" + std::to_string(c.network) + "-" + std::to_string(c.elements) + "-" +
-                              std::to_string(c.order) + ".wgsl";
+                              std::to_string(c.order) + (c.cache_scores ? "-score-cache.wgsl" : ".wgsl");
             std::ofstream shader(output / name);
             shader << pipeline.pipeline.Get()->code;
             BICORE_CHECK(bool(shader));

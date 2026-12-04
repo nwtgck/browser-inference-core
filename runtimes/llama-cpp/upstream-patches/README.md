@@ -3312,7 +3312,8 @@ transpose with equivalent precision and dispatch behavior.
 
 ## Compact workgroups for a single argsort tile
 
-- **Patch** `ggml-webgpu-argsort-compact-workgroup.patch` against llama.cpp `c212d25ad`.
+- **Patches** `ggml-webgpu-argsort-compact-workgroup.patch` and
+  `ggml-webgpu-argsort-score-cache.patch`.
 - **Scope** For 128, 256 or 512 source values that fit into a larger single tile,
   use one invocation per source value. Use the same rule for argsort and top-k.
   Bound the original network width by compute invocations, the X dimension and
@@ -3322,6 +3323,11 @@ transpose with equivalent precision and dispatch behavior.
   omitted upper blocks contain only sentinels. The cache distinguishes the
   network width, the physical workgroup width, and the sort order. Preserve
   the existing global buffers, bindings, tile count, and multi-tile merge path.
+- **Score staging** Full descending F32 sorts of 256 items with one lane per
+  item can store each original score and its index in workgroup memory. The
+  selected network, comparisons and swaps are unchanged. This adds 1 KiB of
+  workgroup storage and requires no global buffers. The pipeline key
+  distinguishes this layout from ascending sorts and partial top-k.
 - **Validation and removal** Exercise production selection, uniform layout,
   cache reuse and multi-tile fallback in both providers. Compare the emitted
   kernels against the original GPU output and a CPU implementation of the
