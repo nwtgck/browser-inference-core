@@ -1,0 +1,73 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -5278,7 +5278,7 @@
+         constexpr uint32_t transposed_k_shared = sizeof(ggml_fp16_t) * wide_tile_k * (wide_rows + cols) +
+                                                  2 * sizeof(uint32_t) * cols + 16u;
+         const bool transposed_q4_shape = paired_q4_k_shape && key.n_experts == 256 && tokens >= 61 && tokens <= 128 &&
+-                                         key.tile_k == wide_tile_k && !key.extra_weight_bindings;
++                                         key.tile_k == wide_tile_k && key.extra_weight_bindings <= 1;
+         const bool transposed_q5_q6_shape = (key.src0_type == GGML_TYPE_Q5_K || key.src0_type == GGML_TYPE_Q6_K) &&
+             k == 512 && m == 2048 && key.n_experts == 256 && tokens == 128 && key.extra_weight_bindings <= 1;
+         const bool transposed = (transposed_q4_shape || transposed_q5_q6_shape) &&
+@@ -5534,12 +5534,17 @@
+                 variant += "_split_weights";
+             }
+         }
+-        if (transposed && transposed_q5_q6_shape && key.src0_type == GGML_TYPE_Q5_K) {
+-            defines.push_back("Q5_K");
+-        }
+-        auto processed = transposed && transposed_q4_shape ?
+-            preprocessor.preprocess(wgsl_mul_mat_id_q4_k_m64, {"BICORE_INDEXED_K64_FEW_COLUMNS"}) :
+-            preprocessor.preprocess(transposed ? wgsl_mul_mat_id_q5_q6_m64 : wgsl_mul_mat_id_group, defines);
++        const char * shader_src = wgsl_mul_mat_id_group;
++        if (transposed && transposed_q4_shape) {
++            defines.push_back("BICORE_INDEXED_K64_FEW_COLUMNS");
++            shader_src = wgsl_mul_mat_id_q4_k_m64;
++        } else if (transposed) {
++            if (key.src0_type == GGML_TYPE_Q5_K) {
++                defines.push_back("Q5_K");
++            }
++            shader_src = wgsl_mul_mat_id_q5_q6_m64;
++        }
++        auto processed = preprocessor.preprocess(shader_src, defines);
+ 
+         auto decisions       = std::make_shared<ggml_webgpu_mul_mat_shader_decisions>();
+         decisions->tile_k    = tile_k;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_q4_k_m64.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_q4_k_m64.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_q4_k_m64.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_q4_k_m64.wgsl
+@@ -18,6 +18,9 @@
+     stride_11: u32,
+     stride_02: u32,
+     stride_12: u32,
++#ifdef BICORE_INDEXED_SPLIT_WEIGHTS
++    split_word: u32,
++#endif
+ };
+ 
+ @group(0) @binding(0) var<storage, read_write> src0: array<u32>; // [cols, rows, n_expert]
+@@ -27,11 +30,23 @@
+ @group(0) @binding(3) var<storage, read_write> ids_slot_pos: array<u32>; // [n_expert_used * n_tokens]
+ @group(0) @binding(4) var<storage, read_write> ids_tiles: array<u32>; // [n_tiles, (expert, first slot, n slots) * n_tiles]
+ 
++#ifdef BICORE_INDEXED_SPLIT_WEIGHTS
++@group(0) @binding(5) var<storage, read_write> src0_high: array<u32>;
++@group(0) @binding(6) var<uniform> params: MulMatIdParams;
++#else
+ @group(0) @binding(5) var<uniform> params: MulMatIdParams;
++#endif
+ 
+ 
+ fn word_at(index: u32) -> u32 {
++#ifdef BICORE_INDEXED_SPLIT_WEIGHTS
++    if (index < params.split_word) {
++        return src0[index];
++    }
++    return src0_high[index - params.split_word];
++#else
+     return src0[index];
++#endif
+ }
+ const ROWS = 64u;
+ const THREADS = 64u;

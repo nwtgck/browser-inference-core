@@ -2,7 +2,7 @@
 
 namespace expert_cases {
 
-static void indexed_q4_k_m64(const std::filesystem::path & output) {
+static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = false) {
     constexpr uint32_t shared_bytes = 12560;
     struct Shape {
         int64_t k;
@@ -32,8 +32,13 @@ static void indexed_q4_k_m64(const std::filesystem::path & output) {
         auto ctx = recording_context();
         auto & caps = ctx->global_ctx->capabilities;
         auto & limits = caps.limits;
-        limits.maxBufferSize = UINT64_C(4294967292);
-        limits.maxStorageBufferBindingSize = limits.maxBufferSize;
+        constexpr uint64_t total_weight_bytes = 144u * 1024u * 1024u;
+        constexpr uint64_t split_weight_bytes = total_weight_bytes / 2;
+        limits.maxBufferSize = split ? 256u * 1024u * 1024u : UINT64_C(4294967292);
+        limits.maxStorageBufferBindingSize = split ? 128u * 1024u * 1024u : limits.maxBufferSize;
+        limits.maxBindingsPerBindGroup = 32;
+        limits.maxUniformBuffersPerShaderStage = 12;
+        limits.maxUniformBufferBindingSize = 65536;
         limits.minStorageBufferOffsetAlignment = 256;
         limits.maxStorageBuffersPerShaderStage = 8;
         limits.maxComputeWorkgroupSizeX = limits.maxComputeInvocationsPerWorkgroup = 256;
@@ -70,12 +75,15 @@ static void indexed_q4_k_m64(const std::filesystem::path & output) {
             std::vector<ggml_backend_webgpu_buffer_context> backing;
             backing.reserve(operands.size());
             for (size_t j = 0; j < operands.size(); ++j) {
-                const uint32_t prefix = j == 1 ? arm.activation_prefix : 0;
+                const uint32_t prefix = j == 1 ? arm.activation_prefix : j == 0 && split ? 256u : 0u;
                 auto * tensor = operands[j];
                 backing.emplace_back(wgpu::Buffer::Acquire(new WGPUBufferImpl), "metadata-only binding",
                                      ctx->global_ctx);
                 buffers[j].context = &backing.back();
                 buffers[j].size = prefix + ggml_backend_webgpu_buffer_type_get_alloc_size(&buffer_type, tensor);
+                buffers[j].buft = &buffer_type;
+                buffers[j].iface.get_base = ggml_backend_webgpu_buffer_get_base;
+                backing.back().buffer.Get()->logical_size = buffers[j].size;
                 tensor->data = reinterpret_cast<void *>(uintptr_t(webgpu_ptr_base) + prefix);
                 tensor->buffer = &buffers[j];
             }
@@ -125,8 +133,18 @@ static void indexed_q4_k_m64(const std::filesystem::path & output) {
             ctx->global_ctx->queue.Submit(1, &finished);
             drain_queue(ctx->global_ctx->queue.Get());
             BICORE_CHECK(commands.executed == 2 && commands.submissions == 1 && bindings.size() == 2);
-            BICORE_CHECK(bindings[0].size() == 5 && bindings[1].size() == 6);
-            BICORE_CHECK(bindings[1][0].offset == 0 && bindings[1][0].size == 144u * 1024u * 1024u);
+            BICORE_CHECK(bindings[0].size() == 5 && bindings[1].size() == (split ? 7u : 6u));
+            BICORE_CHECK(bindings[1][0].offset == (split ? 256u : 0u));
+            BICORE_CHECK(bindings[1][0].size == (split ? split_weight_bytes : total_weight_bytes));
+            if (split) {
+                const auto & first = bindings[1][0];
+                const auto & second = bindings[1][5];
+                BICORE_CHECK(second.buffer == first.buffer && second.offset == first.offset + first.size &&
+                             second.size == split_weight_bytes);
+                uint32_t split_word = 0;
+                std::memcpy(&split_word, ubo.data() + 256 + 13 * sizeof(uint32_t), sizeof(split_word));
+                BICORE_CHECK(split_word == split_weight_bytes / sizeof(uint32_t));
+            }
             BICORE_CHECK(bindings[0][1].buffer == bindings[1][3].buffer &&
                          bindings[0][1].offset == bindings[1][3].offset && bindings[0][1].size == bindings[1][3].size);
             BICORE_CHECK(bindings[0][2].buffer == bindings[1][4].buffer &&
@@ -142,9 +160,11 @@ static void indexed_q4_k_m64(const std::filesystem::path & output) {
             selection.wg_mem_limit_bytes = arm.workgroup_storage;
             selection.indexed_src0_aligned = true;
             selection.indexed_src1_vec4_aligned = (arm.activation_prefix % 16 == 0 && arm.activation_padding % 16 == 0);
+            selection.indexed_extra_weight_bindings = split ? 1 : 0;
             const auto pipeline = ctx->shader_lib->get_mul_mat_id_pipeline(selection, false);
             BICORE_CHECK(matrix.pipeline == pipeline.pipeline.Get()->id);
-            BICORE_CHECK((pipeline.name == "mul_mat_id_q4_K_f32_tk64_m64_transposed") == arm.transposed);
+            const std::string suffix = split ? "_split_weights" : "";
+            BICORE_CHECK((pipeline.name == "mul_mat_id_q4_K_f32_tk64_m64_transposed" + suffix) == arm.transposed);
             const auto & code = pipeline.pipeline.Get()->code;
             BICORE_CHECK((code.find("tiled_few_columns(thread, row_base, bank, columns)") != std::string::npos) ==
                          arm.transposed);
@@ -152,24 +172,29 @@ static void indexed_q4_k_m64(const std::filesystem::path & output) {
                 BICORE_CHECK(!shared_pipeline || shared_pipeline == matrix.pipeline);
                 BICORE_CHECK(code.find("#ifdef") == std::string::npos && code.find("#include") == std::string::npos);
                 shared_pipeline = matrix.pipeline;
-                std::ofstream shader(output / (std::to_string(shape.k) + "-q4-k-m64.wgsl"));
+                const auto name = split ? "-q4-k-m64-split.wgsl" : "-q4-k-m64.wgsl";
+                std::ofstream shader(output / (std::to_string(shape.k) + name));
+                shader << code;
+                BICORE_CHECK(bool(shader));
+            } else if (i == 0 && split) {
+                std::ofstream shader(output / (std::to_string(shape.k) + "-q4-k-paired-split.wgsl"));
                 shader << code;
                 BICORE_CHECK(bool(shader));
             }
             if (arm.tokens == 61) {
                 const auto select = [&] { return ctx->shader_lib->get_mul_mat_id_pipeline(selection, false); };
                 BICORE_CHECK(ggml_prec_set_acc(dst, GGML_PREC_F32));
-                BICORE_CHECK(select().name == "mul_mat_id_q4_K_f32_tk64_paired");
+                BICORE_CHECK(select().name == "mul_mat_id_q4_K_f32_tk64_paired" + suffix);
                 BICORE_CHECK(ggml_prec_set_acc(dst, GGML_PREC_UNDEFINED));
                 BICORE_CHECK(ggml_prec_set_src(dst, GGML_PREC_F32, 1));
                 BICORE_CHECK(!ggml_backend_webgpu_device_supports_op(&device, dst));
                 BICORE_CHECK(ggml_prec_set_src(dst, GGML_PREC_UNDEFINED, 1));
                 auto * scale = ggml_new_tensor_1d(graph.get(), GGML_TYPE_F32, 1);
                 dst->src[3] = scale;
-                BICORE_CHECK(select().name == "mul_mat_id_q4_K_f32_acc_f32_tk64_paired");
+                BICORE_CHECK(select().name == "mul_mat_id_q4_K_f32_acc_f32_tk64_paired" + suffix);
                 dst->src[3] = nullptr;
                 dst->src[4] = scale;
-                BICORE_CHECK(select().name == "mul_mat_id_q4_K_f32_tk64_paired");
+                BICORE_CHECK(select().name == "mul_mat_id_q4_K_f32_tk64_paired" + suffix);
                 dst->src[4] = nullptr;
                 BICORE_CHECK(select().pipeline.Get() == pipeline.pipeline.Get());
             }

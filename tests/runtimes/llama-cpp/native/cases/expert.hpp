@@ -229,6 +229,7 @@ static void all(const std::filesystem::path & output) {
     indexed_wide_m(output);
     indexed_q4_0_paired(output);
     indexed_q4_k_m64(output);
+    indexed_q4_k_m64(output, true);
     auto ctx = recording_context();
     std::ofstream cases(output / "cases.json");
     cases << "[\n";

@@ -2287,6 +2287,16 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-indexed-q4-k-m64-split.patch',
+    target: 'llama-webgpu',
+    reason: 'Use the indexed Q4_K M64 tile with two disjoint ranges of the original weight buffer.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_q4_k_m64.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-q8-wide-projection-prefill.patch',
     target: 'llama-webgpu',
     reason: 'Reuse the 64-row paired-half prefill tile for a wide Q8 projection.',

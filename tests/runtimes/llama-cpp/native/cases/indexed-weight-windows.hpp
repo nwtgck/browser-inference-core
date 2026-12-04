@@ -225,8 +225,7 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
         } else {
             BICORE_CHECK(shader.name.find(subgroups ? "_sg_reduce" : "_wg_reduce") != std::string::npos);
         }
-        const bool q6_down_r8 = shape.type == GGML_TYPE_Q6_K && independent_width == 32 &&
-            caps.min_subgroup_size == 32;
+        const bool q6_down_r8 = shape.type == GGML_TYPE_Q6_K && independent_width == 32 && caps.min_subgroup_size == 32;
         if (shape.type == GGML_TYPE_Q6_K) {
             BICORE_CHECK((shader.name.find("_r8") != std::string::npos) == q6_down_r8);
         }
@@ -254,7 +253,11 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
         BICORE_CHECK(shader.name.find("_tk64_tm8") != std::string::npos);
         BICORE_CHECK(main_dispatch.x == 3432);
     } else if (shape.type == GGML_TYPE_Q4_K && tokens == 128) {
-        BICORE_CHECK(shader.name.find("_tk64_paired_split_weights") != std::string::npos);
+        const bool transposed = workgroup_storage >= 12560 && shape.accumulator == GGML_PREC_UNDEFINED;
+        BICORE_CHECK(
+            shader.name.ends_with(transposed ? "_tk64_m64_transposed_split_weights" : "_tk64_paired_split_weights"));
+        const uint32_t tiles = ggml_webgpu_mul_mat_id_max_tiles(output);
+        BICORE_CHECK(main_dispatch.x == tiles * shape.m / (transposed ? 64 : 32));
     } else if (shape.type == GGML_TYPE_Q5_K || shape.type == GGML_TYPE_Q6_K) {
         const bool transposed =
             shape.k == 512 && tokens == 128 && workgroup_storage >= 12560 && shape.accumulator == GGML_PREC_UNDEFINED;
