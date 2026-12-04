@@ -2442,6 +2442,19 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-qsa-direct-indexer.patch',
+    target: 'llama-webgpu',
+    reason: 'Score long single-token ranked QSA directly from the pooled F16 cache when its gather has no other consumers.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
@@ -2598,6 +2611,12 @@ export const modelPatches = {
     file: 'qwen4exp-ranked-qsa-webgpu-placement.patch',
     target: 'llama',
     reason: 'Keep ranked QSA with the pooled cache on WebGPU when the actual batch and device can execute the graph.',
+    files: ['src/models/qwen4exp.cpp'],
+  },
+  qsaDirectIndexerOrder: {
+    file: 'qwen4exp-qsa-direct-indexer-order.patch',
+    target: 'llama',
+    reason: 'Schedule the weight fill before the long single-token ranked QSA gather and scorer.',
     files: ['src/models/qwen4exp.cpp'],
   },
   inklingRowViews: {

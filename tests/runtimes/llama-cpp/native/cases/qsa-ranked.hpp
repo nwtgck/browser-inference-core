@@ -51,4 +51,15 @@ static void admission() {
     }
 }
 
+static void export_subgroup_indexers(const std::filesystem::path & output) {
+    auto ctx = recording_context();
+    for (bool direct : {false, true}) {
+        bool created = false;
+        const auto pipeline = ctx->shader_lib->get_qsa_ranked_subgroup_indexer_pipeline(direct, created);
+        BICORE_CHECK(created && pipeline.pipeline);
+        std::ofstream shader(output / (pipeline.name + ".wgsl"));
+        BICORE_CHECK(bool(shader << pipeline.pipeline.Get()->code));
+    }
+}
+
 } // namespace qsa_ranked_cases

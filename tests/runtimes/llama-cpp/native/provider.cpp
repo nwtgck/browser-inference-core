@@ -441,6 +441,7 @@ int main(int argc, char ** argv) {
     expert_cases::all(argv[1]);
     attention_cases::all(argv[1]);
     qsa_ranked_cases::admission();
+    qsa_ranked_cases::export_subgroup_indexers(argv[1]);
 #ifdef GGML_WEBGPU_GPU_PROFILE
     profile_query_cases::all();
 #endif

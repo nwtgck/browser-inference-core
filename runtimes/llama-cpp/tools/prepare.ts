@@ -329,6 +329,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaHostSelection }));
         if (webgpu) {
           patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaRankedPlacement }));
+          patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaDirectIndexerOrder }));
         }
       }
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.chat }));

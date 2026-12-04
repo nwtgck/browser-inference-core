@@ -690,7 +690,9 @@ equivalent leaf check.
 
 - **Patches:** `ggml-webgpu-qsa-ranked.patch`,
   `ggml-webgpu-qsa-ranked-subgroup8.patch`, `ggml-webgpu-qsa-radix-topk.patch`,
-  and `qwen4exp-ranked-qsa-webgpu-placement.patch`.
+  `qwen4exp-ranked-qsa-webgpu-placement.patch`,
+  `ggml-webgpu-qsa-direct-indexer.patch`, and
+  `qwen4exp-qsa-direct-indexer-order.patch`.
 - **Accepted scope:** score ranked pools and build the attention mask on the
   WebGPU device that holds the pooled key cache. The graph admits the actual
   batch layout and device limits. When just the mask is unsupported, retain
@@ -708,6 +710,13 @@ equivalent leaf check.
   subgroup feature, WGSL subgroup ID, and an advertised width of 16 or 32.
   Its portable alternative uses the same bindings. Both WebGPU providers
   compile the same shader sources.
+- **Direct cache reads:** at 4096 or more pools the single-token subgroup scorer
+  can read the F16 cache through the gather's I32 row indices. The cache view
+  has 128 elements per pooled key, with a 256-byte offset and 512-byte stride.
+  The model places the existing weight fill ahead of the three-node fusion.
+  Other readers, invalid or overlapping bindings, and rejected optional
+  pipelines keep the ordinary gather and scorer. The scheduler can still
+  reserve the gather tensor's storage.
 - **Ranking:** the QSA mask observes the selected set. At eligible shapes,
   radix cutoff selection packs the result using scratch space inside the
   existing TOP_K reservation. The sort path remains available when limits or

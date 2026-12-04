@@ -1,0 +1,261 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+index 61adfd2..c6b9ae4 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -18,6 +18,7 @@ public:
+         roots_.reset();
+         matmul_consumers_.reset();
+         elementwise_consumers_.reset();
++        half_gather_consumers_.reset();
+         depth_consumers_.reset();
+         gdn_uses_.reset();
+     }
+@@ -73,6 +74,14 @@ public:
+         });
+     }
+ 
++    bool has_other_half_gather_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
++        return has_other_consumer(half_gather_consumers_, source, allowed, [](const ggml_tensor * tensor) {
++            const auto * gather = tensor->op == GGML_OP_RESHAPE ? tensor->src[0] : tensor;
++            return gather && gather->op == GGML_OP_GET_ROWS && gather->src[0] &&
++                   gather->src[0]->type == GGML_TYPE_F16;
++        });
++    }
++
+     bool has_other_depth_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
+         return has_other_consumer(depth_consumers_, source, allowed, [](const ggml_tensor * tensor) {
+             if (tensor->type != GGML_TYPE_F32 || tensor->ne[3] != 1) { return false; }
+@@ -200,6 +209,7 @@ private:
+     std::optional<std::vector<const ggml_tensor *>> roots_;
+     consumer_index matmul_consumers_;
+     consumer_index elementwise_consumers_;
++    consumer_index half_gather_consumers_;
+     consumer_index depth_consumers_;
+     std::optional<std::vector<gdn_use>> gdn_uses_;
+ };
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
+index b125ed7..c5420ea 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
+@@ -6,6 +6,7 @@ constexpr uint32_t indexer_workgroup = 128;
+ constexpr uint32_t mask_workgroup = 64;
+ constexpr uint32_t pools_per_group = 4;
+ constexpr uint32_t subgroup_pools_per_group = 8;
++constexpr int64_t direct_indexer_min_pools = 4096;
+ constexpr uint32_t picks = 512;
+ constexpr uint32_t block_cells = 4;
+ constexpr uint32_t tail_cells = 3;
+@@ -110,6 +111,101 @@ static std::pair<uint32_t, uint32_t> workgroups(const wgpu::Limits & limits, uin
+     return {x, y};
+ }
+ 
++struct direct_indexer_plan {
++    std::array<uint32_t, 10> params;
++    std::array<wgpu::BindGroupEntry, 6> entries;
++    std::pair<uint32_t, uint32_t> groups;
++};
++
++static std::optional<direct_indexer_plan> plan_direct_indexer(webgpu_context & ctx, const ggml_cgraph & graph,
++                                                            int first, webgpu_fusion_view_sources & views) {
++    const auto & caps = ctx->global_ctx->capabilities;
++    if (!caps.supports_qsa_indexer_subgroups || caps.limits.maxStorageBuffersPerShaderStage < 6 ||
++        caps.limits.maxBindingsPerBindGroup < 7 || first >= graph.n_nodes - 2) {
++        return std::nullopt;
++    }
++    const int last = first + 2;
++    const auto * gather = graph.nodes[first];
++    const auto * reshape = graph.nodes[first + 1];
++    const auto * score = graph.nodes[last];
++    if (!gather || !reshape || !score || gather->op != GGML_OP_GET_ROWS || reshape->op != GGML_OP_RESHAPE ||
++        score->op != GGML_OP_LIGHTNING_INDEXER || score->ne[1] != 1 || score->ne[0] < direct_indexer_min_pools ||
++        score->src[1] != reshape || reshape->src[0] != gather ||
++        reshape->view_src != gather || reshape->view_offs || gather->view_src || gather->view_offs) {
++        return std::nullopt;
++    }
++    const auto * key_view = gather->src[0];
++    const auto * cells = gather->src[1];
++    constexpr uint32_t key_width = 128;
++    constexpr uint32_t pooled_offset = key_width * sizeof(ggml_fp16_t);
++    constexpr uint32_t row_stride = 2 * pooled_offset;
++    const auto pools = score->ne[0];
++    using namespace webgpu_checked_tensor_binding;
++    if (!key_view || key_view->op != GGML_OP_VIEW || !key_view->view_src || key_view->type != GGML_TYPE_F16 ||
++        key_view->ne[0] != key_width || key_view->ne[1] <= 0 || key_view->ne[1] > UINT32_MAX / row_stride ||
++        key_view->ne[2] != 1 || key_view->ne[3] != 1 || key_view->nb[0] != sizeof(ggml_fp16_t) ||
++        key_view->nb[1] != row_stride || key_view->view_offs != pooled_offset ||
++        !shape(cells, GGML_TYPE_I32, pools, 1) || !shape(gather, GGML_TYPE_F32, key_width, pools) ||
++        !supports(ctx->global_ctx, score)) {
++        return std::nullopt;
++    }
++    constexpr ggml_op ops[] = {GGML_OP_GET_ROWS, GGML_OP_RESHAPE, GGML_OP_LIGHTNING_INDEXER};
++    const int indices[] = {first, first + 1, last};
++    if (!ggml_can_fuse_subgraph_ext(&graph, indices, 3, ops, &last, 1) ||
++        views.contains(gather) || views.contains(reshape) ||
++        views.has_other_half_gather_consumer(gather, reshape) ||
++        views.has_other_half_gather_consumer(reshape, score)) {
++        return std::nullopt;
++    }
++
++    const std::array<const ggml_tensor *, 6> tensors = {
++        score->src[0], key_view, score->src[2], score->src[3], score, cells,
++    };
++    std::array<buffer_facts, tensors.size()> facts{};
++    std::array<binding, tensors.size()> bounds{};
++    const uint64_t key_span = uint64_t(key_view->ne[1] - 1) * row_stride + pooled_offset;
++    if (!get_binding_for_span(ctx, key_view, key_span, facts, bounds[1])) {
++        return std::nullopt;
++    }
++    direct_indexer_plan plan{};
++    for (size_t i = 0; i < tensors.size(); ++i) {
++        if (i != 1 && !get_binding(ctx, tensors[i], facts, bounds[i])) {
++            return std::nullopt;
++        }
++        for (size_t j = 0; j < i; ++j) {
++            if (bindings_overlap(bounds[i], bounds[j])) {
++                return std::nullopt;
++            }
++        }
++        plan.entries[i] = ggml_webgpu_make_bind_group_entry(
++            uint32_t(i), bounds[i].buffer, bounds[i].offset, bounds[i].size);
++    }
++    plan.params = {bounds[0].element_offset, bounds[1].element_offset, bounds[2].element_offset,
++                   bounds[3].element_offset, bounds[4].element_offset, uint32_t(pools), 1,
++                   bounds[5].element_offset, row_stride / sizeof(ggml_fp16_t), uint32_t(key_view->ne[1])};
++    plan.groups = workgroups(caps.limits, CEIL_DIV(uint32_t(pools), subgroup_pools_per_group));
++    return plan;
++}
++
++static std::optional<webgpu_encoded_op> encode_direct_indexer(webgpu_context & ctx, const ggml_cgraph & graph,
++                                                            int first, webgpu_fusion_view_sources & views,
++                                                            int & num_encoded_ops, bool & created) {
++    auto plan = plan_direct_indexer(ctx, graph, first, views);
++    if (!plan) {
++        return std::nullopt;
++    }
++    auto pipeline = ctx->shader_lib->get_qsa_ranked_subgroup_indexer_pipeline(true, created);
++    if (created) {
++        views.invalidate();
++        plan = pipeline.pipeline ? plan_direct_indexer(ctx, graph, first, views) : std::nullopt;
++    }
++    if (!pipeline.pipeline || !plan) {
++        return std::nullopt;
++    }
++    num_encoded_ops = 3;
++    return ggml_backend_webgpu_build(ctx, pipeline, plan->params, plan->entries, plan->groups.first, plan->groups.second);
++}
++
+ static webgpu_encoded_op encode(webgpu_context & ctx, ggml_tensor * dst, const webgpu_pipeline & subgroup_indexer = {}) {
+     using pipeline = webgpu_qsa_pipeline;
+     GGML_ASSERT(supports(ctx->global_ctx, dst));
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+index 241afe1..641a085 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -3778,7 +3778,7 @@ class ggml_webgpu_shader_lib {
+         return pipeline;
+     }
+ 
+-    webgpu_pipeline get_qsa_ranked_subgroup_indexer_pipeline(bool & created) {
++    webgpu_pipeline get_qsa_ranked_subgroup_indexer_pipeline(bool direct, bool & created) {
+         created = false;
+         require_healthy_device();
+         if (!optional_qsa_indexer) {
+@@ -3786,9 +3786,14 @@ class ggml_webgpu_shader_lib {
+                 optional_device->control, optional_device->generation);
+         }
+         try {
+-            return optional_qsa_indexer->select(0u, true, [&] {
++            return optional_qsa_indexer->select(direct ? 1u : 0u, true, [&] {
+                 created = true;
+-                return create_scoped_pipeline(wgsl_lightning_indexer_qsa_subgroup8, "qsa_ranked_indexer_subgroup8");
++                if (direct) {
++                    const auto code = preprocessor.preprocess(wgsl_lightning_indexer_qsa_subgroup8, {"QSA_DIRECT_F16"});
++                    return create_scoped_pipeline(code, "qsa_ranked_indexer_subgroup8_direct_f16");
++                }
++                const auto code = preprocessor.preprocess(wgsl_lightning_indexer_qsa_subgroup8, {});
++                return create_scoped_pipeline(code, "qsa_ranked_indexer_subgroup8");
+             }, [] { return webgpu_pipeline{}; }).pipeline;
+         } catch (const std::exception & error) {
+             GGML_ABORT("ggml_webgpu: optional QSA subgroup indexer pipeline is terminal: %s", error.what());
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+index d4b7f38..6f3f667 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7006,6 +7006,11 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
+         if (auto fused = webgpu_add_softplus_mul::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
+             return fused;
+         }
++    } else if (node->op == GGML_OP_GET_ROWS) {
++        if (auto fused = webgpu_qsa_ranked::encode_direct_indexer(ctx, *cgraph, node_idx, fusion_views,
++                                                               num_encoded_ops, created)) {
++            return fused;
++        }
+     } else if (node->op == GGML_OP_UNARY && ggml_get_unary_op(node) == GGML_UNARY_OP_SIGMOID) {
+         if (auto fused = webgpu_router_sort::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
+             return fused;
+@@ -7256,7 +7261,7 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
+             if (ctx->global_ctx->capabilities.supports_qsa_indexer_subgroups && node->ne[1] == 1 &&
+                 webgpu_qsa_ranked::supports(ctx->global_ctx, node)) {
+                 bool subgroup_created = false;
+-                subgroup = ctx->shader_lib->get_qsa_ranked_subgroup_indexer_pipeline(subgroup_created);
++                subgroup = ctx->shader_lib->get_qsa_ranked_subgroup_indexer_pipeline(false, subgroup_created);
+                 if (subgroup_created) {
+                     fusion_views.invalidate();
+                     if (!refresh_after_pipeline()) {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl
+index b089aaa..8c5b5b8 100644
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl
+@@ -1,3 +1,6 @@
++#ifdef QSA_DIRECT_F16
++enable f16;
++#endif
+ enable subgroups;
+ requires subgroup_id;
+ 
+@@ -11,13 +14,27 @@ struct Params {
+     offset_dst: u32,
+     pools: u32,
+     tokens: u32,
++#ifdef QSA_DIRECT_F16
++    cells_offset: u32,
++    k_row_stride: u32,
++    k_rows: u32,
++#endif
+ };
+ @group(0) @binding(0) var<storage, read_write> q: array<f32>;
++#ifdef QSA_DIRECT_F16
++@group(0) @binding(1) var<storage, read_write> k: array<f16>;
++#else
+ @group(0) @binding(1) var<storage, read_write> k: array<f32>;
++#endif
+ @group(0) @binding(2) var<storage, read_write> w: array<f32>;
+ @group(0) @binding(3) var<storage, read_write> mask: array<u32>;
+ @group(0) @binding(4) var<storage, read_write> dst: array<u32>;
++#ifdef QSA_DIRECT_F16
++@group(0) @binding(5) var<storage, read_write> cells: array<i32>;
++@group(0) @binding(6) var<uniform> params: Params;
++#else
+ @group(0) @binding(5) var<uniform> params: Params;
++#endif
+ 
+ @compute @workgroup_size(128)
+ fn main(@builtin(workgroup_id) wg: vec3<u32>,
+@@ -47,9 +64,17 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>,
+         let finite_mask = (mask_bits & 0x7c00u) != 0x7c00u;
+         var acc = vec4<f32>(0.0);
+         if (valid && finite_mask) {
++#ifdef QSA_DIRECT_F16
++            let row = cells[params.cells_offset + pool];
++            let row_in_bounds = row >= 0 && u32(row) < params.k_rows;
++            let k_base = params.offset_k + u32(row) * params.k_row_stride;
++            for (var j = lane; row_in_bounds && j < 128u; j += width) {
++                let key = f32(k[k_base + j]);
++#else
+             let k_base = params.offset_k + pool * 128u;
+             for (var j = lane; j < 128u; j += width) {
+                 let key = k[k_base + j];
++#endif
+                 let queries = vec4<f32>(q[q_base + j], q[q_base + j + 128u],
+                                         q[q_base + j + 256u], q[q_base + j + 384u]);
+                 acc += queries * key;

@@ -1,0 +1,15 @@
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 334788f..bbc9ece 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -1039,6 +1039,10 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
+                 for (auto * node : {pooled_rows, score->src[2], score, top_k}) {
+                     ggml_backend_sched_set_tensor_backend(sched, node, ranked_backend);
+                 }
++                if (n_tokens == 1 && n_pool >= 4096 && pooled_rows->src[0]->type == GGML_TYPE_F16) {
++                    // Keep the weight fill ahead of the adjacent gather, reshape and scorer.
++                    ggml_build_forward_expand(gf, score->src[2]);
++                }
+             } else {
+                 score->op_params[0] = 0;
+                 top_k->op_params[1] = 0;

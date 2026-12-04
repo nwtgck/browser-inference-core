@@ -1,0 +1,146 @@
+#pragma once
+
+namespace qsa_direct_indexer_cases {
+
+enum class Test {
+    direct,
+    below_threshold,
+    prefill,
+    interposed_fill,
+    exposed_gather,
+    external_view,
+    cold_reader,
+    binding_alias,
+    insufficient_bindings,
+    unsupported_subgroups,
+    rejected
+};
+
+static void run(Test test) {
+    constexpr std::string_view direct_label = "qsa_ranked_indexer_subgroup8_direct_f16";
+    constexpr int64_t width = 128, rows = 8192;
+    const int64_t pools = test == Test::below_threshold ? 4032 : 4096;
+    const int64_t tokens = test == Test::prefill ? 2 : 1;
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    auto & caps = gpu.context->global_ctx->capabilities;
+    caps.supports_qsa_indexer_subgroups = test != Test::unsupported_subgroups;
+    caps.limits.maxBufferSize = caps.limits.maxStorageBufferBindingSize = 16 * 1024 * 1024;
+    caps.limits.maxStorageBuffersPerShaderStage = test == Test::insufficient_bindings ? 5 : 6;
+    caps.limits.minStorageBufferOffsetAlignment = 512;
+    gpu.type.iface.get_max_size = [](ggml_backend_buffer_type_t) -> size_t { return 16 * 1024 * 1024; };
+    gpu.type.iface.get_alignment = [](ggml_backend_buffer_type_t) -> size_t { return 512; };
+    transfer_cases::Memory persistent(ggml_init({64 * 1024, nullptr, true}), ggml_free);
+    transfer_cases::Memory scratch(ggml_init({64 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(persistent && scratch);
+    auto * cache = ggml_new_tensor_2d(persistent.get(), GGML_TYPE_F16, 2 * width, rows);
+    auto * cells = ggml_new_tensor_1d(persistent.get(), GGML_TYPE_I32, pools);
+    auto * query = ggml_new_tensor_3d(persistent.get(), GGML_TYPE_F32, width, 4, tokens);
+    auto * visibility = ggml_new_tensor_2d(persistent.get(), GGML_TYPE_F16, pools, tokens);
+    for (auto * input : {cache, cells, query, visibility}) {
+        ggml_set_input(input);
+    }
+    transfer_cases::Buffer storage(ggml_backend_alloc_ctx_tensors(persistent.get(), &gpu.backend),
+                                   ggml_backend_buffer_free);
+    BICORE_CHECK(storage);
+
+    auto * mem = scratch.get();
+    auto * graph = ggml_new_graph_custom(mem, 64, false);
+    auto * weights = ggml_fill(mem, ggml_new_tensor_2d(mem, GGML_TYPE_F32, 4, tokens), 1.0f / sqrtf(float(width)));
+    if (test != Test::interposed_fill) {
+        // Production Qwen4 long single-token placement expands this dependency first.
+        ggml_build_forward_expand(graph, weights);
+    }
+    auto * pooled = ggml_view_2d(mem, cache, width, rows, cache->nb[1], width * sizeof(ggml_fp16_t));
+    auto * gather = ggml_get_rows(mem, pooled, cells);
+    if (test == Test::exposed_gather) {
+        ggml_set_output(gather);
+    }
+    auto * gathered = ggml_reshape_3d(mem, gather, width, 1, pools);
+    auto * score = ggml_lightning_indexer(mem, query, gathered, weights, visibility);
+    score->op_params[0] = 1;
+    ggml_set_output(score);
+    ggml_build_forward_expand(graph, score);
+    const int end = graph->n_nodes;
+    if (test != Test::interposed_fill) {
+        BICORE_CHECK(graph->nodes[end - 3] == gather && graph->nodes[end - 2] == gathered &&
+                     graph->nodes[end - 1] == score);
+    }
+    ggml_tensor * late_reader = nullptr;
+    if (test == Test::external_view) {
+        auto * view = ggml_view_tensor(mem, gather);
+        view->op = GGML_OP_NONE;
+        view->src[0] = nullptr;
+        ggml_build_forward_expand(graph, ggml_dup(mem, view));
+        BICORE_CHECK(view->view_src == gather && ggml_hash_contains(&graph->visited_hash_set, view));
+    } else if (test == Test::cold_reader) {
+        auto * input = ggml_new_tensor_2d(mem, GGML_TYPE_F32, width, pools);
+        late_reader = ggml_dup(mem, input);
+        ggml_build_forward_expand(graph, late_reader);
+    }
+    const std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)> allocator(ggml_gallocr_new(&gpu.type),
+                                                                                ggml_gallocr_free);
+    BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator.get(), graph));
+    if (test == Test::binding_alias) {
+        // The ordinary gather reads the cache before the score overwrites it.
+        // A fused dispatch would bind the overlapping intervals together.
+        score->buffer = cache->buffer;
+        score->data = cache->data;
+    }
+
+    unsigned attempts = 0;
+    bool stock_gather = false;
+    const bool fused = test == Test::direct;
+    commands = {};
+    resources.before_compute_pipeline_create = [&](const std::string & name) {
+        stock_gather |= name.starts_with("get_rows_f16");
+        if (name == direct_label) {
+            ++attempts;
+            if (test == Test::rejected) {
+                inject = WGPUErrorType_Validation;
+            } else if (late_reader) {
+                on_wait_once = [&] { late_reader->src[0] = gather; };
+            }
+        }
+    };
+    unsigned direct_dispatches = 0;
+    commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+        if (group.bindings.size() != 7 || group.bindings[1].buffer != ggml_webgpu_tensor_buf(cache).Get()) {
+            return;
+        }
+        const auto & key_binding = group.bindings[1];
+        BICORE_CHECK(key_binding.binding == 1 && key_binding.offset == ggml_webgpu_tensor_offset(cache) &&
+                     key_binding.size == ggml_nbytes(cache));
+        BICORE_CHECK(group.bindings[5].binding == 5 && group.bindings[5].size == ggml_nbytes(cells));
+        const auto & uniform = group.bindings[6];
+        BICORE_CHECK(uniform.binding == 6);
+        const std::array<uint32_t, 10> expected{
+            0, uint32_t(width), 0, 0, 0, uint32_t(pools), 1, 0, uint32_t(2 * width), uint32_t(rows)};
+        BICORE_CHECK(std::memcmp(uniform.buffer->bytes.data() + uniform.offset, expected.data(), sizeof(expected)) ==
+                     0);
+        ++direct_dispatches;
+    };
+    // A reader in another split must still prevent the producer from being skipped.
+    auto slice = ggml_graph_view(graph, 0, end);
+    for (int i = 0; i < 2; ++i) {
+        BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, &slice) == GGML_STATUS_SUCCESS);
+        ggml_backend_synchronize(&gpu.backend);
+    }
+    resources.before_compute_pipeline_create = {};
+    commands.on_direct_dispatch = {};
+    if (late_reader) {
+        BICORE_CHECK(!on_wait_once && late_reader->src[0] == gather);
+    }
+    BICORE_CHECK(attempts == (fused || test == Test::rejected || test == Test::cold_reader ? 1 : 0));
+    BICORE_CHECK(direct_dispatches == (fused ? 2 : 0) && stock_gather == !fused);
+    BICORE_CHECK(commands.dispatches.size() == commands.executed);
+}
+
+static void all() {
+    for (const auto test : {Test::direct, Test::below_threshold, Test::prefill, Test::interposed_fill,
+                            Test::exposed_gather, Test::external_view, Test::cold_reader, Test::binding_alias,
+                            Test::insufficient_bindings, Test::unsupported_subgroups, Test::rejected}) {
+        run(test);
+    }
+}
+
+} // namespace qsa_direct_indexer_cases
