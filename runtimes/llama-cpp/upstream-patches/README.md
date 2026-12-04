@@ -2199,6 +2199,29 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 
 `ggml-webgpu-indexed-wide-k-apple.patch` applies the Apple rule after indexed tiling is configured in the ordinary and profiling recipes. In a long-prompt comparison between runtime versions on an Apple `metal-3` adapter, the K64 shader took more GPU time at matching dispatch grids. K32 lowers workgroup storage from 8,448 to 4,352 bytes for these tiles. The paired Q4_K and Q4_0 selections keep their own rules. Revisit the Apple rule when an isolated physical-adapter comparison supports a faster tile.
 
+## Sparse WebGPU attention masks
+
+- **Patch:** `ggml-webgpu-flash-attn-sparse-mask.patch`.
+- **Scope:** the F32-query, F16-cache scalar prefill tile can omit the
+  attention products of masked rows when the graph declares a small bound on
+  visible keys and the cache has at least 16,384 rows. Admission keeps the
+  original 54-row tile geometry and requires full fixed-width 16- or 32-lane
+  subgroups at execution. The mask supplies the actual visibility for every
+  key. No global buffer or scratch reservation is added.
+- **Behavior:** the shader loads the existing K/V tiles. It checks for inputs
+  that could make hidden products significant, including nonfinite values,
+  overflow and signed-zero accumulation, and runs the original operations
+  where necessary. If the optional pipeline is rejected, use the usual scalar
+  attention kernel. Check the original input shapes and bindings again after
+  the first pipeline attempt before encoding the dispatch.
+- **Validation:** native recorders exercise admission, cold binding changes,
+  fallback, and warm reuse. Software WebGPU replays emitted WGSL with scattered
+  and consecutive masks, including exceptional inputs. This is a checked
+  downstream specialization of the pinned provider, with the original build
+  profiles retaining the same shader inputs and ABI.
+- **Removal condition:** upstream supports equivalent sparse scalar attention
+  on the covered devices and passes the numerical and performance comparisons.
+
 ## Paired Q4_K loads for indexed prefill
 
 - **Patch:** `ggml-webgpu-indexed-q4-k-paired.patch`.
