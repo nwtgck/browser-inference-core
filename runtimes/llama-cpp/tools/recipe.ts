@@ -2772,7 +2772,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-q4-k-packet-compact-output.patch',
     target: 'llama-webgpu',
-    reason: 'Use the existing Q4_K subgroup matvec for single-token 4096-by-2048 output projections.',
+    reason: 'Use the existing eight-row Q4_K subgroup matvec for checked single-token input and output projections.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },

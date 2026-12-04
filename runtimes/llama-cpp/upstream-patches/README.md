@@ -4297,16 +4297,20 @@ when the upstream kernel provides an equivalent column layout.
   output indices and probability values with the ordinary sequence in
   software WebGPU. Remove when upstream provides equivalent fusion.
 
-## Q4_K packed matvec for compact output projections
+## Q4_K packed matvec for input and output projections
 
 - **Patch** `ggml-webgpu-q4-k-packet-compact-output.patch` against llama.cpp
   `78ab1ed222`. Apply after the existing Q4_K packet matvec.
 - **Scope** Admit K4096/M2048 unbatched Q4_K output projections for the
   independent subgroup matvec. Use its eight-row packed variant on fixed
-  SG16 or SG32 with appropriately aligned F32 input.
+  SG16 or SG32 with appropriately aligned F32 input. Reuse the eight-row
+  variant for K2048/M8192 and K2048/M12288 input projections already admitted
+  to the independent matvec.
 - **Contract** Keep the original stored weights, buffers, and F32 I/O.
   The independent subgroup tree can round differently from the legacy
-  workgroup reduction. Keep existing layout, MMVQ, and subgroup guards.
+  workgroup reduction. The eight-row variant for the tall shapes keeps the
+  existing subgroup reduction and F32 accumulation order. Keep existing
+  layout, MMVQ, and subgroup guards.
 - **Validation and removal** Compare the production dispatch, alignment and
   unhandled cases, and check real Q4_K weights against independent F64
   reference. Remove when upstream provides equivalent matvec selection.

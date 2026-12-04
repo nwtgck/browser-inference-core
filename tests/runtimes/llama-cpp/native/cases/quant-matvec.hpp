@@ -735,7 +735,11 @@ static void check_q4_packed_vec4(ggml_webgpu_shader_lib & library, const std::fi
                                   {17408, 5120, 16u},
                                   {17408, 5120, 32u},
                                   {4096, 2048, 16u},
-                                  {4096, 2048, 32u}}) {
+                                  {4096, 2048, 32u},
+                                  {2048, 8192, 16u},
+                                  {2048, 8192, 32u},
+                                  {2048, 12288, 16u},
+                                  {2048, 12288, 32u}}) {
         q4_current::Fixture f(GGML_TYPE_Q4_K, k, m);
         f.min_sg = f.max_sg = sg;
         auto context = f.context<ggml_webgpu_shader_lib_context>();
@@ -772,6 +776,19 @@ static void check_q4_packed_vec4(ggml_webgpu_shader_lib & library, const std::fi
                 std::ofstream shader(output / ("q4k-output-stock-" + std::to_string(sg) + ".wgsl"));
                 BICORE_CHECK(bool(shader << fallback.pipeline.Get()->code));
             }
+        } else if (k == 2048) {
+            auto varying = context;
+            varying.min_subgroup_size = 8;
+            varying.subgroup_size_control_enabled = true;
+            const auto requested = library.make_mul_mat_vec_key(varying, false, true);
+            BICORE_CHECK(requested.requested_subgroup_size == 16 && requested.subgroup_mode != packed_mode);
+            if (!output.empty() && m == 8192) {
+                const auto prefix = "Q4_K-sg" + std::to_string(sg);
+                std::ofstream stock_shader(output / (prefix + "-stock.wgsl"));
+                std::ofstream packed_shader(output / (prefix + "-packed8.wgsl"));
+                BICORE_CHECK(bool(stock_shader << scalar.pipeline.Get()->code));
+                BICORE_CHECK(bool(packed_shader << packed.pipeline.Get()->code));
+            }
         }
         context.supports_dot_product = true;
         context.vendor = "intel";
@@ -781,6 +798,12 @@ static void check_q4_packed_vec4(ggml_webgpu_shader_lib & library, const std::fi
     f.min_sg = f.max_sg = 32;
     BICORE_CHECK(library.make_mul_mat_vec_key(f.context<ggml_webgpu_shader_lib_context>(), false, true).subgroup_mode !=
                  packed_mode);
+    for (const int64_t m : {8191, 12289}) {
+        q4_current::Fixture adjacent(GGML_TYPE_Q4_K, 2048, m);
+        adjacent.min_sg = adjacent.max_sg = 32;
+        const auto context = adjacent.context<ggml_webgpu_shader_lib_context>();
+        BICORE_CHECK(library.make_mul_mat_vec_key(context, false, true).subgroup_mode != packed_mode);
+    }
 }
 
 static void check_dense_q2_matvecs(ggml_webgpu_shader_lib & library, const std::filesystem::path & output) {

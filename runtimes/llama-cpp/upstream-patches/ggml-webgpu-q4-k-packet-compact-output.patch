@@ -29,11 +29,12 @@ index 9ad7715..7f0930c 100644
          context.min_subgroup_size == 0 || context.min_subgroup_size >= context.max_subgroup_size ||
          context.min_subgroup_size > 16 || context.max_subgroup_size < 16) { return 0; }
      return ggml_webgpu_q4_matvec_subgroup_eligible(context, use_mmvq, src_overlap, false, true) ? 16 : 0;
-@@ -4310,6 +4316,7 @@
+@@ -4310,6 +4316,8 @@
              const int64_t k = context.src0->ne[0];
              const int64_t m = context.dst->ne[0];
              if ((k == 5120 && m == 17408) || (k == 17408 && m == 5120) ||
 +                ggml_webgpu_q4_k_4096_output(context.src0) ||
++                (k == 2048 && (m == 8192 || m == 12288)) ||
                  (k == 4096 && m == 6656 && key.subgroup_size == 16) || ggml_webgpu_matvec_long_down_shape(context)) {
                  key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::packed_q4_k;
              }
