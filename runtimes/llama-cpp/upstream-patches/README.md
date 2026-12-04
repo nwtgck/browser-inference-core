@@ -3586,6 +3586,24 @@ transpose with equivalent precision and dispatch behavior.
 - **Removal:** use the separate indexed matrix operations and SwiGLU for short
   batches when equivalent upstream fusion is available.
 
+### Independent indexed expert down projection for short batches
+
+- **Patch:** `ggml-webgpu-indexed-down-short-batch.patch` against llama.cpp
+  `78ab1ed`. Use the existing independent indexed matvec for two to four tokens
+  on K512/M2048 Q4_K, Q5_K and Q6_K banks with 256 experts and eight routes.
+- **Contract:** each workgroup computes rows for one token and one routed
+  slot using the existing single-token F32 reduction. Bound the full input,
+  strided ID and output views. Keep the existing split-weight windows where
+  needed. Scaled operations, nonstandard layouts and unsupported subgroup
+  capabilities stay on the generic matrix path. That path uses F16 staging
+  and can round differently.
+- **Validation:** check native dispatch and strided binding bounds in normal
+  and profiling configurations. Compare the generated shaders against the
+  single-token reference on actual packed expert weights. Hardware speed and
+  full-model token parity require independent measurements.
+- **Removal:** use the upstream indexed matrix path when it provides
+  equivalent short-batch execution.
+
 ### Aligned headers for wide Q4_K SwiGLU
 
 - **Patch** `ggml-webgpu-dense-q4-swiglu-aligned-headers.patch` against
