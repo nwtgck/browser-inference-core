@@ -10,12 +10,15 @@ static void q6_vocabulary_few_columns(const std::filesystem::path & output) {
         int64_t columns = 2;
         int64_t rows = 248320;
         uint32_t subgroup = 32;
+        uint32_t minimum_subgroup = 0;
         uint32_t workgroup_x = 256;
         uint32_t activation_offset = 16;
         uint32_t activation_padding = 16;
         bool source_overlap = false;
         bool output_overlap = false;
         bool explicit_accumulator = false;
+        bool subgroup_matrix = false;
+        bool dot_product = false;
     };
     const auto run = [&](const Case & test) {
         ggml_webgpu_shader_lib_context input{};
@@ -23,9 +26,19 @@ static void q6_vocabulary_few_columns(const std::filesystem::path & output) {
         input.src1 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, 2048, test.columns);
         input.dst = ggml_mul_mat(memory.get(), input.src0, input.src1);
         input.supports_subgroups = test.subgroup != 0;
-        input.min_subgroup_size = input.max_subgroup_size = test.subgroup;
+        input.min_subgroup_size = test.minimum_subgroup ? test.minimum_subgroup : test.subgroup;
+        input.max_subgroup_size = test.subgroup;
         input.max_wg_size = 256;
         input.mat_max_workgroup_x = test.workgroup_x;
+        input.wg_mem_limit_bytes = 32 * 1024;
+        input.supports_dot_product = test.dot_product;
+        if (test.dot_product) {
+            input.vendor = "intel";
+        }
+        if (test.subgroup_matrix) {
+            input.supports_subgroup_matrix = true;
+            input.sg_mat_m = input.sg_mat_n = input.sg_mat_k = 8;
+        }
         if (test.explicit_accumulator) {
             BICORE_CHECK(ggml_prec_set_acc(input.dst, GGML_PREC_F32));
         }
@@ -59,11 +72,13 @@ static void q6_vocabulary_few_columns(const std::filesystem::path & output) {
     BICORE_CHECK(single_name == "mul_mat_vec_q6_K_f32_packed_vec4_independent_sg32_wg128");
     store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(single, false, true), "independent-1");
     std::set<unsigned> independent_ids;
-    for (int64_t n = 2; n <= 4; ++n) {
+    constexpr auto wide_fallback = "mul_mat_reg_tile_q6_K_f32_half_pairs_m8_partial_n";
+    for (int64_t n = 2; n <= 8; ++n) {
         auto [input, name] = run({.columns = n});
         BICORE_CHECK(name == single_name + "_cols" + std::to_string(n));
-        const auto fallback = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
-        BICORE_CHECK(fallback.name == "mul_mat_vec_q6_K_f32_sg_reduce");
+        const auto fallback = n <= 4 ? backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true)
+                                     : backend->shader_lib->get_mul_mat_fast_pipeline(input, false, false);
+        BICORE_CHECK(fallback.name == (n <= 4 ? "mul_mat_vec_q6_K_f32_sg_reduce" : wide_fallback));
         input.q6_vocabulary_few_column_matvec = true;
         const auto selected = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
         const auto config = std::static_pointer_cast<ggml_webgpu_mul_mat_vec_shader_decisions>(selected.context);
@@ -75,7 +90,6 @@ static void q6_vocabulary_few_columns(const std::filesystem::path & output) {
         store_shader(selected, "candidate-" + std::to_string(n));
     }
     for (const auto & test : {
-             Case{.columns = 5},
              Case{.rows = 248304},
              Case{.subgroup = 16},
              Case{.workgroup_x = 127},
@@ -87,4 +101,19 @@ static void q6_vocabulary_few_columns(const std::filesystem::path & output) {
          }) {
         BICORE_CHECK(run(test).second.find("_wg128_cols") == std::string::npos);
     }
+    for (const auto & test : {
+             Case{.columns = 9},
+             Case{.columns = 8, .subgroup = 16},
+             Case{.columns = 8, .minimum_subgroup = 16},
+             Case{.columns = 8, .workgroup_x = 127},
+             Case{.columns = 8, .activation_offset = 4},
+             Case{.columns = 8, .activation_padding = 4},
+             Case{.columns = 8, .output_overlap = true},
+             Case{.columns = 8, .dot_product = true},
+         }) {
+        BICORE_CHECK(run(test).second == wide_fallback);
+    }
+    BICORE_CHECK(run({.columns = 8, .explicit_accumulator = true}).second == "mul_mat_reg_tile_q6_K_f32");
+    BICORE_CHECK(run({.columns = 8, .source_overlap = true}).second == "mul_mat_reg_tile_q6_K_f32_src_overlap");
+    BICORE_CHECK(run({.columns = 8, .subgroup_matrix = true}).second == "mul_mat_subgroup_matrix_q6_K_f32");
 }

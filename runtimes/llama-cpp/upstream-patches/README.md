@@ -2227,7 +2227,7 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   aligned activation rows, disjoint bindings and one matrix. Explicit precision,
   scales and fused epilogues retain their existing path.
 - **Contract** Reuse packed weight loads and conversion of their six-bit
-  integers across columns. Use the original single-column lane, multiply/add,
+  integers across columns. Use the packed F32 single-column lane, multiply/add,
   and subgroup reduction order independently for each column. Preserve the
   weight layout, existing output rows, buffer bindings and uniforms.
 - **Alternative and removal** Use the cooperative matvec, whose reduction
@@ -2235,6 +2235,13 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   provides equivalent packed decode reuse. Exercise encoder admission, replay
   the emitted shaders with actual packed weights and separate single-column
   dispatches, and confirm physical-device throughput on a published build.
+- **Wider batches** `ggml-webgpu-q6-vocabulary-wide-short-columns.patch`
+  applies after the BF16 wide-column admission patch. Five to eight columns
+  can use the same F32 kernel and share the original packed weights. The
+  encoder checks activation alignment and binding separation. It keeps the
+  existing matrix path on devices using a hardware subgroup matrix or an MMVQ
+  single-column decode. The matrix path's F16 staging can produce different
+  results from the sequential F32 matvec.
 
 ## Unrolled paired BF16 K8192 decode
 
