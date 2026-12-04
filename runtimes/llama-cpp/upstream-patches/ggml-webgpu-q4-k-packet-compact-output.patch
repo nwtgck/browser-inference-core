@@ -1,0 +1,39 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+index 9ad7715..7f0930c 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -749,6 +749,10 @@
+     return workgroup <= context.max_wg_size ? workgroup : fallback;
+ }
+ 
++inline bool ggml_webgpu_q4_k_4096_output(const ggml_tensor * weight) {
++    return weight && weight->type == GGML_TYPE_Q4_K && weight->ne[0] == 4096 && weight->ne[1] == 2048;
++}
++
+ // Tensor-shape admission is independent of the subgroup-width policy.
+ // A later explicit-width caller must establish the same capability contract.
+ inline bool ggml_webgpu_q4_matvec_subgroup_eligible(const ggml_webgpu_shader_lib_context & context,
+@@ -775,6 +779,7 @@
+         // These single-batch projections fill whole row groups at both supported widths.
+         const bool q4_0 = a->type == GGML_TYPE_Q4_0;
+         const bool compact_output =
++            ggml_webgpu_q4_k_4096_output(a) ||
+             (a->ne[1] == 2048 && (a->ne[0] == 2048 || (q4_0 && a->ne[0] == 7680))) ||
+             (q4_0 && a->ne[1] == 1536 && (a->ne[0] == 2048 || a->ne[0] == 4096)) ||
+             (allow_q4_0_512 && q4_0 && a->ne[0] == 2048 && a->ne[1] == 512);
+@@ -817,6 +822,7 @@
+ inline uint32_t ggml_webgpu_q4_requested_subgroup_size(const ggml_webgpu_shader_lib_context & context,
+                                                      bool use_mmvq, bool src_overlap) {
+     if (!context.supports_subgroups || !context.subgroup_size_control_enabled ||
++        ggml_webgpu_q4_k_4096_output(context.src0) ||
+         context.min_subgroup_size == 0 || context.min_subgroup_size >= context.max_subgroup_size ||
+         context.min_subgroup_size > 16 || context.max_subgroup_size < 16) { return 0; }
+     return ggml_webgpu_q4_matvec_subgroup_eligible(context, use_mmvq, src_overlap, false, true) ? 16 : 0;
+@@ -4310,6 +4316,7 @@
+             const int64_t k = context.src0->ne[0];
+             const int64_t m = context.dst->ne[0];
+             if ((k == 5120 && m == 17408) || (k == 17408 && m == 5120) ||
++                ggml_webgpu_q4_k_4096_output(context.src0) ||
+                 (k == 4096 && m == 6656 && key.subgroup_size == 16) || ggml_webgpu_matvec_long_down_shape(context)) {
+                 key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::packed_q4_k;
+             }
