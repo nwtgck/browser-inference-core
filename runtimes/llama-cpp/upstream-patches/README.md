@@ -637,14 +637,20 @@ equivalent leaf check.
   Single-token decode with up to 8,192 KV cells fills the shared input mask
   directly from the host pool and tail tables. The per-device upload is bounded
   to 32 KiB and the mask remains one scheduler input across attention layers.
+  Prefill uses the same host tables for one cache stream when the first QSA
+  layer's pooled cache is on its WebGPU device and KV offload is enabled. The
+  prefill mask has up to 8,192 KV cells per row and at most 1 MiB of payload.
+  Other placements and larger masks keep the graph-based construction.
 - **Integration:** `LCB_QSA_ALL_POOLS` is independent of file-backed PLE. A single
   private `qwen4exp.cpp` is composed after that optional overlay, keeping its
   model header layout. Source is not edited in the vendor checkout. Build commands,
   updater preflight and per-profile final-source provenance cover both variants.
 - **Validation / limits:** native full-model parity on small Q3_K/Q4_K/F16
   fixtures, operation coverage, state/sequence/mixed-input cases, configuration,
-  provenance and negative controls. These are not real Q3/Q4 weights or an Apple
-  WebGPU throughput claim. See `docs/qsa-all-pools-selection.md`.
+  provenance and negative controls. F16/F32 host prefill masks were checked
+  against the graph-based path with synthetic models, including cache reuse,
+  stream changes, and the size limit. Upload bytes depend on scheduler placement
+  of the original mask operations. See `docs/qsa-all-pools-selection.md`.
 - **Removal condition:** equivalent upstream selection, semantic inputs no longer
   meeting the proof, or withdrawal by the owner. Remove the option, preparation,
   hook, exception and reporting together without disturbing file-backed rows.

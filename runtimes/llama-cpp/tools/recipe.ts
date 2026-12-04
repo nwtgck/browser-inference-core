@@ -2453,7 +2453,7 @@ export const modelPatches = {
   qsaHostSelection: {
     file: 'qwen4exp-host-all-pools-mask.patch',
     target: 'llama',
-    reason: 'Build one shared all-pools attention mask for small single-token decode on the host.',
+    reason: 'Build one shared all-pools attention mask on the host for decode and bounded WebGPU prefill.',
     files: ['src/models/qwen4exp.cpp'],
   },
   qsaRankedPlacement: {
