@@ -2259,15 +2259,18 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 
 - **Patch** `ggml-webgpu-hc-pre-mix.patch` against llama.cpp b12986.
   Apply after the single-token HC projection epilogue.
-- **Scope** Match a BF16 K256/M8192 projection, its private four-stream
+- **Scope** Match a BF16 or Q8_0 K256/M8192 projection, its private four-stream
   reshape, and the F32 gated mix for a single token. Use the existing
-  paired BF16 matvec on fixed SG16 or SG32 and a 64-lane workgroup.
+  fixed SG16 or SG32 matvec geometry, with 64 lanes per workgroup for BF16
+  and 128 for Q8_0.
 - **Contract** Preserve the lane accumulation, subgroup reduction and
-  HC mix arithmetic. Read four gate rows for each output coordinate and
-  write the mixed result directly. Leave the graph's allocation order intact.
-  Check overlap and external readers, including after optional pipeline creation.
+  HC mix arithmetic. In the Q8_0 path, unpack four signed weights at a time
+  and accumulate all eight products in the original order. Read four gate rows
+  for each output coordinate and write the mixed result directly. Leave the
+  graph's allocation order intact.
+  Check overlap, external readers and weight format after optional pipeline creation.
 - **Alternative and removal** Use the separate projection and mix. Validate
-  with real BF16 weights and the original emitted shaders. Remove the patch
+  with real BF16 and Q8_0 weights and the original emitted shaders. Remove the patch
   when upstream provides an equivalent fused path.
 
 ## Packed F32 register tiles for long-K prefill

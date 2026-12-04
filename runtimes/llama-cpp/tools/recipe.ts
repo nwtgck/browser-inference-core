@@ -2699,7 +2699,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-hc-pre-mix.patch',
     target: 'llama-webgpu',
-    reason: 'Combine the four BF16 HC gate rows and their normalized streams without materializing the single-token gates.',
+    reason: 'Combine the four BF16 or Q8_0 HC gate rows and their normalized streams without materializing the single-token gates.',
     files: [
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp',

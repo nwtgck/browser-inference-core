@@ -2,7 +2,13 @@
 
 static void hc_pre_mix(const std::filesystem::path & output) {
     using namespace webgpu_hc_pre_mix;
-    for (const auto width : {16u, 32u}) {
+    constexpr std::array cases{
+        std::pair{GGML_TYPE_BF16, 16u}, std::pair{GGML_TYPE_BF16, 32u},
+        std::pair{GGML_TYPE_Q8_0, 16u}, std::pair{GGML_TYPE_Q8_0, 32u},
+    };
+    for (const auto [type, width] : cases) {
+        const bool bf16 = type == GGML_TYPE_BF16;
+        const uint32_t wg_size = bf16 ? 64 : 128;
         transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
         auto & ctx = gpu.context;
         auto & caps = ctx->global_ctx->capabilities;
@@ -15,7 +21,7 @@ static void hc_pre_mix(const std::filesystem::path & output) {
         ctx->global_ctx->vendor = "apple";
 
         transfer_cases::Memory mem(ggml_init({64 * 1024, nullptr, true}), ggml_free);
-        auto * weight = ggml_new_tensor_2d(mem.get(), GGML_TYPE_BF16, input_width, gate_rows);
+        auto * weight = ggml_new_tensor_2d(mem.get(), type, input_width, gate_rows);
         auto * act = ggml_new_tensor_1d(mem.get(), GGML_TYPE_F32, input_width);
         auto * normalized = ggml_new_tensor_2d(mem.get(), GGML_TYPE_F32, stream_width, stream_count);
         auto * gate = ggml_mul_mat(mem.get(), weight, act);
@@ -31,14 +37,15 @@ static void hc_pre_mix(const std::filesystem::path & output) {
         ggml_build_forward_expand(graph, outside);
         auto slice = ggml_graph_view(graph, 0, operations);
 
-        transfer_cases::Buffer weights(ggml_backend_buft_alloc_buffer(&gpu.type, ggml_nbytes(weight) + 256),
+        const uint32_t prefix = bf16 ? 0 : 2 * ggml_type_size(type);
+        transfer_cases::Buffer weights(ggml_backend_buft_alloc_buffer(&gpu.type, ggml_nbytes(weight) + 256 + prefix),
                                        ggml_backend_buffer_free);
         transfer_cases::Buffer arena(ggml_backend_buft_alloc_buffer(&gpu.type, 128 * 1024), ggml_backend_buffer_free);
         const auto allocate = [](ggml_backend_buffer_t buffer, ggml_tensor * tensor, size_t offset) {
             auto * address = static_cast<char *>(ggml_backend_buffer_get_base(buffer)) + offset;
             BICORE_CHECK(ggml_backend_tensor_alloc(buffer, tensor, address) == GGML_STATUS_SUCCESS);
         };
-        allocate(weights.get(), weight, 256);
+        allocate(weights.get(), weight, 256 + prefix);
         allocate(arena.get(), act, 256 + 16);
         allocate(arena.get(), normalized, 8192 + 48);
         allocate(arena.get(), gate, 49152 + 64);
@@ -56,9 +63,10 @@ static void hc_pre_mix(const std::filesystem::path & output) {
 
         webgpu_fusion_view_sources views(slice);
         const auto planned = prepare(ctx, slice, 0, views);
-        BICORE_CHECK(planned && planned->params[0] == 0 && planned->params[1] == 4 &&
+        BICORE_CHECK(planned && planned->params[0] == prefix / ggml_type_size(type) &&
+                     planned->params[6] == input_width / ggml_blck_size(type) && planned->params[1] == 4 &&
                      planned->params[2] == 24 && planned->params[16] == 12);
-        if (width == 16) {
+        if (bf16 && width == 16) {
             resources.before_compute_pipeline_create = [&](const std::string & name) {
                 if (name.find("_hc_pre_mix") != std::string::npos) {
                     on_wait_once = [&] { outside->src[0] = reshaped; };
@@ -70,10 +78,27 @@ static void hc_pre_mix(const std::filesystem::path & output) {
             run(2);
             outside->src[0] = spare;
         }
+        if (!bf16 && width == 32) {
+            // The shape survives the optional pipeline wait, but the old
+            // shader would now interpret a different storage format.
+            auto * other = ggml_new_tensor_2d(mem.get(), GGML_TYPE_BF16, input_width, gate_rows);
+            transfer_cases::Buffer other_buffer(ggml_backend_buft_alloc_buffer(&gpu.type, ggml_nbytes(other)),
+                                                ggml_backend_buffer_free);
+            allocate(other_buffer.get(), other, 0);
+            resources.before_compute_pipeline_create = [&](const std::string & name) {
+                if (name.find("_hc_pre_mix") != std::string::npos) {
+                    on_wait_once = [&] { gate->src[0] = other; };
+                }
+            };
+            run(2);
+            resources.before_compute_pipeline_create = {};
+            BICORE_CHECK(!on_wait_once && gate->src[0] == other);
+            gate->src[0] = weight;
+        }
         run(1);
         const auto dispatch = commands.dispatches.front();
         uint32_t gx, gy;
-        compute_2d_workgroups(stream_width / (64 / width), 96, gx, gy);
+        compute_2d_workgroups(stream_width / (wg_size / width), 96, gx, gy);
         BICORE_CHECK(dispatch.x == gx && dispatch.y == gy);
         run(1);
         BICORE_CHECK(commands.dispatches.front().pipeline == dispatch.pipeline);
@@ -82,7 +107,8 @@ static void hc_pre_mix(const std::filesystem::path & output) {
         bool created = false;
         const auto fused = ctx->shader_lib->get_hc_pre_mix_pipeline(mat, created);
         BICORE_CHECK(fused.pipeline && !created);
-        std::ofstream shader(output / ("hc-pre-mix-" + std::to_string(width) + ".wgsl"));
+        const std::string label = bf16 ? "hc-pre-mix-" : "hc-pre-mix-q8-";
+        std::ofstream shader(output / (label + std::to_string(width) + ".wgsl"));
         BICORE_CHECK(bool(shader << fused.pipeline.Get()->code));
 
         ggml_set_output(reshaped);
