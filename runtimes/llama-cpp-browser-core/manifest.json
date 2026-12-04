@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "llama-cpp",
   "abiVersion": 3,
-  "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+  "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
   "schemaSha256": "780d6eb836342a8a3644796f423e1358c5fb2d09de9bc72430dac22b21e824c4",
   "llamaCommit": "59b716523f1ba73be12a9f0f51eb4c072b7fa523",
   "licenseRoots": [
@@ -1707,8 +1707,8 @@
       "path": "profiles/webgpu-wasm32-asyncify/browser/core.mjs"
     },
     {
-      "bytes": 19783124,
-      "sha256": "42802220973c147d9f71f255dffbdad32c86e51bfbc5e127b1626d05d4263da0",
+      "bytes": 19783379,
+      "sha256": "29607c5945e6c0de1c56cc10d83e88a2b5802fd91eb97cd947f57e1c00b3587a",
       "path": "profiles/webgpu-wasm32-asyncify/browser/core.wasm"
     },
     {
@@ -1742,8 +1742,8 @@
       "path": "profiles/webgpu-wasm32-asyncify/test/core.mjs"
     },
     {
-      "bytes": 20039865,
-      "sha256": "50b9f764c04f3ebce7d21b405b80847b34cbf7c2fb75fc5b69ab01684f354cd8",
+      "bytes": 20040120,
+      "sha256": "f9907a174d0581639036f1495bc5ac38d4ae0c2f56c64ab74005716603869249",
       "path": "profiles/webgpu-wasm32-asyncify/test/core.wasm"
     },
     {
@@ -1777,8 +1777,8 @@
       "path": "profiles/webgpu-wasm32-jspi/browser/core.mjs"
     },
     {
-      "bytes": 11357260,
-      "sha256": "66df4cd233855b9813d3c284e6188a95d006e4e47b07541a5e90e8e434b9c12d",
+      "bytes": 11357485,
+      "sha256": "0c2075a3dc5d56f81cee4231a248b7e230733c2c6fda08fa858d7dfbbdc75ec7",
       "path": "profiles/webgpu-wasm32-jspi/browser/core.wasm"
     },
     {
@@ -1812,8 +1812,8 @@
       "path": "profiles/webgpu-wasm32-jspi/test/core.mjs"
     },
     {
-      "bytes": 11550145,
-      "sha256": "1b0640b6f71f02b36d42ab81a79d38751928b2a656e3d382b2832189cff4298f",
+      "bytes": 11550370,
+      "sha256": "7fa582af5e9e684ca6d537ab1b17ada72f25d8bddb12e341cea6f68b24256e35",
       "path": "profiles/webgpu-wasm32-jspi/test/core.wasm"
     },
     {
@@ -1847,8 +1847,8 @@
       "path": "profiles/webgpu-wasm64-jspi/browser/core.mjs"
     },
     {
-      "bytes": 11749480,
-      "sha256": "6a889c30098b587929f1d03a87659a4fec848445678a835427c97a58a5559a3d",
+      "bytes": 11749717,
+      "sha256": "04caa5b5627e2577fd9eddfc1399c92f8b630c3722db12dfc7ce000da44696e4",
       "path": "profiles/webgpu-wasm64-jspi/browser/core.wasm"
     },
     {
@@ -1882,8 +1882,8 @@
       "path": "profiles/webgpu-wasm64-jspi/test/core.mjs"
     },
     {
-      "bytes": 11946227,
-      "sha256": "1558b3a70e6e663fa4d22f7623fdd15663b60af517cd06dc7fdfb1ee3c58445c",
+      "bytes": 11946464,
+      "sha256": "e9c891a4ae26b1d022ca538508c2c3cc6558221d80bbbb06febaf2c14410a4b8",
       "path": "profiles/webgpu-wasm64-jspi/test/core.wasm"
     },
     {
@@ -1917,8 +1917,8 @@
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/browser/core.mjs"
     },
     {
-      "bytes": 11805326,
-      "sha256": "d9e6ed946db6d0954030919aaeab0c271c7c8e38ad698662e402f5a277ad55bb",
+      "bytes": 11805563,
+      "sha256": "fcc324166cc9bf6e3c63d9d93d64d466dedbb1895cd4bc569d53f22408b2904d",
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/browser/core.wasm"
     },
     {
@@ -1962,8 +1962,8 @@
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/test/core.mjs"
     },
     {
-      "bytes": 12000579,
-      "sha256": "ce68dde73bbb528f12379d2cb90a289b6a90fe8f7291a04cf3eb2e1dea94d4a3",
+      "bytes": 12000816,
+      "sha256": "26782df4de392a0d78db47b9f6484d44616368eb93bd1ad111e8b8672fbd2170",
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/test/core.wasm"
     },
     {
@@ -1999,7 +1999,7 @@
           "runtime": "llama-cpp",
           "profile": "cpu-wasm32",
           "variant": "browser",
-          "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+          "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -2043,7 +2043,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+            "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -2170,8 +2170,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 336159,
-                "sha256": "a438b239b055757a56338a8826f1614cdee47ca9eabee2aac2d80b0c27b9826a"
+                "bytes": 337806,
+                "sha256": "7226fde8891787394019923ade6c6dbdd37ee8d3c227d85e2dadec191043598a"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -2316,6 +2316,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-m.patch": {
                 "bytes": 1789,
                 "sha256": "bc317bf58de0d7b03e6ffbb9d8706ce80d8996c8b157b97e7815795850f6b690"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-row-prefill.patch": {
+                "bytes": 1678,
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-wide-prefill.patch": {
                 "bytes": 1037,
@@ -45144,7 +45148,7 @@
             "-DLCB_ASYNCIFY=OFF",
             "-DLCB_MAXIMUM_MEMORY=4294967296"
           ],
-          "builtAtUnix": 1796384929,
+          "builtAtUnix": 1796386691,
           "buildCache": {
             "identity": "7156eaacd6735e5e1cffff4f79a7987e",
             "compilerWrapper": "ccache"
@@ -45186,7 +45190,7 @@
           "runtime": "llama-cpp",
           "profile": "cpu-wasm32",
           "variant": "test",
-          "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+          "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -45230,7 +45234,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+            "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -45357,8 +45361,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 336159,
-                "sha256": "a438b239b055757a56338a8826f1614cdee47ca9eabee2aac2d80b0c27b9826a"
+                "bytes": 337806,
+                "sha256": "7226fde8891787394019923ade6c6dbdd37ee8d3c227d85e2dadec191043598a"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -45503,6 +45507,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-m.patch": {
                 "bytes": 1789,
                 "sha256": "bc317bf58de0d7b03e6ffbb9d8706ce80d8996c8b157b97e7815795850f6b690"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-row-prefill.patch": {
+                "bytes": 1678,
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-wide-prefill.patch": {
                 "bytes": 1037,
@@ -88331,7 +88339,7 @@
             "-DLCB_ASYNCIFY=OFF",
             "-DLCB_MAXIMUM_MEMORY=4294967296"
           ],
-          "builtAtUnix": 1796384994,
+          "builtAtUnix": 1796386670,
           "buildCache": {
             "identity": "36d3e671901053d9d3df51c373a860fc",
             "compilerWrapper": "ccache"
@@ -88358,7 +88366,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "browser",
-          "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+          "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -88406,7 +88414,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+            "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -88533,8 +88541,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 336159,
-                "sha256": "a438b239b055757a56338a8826f1614cdee47ca9eabee2aac2d80b0c27b9826a"
+                "bytes": 337806,
+                "sha256": "7226fde8891787394019923ade6c6dbdd37ee8d3c227d85e2dadec191043598a"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -88679,6 +88687,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-m.patch": {
                 "bytes": 1789,
                 "sha256": "bc317bf58de0d7b03e6ffbb9d8706ce80d8996c8b157b97e7815795850f6b690"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-row-prefill.patch": {
+                "bytes": 1678,
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-wide-prefill.patch": {
                 "bytes": 1037,
@@ -114608,6 +114620,20 @@
                 ]
               },
               {
+                "file": "ggml-webgpu-bf16-small-row-prefill.patch",
+                "target": "llama-webgpu",
+                "reason": "Reuse guarded packed K64 tiles for full batches of narrow BF16 projections.",
+                "mode": "apply",
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "93c021cee3b1a0d64f93dc598cf520d1f037a925b2a4d56c8e5e4e6f7e1629ea",
+                    "afterSha256": "d3b4fa4f92cc28c755b411a345b3f04bb4bdd24c980e35903610beeea3903613"
+                  }
+                ]
+              },
+              {
                 "file": "ggml-webgpu-iq3s-field-loads.patch",
                 "target": "iq3s",
                 "reason": "iq3s field loads",
@@ -124884,8 +124910,8 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 346933,
-                "sha256": "93c021cee3b1a0d64f93dc598cf520d1f037a925b2a4d56c8e5e4e6f7e1629ea"
+                "bytes": 347047,
+                "sha256": "d3b4fa4f92cc28c755b411a345b3f04bb4bdd24c980e35903610beeea3903613"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -138095,7 +138121,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796385053,
+          "builtAtUnix": 1796386752,
           "buildCache": {
             "identity": "8601efb904b323ebdd54a279943fd31b",
             "compilerWrapper": "ccache"
@@ -138142,7 +138168,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "test",
-          "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+          "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -138190,7 +138216,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+            "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -138317,8 +138343,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 336159,
-                "sha256": "a438b239b055757a56338a8826f1614cdee47ca9eabee2aac2d80b0c27b9826a"
+                "bytes": 337806,
+                "sha256": "7226fde8891787394019923ade6c6dbdd37ee8d3c227d85e2dadec191043598a"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -138463,6 +138489,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-m.patch": {
                 "bytes": 1789,
                 "sha256": "bc317bf58de0d7b03e6ffbb9d8706ce80d8996c8b157b97e7815795850f6b690"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-row-prefill.patch": {
+                "bytes": 1678,
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-wide-prefill.patch": {
                 "bytes": 1037,
@@ -164392,6 +164422,20 @@
                 ]
               },
               {
+                "file": "ggml-webgpu-bf16-small-row-prefill.patch",
+                "target": "llama-webgpu",
+                "reason": "Reuse guarded packed K64 tiles for full batches of narrow BF16 projections.",
+                "mode": "apply",
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "93c021cee3b1a0d64f93dc598cf520d1f037a925b2a4d56c8e5e4e6f7e1629ea",
+                    "afterSha256": "d3b4fa4f92cc28c755b411a345b3f04bb4bdd24c980e35903610beeea3903613"
+                  }
+                ]
+              },
+              {
                 "file": "ggml-webgpu-iq3s-field-loads.patch",
                 "target": "iq3s",
                 "reason": "iq3s field loads",
@@ -174668,8 +174712,8 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 346933,
-                "sha256": "93c021cee3b1a0d64f93dc598cf520d1f037a925b2a4d56c8e5e4e6f7e1629ea"
+                "bytes": 347047,
+                "sha256": "d3b4fa4f92cc28c755b411a345b3f04bb4bdd24c980e35903610beeea3903613"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -187879,7 +187923,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796385068,
+          "builtAtUnix": 1796386817,
           "buildCache": {
             "identity": "c2bce8968ffea7f502d20768d5be2475",
             "compilerWrapper": "ccache"
@@ -187906,7 +187950,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+          "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -187954,7 +187998,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+            "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -188081,8 +188125,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 336159,
-                "sha256": "a438b239b055757a56338a8826f1614cdee47ca9eabee2aac2d80b0c27b9826a"
+                "bytes": 337806,
+                "sha256": "7226fde8891787394019923ade6c6dbdd37ee8d3c227d85e2dadec191043598a"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -188227,6 +188271,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-m.patch": {
                 "bytes": 1789,
                 "sha256": "bc317bf58de0d7b03e6ffbb9d8706ce80d8996c8b157b97e7815795850f6b690"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-row-prefill.patch": {
+                "bytes": 1678,
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-wide-prefill.patch": {
                 "bytes": 1037,
@@ -214156,6 +214204,20 @@
                 ]
               },
               {
+                "file": "ggml-webgpu-bf16-small-row-prefill.patch",
+                "target": "llama-webgpu",
+                "reason": "Reuse guarded packed K64 tiles for full batches of narrow BF16 projections.",
+                "mode": "apply",
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "93c021cee3b1a0d64f93dc598cf520d1f037a925b2a4d56c8e5e4e6f7e1629ea",
+                    "afterSha256": "d3b4fa4f92cc28c755b411a345b3f04bb4bdd24c980e35903610beeea3903613"
+                  }
+                ]
+              },
+              {
                 "file": "ggml-webgpu-iq3s-field-loads.patch",
                 "target": "iq3s",
                 "reason": "iq3s field loads",
@@ -224432,8 +224494,8 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 346933,
-                "sha256": "93c021cee3b1a0d64f93dc598cf520d1f037a925b2a4d56c8e5e4e6f7e1629ea"
+                "bytes": 347047,
+                "sha256": "d3b4fa4f92cc28c755b411a345b3f04bb4bdd24c980e35903610beeea3903613"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -237643,7 +237705,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796384952,
+          "builtAtUnix": 1796386756,
           "buildCache": {
             "identity": "acab81f2e401843b72f47ebecd15eea0",
             "compilerWrapper": "ccache"
@@ -237690,7 +237752,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+          "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -237738,7 +237800,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+            "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -237865,8 +237927,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 336159,
-                "sha256": "a438b239b055757a56338a8826f1614cdee47ca9eabee2aac2d80b0c27b9826a"
+                "bytes": 337806,
+                "sha256": "7226fde8891787394019923ade6c6dbdd37ee8d3c227d85e2dadec191043598a"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -238011,6 +238073,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-m.patch": {
                 "bytes": 1789,
                 "sha256": "bc317bf58de0d7b03e6ffbb9d8706ce80d8996c8b157b97e7815795850f6b690"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-row-prefill.patch": {
+                "bytes": 1678,
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-wide-prefill.patch": {
                 "bytes": 1037,
@@ -263940,6 +264006,20 @@
                 ]
               },
               {
+                "file": "ggml-webgpu-bf16-small-row-prefill.patch",
+                "target": "llama-webgpu",
+                "reason": "Reuse guarded packed K64 tiles for full batches of narrow BF16 projections.",
+                "mode": "apply",
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "93c021cee3b1a0d64f93dc598cf520d1f037a925b2a4d56c8e5e4e6f7e1629ea",
+                    "afterSha256": "d3b4fa4f92cc28c755b411a345b3f04bb4bdd24c980e35903610beeea3903613"
+                  }
+                ]
+              },
+              {
                 "file": "ggml-webgpu-iq3s-field-loads.patch",
                 "target": "iq3s",
                 "reason": "iq3s field loads",
@@ -274216,8 +274296,8 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 346933,
-                "sha256": "93c021cee3b1a0d64f93dc598cf520d1f037a925b2a4d56c8e5e4e6f7e1629ea"
+                "bytes": 347047,
+                "sha256": "d3b4fa4f92cc28c755b411a345b3f04bb4bdd24c980e35903610beeea3903613"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -287427,7 +287507,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796384991,
+          "builtAtUnix": 1796386710,
           "buildCache": {
             "identity": "9c5a79fef05445079b222781d802ab9d",
             "compilerWrapper": "ccache"
@@ -287454,7 +287534,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "browser",
-          "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+          "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -287502,7 +287582,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+            "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -287629,8 +287709,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 336159,
-                "sha256": "a438b239b055757a56338a8826f1614cdee47ca9eabee2aac2d80b0c27b9826a"
+                "bytes": 337806,
+                "sha256": "7226fde8891787394019923ade6c6dbdd37ee8d3c227d85e2dadec191043598a"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -287775,6 +287855,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-m.patch": {
                 "bytes": 1789,
                 "sha256": "bc317bf58de0d7b03e6ffbb9d8706ce80d8996c8b157b97e7815795850f6b690"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-row-prefill.patch": {
+                "bytes": 1678,
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-wide-prefill.patch": {
                 "bytes": 1037,
@@ -313704,6 +313788,20 @@
                 ]
               },
               {
+                "file": "ggml-webgpu-bf16-small-row-prefill.patch",
+                "target": "llama-webgpu",
+                "reason": "Reuse guarded packed K64 tiles for full batches of narrow BF16 projections.",
+                "mode": "apply",
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "93c021cee3b1a0d64f93dc598cf520d1f037a925b2a4d56c8e5e4e6f7e1629ea",
+                    "afterSha256": "d3b4fa4f92cc28c755b411a345b3f04bb4bdd24c980e35903610beeea3903613"
+                  }
+                ]
+              },
+              {
                 "file": "ggml-webgpu-iq3s-field-loads.patch",
                 "target": "iq3s",
                 "reason": "iq3s field loads",
@@ -324009,8 +324107,8 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 346933,
-                "sha256": "93c021cee3b1a0d64f93dc598cf520d1f037a925b2a4d56c8e5e4e6f7e1629ea"
+                "bytes": 347047,
+                "sha256": "d3b4fa4f92cc28c755b411a345b3f04bb4bdd24c980e35903610beeea3903613"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -337228,7 +337326,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796384967,
+          "builtAtUnix": 1796386723,
           "buildCache": {
             "identity": "b781b310f79ce6150d82482033e43b2a",
             "compilerWrapper": "ccache"
@@ -337275,7 +337373,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "test",
-          "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+          "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -337323,7 +337421,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+            "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -337450,8 +337548,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 336159,
-                "sha256": "a438b239b055757a56338a8826f1614cdee47ca9eabee2aac2d80b0c27b9826a"
+                "bytes": 337806,
+                "sha256": "7226fde8891787394019923ade6c6dbdd37ee8d3c227d85e2dadec191043598a"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -337596,6 +337694,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-m.patch": {
                 "bytes": 1789,
                 "sha256": "bc317bf58de0d7b03e6ffbb9d8706ce80d8996c8b157b97e7815795850f6b690"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-row-prefill.patch": {
+                "bytes": 1678,
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-wide-prefill.patch": {
                 "bytes": 1037,
@@ -363525,6 +363627,20 @@
                 ]
               },
               {
+                "file": "ggml-webgpu-bf16-small-row-prefill.patch",
+                "target": "llama-webgpu",
+                "reason": "Reuse guarded packed K64 tiles for full batches of narrow BF16 projections.",
+                "mode": "apply",
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "93c021cee3b1a0d64f93dc598cf520d1f037a925b2a4d56c8e5e4e6f7e1629ea",
+                    "afterSha256": "d3b4fa4f92cc28c755b411a345b3f04bb4bdd24c980e35903610beeea3903613"
+                  }
+                ]
+              },
+              {
                 "file": "ggml-webgpu-iq3s-field-loads.patch",
                 "target": "iq3s",
                 "reason": "iq3s field loads",
@@ -373830,8 +373946,8 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 346933,
-                "sha256": "93c021cee3b1a0d64f93dc598cf520d1f037a925b2a4d56c8e5e4e6f7e1629ea"
+                "bytes": 347047,
+                "sha256": "d3b4fa4f92cc28c755b411a345b3f04bb4bdd24c980e35903610beeea3903613"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -387049,7 +387165,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796385026,
+          "builtAtUnix": 1796386713,
           "buildCache": {
             "identity": "6f38c21111fdd8a7b625fb6830876319",
             "compilerWrapper": "ccache"
@@ -387076,7 +387192,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi-gpu-profile",
           "variant": "browser",
-          "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+          "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -387125,7 +387241,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+            "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -387252,8 +387368,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 336159,
-                "sha256": "a438b239b055757a56338a8826f1614cdee47ca9eabee2aac2d80b0c27b9826a"
+                "bytes": 337806,
+                "sha256": "7226fde8891787394019923ade6c6dbdd37ee8d3c227d85e2dadec191043598a"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -387398,6 +387514,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-m.patch": {
                 "bytes": 1789,
                 "sha256": "bc317bf58de0d7b03e6ffbb9d8706ce80d8996c8b157b97e7815795850f6b690"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-row-prefill.patch": {
+                "bytes": 1678,
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-wide-prefill.patch": {
                 "bytes": 1037,
@@ -413350,6 +413470,20 @@
                 ]
               },
               {
+                "file": "ggml-webgpu-bf16-small-row-prefill.patch",
+                "target": "llama-webgpu",
+                "reason": "Reuse guarded packed K64 tiles for full batches of narrow BF16 projections.",
+                "mode": "apply",
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "f30d0c3905d3280070874fb0cd3b08c388dd7d46e1034d1ac92b778280882762",
+                    "afterSha256": "ba5cdde3a95f08fbb2a2e20c8ce38e24b1261f3abd36a25941108c2fed7f4e0f"
+                  }
+                ]
+              },
+              {
                 "file": "ggml-webgpu-iq3s-field-loads.patch",
                 "target": "iq3s",
                 "reason": "iq3s field loads",
@@ -423667,8 +423801,8 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 349828,
-                "sha256": "f30d0c3905d3280070874fb0cd3b08c388dd7d46e1034d1ac92b778280882762"
+                "bytes": 349942,
+                "sha256": "ba5cdde3a95f08fbb2a2e20c8ce38e24b1261f3abd36a25941108c2fed7f4e0f"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -436894,7 +437028,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796384993,
+          "builtAtUnix": 1796386742,
           "buildCache": {
             "identity": "a1e44d762dc26aca22f7e2be77146379",
             "compilerWrapper": "ccache"
@@ -436941,7 +437075,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi-gpu-profile",
           "variant": "test",
-          "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+          "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -436990,7 +437124,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d7fb76ee5811d696acb67e47fdfa1c39b5477d2c",
+            "sourceCommit": "bbbb2a2ba383cd57239d50733fc0483e935ece5f",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -437117,8 +437251,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 336159,
-                "sha256": "a438b239b055757a56338a8826f1614cdee47ca9eabee2aac2d80b0c27b9826a"
+                "bytes": 337806,
+                "sha256": "7226fde8891787394019923ade6c6dbdd37ee8d3c227d85e2dadec191043598a"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -437263,6 +437397,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-m.patch": {
                 "bytes": 1789,
                 "sha256": "bc317bf58de0d7b03e6ffbb9d8706ce80d8996c8b157b97e7815795850f6b690"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-small-row-prefill.patch": {
+                "bytes": 1678,
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-bf16-wide-prefill.patch": {
                 "bytes": 1037,
@@ -463215,6 +463353,20 @@
                 ]
               },
               {
+                "file": "ggml-webgpu-bf16-small-row-prefill.patch",
+                "target": "llama-webgpu",
+                "reason": "Reuse guarded packed K64 tiles for full batches of narrow BF16 projections.",
+                "mode": "apply",
+                "sha256": "57590e600ae0459d1a0d7f58905d0151bf414c7bf45a27117932deef36d48de9",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "f30d0c3905d3280070874fb0cd3b08c388dd7d46e1034d1ac92b778280882762",
+                    "afterSha256": "ba5cdde3a95f08fbb2a2e20c8ce38e24b1261f3abd36a25941108c2fed7f4e0f"
+                  }
+                ]
+              },
+              {
                 "file": "ggml-webgpu-iq3s-field-loads.patch",
                 "target": "iq3s",
                 "reason": "iq3s field loads",
@@ -473532,8 +473684,8 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 349828,
-                "sha256": "f30d0c3905d3280070874fb0cd3b08c388dd7d46e1034d1ac92b778280882762"
+                "bytes": 349942,
+                "sha256": "ba5cdde3a95f08fbb2a2e20c8ce38e24b1261f3abd36a25941108c2fed7f4e0f"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -486759,7 +486911,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796384945,
+          "builtAtUnix": 1796386742,
           "buildCache": {
             "identity": "ef409d2efc7a3c8629263b5ee5e1e221",
             "compilerWrapper": "ccache"
