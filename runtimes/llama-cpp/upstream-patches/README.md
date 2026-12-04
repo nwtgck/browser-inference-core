@@ -64,6 +64,20 @@ comparisons, when retained by tests, own their reference inputs separately.
   embed. Remove the patch when upstream provides equivalent writes and
   preserves the same graph observations.
 
+## WebGPU decay gate
+
+- **Patch** `ggml-webgpu-add-softplus-mul.patch` combines a short F32 row's
+  addition, softplus and multiplication in one dispatch. The shader uses the
+  existing softplus approximation and preserves the operation order.
+- **Admission** Require one row, checked storage ranges, active operations and
+  exclusive consumers of both intermediates. Exact source reuse is permitted
+  when the result replaces the same row. After scoped pipeline initialization
+  the encoder checks the current graph and binding ranges again.
+- **Validation and removal** The provider tests cover allocated graph
+  intermediates, optional pipeline rejection, and observers. The canonical
+  embed uses the patched unary shader. Remove when upstream implements an
+  equivalent checked fusion.
+
 ## Compact CPU expert routes
 
 - `ggml-cpu-moe-compact-routes.patch` changes the CPU `MUL_MAT_ID` scratch

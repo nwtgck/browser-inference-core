@@ -1,0 +1,306 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-add-softplus-mul.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-add-softplus-mul.hpp
+new file mode 100644
+index 0000000..2f502a1
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-add-softplus-mul.hpp
+@@ -0,0 +1,139 @@
++#pragma once
++
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++
++namespace webgpu_add_softplus_mul {
++
++using namespace webgpu_checked_tensor_binding;
++
++static bool row(const ggml_tensor * tensor, int64_t width) {
++    // Packed beta/alpha projections expose alpha as a single-row view with
++    // larger unused strides. Only the first dimension is addressed here.
++    return tensor && tensor->type == GGML_TYPE_F32 && width > 0 && tensor->ne[0] == width &&
++        tensor->ne[1] == 1 && tensor->ne[2] == 1 && tensor->ne[3] == 1 && tensor->nb[0] == sizeof(float);
++}
++
++static bool same_binding(const binding & a, const binding & b) {
++    return a.buffer.Get() == b.buffer.Get() && a.offset == b.offset &&
++        a.size == b.size && a.element_offset == b.element_offset;
++}
++
++struct dispatch_plan {
++    static constexpr size_t uniform_words = 12;
++    uint32_t wg;
++    bool inplace;
++    std::array<uint32_t, uniform_words> params;
++    std::array<wgpu::BindGroupEntry, 4> entries;
++    uint32_t entry_count;
++};
++
++static std::optional<dispatch_plan> plan(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                       webgpu_fusion_view_sources & views) {
++    constexpr int operations = 3;
++    if (index < 0 || index >= graph.n_nodes || graph.n_nodes - index < operations) { return std::nullopt; }
++    auto * add = graph.nodes[index];
++    auto * softplus = graph.nodes[index + 1];
++    auto * output = graph.nodes[index + 2];
++    if (add->op != GGML_OP_ADD || softplus->op != GGML_OP_UNARY ||
++        ggml_get_unary_op(softplus) != GGML_UNARY_OP_SOFTPLUS || softplus->src[0] != add ||
++        output->op != GGML_OP_MUL || output->src[0] != softplus) { return std::nullopt; }
++    const auto * source = add->src[0];
++    const auto * bias = add->src[1];
++    const auto * multiplier = output->src[1];
++    const int64_t width = add->ne[0];
++    if (!row(source, width) || !row(bias, width) || !row(multiplier, width)) { return std::nullopt; }
++    const ggml_tensor * chain[] = {add, softplus, output};
++    for (const auto * node : chain) {
++        if (node->view_src || node->view_offs || !shape(node, GGML_TYPE_F32, width, 1) ||
++            std::any_of(std::begin(node->src) + (node == softplus ? 1 : 2), std::end(node->src),
++                        [](const ggml_tensor * value) { return value != nullptr; }) ||
++            std::any_of(std::begin(node->op_params) + (node == softplus ? 1 : 0), std::end(node->op_params),
++                        [](int32_t word) { return word != 0; })) { return std::nullopt; }
++    }
++    if (((add->flags | softplus->flags) & GGML_TENSOR_FLAG_INPUT) ||
++        !ggml_can_fuse(&graph, index, {GGML_OP_ADD, GGML_OP_UNARY, GGML_OP_MUL}) ||
++        views.contains(add) || views.contains(softplus) ||
++        views.has_other_elementwise_consumer(add, softplus) ||
++        views.has_other_elementwise_consumer(softplus, output)) { return std::nullopt; }
++
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    const uint32_t wg = width <= 32 ? 32 : 64;
++    if (uint64_t(width) > wg || wg > limits.maxComputeInvocationsPerWorkgroup || wg > limits.maxComputeWorkgroupSizeX ||
++        limits.maxComputeWorkgroupsPerDimension == 0 || limits.maxStorageBuffersPerShaderStage < 3 ||
++        limits.maxBindingsPerBindGroup < 4 || limits.maxUniformBuffersPerShaderStage < 1 ||
++        ctx->param_arena.slot_size > limits.maxUniformBufferBindingSize ||
++        ctx->param_arena.slot_size < dispatch_plan::uniform_words * sizeof(uint32_t)) { return std::nullopt; }
++
++    ctx->shader_lib->require_healthy_device();
++    const ggml_tensor * live[] = {source, bias, multiplier, output};
++    std::array<binding, 4> bindings;
++    std::array<buffer_facts, 6> facts{};
++    const uint64_t bytes = uint64_t(width) * sizeof(float);
++    for (size_t i = 0; i < bindings.size(); ++i) {
++        const auto * root = live[i]->view_src ? live[i]->view_src : live[i];
++        if ((i != 3 && std::find(std::begin(chain), std::end(chain), root) != std::end(chain)) ||
++            !get_binding_for_span(ctx, live[i], bytes, facts, bindings[i])) { return std::nullopt; }
++    }
++    const bool inplace = same_binding(bindings[0], bindings[3]);
++    for (size_t i = 1; i < bindings.size(); ++i) {
++        for (size_t j = 0; j < i; ++j) {
++            if (!(i == 3 && j == 0 && inplace) && bindings_overlap(bindings[i], bindings[j])) { return std::nullopt; }
++        }
++    }
++    // Removing an intermediate write must not change a live input. Exact
++    // reuse of the source is safe only when the output also replaces it.
++    for (const auto * intermediate : {add, softplus}) {
++        binding discarded;
++        if (!intermediate->buffer || intermediate->buffer->usage != GGML_BACKEND_BUFFER_USAGE_COMPUTE ||
++            !get_binding(ctx, intermediate, facts, discarded) ||
++            bindings_overlap(discarded, bindings[1]) || bindings_overlap(discarded, bindings[2]) ||
++            (bindings_overlap(discarded, bindings[0]) && (!inplace || !same_binding(discarded, bindings[0])))) {
++            return std::nullopt;
++        }
++    }
++    const uint32_t storage_count = inplace ? 3 : 4;
++    if (limits.maxStorageBuffersPerShaderStage < storage_count || limits.maxBindingsPerBindGroup < storage_count + 1) {
++        return std::nullopt;
++    }
++    const uint32_t n = uint32_t(width);
++    const std::array<uint32_t, dispatch_plan::uniform_words> params = {
++        n, bindings[0].element_offset, bindings[3].element_offset,
++        1, n, n, n, n, 1, 1, bindings[1].element_offset, bindings[2].element_offset,
++    };
++    std::array<wgpu::BindGroupEntry, 4> entries;
++    uint32_t entry_count = 0;
++    const auto append = [&](const binding & item) {
++        entries[entry_count] = ggml_webgpu_make_bind_group_entry(entry_count, item.buffer, item.offset, item.size);
++        ++entry_count;
++    };
++    append(bindings[0]);
++    if (!inplace) { append(bindings[3]); }
++    append(bindings[1]);
++    append(bindings[2]);
++    return dispatch_plan{wg, inplace, params, std::move(entries), entry_count};
++}
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                             webgpu_fusion_view_sources & views, int & consumed, bool & created) {
++    auto dispatch = plan(ctx, graph, index, views);
++    if (!dispatch) { return std::nullopt; }
++    const uint32_t wg = dispatch->wg;
++    const bool inplace = dispatch->inplace;
++    const auto pipeline = ctx->shader_lib->get_add_softplus_mul_pipeline(wg, inplace, created);
++    // Scoped compilation may yield even on rejection. Do not retain graph
++    // admission or bindings across that callback boundary.
++    if (created) { views.invalidate(); }
++    if (!pipeline.pipeline) { return std::nullopt; }
++    if (created) {
++        dispatch = plan(ctx, graph, index, views);
++        if (!dispatch || dispatch->wg != wg || dispatch->inplace != inplace) {
++            return std::nullopt;
++        }
++    }
++    auto result = ggml_backend_webgpu_build(ctx, pipeline, dispatch->params,
++        std::span<const wgpu::BindGroupEntry>(dispatch->entries.data(), dispatch->entry_count), 1, 1);
++    consumed = 3;
++    return result;
++}
++
++}  // namespace webgpu_add_softplus_mul
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+index a81f8ab..34c581e 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -53,6 +53,11 @@ public:
+     bool has_other_elementwise_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
+         return has_other_consumer(elementwise_consumers_, source, allowed, [](const ggml_tensor * tensor) {
+             const auto * input = tensor->src[0];
++            if (tensor->type == GGML_TYPE_F32 && ggml_is_vector(tensor) &&
++                (tensor->op == GGML_OP_ADD ||
++                 (tensor->op == GGML_OP_UNARY && ggml_get_unary_op(tensor) == GGML_UNARY_OP_SOFTPLUS))) {
++                return true;
++            }
+             if (tensor->op == GGML_OP_PAD || (tensor->op == GGML_OP_ADD && input && input->op == GGML_OP_UNARY &&
+                     ggml_get_unary_op(input) == GGML_UNARY_OP_SIGMOID)) {
+                 return true;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+index 169dbac..7f9f5a6 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2574,8 +2574,9 @@ class ggml_webgpu_shader_lib {
+                        webgpu_pipeline,
+                        ggml_webgpu_rms_norm_mul_pipeline_key_hash>
+         rms_norm_mul_pipelines;
+-    using rms_mul_add_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint64_t, std::hash<uint64_t>>;
+-    std::unique_ptr<rms_mul_add_cache_type> optional_rms_mul_add;
++    using optional_fusion_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint64_t, std::hash<uint64_t>>;
++    std::unique_ptr<optional_fusion_cache_type> optional_rms_mul_add;
++    std::unique_ptr<optional_fusion_cache_type> optional_add_softplus_mul;
+     using hc_post_rms_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, bool, std::hash<bool>>;
+     std::unique_ptr<hc_post_rms_cache_type> optional_hc_post_rms;
+     std::unordered_map<ggml_webgpu_upscale_pipeline_key, webgpu_pipeline, ggml_webgpu_upscale_pipeline_key_hash>
+@@ -5813,6 +5814,32 @@ class ggml_webgpu_shader_lib {
+         return unary_pipelines.emplace(key, std::move(pipeline)).first->second;
+     }
+ 
++    webgpu_pipeline get_add_softplus_mul_pipeline(uint32_t wg_size, bool inplace, bool & created) {
++        created = false;
++        require_healthy_device();
++        GGML_ASSERT(wg_size > 0);
++        const uint64_t key = (uint64_t(wg_size) << 1) | uint32_t(inplace);
++        if (!optional_add_softplus_mul) {
++            optional_add_softplus_mul = std::make_unique<optional_fusion_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_add_softplus_mul->select(key, true,
++                [&] {
++                    created = true;
++                    std::vector<std::string> defines{
++                        "TYPE_F32", "SOFTPLUS", "ADD_SOFTPLUS_MUL", "WG_SIZE=" + std::to_string(wg_size)};
++                    if (inplace) {
++                        defines.push_back("INPLACE");
++                    }
++                    return create_scoped_pipeline(preprocessor.preprocess(wgsl_unary, defines), "decay_gate");
++                },
++                [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional add softplus multiply pipeline is terminal: %s", error.what());
++        }
++    }
++
+     enum class rms_mul_add_output : uint32_t { separate, norm_input, residual };
+ 
+     webgpu_pipeline get_rms_norm_mul_add_pipeline(uint32_t wg_size, rms_mul_add_output output, bool * created = nullptr) {
+@@ -5822,7 +5849,7 @@ class ggml_webgpu_shader_lib {
+         GGML_ASSERT(output <= rms_mul_add_output::residual);
+         const uint64_t key = (uint64_t(wg_size) << 2) | uint32_t(output);
+         if (!optional_rms_mul_add) {
+-            optional_rms_mul_add = std::make_unique<rms_mul_add_cache_type>(
++            optional_rms_mul_add = std::make_unique<optional_fusion_cache_type>(
+                 optional_device->control, optional_device->generation);
+         }
+         try {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+index 973e610..3a4c1a5 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -6804,6 +6804,7 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_fwht_1024(webgpu_context & c
+ }
+ 
+ #include "ggml-webgpu-add-cast-f16.hpp"
++#include "ggml-webgpu-add-softplus-mul.hpp"
+ #include "ggml-webgpu-qsa-ranked.hpp"
+ #include "ggml-webgpu-relative-bias.hpp"
+ #include "ggml-webgpu-router-sort.hpp"
+@@ -6835,6 +6836,10 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
+         if (auto fused = webgpu_iq3s_coacc::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
+             return fused;
+         }
++    } else if (node->op == GGML_OP_ADD) {
++        if (auto fused = webgpu_add_softplus_mul::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
++            return fused;
++        }
+     } else if (node->op == GGML_OP_UNARY && ggml_get_unary_op(node) == GGML_UNARY_OP_SIGMOID) {
+         if (auto fused = webgpu_router_sort::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
+             return fused;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/unary.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/unary.wgsl
+index 7585097..78fe66b 100644
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/unary.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/unary.wgsl
+@@ -11,10 +11,29 @@ var<storage, read_write> src: array<TYPE>;
+ #ifndef INPLACE
+ @group(0) @binding(1)
+ var<storage, read_write> dst: array<TYPE>;
++#ifdef ADD_SOFTPLUS_MUL
++#define BIAS_BINDING 2
++#define MULTIPLIER_BINDING 3
++#define PARAMS_BINDING 4
++#else
+ #define PARAMS_BINDING 2
++#endif
++#else
++#ifdef ADD_SOFTPLUS_MUL
++#define BIAS_BINDING 1
++#define MULTIPLIER_BINDING 2
++#define PARAMS_BINDING 3
+ #else
+ #define PARAMS_BINDING 1
+ #endif
++#endif
++
++#ifdef ADD_SOFTPLUS_MUL
++@group(0) @binding(BIAS_BINDING)
++var<storage, read_write> bias: array<f32>;
++@group(0) @binding(MULTIPLIER_BINDING)
++var<storage, read_write> multiplier: array<f32>;
++#endif
+ 
+ struct Params {
+     ne: u32,            // total number of elements
+@@ -31,6 +50,10 @@ struct Params {
+     ne0: u32,
+     ne1: u32,
+     ne2: u32,
++#ifdef ADD_SOFTPLUS_MUL
++    offset_bias: u32,
++    offset_multiplier: u32,
++#endif
+ #ifdef CLAMP
+     clamp_min: f32,
+     clamp_max: f32,
+@@ -171,8 +194,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>,
+             val > 0.0));
+ #endif
+ #ifdef SOFTPLUS
++#ifdef ADD_SOFTPLUS_MUL
++    let src_f32 = src[params.offset_src + src_idx] + bias[params.offset_bias + flat_i];
++#else
+     let src_f32 = f32(src[params.offset_src + src_idx]);
+-    let res = TYPE(select(log1p(exp(src_f32)), src_f32, src_f32 > 20.0));
++#endif
++    let softplus = TYPE(select(log1p(exp(src_f32)), src_f32, src_f32 > 20.0));
++#ifdef ADD_SOFTPLUS_MUL
++    let res = softplus * multiplier[params.offset_multiplier + flat_i];
++#else
++    let res = softplus;
++#endif
+ #endif
+ #ifdef EXPM1
+     let src_f32 = f32(src[params.offset_src + src_idx]);
