@@ -750,7 +750,9 @@ equivalent leaf check.
   fallback.
 - **Decode:** for these shapes and eight selections, use the existing
   independent matvec on eligible logical SG32 devices. Both one and two
-  weight ranges are supported.
+  weight ranges are supported. The Q6_K down projection uses eight rows
+  per subgroup with two weight ranges and fixed reported subgroup width 32,
+  reusing the same activation values across the larger tile.
 - **Prefill:** for single-range Q4_K with 61 to 128 tokens and eight selections,
   group 64 output rows with transposed half staging. The tile requires 12,560
   bytes of workgroup storage and aligned activations. It uses the existing
@@ -761,8 +763,9 @@ equivalent leaf check.
   precision modes and split Q4_K retain their existing dispatch.
 - **Validation:** both providers exercise checked loader admission, binding
   offsets, independent and cooperative dispatch, the Q4_K tile geometry and
-  fallback. Software WebGPU compares all six expert bank layouts with
-  independent references. Tests of the 64-row tile cover both prefill bounds,
+  fallback. Software WebGPU compares all six expert bank layouts and the
+  split Q6_K eight-row tile with independent references. Tests of the 64-row
+  prefill tile cover both token bounds,
   full E256/T128 output parity and single-range timing comparisons at 61, 80
   and 128 tokens. The Q5_K and Q6_K down fixtures also cover two weight
   bindings at E256/T128, activation alignment and the shared-memory limit.

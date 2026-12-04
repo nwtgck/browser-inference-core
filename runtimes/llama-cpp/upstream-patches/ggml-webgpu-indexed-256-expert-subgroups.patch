@@ -27,3 +27,16 @@
      }
      if (a->type == GGML_TYPE_IQ3_S) {
          return (sg == 16 || sg == 32 || sg == 64) &&
+@@ -5538,7 +5538,11 @@
+                 context.src0->ne[1] == 2560 && !key.extra_weight_bindings;
+             const bool q5_packet = key.src0_type == GGML_TYPE_Q5_1 &&
+                 context.indexed_prefix_bytes[1] % 16 == 0 && context.src1->nb[1] % 16 == 0;
+-            if (short_down && (key.src0_type == GGML_TYPE_IQ4_NL || q5_packet)) {
++            // Two Q6_K blocks fill one logical subgroup for this down projection.
++            const bool split_q6_down = key.src0_type == GGML_TYPE_Q6_K && key.extra_weight_bindings == 1 &&
++                key.subgroup_size == 32 && context.min_subgroup_size == 32 &&
++                ggml_webgpu_indexed_256_expert_input_rows(context.src0) == 8;
++            if (split_q6_down || (short_down && (key.src0_type == GGML_TYPE_IQ4_NL || q5_packet))) {
+                 key.tile_m = 8;
+             }
+         } else if (key.src0_type == GGML_TYPE_Q2_0) {

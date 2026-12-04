@@ -2248,7 +2248,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-indexed-256-expert-subgroups.patch',
     target: 'llama-webgpu',
-    reason: 'Use independent subgroup decode for the checked expert projections with one or two bindings.',
+    reason: 'Use independent subgroup decode for checked expert projections and reuse activations across split Q6_K rows.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },

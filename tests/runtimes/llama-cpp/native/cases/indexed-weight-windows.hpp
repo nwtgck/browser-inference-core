@@ -225,7 +225,13 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
         } else {
             BICORE_CHECK(shader.name.find(subgroups ? "_sg_reduce" : "_wg_reduce") != std::string::npos);
         }
-        const uint32_t rows_per_group = independent_width ? 4 * (128 / independent_width) : 4;
+        const bool q6_down_r8 = shape.type == GGML_TYPE_Q6_K && independent_width == 32 &&
+            caps.min_subgroup_size == 32;
+        if (shape.type == GGML_TYPE_Q6_K) {
+            BICORE_CHECK((shader.name.find("_r8") != std::string::npos) == q6_down_r8);
+        }
+        const uint32_t rows_per_subgroup = q6_down_r8 ? 8 : 4;
+        const uint32_t rows_per_group = independent_width ? rows_per_subgroup * (128 / independent_width) : 4;
         BICORE_CHECK(main_dispatch.x == CEIL_DIV(shape.m, rows_per_group) * shape.selected);
         if (shape.experts == 256) {
             const auto split_pipeline = main_dispatch.pipeline;
@@ -235,10 +241,14 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
             BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
             ggml_backend_synchronize(&gpu.backend);
             BICORE_CHECK(commands.dispatches.size() == 1 && commands.dispatches.front().pipeline != split_pipeline);
-            BICORE_CHECK(commands.dispatches.front().x == CEIL_DIV(shape.m, rows_per_group) * shape.selected);
+            const uint32_t unsplit_rows_per_group = independent_width ? 4 * (128 / independent_width) : 4;
+            BICORE_CHECK(commands.dispatches.front().x == CEIL_DIV(shape.m, unsplit_rows_per_group) * shape.selected);
             const auto & unsplit = gpu.context->bind_group_cache.slots.front();
             BICORE_CHECK(unsplit.bindings.size() == 5 && unsplit.bindings.front().size == plan->total());
             BICORE_CHECK((unsplit.pipeline.Get()->name.find("_independent_sg32") != std::string::npos) == independent);
+            if (shape.type == GGML_TYPE_Q6_K) {
+                BICORE_CHECK(unsplit.pipeline.Get()->name.find("_r8") == std::string::npos);
+            }
         }
     } else if (shape.type == GGML_TYPE_Q4_0 && shape.k == 2816 && tokens == 128) {
         BICORE_CHECK(shader.name.find("_tk64_tm8") != std::string::npos);
