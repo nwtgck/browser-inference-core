@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 8,
-  "schemaSha256": "02c17c46ded4973236f764f74f25c86bee65b115c39509de94ebac0861c809fe",
+  "schemaSha256": "e61009d7c2da2b76ad7551b821c0d8215a4cbb9a5adf8a419ad828e47bef96ab",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -39564,9 +39564,22 @@
           }
         },
         {
+          "name": "qsa_compact_pool",
+          "cType": "bool",
+          "id": 35,
+          "offset": 150,
+          "size": 1,
+          "kind": "boolean",
+          "abiType": {
+            "kind": "integer",
+            "bits": 8,
+            "signed": false
+          }
+        },
+        {
           "name": "samplers",
           "cType": "struct llama_sampler_seq_config *",
-          "id": 35,
+          "id": 36,
           "offset": 152,
           "size": 8,
           "kind": "pointer",
@@ -39578,7 +39591,7 @@
         {
           "name": "n_samplers",
           "cType": "size_t",
-          "id": 36,
+          "id": 37,
           "offset": 160,
           "size": 8,
           "kind": "u64",
@@ -39592,7 +39605,7 @@
         {
           "name": "ctx_other",
           "cType": "struct llama_context *",
-          "id": 37,
+          "id": 38,
           "offset": 168,
           "size": 8,
           "kind": "pointer",
@@ -87640,6 +87653,10 @@
             "name": "bool"
           },
           "kv_unified": {
+            "kind": "builtin",
+            "name": "bool"
+          },
+          "qsa_compact_pool": {
             "kind": "builtin",
             "name": "bool"
           },

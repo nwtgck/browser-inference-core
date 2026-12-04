@@ -1606,6 +1606,7 @@ interface NativeRecords {
       "op_offload": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
       "swa_full": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
       "kv_unified": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
+      "qsa_compact_pool": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
       "samplers": { read: NullablePtr<CLlamaSamplerSeqConfig>; write: PointerArgument<CLlamaSamplerSeqConfig>; address: Ptr<CPointer<CLlamaSamplerSeqConfig>>; readonlyAddress: Ptr<CQualified<CPointer<CLlamaSamplerSeqConfig>, "const">> };
       "n_samplers": { read: CNumber<bigint>; write: CNumber<bigint>; address: Ptr<CULong>; readonlyAddress: Ptr<CQualified<CULong, "const">> };
       "ctx_other": { read: NullablePtr<CLlamaContext>; write: PointerArgument<CLlamaContext>; address: Ptr<CPointer<CLlamaContext>>; readonlyAddress: Ptr<CQualified<CPointer<CLlamaContext>, "const">> };

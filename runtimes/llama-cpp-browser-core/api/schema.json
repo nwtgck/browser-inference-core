@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "780d6eb836342a8a3644796f423e1358c5fb2d09de9bc72430dac22b21e824c4",
+  "schemaSha256": "3879c7c29abd73d624fb917b083e267f0c60530f4d7c585ddf18a5e4cd38abc4",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -39564,6 +39564,19 @@
           "size": 1
         },
         {
+          "name": "qsa_compact_pool",
+          "cType": "bool",
+          "kind": "boolean",
+          "abiType": {
+            "kind": "integer",
+            "bits": 8,
+            "signed": false
+          },
+          "id": 35,
+          "offset": 122,
+          "size": 1
+        },
+        {
           "name": "samplers",
           "cType": "struct llama_sampler_seq_config *",
           "kind": "pointer",
@@ -39571,7 +39584,7 @@
             "kind": "pointer",
             "bits": 32
           },
-          "id": 35,
+          "id": 36,
           "offset": 124,
           "size": 4
         },
@@ -39585,7 +39598,7 @@
             "signed": false,
             "pointerSized": true
           },
-          "id": 36,
+          "id": 37,
           "offset": 128,
           "size": 4
         },
@@ -39597,7 +39610,7 @@
             "kind": "pointer",
             "bits": 32
           },
-          "id": 37,
+          "id": 38,
           "offset": 132,
           "size": 4
         }
@@ -87107,6 +87120,10 @@
             "name": "bool",
             "kind": "builtin"
           },
+          "qsa_compact_pool": {
+            "name": "bool",
+            "kind": "builtin"
+          },
           "samplers": {
             "kind": "pointer",
             "target": {
@@ -93120,12 +93137,12 @@
     }
   },
   "targets": {
-    "7f1f5319ff0a844d8e6f6cb9b277cd2524573adac75020b2e9d7985f627463c4": {
+    "70565e52d9717da5958fc309836429e936e4a9bc9988ea0fd7ad39342fd16672": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 4,
-      "schemaSha256": "7f1f5319ff0a844d8e6f6cb9b277cd2524573adac75020b2e9d7985f627463c4",
+      "schemaSha256": "70565e52d9717da5958fc309836429e936e4a9bc9988ea0fd7ad39342fd16672",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -132686,6 +132703,19 @@
               "size": 1
             },
             {
+              "name": "qsa_compact_pool",
+              "cType": "bool",
+              "kind": "boolean",
+              "abiType": {
+                "kind": "integer",
+                "bits": 8,
+                "signed": false
+              },
+              "id": 35,
+              "offset": 122,
+              "size": 1
+            },
+            {
               "name": "samplers",
               "cType": "struct llama_sampler_seq_config *",
               "kind": "pointer",
@@ -132693,7 +132723,7 @@
                 "kind": "pointer",
                 "bits": 32
               },
-              "id": 35,
+              "id": 36,
               "offset": 124,
               "size": 4
             },
@@ -132707,7 +132737,7 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 36,
+              "id": 37,
               "offset": 128,
               "size": 4
             },
@@ -132719,7 +132749,7 @@
                 "kind": "pointer",
                 "bits": 32
               },
-              "id": 37,
+              "id": 38,
               "offset": 132,
               "size": 4
             }
@@ -180229,6 +180259,10 @@
                 "name": "bool",
                 "kind": "builtin"
               },
+              "qsa_compact_pool": {
+                "name": "bool",
+                "kind": "builtin"
+              },
               "samplers": {
                 "kind": "pointer",
                 "target": {
@@ -186242,12 +186276,12 @@
         }
       }
     },
-    "bf70898579c1a95fe70a988653f077a1f5c6cd2420c734ad0f17370cd29c83f1": {
+    "fd01fd50b12eedacec8ab869a4c362fa44a0ee33eda4bf355777013c6c7079fd": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "bf70898579c1a95fe70a988653f077a1f5c6cd2420c734ad0f17370cd29c83f1",
+      "schemaSha256": "fd01fd50b12eedacec8ab869a4c362fa44a0ee33eda4bf355777013c6c7079fd",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -225808,6 +225842,19 @@
               "size": 1
             },
             {
+              "name": "qsa_compact_pool",
+              "cType": "bool",
+              "kind": "boolean",
+              "abiType": {
+                "kind": "integer",
+                "bits": 8,
+                "signed": false
+              },
+              "id": 35,
+              "offset": 150,
+              "size": 1
+            },
+            {
               "name": "samplers",
               "cType": "struct llama_sampler_seq_config *",
               "kind": "pointer",
@@ -225815,7 +225862,7 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 35,
+              "id": 36,
               "offset": 152,
               "size": 8
             },
@@ -225829,7 +225876,7 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 36,
+              "id": 37,
               "offset": 160,
               "size": 8
             },
@@ -225841,7 +225888,7 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 37,
+              "id": 38,
               "offset": 168,
               "size": 8
             }
@@ -273351,6 +273398,10 @@
                 "name": "bool",
                 "kind": "builtin"
               },
+              "qsa_compact_pool": {
+                "name": "bool",
+                "kind": "builtin"
+              },
               "samplers": {
                 "kind": "pointer",
                 "target": {
@@ -279364,12 +279415,12 @@
         }
       }
     },
-    "02c17c46ded4973236f764f74f25c86bee65b115c39509de94ebac0861c809fe": {
+    "e61009d7c2da2b76ad7551b821c0d8215a4cbb9a5adf8a419ad828e47bef96ab": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "02c17c46ded4973236f764f74f25c86bee65b115c39509de94ebac0861c809fe",
+      "schemaSha256": "e61009d7c2da2b76ad7551b821c0d8215a4cbb9a5adf8a419ad828e47bef96ab",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -318930,6 +318981,19 @@
               "size": 1
             },
             {
+              "name": "qsa_compact_pool",
+              "cType": "bool",
+              "kind": "boolean",
+              "abiType": {
+                "kind": "integer",
+                "bits": 8,
+                "signed": false
+              },
+              "id": 35,
+              "offset": 150,
+              "size": 1
+            },
+            {
               "name": "samplers",
               "cType": "struct llama_sampler_seq_config *",
               "kind": "pointer",
@@ -318937,7 +319001,7 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 35,
+              "id": 36,
               "offset": 152,
               "size": 8
             },
@@ -318951,7 +319015,7 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 36,
+              "id": 37,
               "offset": 160,
               "size": 8
             },
@@ -318963,7 +319027,7 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 37,
+              "id": 38,
               "offset": 168,
               "size": 8
             }
@@ -367006,6 +367070,10 @@
                 "kind": "builtin"
               },
               "kv_unified": {
+                "name": "bool",
+                "kind": "builtin"
+              },
+              "qsa_compact_pool": {
                 "name": "bool",
                 "kind": "builtin"
               },
