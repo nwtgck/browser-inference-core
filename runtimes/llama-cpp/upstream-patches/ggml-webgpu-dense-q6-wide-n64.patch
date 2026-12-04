@@ -1,0 +1,83 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -142,6 +142,7 @@
+     uint64_t    max_storage_binding_bytes = 0;
+     bool        supports_q2_paired_prefill = false;
+     bool        supports_q2_paired_m128 = false;
++    bool        supports_q6_paired_n64 = false;
+     bool        supports_iq4_xs_paired_prefill = false;
+     bool        f32_shared_weight_row = false;
+     bool        dense_row_windows = false;
+@@ -2017,7 +2018,7 @@
+     enum class quant_shared_mode : uint32_t {
+         scalar, half_pairs, half_pairs_n8, half_pairs_n24,
+         half_pairs_m8, half_pairs_m8_partial_n, half_pairs_m8_n8, half_pairs_m8_n16, half_pairs_m16,
+-        half_pairs_q2_m128,
++        half_pairs_q2_m128, half_pairs_m8_n64,
+         half_pairs_iq4_xs_m8_k4,
+     };
+     quant_shared_mode shared_mode = quant_shared_mode::scalar;
+@@ -4714,6 +4715,12 @@
+             }
+         }
+ 
++        // Reuse a single packed-weight panel across 64 columns while keeping
++        // 8 x 4 accumulators per invocation.
++        if (key.shared_mode == shared_mode::half_pairs_m8 && context.supports_q6_paired_n64) {
++            key.shared_mode = shared_mode::half_pairs_m8_n64;
++        }
++
+         // Keep the paired-half m8 geometry and activation tail behavior.
+         key.dense_q4_shared_k4 = key.shared_mode == shared_mode::half_pairs_m8 &&
+             ((key.src0_type == GGML_TYPE_Q4_K && k == 6656 && m == 19968 && n >= 32) ||
+@@ -4754,7 +4761,8 @@
+                                                 key.shared_mode == shared_mode::half_pairs_n24 ? 3u : 0u;
+         const bool q2_m128 = key.shared_mode == shared_mode::half_pairs_q2_m128;
+         const bool iq4_xs_m8_k4 = key.shared_mode == shared_mode::half_pairs_iq4_xs_m8_k4;
+-        const bool wide_m = q2_m128 || iq4_xs_m8_k4 || key.shared_mode == shared_mode::half_pairs_m8 ||
++        const bool wide_n = key.shared_mode == shared_mode::half_pairs_m8_n64;
++        const bool wide_m = wide_n || q2_m128 || iq4_xs_m8_k4 || key.shared_mode == shared_mode::half_pairs_m8 ||
+                             key.shared_mode == shared_mode::half_pairs_m8_partial_n ||
+                             key.shared_mode == shared_mode::half_pairs_m8_n8 ||
+                             key.shared_mode == shared_mode::half_pairs_m8_n16;
+@@ -4767,7 +4775,7 @@
+                                 WEBGPU_MUL_MAT_TILE_N;
+         const uint32_t wg_m   = q2_m128 ? WEBGPU_MUL_MAT_Q2_M128_WG_M :
+                                 key.small_m_tile ? 1u : WEBGPU_MUL_MAT_WG_SIZE_M;
+-        const uint32_t wg_n   = key.small_m_tile ? 32u : WEBGPU_MUL_MAT_WG_SIZE_N;
++        const uint32_t wg_n   = wide_n ? 16u : key.small_m_tile ? 32u : WEBGPU_MUL_MAT_WG_SIZE_N;
+         const char * shader_src = key.use_subgroup_matrix ? wgsl_mul_mat_subgroup_matrix : wgsl_mul_mat_reg_tile;
+         if (key.shared_mode != shared_mode::scalar) {
+             shader_src = wgsl_mul_mat_reg_tile_half_pairs;
+@@ -4931,6 +4939,9 @@
+         }
+         if (q2_m128) {
+             variant += "_wg128";
++        }
++        if (wide_n) {
++            variant += "_n64";
+         }
+         if (key.shared_mode == shared_mode::half_pairs_m8_partial_n || short_columns_per_lane) {
+             defines.push_back("PAIRED_PARTIAL_N_TILE");
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2523,6 +2523,19 @@
+                 !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst);
+         }
+         const auto & limits = ctx->global_ctx->capabilities.limits;
++        shader_lib_ctx.supports_q6_paired_n64 =
++            src0->type == GGML_TYPE_Q6_K &&
++            src0->ne[0] == 2048 && src0->ne[1] == 12288 && dst->ne[0] == 12288 && dst->ne[1] == 128 &&
++            src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
++            src1->ne[0] == 2048 && src1->ne[1] == 128 &&
++            ggml_is_matrix(src0) && ggml_is_matrix(src1) && ggml_is_matrix(dst) &&
++            ggml_is_contiguous(src0) && ggml_is_contiguous(src1) && ggml_is_contiguous(dst) &&
++            limits.maxComputeInvocationsPerWorkgroup >= 128 && limits.maxComputeWorkgroupSizeX >= 128 &&
++            limits.maxComputeWorkgroupStorageSize >= 8192 &&
++            ggml_prec_get_acc(dst) == GGML_PREC_UNDEFINED && ggml_prec_get_src(dst, 1) == GGML_PREC_UNDEFINED &&
++            !ggml_get_src_scale(dst, 0) && !ggml_get_src_scale(dst, 1) && !src_overlap &&
++            !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, dst) &&
++            !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst);
+         const bool one_f32_row = src0->type == GGML_TYPE_F32 && src0->ne[0] == 2048 && src0->ne[1] == 1 &&
+             dst->ne[0] == 1 && dst->ne[1] >= 32 && dst->ne[1] <= 128 && dst->ne[2] == 1 && dst->ne[3] == 1;
+         if (one_f32_row && src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 && vec4_aligned &&

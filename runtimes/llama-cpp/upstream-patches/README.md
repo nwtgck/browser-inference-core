@@ -3909,6 +3909,24 @@ when the upstream kernel provides an equivalent column layout.
   compared against an independent CPU dot product and timed with Dawn
   and llvmpipe. Remove the selector when upstream covers this layout.
 
+## Wide Q6_K prefill with paired shared loads
+
+- **Patch** `ggml-webgpu-dense-q6-wide-n64.patch` against llama.cpp b12973, in normal
+  and GPU profile WebGPU builds.
+- **Scope** Use a 64-row, 64-column tile for contiguous, single-matrix
+  Q6_K K2048/M12288/N128 projections with F32 activation and output.
+  The ordinary 32-column tile remains available. The provider requires
+  default precision, no external scales or overlapping bindings,
+  128 workgroup invocations on the X axis, and 8 KiB of workgroup storage.
+- **Contract** Stage packed weights once across 64 columns, retaining half
+  staging and F32 accumulation in K order. Reuse the original three storage
+  bindings and uniform. This tile belongs to the paired-half register path.
+- **Validation and removal** The native provider checks the cache entry,
+  workgroup geometry, binding sizes and offsets, and fallback boundaries.
+  Software WebGPU replay checks full output bits and an independent dot
+  product with packed GGUF weights. Physical-device timing is unverified.
+  Remove when upstream selects an equivalent tile for this layout.
+
 ## Short Q6_K prefill with paired shared loads
 
 - **Patch** `ggml-webgpu-q6-short-prefill.patch` against llama.cpp
