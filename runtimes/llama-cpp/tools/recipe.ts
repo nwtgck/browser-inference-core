@@ -2546,6 +2546,18 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-qsa-direct-short-batch.patch',
+    target: 'llama-webgpu',
+    reason: 'Read the pooled F16 keys once across two to four queries while preserving the single-token subgroup dot product.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-dense-qk-projection-n128.patch',
     target: 'llama-webgpu',
     reason: 'Share each packed Q4_K or Q6_K weight panel across the full 128-column projection.',
@@ -2884,7 +2896,7 @@ export const modelPatches = {
   qsaDirectIndexerOrder: {
     file: 'qwen4exp-qsa-direct-indexer-order.patch',
     target: 'llama',
-    reason: 'Schedule the weight fill before the long single-token ranked QSA gather and scorer.',
+    reason: 'Schedule the ranked QSA weight fill for single-token decode and mark short rollback-capable verification.',
     files: ['src/models/qwen4exp.cpp'],
   },
   qsaStockTiesMaskOnly: {

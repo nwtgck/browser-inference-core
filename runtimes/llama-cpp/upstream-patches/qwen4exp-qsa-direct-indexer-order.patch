@@ -1,14 +1,23 @@
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
-index 334788f..bbc9ece 100644
+index eae40d5..3e6e52d 100644
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
-@@ -1039,6 +1039,10 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
+@@ -1039,6 +1039,19 @@
                  for (auto * node : {pooled_rows, score->src[2], score, top_k}) {
                      ggml_backend_sched_set_tensor_backend(sched, node, ranked_backend);
                  }
-+                if (n_tokens == 1 && n_pool >= 4096 && pooled_rows->src[0]->type == GGML_TYPE_F16) {
-+                    // Keep the weight fill ahead of the adjacent gather, reshape and scorer.
-+                    ggml_build_forward_expand(gf, score->src[2]);
++                // Verification compares with sequential decode, so it uses
++                // the single-token subgroup dot product for each query.
++                const bool short_verification = n_tokens > 1 && n_tokens <= 4 &&
++                    ubatch.token && !ubatch.embd && !cparams.embeddings &&
++                    ubatch.n_seqs == 1 && ubatch.n_seqs_unq == 1 && n_outputs == n_tokens &&
++                    cparams.n_rs_seq >= uint32_t(n_tokens - 1);
++                if (n_pool >= 4096 && pooled_rows->src[0]->type == GGML_TYPE_F16) {
++                    score->op_params[2] = short_verification;
++                    if (n_tokens == 1) {
++                        // Keep the weight fill ahead of the adjacent gather, reshape and scorer.
++                        ggml_build_forward_expand(gf, score->src[2]);
++                    }
 +                }
              } else {
                  score->op_params[0] = 0;

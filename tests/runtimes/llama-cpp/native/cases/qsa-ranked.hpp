@@ -53,9 +53,10 @@ static void admission() {
 
 static void export_shaders(const std::filesystem::path & output) {
     auto ctx = recording_context();
-    for (bool direct : {false, true}) {
+    using Indexer = webgpu_qsa_subgroup_indexer;
+    for (const auto variant : {Indexer::gathered, Indexer::direct, Indexer::direct_short_batch}) {
         bool created = false;
-        const auto pipeline = ctx->shader_lib->get_qsa_ranked_subgroup_indexer_pipeline(direct, created);
+        const auto pipeline = ctx->shader_lib->get_qsa_ranked_subgroup_indexer_pipeline(variant, created);
         BICORE_CHECK(created && pipeline.pipeline);
         std::ofstream shader(output / (pipeline.name + ".wgsl"));
         BICORE_CHECK(bool(shader << pipeline.pipeline.Get()->code));

@@ -739,6 +739,7 @@ equivalent leaf check.
   `ggml-webgpu-qsa-ranked-subgroup8.patch`, `ggml-webgpu-qsa-radix-topk.patch`,
   `qwen4exp-ranked-qsa-webgpu-placement.patch`,
   `ggml-webgpu-qsa-direct-indexer.patch`,
+  `ggml-webgpu-qsa-direct-short-batch.patch`,
   `qwen4exp-qsa-direct-indexer-order.patch`,
   `ggml-webgpu-qsa-stock-ties.patch` and
   `qwen4exp-qsa-stock-ties-mask-only.patch`.
@@ -759,10 +760,18 @@ equivalent leaf check.
   subgroup feature, WGSL subgroup ID, and an advertised width of 16 or 32.
   Its portable alternative uses the same bindings. Both WebGPU providers
   compile the same shader sources.
-- **Direct cache reads:** at 4096 or more pools the single-token subgroup scorer
-  can read the F16 cache through the gather's I32 row indices. The cache view
-  has 128 elements per pooled key, with a 256-byte offset and 512-byte stride.
-  The model places the existing weight fill ahead of the three-node fusion.
+- **Direct cache reads:** at 4096 or more pools the subgroup scorer can read
+  the F16 cache through the gather's I32 row indices for single-token decode
+  and for single-sequence batches of two to four text tokens that request
+  every logits row and have enough recurrent rollback capacity. A batch
+  with this shape can use the kernel regardless of which caller built it.
+  The kernel shares one key load across its queries and uses the single-token
+  subgroup dot product for each query. Prefill with just the final logits row
+  uses the portable scorer's fixed logical-32 reduction. Each cache row view has
+  128 elements. Its byte offset and stride are 256 and 512 for the legacy
+  layout, or 0 and 256 for the compact layout. Single-token decode places
+  the weight fill ahead of the fusion. Short batches keep the original graph
+  and encode the intervening fill before direct scoring.
   Other readers, invalid or overlapping bindings, and rejected optional
   pipelines keep the ordinary gather and scorer. The scheduler can still
   reserve the gather tensor's storage.

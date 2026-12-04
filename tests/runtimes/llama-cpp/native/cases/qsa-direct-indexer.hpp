@@ -7,32 +7,36 @@ enum class Test {
     missing_layout_marker,
     wrong_layout_marker,
     below_threshold,
-    prefill,
+    ordinary_prefill,
     interposed_fill,
     exposed_gather,
     external_view,
     cold_reader,
+    cold_marker_removed,
     binding_alias,
+    fill_cache_alias,
+    offset_fill,
     insufficient_bindings,
     unsupported_subgroups,
     rejected
 };
 
-static void run(Test test, bool compact) {
-    constexpr std::string_view direct_label = "qsa_ranked_indexer_subgroup8_direct_f16";
+static void run(Test test, bool compact, int64_t tokens = 1) {
+    const std::string_view direct_label = tokens == 1 ? "qsa_ranked_indexer_subgroup8_direct_f16"
+                                                      : "qsa_ranked_indexer_subgroup8_direct_f16_short_batch";
     constexpr int64_t width = 128;
     const int64_t rows = compact ? 8226 : 8192;
     const int64_t pitch = compact ? width : 2 * width;
     const size_t pooled_offset = compact ? 0 : width * sizeof(ggml_fp16_t);
     // Padded candidates carry row IDs, so the candidate count can exceed the table height.
     const int64_t pools = test == Test::below_threshold ? 4032 : (compact ? 8256 : 4096);
-    const int64_t tokens = test == Test::prefill ? 2 : 1;
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     auto & caps = gpu.context->global_ctx->capabilities;
     caps.supports_qsa_indexer_subgroups = test != Test::unsupported_subgroups;
     caps.limits.maxBufferSize = caps.limits.maxStorageBufferBindingSize = 16 * 1024 * 1024;
     caps.limits.maxStorageBuffersPerShaderStage = test == Test::insufficient_bindings ? 5 : 6;
     caps.limits.minStorageBufferOffsetAlignment = 512;
+    caps.limits.maxComputeWorkgroupsPerDimension = 256;
     gpu.type.iface.get_max_size = [](ggml_backend_buffer_type_t) -> size_t { return 16 * 1024 * 1024; };
     gpu.type.iface.get_alignment = [](ggml_backend_buffer_type_t) -> size_t { return 512; };
     transfer_cases::Memory persistent(ggml_init({64 * 1024, nullptr, true}), ggml_free);
@@ -52,8 +56,9 @@ static void run(Test test, bool compact) {
     auto * mem = scratch.get();
     auto * graph = ggml_new_graph_custom(mem, 64, false);
     auto * weights = ggml_fill(mem, ggml_new_tensor_2d(mem, GGML_TYPE_F32, 4, tokens), 1.0f / sqrtf(float(width)));
-    if (test != Test::interposed_fill) {
-        // Production Qwen4 long single-token placement expands this dependency first.
+    const bool early_fill = tokens == 1 && test != Test::interposed_fill;
+    if (early_fill) {
+        // Production single-token placement expands this dependency first.
         ggml_build_forward_expand(graph, weights);
     }
     auto * pooled = ggml_view_2d(mem, cache, width, rows, cache->nb[1], pooled_offset);
@@ -67,12 +72,18 @@ static void run(Test test, bool compact) {
     if ((compact && test != Test::missing_layout_marker) || test == Test::wrong_layout_marker) {
         score->op_params[1] = 0x51534150;
     }
+    if (tokens > 1 && test != Test::ordinary_prefill) {
+        score->op_params[2] = 1;
+    }
     ggml_set_output(score);
     ggml_build_forward_expand(graph, score);
     const int end = graph->n_nodes;
-    if (test != Test::interposed_fill) {
+    if (early_fill) {
         BICORE_CHECK(graph->nodes[end - 3] == gather && graph->nodes[end - 2] == gathered &&
                      graph->nodes[end - 1] == score);
+    } else {
+        BICORE_CHECK(graph->nodes[end - 4] == gather && graph->nodes[end - 3] == gathered &&
+                     graph->nodes[end - 2] == weights && graph->nodes[end - 1] == score);
     }
     ggml_tensor * late_reader = nullptr;
     if (test == Test::external_view) {
@@ -95,10 +106,16 @@ static void run(Test test, bool compact) {
         score->buffer = cache->buffer;
         score->data = cache->data;
     }
+    if (test == Test::fill_cache_alias) {
+        weights->buffer = cache->buffer;
+        weights->data = cache->data;
+    }
+    const uint32_t weight_offset = test == Test::offset_fill ? 4 : 0;
+    weights->data = static_cast<char *>(weights->data) + weight_offset * sizeof(float);
 
     unsigned attempts = 0;
     bool stock_gather = false;
-    const bool fused = test == Test::direct;
+    const bool fused = (test == Test::direct || test == Test::offset_fill) && tokens <= 4;
     commands = {};
     resources.before_compute_pipeline_create = [&](const std::string & name) {
         stock_gather |= name.starts_with("get_rows_f16");
@@ -106,13 +123,24 @@ static void run(Test test, bool compact) {
             ++attempts;
             if (test == Test::rejected) {
                 inject = WGPUErrorType_Validation;
+            } else if (test == Test::cold_marker_removed) {
+                on_wait_once = [&] { score->op_params[2] = 0; };
             } else if (late_reader) {
                 on_wait_once = [&] { late_reader->src[0] = gather; };
             }
         }
     };
     unsigned direct_dispatches = 0;
+    unsigned checked_fills = 0;
     commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+        if (test == Test::offset_fill && group.bindings.size() == 2) {
+            const auto & uniform = group.bindings[1];
+            uint32_t fill_element_offset;
+            std::memcpy(&fill_element_offset, uniform.buffer->bytes.data() + uniform.offset + sizeof(uint32_t),
+                        sizeof(fill_element_offset));
+            BICORE_CHECK(fill_element_offset == weight_offset);
+            ++checked_fills;
+        }
         if (group.bindings.size() != 7 || group.bindings[1].buffer != ggml_webgpu_tensor_buf(cache).Get()) {
             return;
         }
@@ -124,11 +152,11 @@ static void run(Test test, bool compact) {
         BICORE_CHECK(uniform.binding == 6);
         const std::array<uint32_t, 10> expected{0,
                                                 uint32_t(pooled_offset / sizeof(ggml_fp16_t)),
-                                                0,
+                                                weight_offset,
                                                 0,
                                                 0,
                                                 uint32_t(pools),
-                                                1,
+                                                uint32_t(tokens),
                                                 0,
                                                 uint32_t(pitch),
                                                 uint32_t(rows)};
@@ -141,19 +169,31 @@ static void run(Test test, bool compact) {
     for (int i = 0; i < 2; ++i) {
         BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, &slice) == GGML_STATUS_SUCCESS);
         ggml_backend_synchronize(&gpu.backend);
+        if (fused) {
+            const auto & score_dispatch = commands.dispatches.back();
+            const auto grid = webgpu_qsa_ranked::workgroups(caps.limits, uint32_t(pools / 8));
+            BICORE_CHECK(score_dispatch.x == grid.first && score_dispatch.y == grid.second);
+            BICORE_CHECK(commands.dispatches.size() == size_t(2 * (i + 1)));
+        }
     }
     resources.before_compute_pipeline_create = {};
     commands.on_direct_dispatch = {};
     if (late_reader) {
         BICORE_CHECK(!on_wait_once && late_reader->src[0] == gather);
     }
-    BICORE_CHECK(attempts == (fused || test == Test::rejected || test == Test::cold_reader ? 1 : 0));
+    if (test == Test::cold_marker_removed) {
+        BICORE_CHECK(!on_wait_once && score->op_params[2] == 0);
+    }
+    const bool attempted_fusion = fused || test == Test::rejected || test == Test::cold_reader ||
+                                  test == Test::cold_marker_removed;
+    BICORE_CHECK(attempts == (attempted_fusion ? 1 : 0));
     BICORE_CHECK(direct_dispatches == (fused ? 2 : 0) && stock_gather == !fused);
+    BICORE_CHECK(checked_fills == (test == Test::offset_fill ? 2 : 0));
     BICORE_CHECK(commands.dispatches.size() == commands.executed);
 }
 
 static void all() {
-    for (const auto test : {Test::direct, Test::below_threshold, Test::prefill, Test::interposed_fill,
+    for (const auto test : {Test::direct, Test::below_threshold, Test::interposed_fill,
                             Test::exposed_gather, Test::external_view, Test::cold_reader, Test::binding_alias,
                             Test::insufficient_bindings, Test::unsupported_subgroups, Test::rejected}) {
         run(test, false);
@@ -161,6 +201,15 @@ static void all() {
     }
     run(Test::missing_layout_marker, true);
     run(Test::wrong_layout_marker, false);
+    for (const auto tokens : {2, 3, 4, 5}) {
+        run(Test::direct, false, tokens);
+        run(Test::direct, true, tokens);
+    }
+    run(Test::ordinary_prefill, true, 4);
+    for (const auto test : {Test::external_view, Test::cold_reader, Test::cold_marker_removed,
+                            Test::fill_cache_alias, Test::offset_fill, Test::insufficient_bindings, Test::rejected}) {
+        run(test, true, 4);
+    }
 }
 
 } // namespace qsa_direct_indexer_cases
