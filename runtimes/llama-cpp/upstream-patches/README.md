@@ -2218,6 +2218,23 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   independently. Remove when the upstream paired kernel provides equivalent
   loop scheduling for this shape.
 
+## Fused narrow HC projection, scale and SiLU
+
+- **Patch** `ggml-webgpu-hc-projection-epilogue.patch` against llama.cpp b12986.
+  Apply in the normal and GPU profile recipes after narrow BF16 and Q8 matvec
+  selection and the BF16 K8192 loop unroll.
+- **Scope** K8192/M260 with BF16 or Q8_0 weights, one F32 activation column and
+  the existing four-row subgroup kernel. Match the scale and SiLU of its
+  256-row prefix. Require the projection and scale to share an allocation and
+  the scaled and activated outputs to be disjoint ranges of a common buffer.
+- **Contract** Write all 260 scaled rows and the separate 256 activated rows.
+  Preserve the original matvec selection and both output addresses. Validate
+  binding bounds and refresh the graph after a cold optional pipeline attempt.
+- **Alternative and removal** Keep the original projection, scale and SiLU
+  dispatches. Remove this overlay when upstream provides the equivalent
+  two-output epilogue and placement checks. Validate the encoder, the emitted
+  shader against the three original kernels, and physical-device throughput.
+
 ## Packed F32 register tiles for long-K prefill
 
 - **Patch** `ggml-webgpu-f32-packed-prefill.patch` against llama.cpp

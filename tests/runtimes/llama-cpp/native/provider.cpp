@@ -73,6 +73,7 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
 #include "cases/q8-short.hpp"
 #include "cases/quant-matvec.hpp"
 #include "cases/bf16-few-columns.hpp"
+#include "cases/hc-projection-epilogue.hpp"
 #include "cases/q6-few-columns.hpp"
 
 static void fixed_f32_projection() {
@@ -425,6 +426,7 @@ int main(int argc, char ** argv) {
     BICORE_CHECK(run_q8_short_cases(argc, argv) == 0);
     BICORE_CHECK(run_quant_matvec_cases(argc, argv) == 0);
     bf16_few_column_matvec(argv[1]);
+    hc_projection_epilogue(argv[1]);
     q6_vocabulary_few_columns(argv[1]);
     export_q4_geglu_shaders(argv[1]);
     fixed_f32_projection();
