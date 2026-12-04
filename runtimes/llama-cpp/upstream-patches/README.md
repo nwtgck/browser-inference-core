@@ -825,9 +825,10 @@ not establish target-device speed.
 
 ## Batched F32 single-row projection
 
-`ggml-webgpu-f32-shared-weight-row.patch` stages one 2,048-element weight row in
-4 KiB of workgroup storage. Each lane processes one input column, preserving
-the existing binary16 conversion and F32 accumulation order. This replaces the
+`ggml-webgpu-f32-shared-weight-row.patch` stages one 2,048- or 2,560-element
+weight row in 4 or 5 KiB of workgroup storage, respectively. Each lane processes
+one input column and preserves the existing binary16 conversion and F32
+accumulation order. This replaces the
 repeated staging and barriers of the small-M register tile. No device buffer
 or parameter layout changes are required.
 
@@ -835,7 +836,7 @@ The fast path covers 32 to 128 columns, contiguous single-matrix F32 tensors,
 aligned input bindings and non-overlapping ranges under the default precision
 policy. Other shapes and devices keep the existing matvec, register tile or
 subgroup matrix route. Native tests check routing and binding boundaries.
-Software WebGPU checks both shapes used in the short and full prefill batches
+Software WebGPU checks short and full prefill batches
 with real weight rows and independent numerical references. Remove the overlay
 when the upstream kernels cover this case with equivalent behavior.
 

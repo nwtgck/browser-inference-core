@@ -6,7 +6,7 @@
      bool        supports_q2_paired_m128 = false;
 +    bool        supports_q6_paired_n64 = false;
      bool        supports_iq4_xs_paired_prefill = false;
-     bool        f32_shared_weight_row = false;
+     uint32_t    f32_shared_weight_k = 0;
      bool        dense_row_windows = false;
 @@ -2017,7 +2018,7 @@
      enum class quant_shared_mode : uint32_t {
@@ -80,6 +80,6 @@
 +            !ggml_get_src_scale(dst, 0) && !ggml_get_src_scale(dst, 1) && !src_overlap &&
 +            !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, dst) &&
 +            !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst);
-         const bool one_f32_row = src0->type == GGML_TYPE_F32 && src0->ne[0] == 2048 && src0->ne[1] == 1 &&
-             dst->ne[0] == 1 && dst->ne[1] >= 32 && dst->ne[1] <= 128 && dst->ne[2] == 1 && dst->ne[3] == 1;
-         if (one_f32_row && src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 && vec4_aligned &&
+         const auto row_elements = src0->ne[0];
+         const bool one_f32_row = src0->type == GGML_TYPE_F32 && src0->ne[1] == 1 &&
+             (row_elements == 2048 || row_elements == 2560) && dst->ne[0] == 1 &&
