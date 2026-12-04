@@ -2807,6 +2807,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-short-conv-activation-prefix.patch',
+    target: 'llama-webgpu',
+    reason: 'Fuse the convolution state update when its activation is a contiguous prefix of a packed projection.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-short-conv-state.hpp'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

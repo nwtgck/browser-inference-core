@@ -157,6 +157,9 @@ enum class StateAlias {
     different_root,
     current_overlap,
     current_prefix,
+    packed_activation,
+    packed_activation_shifted,
+    packed_activation_wrong_address,
     observed_tail,
     storage_limit,
 };
@@ -171,14 +174,20 @@ static void state_store_alias(uint32_t width, StateAlias alias) {
     auto * ctx = memory.get();
     auto * state = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, row, 4);
     auto * source = alias == StateAlias::different_root ? ggml_dup_tensor(ctx, state) : state;
-    auto * current = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, channels);
+    const bool packed = alias == StateAlias::packed_activation || alias == StateAlias::packed_activation_shifted ||
+                        alias == StateAlias::packed_activation_wrong_address;
+    auto * current = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, packed ? channels + 53 : channels);
     const auto head = alias == StateAlias::disjoint ? 0 : 2;
     auto * cache_view = ggml_view_2d(ctx, source, row, 1, source->nb[1], head * source->nb[1]);
     auto * cache_history = ggml_reshape_3d(ctx, cache_view, past_width, channels + slice, 1);
     auto * past = width != 4 ? cache_history
                              : ggml_view_3d(ctx, cache_history, past_width, channels, 1, cache_history->nb[1],
                                             cache_history->nb[2], slice * cache_history->nb[1]);
-    auto * activation = ggml_transpose(ctx, ggml_reshape_3d(ctx, current, channels, 1, 1));
+    auto * current_rows = packed
+        ? ggml_view_3d(ctx, current, channels, 1, 1, current->nb[1], current->nb[2],
+                       alias == StateAlias::packed_activation_shifted ? sizeof(float) : 0)
+        : ggml_reshape_3d(ctx, current, channels, 1, 1);
+    auto * activation = ggml_transpose(ctx, current_rows);
     auto * history = ggml_concat(ctx, past, activation, 0);
     auto * recent = ggml_view_3d(ctx, history, past_width, channels, 1, history->nb[1], history->nb[2], sizeof(float));
     const auto cell_offset =
@@ -191,9 +200,18 @@ static void state_store_alias(uint32_t width, StateAlias alias) {
     }
     auto * graph = ggml_new_graph_custom(ctx, 64, false);
     ggml_build_forward_expand(graph, copy);
+    if (alias == StateAlias::packed_activation) {
+        auto * gate = ggml_view_1d(ctx, current, current->ne[0] - channels, channels * sizeof(float));
+        auto * gate_result = ggml_scale(ctx, gate, 1.75f);
+        ggml_set_output(gate_result);
+        ggml_build_forward_expand(graph, gate_result);
+    }
     const auto storage =
         transfer_cases::Buffer(ggml_backend_alloc_ctx_tensors_from_buft(ctx, &gpu.type), ggml_backend_buffer_free);
     BICORE_CHECK(storage);
+    if (alias == StateAlias::packed_activation_wrong_address) {
+        activation->data = static_cast<char *>(activation->data) + sizeof(float);
+    }
     if (alias == StateAlias::different_root) {
         source->data = state->data;
         for (auto * tensor : {cache_view, cache_history, past}) {
@@ -225,9 +243,13 @@ static void state_store_alias(uint32_t width, StateAlias alias) {
     BICORE_CHECK(found < graph->nodes + graph->n_nodes);
     const auto index = int(found - graph->nodes);
     short_conv_state_plan plan{};
-    BICORE_CHECK(plan_short_conv_state(graph, index, plan) == (alias != StateAlias::observed_tail));
+    const bool shape_admitted = alias != StateAlias::observed_tail && alias != StateAlias::packed_activation_shifted;
+    BICORE_CHECK(plan_short_conv_state(graph, index, plan) == shape_admitted);
+    if (shape_admitted) {
+        BICORE_CHECK(plan.current == activation && ggml_nbytes(plan.current) == channels * sizeof(float));
+    }
     commands = {};
-    const bool inplace = alias == StateAlias::exact;
+    const bool inplace = alias == StateAlias::exact || alias == StateAlias::packed_activation;
     if (!inplace && alias != StateAlias::disjoint) {
         int consumed = 1;
         BICORE_CHECK(!ggml_webgpu_short_conv_state(gpu.context, graph, index, consumed));
@@ -241,7 +263,15 @@ static void state_store_alias(uint32_t width, StateAlias alias) {
     BICORE_CHECK(counterpart.pipeline.Get() != pipeline.pipeline.Get());
     unsigned binds = 0;
     commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+        if (binds != 0) {
+            return;
+        }
         binds = group.bindings.size();
+        if (packed) {
+            const auto & live_activation = group.bindings.at(1);
+            BICORE_CHECK(live_activation.offset + live_activation.size ==
+                         ggml_webgpu_tensor_offset(current) + channels * sizeof(float));
+        }
         for (unsigned a = 0; a < binds - 1; ++a) {
             for (unsigned b = 0; b < a; ++b) {
                 const auto & left = group.bindings[a];
@@ -254,7 +284,8 @@ static void state_store_alias(uint32_t width, StateAlias alias) {
     BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
     ggml_backend_synchronize(&gpu.backend);
     commands.on_direct_dispatch = {};
-    BICORE_CHECK(binds == (inplace ? 4 : 5) && commands.dispatches.size() == 1);
+    const auto expected_dispatches = alias == StateAlias::packed_activation ? 2u : 1u;
+    BICORE_CHECK(binds == (inplace ? 4u : 5u) && commands.dispatches.size() == expected_dispatches);
     const auto & dispatch = commands.dispatches.front();
     BICORE_CHECK(dispatch.pipeline == pipeline.pipeline.Get()->id && dispatch.x == 2 && dispatch.y == 1 &&
                  dispatch.z == 1);
@@ -267,6 +298,10 @@ static void all() {
                                  StateAlias::observed_tail, StateAlias::storage_limit}) {
             state_store_alias(width, alias);
         }
+    }
+    for (auto alias : {StateAlias::packed_activation, StateAlias::packed_activation_shifted,
+                       StateAlias::packed_activation_wrong_address}) {
+        state_store_alias(4, alias);
     }
     for (int64_t channels : {1024, 2304})
         for (bool natural : {false, true})
