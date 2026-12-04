@@ -1,0 +1,28 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -3058,6 +3058,7 @@
+ 
+     shader_lib_ctx.wg_mem_limit_bytes =
+         ctx->global_ctx->capabilities.limits.maxComputeWorkgroupStorageSize;
++    shader_lib_ctx.max_workgroups_per_dim = ctx->global_ctx->capabilities.limits.maxComputeWorkgroupsPerDimension;
+     shader_lib_ctx.prefer_narrow_indexed_k = ctx->global_ctx->vendor == "apple";
+     const auto weight_windows = ggml_webgpu_indexed_split_for_encoding(src0, ctx->global_ctx->capabilities.limits);
+     shader_lib_ctx.indexed_extra_weight_bindings = weight_windows ? weight_windows->extra_bindings() : 0;
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -5504,7 +5504,14 @@
+             key.tile_k = wide_tile_k;
+             key.tile_m = wide_tile_m;
+         }
+-        const bool transposed_q4_shape = paired_q4_k_shape && key.n_experts == 256 && tokens >= 61 && tokens <= 128 &&
++        // With 17 tokens and eight routes, the gather emits at most 136 descriptors.
++        // Keep the short gate grid one-dimensional so its descriptor loads stay in range.
++        constexpr uint32_t short_gate_tokens = 17;
++        constexpr uint32_t short_gate_groups = (512u / wide_rows) * short_gate_tokens * 8u;
++        const bool short_q4_gate = k == 2048 && m == 512 && tokens == short_gate_tokens &&
++                                   context.max_workgroups_per_dim >= short_gate_groups;
++        const bool transposed_q4_shape = paired_q4_k_shape && key.n_experts == 256 &&
++                                         ((tokens >= 61 && tokens <= 128) || short_q4_gate) &&
+                                          key.tile_k == wide_tile_k && key.extra_weight_bindings <= 1;
+         const bool transposed_q5_q6_shape = (key.src0_type == GGML_TYPE_Q5_K || key.src0_type == GGML_TYPE_Q6_K) &&
+             k == 512 && m == 2048 && key.n_experts == 256 && tokens == 128 && key.extra_weight_bindings <= 1;

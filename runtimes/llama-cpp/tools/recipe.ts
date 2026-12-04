@@ -2329,6 +2329,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-indexed-q4-k-t17-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse the indexed Q4_K M64 tile for the 17-token expert gate and up projections.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-q8-wide-projection-prefill.patch',
     target: 'llama-webgpu',
     reason: 'Reuse the 64-row paired-half prefill tile for a wide Q8 projection.',

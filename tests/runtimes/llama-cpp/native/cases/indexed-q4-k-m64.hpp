@@ -16,6 +16,8 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
         uint32_t activation_prefix;
         uint32_t activation_padding;
         bool transposed;
+        uint32_t max_groups = 65535;
+        bool gate_only = false;
     };
     constexpr Arm arms[] = {
         {128, 280, shared_bytes - 1, 16, 0, false},
@@ -27,6 +29,12 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
         {80, 268, shared_bytes, 16, 0, true},
         {128, 280, 32768, 0, 0, true},
         {129, 280, 32768, 0, 0, false},
+        {16, 128, shared_bytes, 16, 0, false},
+        {17, 136, shared_bytes, 16, 0, true, 1088, true},
+        {17, 136, shared_bytes, 16, 0, false, 1087},
+        {17, 136, shared_bytes - 1, 16, 0, false},
+        {17, 136, shared_bytes, 4, 0, false},
+        {18, 144, shared_bytes, 16, 0, false},
     };
     for (const auto shape : {Shape{2048, 512, 1}, Shape{512, 2048, 8}}) {
         auto ctx = recording_context();
@@ -42,7 +50,6 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
         limits.minStorageBufferOffsetAlignment = 256;
         limits.maxStorageBuffersPerShaderStage = 8;
         limits.maxComputeWorkgroupSizeX = limits.maxComputeInvocationsPerWorkgroup = 256;
-        limits.maxComputeWorkgroupsPerDimension = 65535;
         caps.supports_subgroups = true;
         caps.min_subgroup_size = caps.max_subgroup_size = 32;
         ctx->global_ctx->vendor = "apple";
@@ -57,6 +64,8 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
         std::vector<uint8_t> first_params;
         for (uint32_t i = 0; i < std::size(arms); ++i) {
             const auto & arm = arms[i];
+            const bool transposed = arm.transposed && (!arm.gate_only || shape.k == 2048);
+            limits.maxComputeWorkgroupsPerDimension = arm.max_groups;
             limits.maxComputeWorkgroupStorageSize = arm.workgroup_storage;
             std::unique_ptr<ggml_context, decltype(&ggml_free)> graph(
                 ggml_init({ggml_tensor_overhead() * 5, nullptr, true}), &ggml_free);
@@ -111,8 +120,13 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
             const auto & gather = commands.dispatches.front();
             const auto & matrix = commands.dispatches.back();
             BICORE_CHECK(gather.x == 1 && gather.y == 1 && gather.z == 1 && !gather.arguments);
-            BICORE_CHECK(matrix.x == tiles * shape.m / (arm.transposed ? 64 : 32) && matrix.y == 1 && matrix.z == 1 &&
-                         !matrix.arguments);
+            const auto groups = tiles * shape.m / (transposed ? 64 : 32);
+            const auto grid_y = (groups + arm.max_groups - 1) / arm.max_groups;
+            const auto grid_x = (groups + grid_y - 1) / grid_y;
+            BICORE_CHECK(matrix.x == grid_x && matrix.y == grid_y && matrix.z == 1 && !matrix.arguments);
+            if (arm.tokens == 17 && transposed) {
+                BICORE_CHECK(matrix.x == 1088 && matrix.y == 1);
+            }
             const auto & ubo = commands.writes.front().bytes;
             BICORE_CHECK(ubo.size() == 512);
             if (i == 0) {
@@ -123,9 +137,12 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
             }
             uint32_t input_offset = 0;
             uint32_t ids_stride = 0;
+            uint32_t main_tokens = 0;
             std::memcpy(&input_offset, ubo.data() + 256 + sizeof(uint32_t), sizeof(input_offset));
             std::memcpy(&ids_stride, ubo.data() + 5 * sizeof(uint32_t), sizeof(ids_stride));
+            std::memcpy(&main_tokens, ubo.data() + 256 + 7 * sizeof(uint32_t), sizeof(main_tokens));
             BICORE_CHECK(input_offset == arm.activation_prefix / sizeof(float) && ids_stride == 256);
+            BICORE_CHECK(main_tokens == arm.tokens);
 #ifdef GGML_WEBGPU_GPU_PROFILE
             BICORE_CHECK(commands.timestamp_pairs.size() == 2);
 #endif
@@ -158,22 +175,24 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
             selection.dst = dst;
             selection.max_wg_size = limits.maxComputeWorkgroupSizeX;
             selection.wg_mem_limit_bytes = arm.workgroup_storage;
+            selection.max_workgroups_per_dim = arm.max_groups;
             selection.indexed_src0_aligned = true;
             selection.indexed_src1_vec4_aligned = (arm.activation_prefix % 16 == 0 && arm.activation_padding % 16 == 0);
             selection.indexed_extra_weight_bindings = split ? 1 : 0;
             const auto pipeline = ctx->shader_lib->get_mul_mat_id_pipeline(selection, false);
             BICORE_CHECK(matrix.pipeline == pipeline.pipeline.Get()->id);
             const std::string suffix = split ? "_split_weights" : "";
-            BICORE_CHECK((pipeline.name == "mul_mat_id_q4_K_f32_tk64_m64_transposed" + suffix) == arm.transposed);
+            BICORE_CHECK((pipeline.name == "mul_mat_id_q4_K_f32_tk64_m64_transposed" + suffix) == transposed);
             const auto & code = pipeline.pipeline.Get()->code;
             BICORE_CHECK((code.find("tiled_few_columns(thread, row_base, bank, columns)") != std::string::npos) ==
-                         arm.transposed);
-            if (arm.transposed) {
+                         transposed);
+            if (transposed) {
                 BICORE_CHECK(!shared_pipeline || shared_pipeline == matrix.pipeline);
                 BICORE_CHECK(code.find("#ifdef") == std::string::npos && code.find("#include") == std::string::npos);
                 shared_pipeline = matrix.pipeline;
-                const auto name = split ? "-q4-k-m64-split.wgsl" : "-q4-k-m64.wgsl";
-                std::ofstream shader(output / (std::to_string(shape.k) + name));
+                const std::string stem = arm.tokens == 17 ? "-q4-k-m64-t17" : "-q4-k-m64";
+                const std::string ending = split ? "-split.wgsl" : ".wgsl";
+                std::ofstream shader(output / (std::to_string(shape.k) + stem + ending));
                 shader << code;
                 BICORE_CHECK(bool(shader));
             } else if (i == 0 && split) {
@@ -181,7 +200,7 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
                 shader << code;
                 BICORE_CHECK(bool(shader));
             }
-            if (arm.tokens == 61) {
+            if (arm.tokens == 61 || (arm.tokens == 17 && transposed)) {
                 const auto select = [&] { return ctx->shader_lib->get_mul_mat_id_pipeline(selection, false); };
                 BICORE_CHECK(ggml_prec_set_acc(dst, GGML_PREC_F32));
                 BICORE_CHECK(select().name == "mul_mat_id_q4_K_f32_tk64_paired" + suffix);

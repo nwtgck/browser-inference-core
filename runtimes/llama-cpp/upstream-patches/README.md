@@ -899,8 +899,9 @@ distribution samples become available from upstream or are no longer needed.
   `ggml-webgpu-indexed-256-expert-subgroups.patch`,
   `ggml-webgpu-indexed-q4-k-m64-prefill.patch`,
   `ggml-webgpu-indexed-q5-q6-m64-prefill.patch`,
-  `ggml-webgpu-indexed-q4-k-few-columns.patch`, and
-  `ggml-webgpu-indexed-q4-k-m64-split.patch`.
+  `ggml-webgpu-indexed-q4-k-few-columns.patch`,
+  `ggml-webgpu-indexed-q4-k-m64-split.patch`, and
+  `ggml-webgpu-indexed-q4-k-t17-prefill.patch`.
 - **Placement:** allow the existing disjoint weight bindings for eligible
   K2048/M512 IQ4_XS, Q4_K and Q5_K and K512/M2048 Q4_K, Q5_K and Q6_K banks.
   A device with a 128 MiB storage binding limit can bind the original
@@ -922,7 +923,9 @@ distribution samples become available from upstream or are no longer needed.
   the same bindings, shared storage, weights, and half-precision arithmetic.
   The 64-row tile also covers 128-token Q5_K and Q6_K
   down projections with one or two ranges, using the original packed blocks
-  and the same half-precision accumulation order. The Q4_K split uses the
+  and the same half-precision accumulation order. The Q4_K gate and up
+  projections also use this tile at 17 tokens when the maximum workgroup
+  dimension permits a single row of 1,088 workgroups. The Q4_K split uses the
   same two disjoint ranges and packed data as the existing split path.
   Other batches and explicit precision modes retain their existing dispatch.
 - **Validation:** both providers exercise checked loader admission, binding
