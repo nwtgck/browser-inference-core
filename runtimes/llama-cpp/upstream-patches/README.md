@@ -4495,6 +4495,28 @@ when the upstream kernel provides an equivalent column layout.
   Software WebGPU replay compared width 2048 at one, 112, and 128 rows.
   Retire the patch and tests when upstream implements the same fusion.
 
+## Weighted RMS normalization with a sigmoid gate
+
+- **Patch** `ggml-webgpu-rms-sigmoid-gate.patch` against llama.cpp `78ab1ed`.
+  Fuse weighted RMS normalization, sigmoid and the final multiply for packed
+  width-128 F32 rows in a single short slice. This includes the recurrent
+  attention output of Qwen4. One workgroup per row keeps the existing F32
+  reduction order for the 128 populated lanes and drops the all-zero lanes.
+- **Contract** Require a private normalization and sigmoid chain with checked
+  spans and a disjoint final output from the live reads. Gate input views may
+  occur between the weighted normalization and sigmoid. Existing dispatches
+  handle larger or strided layouts, observed intermediates, unsafe placements
+  and recoverable pipeline creation failures. Recheck admission after a cold
+  pipeline attempt can suspend.
+- **Command batching** Reserve enough parameter slots to encode the complete
+  ranked QSA classifier and its indirect stages even when an earlier fusion
+  moves that operation to the end of a command batch.
+- **Validation and removal** Check the regular and profiling provider graphs,
+  alias handling and optional pipeline fallback. Compare the emitted shader
+  with the ordinary three dispatches. Retire this overlay when upstream has
+  equivalent fusion. Keep the parameter-slot reserve for any retained
+  classified QSA path.
+
 ## WebGPU dispatch binding cache and small batches
 
 - **Patch** `ggml-webgpu-borrowed-dispatch-bindings.patch` against llama.cpp

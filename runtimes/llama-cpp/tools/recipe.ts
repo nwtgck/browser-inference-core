@@ -2848,6 +2848,18 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-rms-sigmoid-gate.patch',
+    target: 'llama-webgpu',
+    reason: 'Combine short weighted RMS rows with their sigmoid gate in one WebGPU dispatch.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-rms-sigmoid-gate.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/rms_norm_mul.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

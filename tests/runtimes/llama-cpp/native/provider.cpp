@@ -387,6 +387,7 @@ static void encoding_and_upload() {
 #include "cases/host-op-params.hpp"
 #include "cases/gdn-cache.hpp"
 #include "cases/decay-gate.hpp"
+#include "cases/rms-sigmoid-gate.hpp"
 #include "cases/readback.hpp"
 #include "cases/copy.hpp"
 #include "cases/profile-query.hpp"
@@ -440,6 +441,7 @@ int main(int argc, char ** argv) {
     host_op_params::all();
     gdn_cache_cases::all();
     decay_gate_cases::all();
+    rms_sigmoid_gate_cases::all(argv[1]);
     readback_cases::scalar();
     copy_cases::all();
     subgroup_cases::all(argv[1]);

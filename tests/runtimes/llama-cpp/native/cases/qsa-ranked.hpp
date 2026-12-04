@@ -106,11 +106,15 @@ static void stock_ties(StockTies test) {
     limits.maxUniformBufferBindingSize = WEBGPU_PARAMS_BUF_SIZE_BYTES;
     limits.maxBindingsPerBindGroup = 7;
     limits.maxComputeWorkgroupStorageSize = 8192;
-    ctx->param_arena.init(ctx->global_ctx->device, WEBGPU_PARAMS_BUF_SIZE_BYTES, 48, 256);
+    const auto batch = WEBGPU_DEFAULT_COMMAND_SUBMIT_BATCH_SIZE;
+    const auto reserved = batch + ggml_webgpu_param_slot_safety_margin(limits);
+    ctx->param_arena.init(ctx->global_ctx->device, WEBGPU_PARAMS_BUF_SIZE_BYTES, reserved, 256);
     if (test == StockTies::arena) {
         ctx->param_arena.next_slot = ctx->param_arena.slot_count - 10;
-    } else if (max_dispatches) {
-        ctx->param_arena.next_slot = ctx->param_arena.slot_count - (routed ? 17 : 16);
+    } else if (test == StockTies::max_dispatches) {
+        ctx->param_arena.next_slot = batch - 1;
+    } else if (test == StockTies::max_dispatches_no_room) {
+        ctx->param_arena.next_slot = ctx->param_arena.slot_count - 16;
     }
 #ifdef GGML_WEBGPU_GPU_PROFILE
     if (test == StockTies::profile_budget) {

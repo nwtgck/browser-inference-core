@@ -1,0 +1,295 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-rms-sigmoid-gate.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-rms-sigmoid-gate.hpp
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-rms-sigmoid-gate.hpp
+@@ -0,0 +1,156 @@
++#pragma once
++
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++
++namespace webgpu_rms_sigmoid_gate {
++
++using namespace webgpu_checked_tensor_binding;
++
++constexpr uint32_t width = 128;
++
++struct dispatch_plan {
++    std::array<uint32_t, 5> params;
++    std::array<wgpu::BindGroupEntry, 4> entries;
++    int consumed;
++    uint32_t rows;
++};
++
++static bool packed_rows(const ggml_tensor * tensor, uint32_t rows) {
++    return tensor && tensor->type == GGML_TYPE_F32 && tensor->ne[0] == width && tensor->ne[1] == rows &&
++        tensor->ne[2] == 1 && tensor->ne[3] == 1 && tensor->nb[0] == sizeof(float) &&
++        tensor->nb[1] == width * sizeof(float);
++}
++
++static bool has_new_reader(const ggml_cgraph & graph, const ggml_tensor * intermediate,
++                           const ggml_tensor * allowed) {
++    const auto & visited = graph.visited_hash_set;
++    for (size_t word = 0; word < ggml_bitset_size(visited.size); ++word) {
++        for (ggml_bitset_t used = visited.used[word]; used; used &= used - 1) {
++            const auto * node = visited.keys[(word << BITSET_SHR) + std::countr_zero(used)];
++            if (node != allowed && std::find(std::begin(node->src), std::end(node->src), intermediate) != std::end(node->src)) {
++                return true;
++            }
++        }
++    }
++    return false;
++}
++
++static std::optional<dispatch_plan> plan(webgpu_context & ctx, const ggml_cgraph & graph, int first,
++                                         webgpu_fusion_view_sources & views, bool after_wait) {
++    if (graph.n_nodes - first < 4) { return std::nullopt; }
++    auto * rms = graph.nodes[first];
++    auto * weighted = graph.nodes[first + 1];
++    if (rms->ne[1] <= 0 || rms->ne[1] >= 64 || weighted->op != GGML_OP_MUL || weighted->src[0] != rms) {
++        return std::nullopt;
++    }
++    int unary_index = first + 2;
++    // The packed gate can be visited as a pair of views after the weighted norm.
++    while (unary_index < graph.n_nodes - 1 && unary_index - first < 4 &&
++           graph.nodes[unary_index]->op == GGML_OP_VIEW) {
++        ++unary_index;
++    }
++    if (unary_index >= graph.n_nodes - 1) { return std::nullopt; }
++    const int last = unary_index + 1;
++    auto * sigmoid = graph.nodes[unary_index];
++    auto * output = graph.nodes[last];
++    if (sigmoid->op != GGML_OP_UNARY || ggml_get_unary_op(sigmoid) != GGML_UNARY_OP_SIGMOID ||
++        output->op != GGML_OP_MUL || output->src[0] != weighted || output->src[1] != sigmoid) {
++        return std::nullopt;
++    }
++    const auto * view = sigmoid->src[0];
++    for (int index = unary_index - 1; index > first + 1; --index) {
++        if (graph.nodes[index] != view || !view->view_src) { return std::nullopt; }
++        view = view->src[0];
++    }
++
++    const uint32_t rows = uint32_t(rms->ne[1]);
++    const float eps = ggml_get_op_params_f32(rms, 0);
++    const auto * score = rms->src[0];
++    const auto * gamma = weighted->src[1];
++    const auto * gate = sigmoid->src[0];
++    const ggml_tensor * intermediates[] = {rms, weighted, sigmoid};
++    constexpr ggml_op ops[] = {GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_UNARY, GGML_OP_MUL};
++    const int indices[] = {first, first + 1, unary_index, last};
++    if (!packed_rows(score, rows) || !packed_rows(gamma, 1) || !packed_rows(gate, rows) ||
++        !packed_rows(output, rows) || output->view_src || !std::isfinite(eps) || eps < 0 ||
++        !ggml_can_fuse_subgraph_ext(&graph, indices, 4, ops, &last, 1) ||
++        !ggml_webgpu_can_fuse_rms_norm_mul(&graph, first, views)) {
++        return std::nullopt;
++    }
++    // The original use counts cover other scheduler splits. A cold pipeline
++    // wait can also expose a newly attached reader in an already visited node.
++    if (after_wait && (has_new_reader(graph, weighted, output) || has_new_reader(graph, sigmoid, output))) {
++        return std::nullopt;
++    }
++
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    const uint32_t stock_wg = limits.maxComputeInvocationsPerWorkgroup;
++    if (stock_wg < width || (stock_wg & (stock_wg - 1)) || limits.maxComputeWorkgroupSizeX < width ||
++        limits.maxComputeWorkgroupStorageSize < width * sizeof(float) || limits.maxComputeWorkgroupsPerDimension < rows ||
++        limits.maxStorageBuffersPerShaderStage < 4 || limits.maxBindingsPerBindGroup < 5 ||
++        limits.maxUniformBuffersPerShaderStage < 1 || limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES ||
++        ctx->param_arena.slot_size < WEBGPU_PARAMS_BUF_SIZE_BYTES) {
++        return std::nullopt;
++    }
++
++    std::array<buffer_facts, 7> facts{};
++    std::array<binding, 4> bindings;
++    const ggml_tensor * tensors[] = {score, gamma, gate, output};
++    for (size_t i = 0; i < bindings.size(); ++i) {
++        if (!get_binding_for_span(ctx, tensors[i], ggml_nbytes(tensors[i]), facts, bindings[i])) { return std::nullopt; }
++    }
++    // Read-only inputs may share storage. There must be no race with the result
++    // and no elided write into data that the original expression could read.
++    for (size_t i = 0; i < 3; ++i) {
++        if (bindings_overlap(bindings[i], bindings[3])) { return std::nullopt; }
++    }
++    for (const auto * node : intermediates) {
++        binding discarded;
++        if (!packed_rows(node, rows) || node->view_src || (node->flags & GGML_TENSOR_FLAG_INPUT) ||
++            views.contains(node) || !get_binding_for_span(ctx, node, ggml_nbytes(node), facts, discarded)) {
++            return std::nullopt;
++        }
++        for (size_t i = 0; i < 3; ++i) {
++            if (bindings_overlap(discarded, bindings[i])) { return std::nullopt; }
++        }
++    }
++
++    dispatch_plan dispatch{};
++    for (uint32_t i = 0; i < bindings.size(); ++i) {
++        const auto & bound = bindings[i];
++        dispatch.params[i] = bound.element_offset;
++        dispatch.entries[i] = ggml_webgpu_make_bind_group_entry(i, bound.buffer, bound.offset, bound.size);
++    }
++    dispatch.params.back() = ggml_webgpu_u32_from_f32(eps);
++    dispatch.consumed = last - first + 1;
++    dispatch.rows = rows;
++    return dispatch;
++}
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                               webgpu_fusion_view_sources & views, int & consumed) {
++    auto dispatch = plan(ctx, graph, index, views, false);
++    if (!dispatch) { return std::nullopt; }
++    bool created;
++    const auto pipeline = ctx->shader_lib->get_rms_sigmoid_gate_pipeline(created);
++    if (created) {
++        views.invalidate();
++        auto * rms = graph.nodes[index];
++        if (has_new_reader(graph, rms, graph.nodes[index + 1])) {
++            // The ordinary weighted fusion also relies on the original use
++            // count, so it must materialize this newly observed RMS output.
++            consumed = 1;
++            return ggml_webgpu_row_norm(ctx, rms->src[0], rms);
++        }
++    }
++    if (!pipeline.pipeline) { return std::nullopt; }
++    if (created) {
++        dispatch = plan(ctx, graph, index, views, true);
++        if (!dispatch) { return std::nullopt; }
++    }
++    auto result = ggml_backend_webgpu_build(ctx, pipeline, dispatch->params, dispatch->entries, dispatch->rows);
++    consumed = dispatch->consumed;
++    return result;
++}
++
++}  // namespace webgpu_rms_sigmoid_gate
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2706,6 +2706,7 @@
+         rms_norm_mul_pipelines;
+     using optional_fusion_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint64_t, std::hash<uint64_t>>;
+     std::unique_ptr<optional_fusion_cache_type> optional_rms_mul_add;
++    std::unique_ptr<optional_fusion_cache_type> optional_rms_sigmoid_gate;
+     std::unique_ptr<optional_fusion_cache_type> optional_add_softplus_mul;
+     std::unique_ptr<optional_fusion_cache_type> optional_fwht_signed;
+     using hc_post_rms_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, bool, std::hash<bool>>;
+@@ -6366,6 +6367,26 @@
+         }
+     }
+ 
++    webgpu_pipeline get_rms_sigmoid_gate_pipeline(bool & created) {
++        created = false;
++        require_healthy_device();
++        if (!optional_rms_sigmoid_gate) {
++            optional_rms_sigmoid_gate = std::make_unique<optional_fusion_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_rms_sigmoid_gate->select(0u, true,
++                [&] {
++                    created = true;
++                    return create_scoped_pipeline(preprocessor.preprocess(wgsl_rms_norm_mul, {"POST_SIGMOID_GATE"}),
++                                                  "RMS_NORM_MUL_SIGMOID_GATE");
++                },
++                [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional RMS sigmoid gate pipeline is terminal: %s", error.what());
++        }
++    }
++
+     const webgpu_pipeline & get_rms_norm_mul_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap) {
+         ggml_webgpu_rms_norm_mul_pipeline_key key = {};
+         key.inplace                               = ggml_webgpu_tensor_equal(context.src0, context.dst);
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2240,11 +2240,14 @@
+ 
+ static uint32_t ggml_webgpu_param_slot_safety_margin(const wgpu::Limits & limits) {
+     // A logical operation can start with batch_size - 1 occupied slots.
++    // Classified QSA can encode a classifier and the maximum indirect stage
++    // list in one operation. Keep room when an earlier fusion moves it.
++    const uint32_t margin = std::max(WEBGPU_NUM_PARAM_SLOT_SAFETY_MARGIN, ggml_webgpu_qsa_ranked_max_indirect_stages);
+     if (limits.maxBufferSize > limits.maxStorageBufferBindingSize &&
+         limits.maxBufferSize >= webgpu_q2_projection_bytes) {
+-        return webgpu_dense_window_dispatch_limit - 1;
+-    }
+-    return WEBGPU_NUM_PARAM_SLOT_SAFETY_MARGIN;
++        return std::max(margin, webgpu_dense_window_dispatch_limit - 1);
++    }
++    return margin;
+ }
+ 
+ static bool ggml_webgpu_dense_q2_layout_supported(const ggml_tensor * dst) {
+@@ -6940,6 +6943,7 @@
+ #include "ggml-webgpu-q4-prefill-geglu.hpp"
+ #include "ggml-webgpu-q8-sigmoid-mul.hpp"
+ #include "ggml-webgpu-rms-mul-add.hpp"
++#include "ggml-webgpu-rms-sigmoid-gate.hpp"
+ #include "ggml-webgpu-hc-post-rms.hpp"
+ #include "ggml-webgpu-hc-projection-epilogue.hpp"
+ #include "ggml-webgpu-hc-pre-mix.hpp"
+@@ -7319,6 +7323,11 @@
+         case GGML_OP_GROUP_NORM:
+             return ggml_webgpu_group_norm(ctx, src0, node);
+         case GGML_OP_RMS_NORM:
++            if (node->ne[0] == 128) {
++                if (auto fused = webgpu_rms_sigmoid_gate::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) {
++                    return fused;
++                }
++            }
+             if (auto fused = ggml_webgpu_rms_concat(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+             if (auto fused = webgpu_rms_mul_add::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+             if (ggml_webgpu_can_fuse_rms_norm_mul(cgraph, node_idx, fusion_views)) {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/rms_norm_mul.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/rms_norm_mul.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/rms_norm_mul.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/rms_norm_mul.wgsl
+@@ -1,3 +1,45 @@
++#ifdef POST_SIGMOID_GATE
++
++struct Params {
++    offset_score: u32,
++    offset_gamma: u32,
++    offset_gate: u32,
++    offset_output: u32,
++    eps: f32,
++};
++
++@group(0) @binding(0) var<storage, read> scores: array<f32>;
++@group(0) @binding(1) var<storage, read> gamma: array<f32>;
++@group(0) @binding(2) var<storage, read> gate: array<f32>;
++@group(0) @binding(3) var<storage, read_write> output: array<f32>;
++@group(0) @binding(4) var<uniform> params: Params;
++
++var<workgroup> sum_sq: array<f32, 128>;
++
++@compute @workgroup_size(128)
++fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
++    let col = local.x;
++    let index = group.x * 128u + col;
++    let score = scores[params.offset_score + index];
++    sum_sq[col] = 0.0f + score * score;
++    workgroupBarrier();
++
++    // The wider RMS workgroup adds only nonnegative zero squares above this level.
++    for (var offset = 64u; offset > 0u; offset /= 2u) {
++        if (col < offset) {
++            sum_sq[col] += sum_sq[col + offset];
++        }
++        workgroupBarrier();
++    }
++
++    let scale = 1.0f / sqrt(sum_sq[0] / 128.0f + params.eps);
++    let normalized = (scale * score) * gamma[params.offset_gamma + col];
++    let sigmoid = 1.0f / (1.0f + exp(-gate[params.offset_gate + index]));
++    output[params.offset_output + index] = normalized * sigmoid;
++}
++
++#else
++
+ #ifdef POST_ADD
+ 
+ @group(0) @binding(0) var<storage, read_write> rn_src: array<f32>;
+@@ -193,3 +235,5 @@
+         col += WG_SIZE;
+     }
+ }
++
++#endif
