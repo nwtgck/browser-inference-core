@@ -2,15 +2,16 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp b/ggml/src/ggml-web
 index a1da27e..a4c63c8 100644
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
-@@ -7,6 +7,7 @@
+@@ -7,6 +7,8 @@
  constexpr uint32_t pools_per_group = 4;
  constexpr uint32_t subgroup_pools_per_group = 8;
  constexpr int64_t direct_indexer_min_pools = 4096;
-+constexpr int64_t direct_indexer_max_tokens = 4;
++constexpr int64_t direct_indexer_short_tokens = 4;
++constexpr int64_t direct_indexer_max_tokens = 8;
  constexpr uint32_t picks = 512;
  constexpr uint32_t block_cells = 4;
  constexpr uint32_t tail_cells = 3;
-@@ -112,6 +113,8 @@
+@@ -112,6 +114,8 @@
  }
  
  struct direct_indexer_plan {
@@ -19,7 +20,7 @@ index a1da27e..a4c63c8 100644
      std::array<uint32_t, 10> params;
      std::array<wgpu::BindGroupEntry, 6> entries;
      std::pair<uint32_t, uint32_t> groups;
-@@ -124,12 +127,21 @@
+@@ -124,12 +128,22 @@
          caps.limits.maxBindingsPerBindGroup < 7 || first >= graph.n_nodes - 2) {
          return std::nullopt;
      }
@@ -39,24 +40,26 @@ index a1da27e..a4c63c8 100644
 -        score->op != GGML_OP_LIGHTNING_INDEXER || score->ne[1] != 1 || score->ne[0] < direct_indexer_min_pools ||
 +        score->op != GGML_OP_LIGHTNING_INDEXER || score->ne[1] < 1 || score->ne[1] > direct_indexer_max_tokens ||
 +        (score->ne[1] > 1 && ggml_get_op_params_i32(score, 2) != 1) || score->ne[0] < direct_indexer_min_pools ||
++        (score->ne[1] > direct_indexer_short_tokens && caps.min_subgroup_size != caps.max_subgroup_size) ||
 +        (fill && (score->ne[1] == 1 || score->src[2] != fill)) ||
          score->src[1] != reshape || reshape->src[0] != gather ||
          reshape->view_src != gather || reshape->view_offs || gather->view_src || gather->view_offs) {
          return std::nullopt;
-@@ -185,8 +197,11 @@
+@@ -185,8 +199,12 @@
          plan.entries[i] = ggml_webgpu_make_bind_group_entry(
              uint32_t(i), bounds[i].buffer, bounds[i].offset, bounds[i].size);
      }
 +    plan.fill = fill;
-+    plan.variant = score->ne[1] == 1 ? webgpu_qsa_subgroup_indexer::direct
-+                                      : webgpu_qsa_subgroup_indexer::direct_short_batch;
++    plan.variant = score->ne[1] > direct_indexer_short_tokens ? webgpu_qsa_subgroup_indexer::direct_wide_batch :
++                   score->ne[1] > 1 ? webgpu_qsa_subgroup_indexer::direct_short_batch :
++                                       webgpu_qsa_subgroup_indexer::direct;
      plan.params = {bounds[0].element_offset, bounds[1].element_offset, bounds[2].element_offset,
 -                   bounds[3].element_offset, bounds[4].element_offset, uint32_t(pools), 1,
 +                   bounds[3].element_offset, bounds[4].element_offset, uint32_t(pools), uint32_t(score->ne[1]),
                     bounds[5].element_offset, row_elements, uint32_t(key_view->ne[1])};
      plan.groups = workgroups(caps.limits, CEIL_DIV(uint32_t(pools), subgroup_pools_per_group));
      return plan;
-@@ -199,16 +214,46 @@
+@@ -199,16 +217,46 @@
      if (!plan) {
          return std::nullopt;
      }
@@ -113,7 +116,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 index 73d020e..bc845fc 100644
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -70,6 +70,12 @@
+@@ -70,6 +70,13 @@
      mask_fill_f32,
      mask_scatter_f32,
      count
@@ -123,10 +126,11 @@ index 73d020e..bc845fc 100644
 +    gathered,
 +    direct,
 +    direct_short_batch,
++    direct_wide_batch,
  };
  
  // Matrix multiplication parameters
-@@ -3932,7 +3938,7 @@
+@@ -3932,7 +3939,7 @@
          return pipeline;
      }
  
@@ -135,7 +139,7 @@ index 73d020e..bc845fc 100644
          created = false;
          require_healthy_device();
          if (!optional_qsa_indexer) {
-@@ -3940,14 +3946,25 @@
+@@ -3940,14 +3947,30 @@
                  optional_device->control, optional_device->generation);
          }
          try {
@@ -147,6 +151,11 @@ index 73d020e..bc845fc 100644
 -                    return create_scoped_pipeline(code, "qsa_ranked_indexer_subgroup8_direct_f16");
 +                using Kind = webgpu_qsa_subgroup_indexer;
 +                switch (variant) {
++                    case Kind::direct_wide_batch:
++                        return create_scoped_pipeline(
++                            preprocessor.preprocess(wgsl_lightning_indexer_qsa_subgroup8,
++                                                    {"QSA_DIRECT_F16", "QSA_DIRECT_SHORT_BATCH", "QSA_DIRECT_WIDE_BATCH"}),
++                            "qsa_ranked_indexer_subgroup8_direct_f16_wide_batch");
 +                    case Kind::direct_short_batch:
 +                        return create_scoped_pipeline(
 +                            preprocessor.preprocess(wgsl_lightning_indexer_qsa_subgroup8,
@@ -185,14 +194,18 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.w
 index 8c5b5b8..262cd03 100644
 --- a/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl
-@@ -36,6 +36,75 @@
+@@ -36,6 +36,79 @@
  @group(0) @binding(5) var<uniform> params: Params;
  #endif
  
 +#ifdef QSA_DIRECT_SHORT_BATCH
 +// Each active subgroup visits the same lanes and accumulates each column in
 +// the same order as the single-token scorer. Only the F16 key load is shared.
++#ifdef QSA_DIRECT_WIDE_BATCH
++const token_tile: u32 = 8u;
++#else
 +const token_tile: u32 = 4u;
++#endif
 +
 +@compute @workgroup_size(128)
 +fn main(@builtin(workgroup_id) wg: vec3<u32>,
@@ -261,7 +274,7 @@ index 8c5b5b8..262cd03 100644
  @compute @workgroup_size(128)
  fn main(@builtin(workgroup_id) wg: vec3<u32>,
          @builtin(num_workgroups) num_wg: vec3<u32>,
-@@ -96,3 +165,4 @@
+@@ -96,3 +169,4 @@
          }
      }
  }

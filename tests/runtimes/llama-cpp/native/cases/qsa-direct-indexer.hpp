@@ -18,12 +18,14 @@ enum class Test {
     offset_fill,
     insufficient_bindings,
     unsupported_subgroups,
+    variable_subgroups,
     rejected
 };
 
-static void run(Test test, bool compact, int64_t tokens = 1) {
-    const std::string_view direct_label = tokens == 1 ? "qsa_ranked_indexer_subgroup8_direct_f16"
-                                                      : "qsa_ranked_indexer_subgroup8_direct_f16_short_batch";
+static void run(Test test, bool compact, int64_t tokens = 1, uint32_t subgroup = 32) {
+    const std::string_view direct_label = tokens == 1   ? "qsa_ranked_indexer_subgroup8_direct_f16"
+                                          : tokens <= 4 ? "qsa_ranked_indexer_subgroup8_direct_f16_short_batch"
+                                                        : "qsa_ranked_indexer_subgroup8_direct_f16_wide_batch";
     constexpr int64_t width = 128;
     const int64_t rows = compact ? 8226 : 8192;
     const int64_t pitch = compact ? width : 2 * width;
@@ -33,6 +35,8 @@ static void run(Test test, bool compact, int64_t tokens = 1) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     auto & caps = gpu.context->global_ctx->capabilities;
     caps.supports_qsa_indexer_subgroups = test != Test::unsupported_subgroups;
+    caps.min_subgroup_size = test == Test::variable_subgroups ? 16 : subgroup;
+    caps.max_subgroup_size = subgroup;
     caps.limits.maxBufferSize = caps.limits.maxStorageBufferBindingSize = 16 * 1024 * 1024;
     caps.limits.maxStorageBuffersPerShaderStage = test == Test::insufficient_bindings ? 5 : 6;
     caps.limits.minStorageBufferOffsetAlignment = 512;
@@ -115,7 +119,7 @@ static void run(Test test, bool compact, int64_t tokens = 1) {
 
     unsigned attempts = 0;
     bool stock_gather = false;
-    const bool fused = (test == Test::direct || test == Test::offset_fill) && tokens <= 4;
+    const bool fused = (test == Test::direct || test == Test::offset_fill) && tokens <= 8;
     commands = {};
     resources.before_compute_pipeline_create = [&](const std::string & name) {
         stock_gather |= name.starts_with("get_rows_f16");
@@ -201,14 +205,18 @@ static void all() {
     }
     run(Test::missing_layout_marker, true);
     run(Test::wrong_layout_marker, false);
-    for (const auto tokens : {2, 3, 4, 5}) {
+    for (const auto tokens : {2, 3, 4, 5, 6, 7, 8, 9}) {
         run(Test::direct, false, tokens);
         run(Test::direct, true, tokens);
     }
     run(Test::ordinary_prefill, true, 4);
-    for (const auto test : {Test::external_view, Test::cold_reader, Test::cold_marker_removed,
-                            Test::fill_cache_alias, Test::offset_fill, Test::insufficient_bindings, Test::rejected}) {
+    run(Test::ordinary_prefill, true, 8);
+    run(Test::direct, true, 8, 16);
+    run(Test::variable_subgroups, true, 8);
+    for (const auto test : {Test::external_view, Test::cold_reader, Test::cold_marker_removed, Test::fill_cache_alias,
+                            Test::offset_fill, Test::insufficient_bindings, Test::rejected}) {
         run(test, true, 4);
+        run(test, true, 8);
     }
 }
 

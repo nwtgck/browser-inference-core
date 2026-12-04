@@ -8,7 +8,7 @@ index eae40d5..3e6e52d 100644
                  }
 +                // Verification compares with sequential decode, so it uses
 +                // the single-token subgroup dot product for each query.
-+                const bool short_verification = n_tokens > 1 && n_tokens <= 4 &&
++                const bool short_verification = n_tokens > 1 && n_tokens <= 8 &&
 +                    ubatch.token && !ubatch.embd && !cparams.embeddings &&
 +                    ubatch.n_seqs == 1 && ubatch.n_seqs_unq == 1 && n_outputs == n_tokens &&
 +                    cparams.n_rs_seq >= uint32_t(n_tokens - 1);

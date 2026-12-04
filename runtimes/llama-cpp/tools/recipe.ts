@@ -2548,7 +2548,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-qsa-direct-short-batch.patch',
     target: 'llama-webgpu',
-    reason: 'Read the pooled F16 keys once across two to four queries while preserving the single-token subgroup dot product.',
+    reason: 'Share pooled F16 keys across up to eight queries while preserving the single-token subgroup dot product.',
     files: [
       'ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',

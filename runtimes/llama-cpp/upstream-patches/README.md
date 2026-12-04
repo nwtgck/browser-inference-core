@@ -762,12 +762,15 @@ equivalent leaf check.
   compile the same shader sources.
 - **Direct cache reads:** at 4096 or more pools the subgroup scorer can read
   the F16 cache through the gather's I32 row indices for single-token decode
-  and for single-sequence batches of two to four text tokens that request
+  and for single-sequence batches of two to eight text tokens that request
   every logits row and have enough recurrent rollback capacity. A batch
   with this shape can use the kernel regardless of which caller built it.
-  The kernel shares one key load across its queries and uses the single-token
-  subgroup dot product for each query. Prefill with just the final logits row
-  uses the portable scorer's fixed logical-32 reduction. Each cache row view has
+  The kernel shares one key load across its queries and reproduces the
+  single-token dot product at the same participating subgroup width. Batches
+  of five to eight tokens use a separate shader on adapters with a fixed
+  advertised width. Batches of two to four tokens use a four-query tile.
+  Prefill with just the final logits row uses the portable scorer's fixed
+  logical-32 reduction. Each cache row view has
   128 elements. Its byte offset and stride are 256 and 512 for the legacy
   layout, or 0 and 256 for the compact layout. Single-token decode places
   the weight fill ahead of the fusion. Short batches keep the original graph
