@@ -2753,6 +2753,22 @@ at real allocation offsets and check reader, alias, and limit fallbacks
 through both providers. Remove the overlay when upstream avoids this
 transpose with equivalent precision and dispatch behavior.
 
+- **Patch:** `ggml-webgpu-depth-score-blend.patch` against llama.cpp b12973.
+  Fuse the closed, contiguous score, softmax, transpose, copy, and blend graph
+  for one query, one token, width 2304, and depth 2 to 4. Replace the two staged
+  dispatches with one dispatch of one workgroup. Depth 2 and 4 require disjoint
+  input and output bindings. Depth 3 requires the output to be the first state row. The
+  shader rounds F32 states and probabilities to F16 for staging and accumulates
+  the blend in F32 depth order.
+  It uses up to 22,560 bytes of workgroup storage and reuses existing GPU buffers.
+- **Closure and validation:** The fused route and its staged fallbacks check
+  live readers and raw views across scheduler slices after cold pipeline
+  creation. Unsupported placement, device limits, and pipeline rejection use
+  the existing dispatches. Native contracts exercise late readers, unforced
+  allocator overlap, and fallback dispatches in both providers. Software
+  WebGPU checks output bits and guard ranges with the emitted variants. Remove
+  the overlay when upstream provides an equivalent single-dispatch path.
+
 - **Patches:** `ggml-webgpu-depth-mix.patch` and
   `ggml-webgpu-depth-mix-view-sources.patch`, with the normal and profiling
   `ggml-webgpu-fusion-view-sources-*-encode.patch` adapters, against llama.cpp

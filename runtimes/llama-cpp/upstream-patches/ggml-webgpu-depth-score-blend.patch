@@ -1,0 +1,386 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-depth-mix.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-depth-mix.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-depth-mix.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-depth-mix.hpp
+@@ -167,7 +167,7 @@
+     const std::array<int, 2> indices{first, output_index};
+     const std::array<ggml_op, 2> ops{GGML_OP_MUL_MAT, GGML_OP_SOFT_MAX};
+     if (!ggml_can_fuse_subgraph_ext(&graph, indices.data(), indices.size(), ops.data(), &output_index, 1) ||
+-        views.contains(scores)) {
++        views.contains(scores) || views.has_other_depth_consumer(scores, softmax)) {
+         return {};
+     }
+     return staged_score_plan{states, queries, softmax, scale};
+@@ -216,10 +216,46 @@
+     const std::array<int, 2> indices{first, output_index};
+     const std::array<ggml_op, 2> ops{GGML_OP_CONT, GGML_OP_MUL_MAT};
+     if (!ggml_can_fuse_subgraph_ext(&graph, indices.data(), indices.size(), ops.data(), &output_index, 1) ||
+-        views.contains(copy)) {
++        views.contains(copy) || views.has_other_depth_consumer(copy, output)) {
+         return {};
+     }
+     return staged_blend_plan{states, probabilities, copy, output};
+ }
+ 
++struct score_blend_plan {
++    staged_score_plan score;
++    const ggml_tensor * output;
++};
++
++inline std::optional<score_blend_plan> match_score_blend(
++        const ggml_cgraph & graph, int first, webgpu_fusion_view_sources & views) {
++    if (first < 0 || graph.n_nodes - first < 5) {
++        return {};
++    }
++    const auto score = match_staged_score(graph, first, views);
++    const auto blend = match_staged_blend(graph, first + 3, views);
++    const auto * transpose = graph.nodes[first + 2];
++    const uint32_t inputs = graph.nodes[first]->flags | graph.nodes[first + 1]->flags |
++                            transpose->flags | graph.nodes[first + 3]->flags;
++    if (!score || !blend || score->queries->ne[1] != 1 || score->states != blend->states ||
++        score->output != blend->probabilities || blend->copy->src[0] != transpose ||
++        (inputs & GGML_TENSOR_FLAG_INPUT) ||
++        (transpose->flags & GGML_TENSOR_FLAG_OUTPUT) || ggml_node_get_use_count(&graph, first + 2) != 1 ||
++        views.contains(transpose) || views.contains(score->output) ||
++        views.has_other_depth_consumer(score->output, blend->output) ||
++        views.has_other_depth_consumer(transpose, blend->copy)) {
++        return {};
++    }
++
++    // TRANSPOSE only describes the layout of the already available states.
++    // Its one use is the closed CONT, and it owns no write to suppress.
++    const int output = first + 4;
++    const std::array<int, 4> indices{first, first + 1, first + 3, output};
++    const std::array<ggml_op, 4> ops{GGML_OP_MUL_MAT, GGML_OP_SOFT_MAX, GGML_OP_CONT, GGML_OP_MUL_MAT};
++    if (!ggml_can_fuse_subgraph_ext(&graph, indices.data(), indices.size(), ops.data(), &output, 1)) {
++        return {};
++    }
++    return score_blend_plan{*score, blend->output};
++}
++
+ } // namespace depth_mix
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2448,6 +2448,8 @@
+     std::unique_ptr<dense_swiglu_cache_type> optional_q4_prefill_glu;
+     using relative_bias_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+     std::unique_ptr<relative_bias_cache_type> optional_relative_bias;
++    using score_blend_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
++    std::unique_ptr<score_blend_cache_type> optional_score_blend;
+     using router_sort_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+     std::unique_ptr<router_sort_cache_type> optional_router_sort;
+     using qsa_pipeline_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+@@ -4541,6 +4543,34 @@
+             }, [] { return webgpu_pipeline{}; }).pipeline;
+         } catch (const std::exception & error) {
+             GGML_ABORT("ggml_webgpu: optional relative bias pipeline is terminal: %s", error.what());
++        }
++    }
++
++    webgpu_pipeline get_score_blend_pipeline(uint32_t depth, bool subgroup, bool & created) {
++        created = false;
++        GGML_ASSERT(depth >= 2 && depth <= 4);
++        require_healthy_device();
++        if (!optional_score_blend) {
++            optional_score_blend = std::make_unique<score_blend_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_score_blend->select(2u * depth + uint32_t(subgroup), true, [&] {
++                created = true;
++                // The encoder admits only the existing F32 vec4 Q1 score key.
++                std::vector<std::string> defines{
++                    "SRC0_INNER_TYPE=f32", "SRC1_INNER_TYPE=f32", "MUL_ACC_FLOAT", "TYPE_F32", "VEC",
++                    "WG_SIZE=256", "OUTPUTS_PER_WG=4", "NUM_COLS=1", "DEPTH_SCORE_SOFTMAX",
++                    subgroup ? "USE_SUBGROUP_REDUCTION" : "USE_WORKGROUP_REDUCTION",
++                    "DEPTH_SCORE_BLEND_VECTORS=" + std::to_string(depth * 576),
++                };
++                if (depth == 3) { defines.push_back("DEPTH_SCORE_BLEND_IN_PLACE"); }
++                const auto code = preprocessor.preprocess(wgsl_mul_mat_vec, defines);
++                return create_scoped_pipeline(code, std::string("depth_score_blend_") +
++                        (subgroup ? "sg_d" : "wg_d") + std::to_string(depth));
++            }, [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional depth score/blend pipeline is terminal: %s", error.what());
+         }
+     }
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -5797,23 +5797,25 @@
+     return encoded;
+ }
+ 
++static bool ggml_webgpu_depth_score_softmax_limits(const wgpu::Limits & limits) {
++    // The canonical power-of-two softmax tree leaves four adjacent scores
++    // in its last two rounds.
++    const uint32_t size = limits.maxComputeInvocationsPerWorkgroup;
++    return size >= WEBGPU_MUL_MAT_VEC_WG_SIZE && !(size & (size - 1)) &&
++        limits.maxComputeWorkgroupSizeX >= size &&
++        limits.maxComputeWorkgroupStorageSize >= (4 * WEBGPU_MUL_MAT_VEC_WG_SIZE + 16) * sizeof(float) &&
++        limits.maxComputeWorkgroupsPerDimension && limits.maxStorageBuffersPerShaderStage >= 3 &&
++        limits.maxBindingsPerBindGroup >= 4 && limits.maxUniformBuffersPerShaderStage &&
++        limits.maxUniformBufferBindingSize >= WEBGPU_PARAMS_BUF_SIZE_BYTES;
++}
++
+ static std::optional<webgpu_encoded_op> ggml_webgpu_depth_score_softmax(
+         webgpu_context & ctx, const ggml_cgraph & graph, int start,
+         webgpu_fusion_view_sources & views, int & consumed) {
+     const auto plan = depth_mix::match_staged_score(graph, start, views);
+     if (!plan) { return {}; }
+     const auto & limits = ctx->global_ctx->capabilities.limits;
+-    // The canonical softmax's power-of-two tree leaves four adjacent scores
+-    // in its last two rounds. Keep its behavior on other workgroup geometry.
+-    const uint32_t softmax_size = limits.maxComputeInvocationsPerWorkgroup;
+-    if (softmax_size < WEBGPU_MUL_MAT_VEC_WG_SIZE || (softmax_size & (softmax_size - 1)) ||
+-        limits.maxComputeWorkgroupSizeX < softmax_size ||
+-        limits.maxComputeWorkgroupStorageSize < (4 * WEBGPU_MUL_MAT_VEC_WG_SIZE + 16) * sizeof(float) ||
+-        !limits.maxComputeWorkgroupsPerDimension || limits.maxStorageBuffersPerShaderStage < 3 ||
+-        limits.maxBindingsPerBindGroup < 4 || !limits.maxUniformBuffersPerShaderStage ||
+-        limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES) {
+-        return {};
+-    }
++    if (!ggml_webgpu_depth_score_softmax_limits(limits)) { return {}; }
+     const std::array tensors{plan->states, plan->queries, plan->output};
+     std::array<webgpu_rms_scale_binding, tensors.size()> bindings{};
+     for (size_t i = 0; i < tensors.size(); ++i) {
+@@ -6853,6 +6855,103 @@
+ #include "ggml-webgpu-add-softplus-mul.hpp"
+ #include "ggml-webgpu-qsa-ranked.hpp"
+ #include "ggml-webgpu-relative-bias.hpp"
++
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++
++namespace webgpu_score_blend {
++using namespace webgpu_checked_tensor_binding;
++
++struct plan {
++    std::array<wgpu::BindGroupEntry, 3> entries;
++    std::array<uint32_t, 17> params;
++    bool subgroup;
++    bool inplace;
++};
++
++static std::optional<plan> match(webgpu_context & ctx, const ggml_cgraph & graph, int start,
++                                webgpu_fusion_view_sources & views) {
++    const auto candidate = depth_mix::match_score_blend(graph, start, views);
++    if (!candidate) { return {}; }
++    const auto & caps = ctx->global_ctx->capabilities;
++    const auto & limits = caps.limits;
++    const auto & score = candidate->score;
++    const uint32_t depth = uint32_t(score.states->ne[1]);
++    constexpr uint32_t width = depth_mix::width;
++    constexpr uint32_t row_bytes = width * sizeof(float);
++    constexpr uint32_t fixed_shared = 4 * 256 * sizeof(float) + 32;
++    const uint32_t shared_bytes = fixed_shared + depth * width * sizeof(ggml_fp16_t);
++    if (caps.supports_subgroup_matrix || !ggml_webgpu_depth_score_softmax_limits(limits) ||
++        limits.maxComputeWorkgroupStorageSize < shared_bytes || limits.maxComputeWorkgroupsPerDimension < 18 ||
++        ctx->param_arena.slot_size < 80 || ctx->param_arena.slot_size > limits.maxUniformBufferBindingSize) {
++        return {};
++    }
++
++    std::array<buffer_facts, 4> facts{};
++    binding states, query, probabilities, output;
++    if (!get_binding(ctx, score.states, facts, states) || !get_binding(ctx, score.queries, facts, query) ||
++        !get_binding(ctx, score.output, facts, probabilities) || !get_binding(ctx, candidate->output, facts, output) ||
++        ((states.element_offset | query.element_offset | output.element_offset) % 4) ||
++        bindings_overlap(states, query) || bindings_overlap(states, probabilities) ||
++        bindings_overlap(query, probabilities) || bindings_overlap(output, query) ||
++        bindings_overlap(output, probabilities)) {
++        return {};
++    }
++    const bool inplace = depth == 3;
++    if (inplace) {
++        // The admitted D3 output is exactly the first state row. The entire
++        // workgroup has already staged the state before it writes any output.
++        if (output.buffer.Get() != states.buffer.Get() || output.offset != states.offset ||
++            output.element_offset != states.element_offset ||
++            output.size != uint64_t(output.element_offset) * sizeof(float) + row_bytes) {
++            return {};
++        }
++    } else if (bindings_overlap(output, states)) {
++        return {};
++    }
++
++    auto stock = ggml_webgpu_mat_context(ctx, score.states, score.queries, score.output);
++    stock.matvec_epilogue = ggml_webgpu_shader_lib_context::matvec_post_op::depth_score_softmax;
++    if (!ggml_webgpu_matvec_post_supported(stock, stock.matvec_epilogue, false)) { return {}; }
++    const auto key = ctx->shader_lib->make_mul_mat_vec_key(stock, false, true, false);
++    if (key.workgroup_size != 256 || key.num_cols != 1 || !key.vectorized || key.use_mmvq ||
++        key.subgroup_mode != ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::legacy ||
++        key.subgroup_size || key.requested_subgroup_size) {
++        return {};
++    }
++
++    return plan{
++        {
++            ggml_webgpu_make_bind_group_entry(0, states.buffer, states.offset, states.size),
++            ggml_webgpu_make_bind_group_entry(1, query.buffer, query.offset, query.size),
++            ggml_webgpu_make_bind_group_entry(2, output.buffer, output.offset, output.size),
++        },
++        {states.element_offset, query.element_offset, output.element_offset,
++         depth, 1, width, width, width, depth * width, width, depth * width, width, 1, 1, 1, 1,
++         ggml_webgpu_u32_from_f32(score.scale)},
++        caps.supports_subgroups,
++        inplace,
++    };
++}
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int start,
++        webgpu_fusion_view_sources & views, int & consumed, bool & created) {
++    auto candidate = match(ctx, graph, start, views);
++    if (!candidate) { return {}; }
++    const auto depth = candidate->params[3];
++    const auto subgroup = candidate->subgroup;
++    auto pipeline = ctx->shader_lib->get_score_blend_pipeline(depth, subgroup, created);
++    if (created) { views.invalidate(); }
++    if (!pipeline.pipeline) { return {}; }
++    if (created) {
++        candidate = match(ctx, graph, start, views);
++        if (!candidate || candidate->params[3] != depth || candidate->subgroup != subgroup) { return {}; }
++    }
++    const auto entries = std::span(candidate->entries).first(candidate->inplace ? 2 : 3);
++    auto encoded = ggml_backend_webgpu_build(ctx, pipeline, candidate->params, entries, 1);
++    consumed = 5;
++    return encoded;
++}
++} // namespace webgpu_score_blend
+ #include "ggml-webgpu-router-sort.hpp"
+ 
+ #include "ggml-webgpu-qsa-radix-topk.hpp"
+@@ -6928,6 +7027,15 @@
+         if (radix_created && !refresh_after_pipeline()) {
+             return std::nullopt;
+         }
++    }
++    if (node->op == GGML_OP_MUL_MAT && node->ne[1] == 1 && node->ne[0] >= 2 && node->ne[0] <= 4 &&
++        node->src[0]->type == GGML_TYPE_F32 && node->src[0]->ne[0] == depth_mix::width) {
++        bool blend_created = false;
++        if (auto fused = webgpu_score_blend::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops,
++                                                    blend_created)) {
++            return fused;
++        }
++        if (blend_created && !refresh_after_pipeline()) { return std::nullopt; }
+     }
+     WEBGPU_LOG_DEBUG("ggml_webgpu_encode(" << node << ", " << ggml_op_name(node->op) << ")");
+ 
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
+@@ -56,9 +56,18 @@
+ #define DST_BINDING 2
+ #endif
+ 
++#if defined(DEPTH_SCORE_BLEND_VECTORS)
++#ifdef DEPTH_SCORE_BLEND_IN_PLACE
++@group(0) @binding(DST_BINDING) var<uniform> params: MulMatParams;
++#else
++@group(0) @binding(DST_BINDING) var<storage, read_write> dst: array<vec4<f32>>;
++@group(0) @binding(DST_BINDING + 1) var<uniform> params: MulMatParams;
++#endif
++#else
+ @group(0) @binding(DST_BINDING) var<storage, read_write> dst: array<f32>;
+ // "mul_mat_vec_acc.tmpl" requires params.k, params.m, params.stride_01
+ @group(0) @binding(DST_BINDING + 1) var<uniform> params: MulMatParams;
++#endif
+ 
+ #ifdef COMPACT_BF16_MATVEC
+ // Subgroups can contain fewer active invocations than their advertised size.
+@@ -75,6 +84,10 @@
+ 
+ #ifdef DEPTH_SCORE_SOFTMAX
+ var<workgroup> depth_scores: array<f32, OUTPUTS_PER_WG * NUM_COLS>;
++#ifdef DEPTH_SCORE_BLEND_VECTORS
++var<workgroup> blend_states: array<vec4<f16>, DEPTH_SCORE_BLEND_VECTORS>;
++var<workgroup> blend_probabilities: array<f16, 4>;
++#endif
+ 
+ fn write_depth_probabilities(col: u32) {
+     var scores = vec4<f32>(-1e30);
+@@ -91,7 +104,11 @@
+     // Keep the last two levels of the stock softmax reduction tree.
+     let reciprocal = 1.0 / ((e.x + e.z) + (e.y + e.w));
+     for (var d = 0u; d < params.m; d++) {
++#ifdef DEPTH_SCORE_BLEND_VECTORS
++        blend_probabilities[d] = f16(e[d] * reciprocal);
++#else
+         dst[params.offset_dst + col * params.m + d] = e[d] * reciprocal;
++#endif
+     }
+ }
+ #endif
+@@ -250,5 +267,20 @@
+     if (thread_id < NUM_COLS) {
+         write_depth_probabilities(thread_id);
+     }
++#ifdef DEPTH_SCORE_BLEND_VECTORS
++    workgroupBarrier();
++
++    for (var k = thread_id; k < 576u; k += 256u) {
++        var sum = vec4<f32>(0.0);
++        for (var d = 0u; d < params.m; d++) {
++            sum += f32(blend_probabilities[d]) * vec4<f32>(blend_states[d * 576u + k]);
++        }
++#ifdef DEPTH_SCORE_BLEND_IN_PLACE
++        src0[params.offset_dst / 4u + k] = sum;
++#else
++        dst[params.offset_dst / 4u + k] = sum;
++#endif
++    }
++#endif
+ #endif
+ }
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -125,6 +125,9 @@
+                 let src0_idx = (src0_batch_offset + output_row * params.stride_01) / VEC_SIZE + k;
+ #if defined(TYPE_F16) || defined(TYPE_F32)
+                 let w = SRC0[src0_idx];
++#ifdef DEPTH_SCORE_BLEND_VECTORS
++                blend_states[output_row * 576u + k] = vec4<f16>(w);
++#endif
+ #endif
+ #ifdef TYPE_BF16
+                 let w = bf16_word_to_f32(SRC0[src0_idx / 2u], src0_idx & 1u);
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -18,6 +18,7 @@
+         roots_.reset();
+         matmul_consumers_.reset();
+         elementwise_consumers_.reset();
++        depth_consumers_.reset();
+         gdn_uses_.reset();
+     }
+ 
+@@ -69,6 +70,21 @@
+             }
+             return tensor->type == GGML_TYPE_F32 && tensor->ne[2] == 1 && tensor->ne[3] == 1 &&
+                 (hc_scatter ? tensor->ne[0] == 4 && tensor->ne[1] == 1 : tensor->ne[0] == 2048 && tensor->ne[1] == 4);
++        });
++    }
++
++    bool has_other_depth_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
++        return has_other_consumer(depth_consumers_, source, allowed, [](const ggml_tensor * tensor) {
++            if (tensor->type != GGML_TYPE_F32 || tensor->ne[3] != 1) { return false; }
++            const int64_t depth = tensor->ne[0];
++            const bool queries = tensor->ne[1] == 1 || tensor->ne[1] == 3 || tensor->ne[1] == 4;
++            if (tensor->op == GGML_OP_MUL_MAT) {
++                return depth >= 2 && depth <= 4 && queries && tensor->ne[2] == 1;
++            }
++            if (depth < 2 || depth > 5 || tensor->ne[2] < 1 || tensor->ne[2] > 128) { return false; }
++            if (tensor->op == GGML_OP_SOFT_MAX) { return queries; }
++            // Match both staged blend and combined score/blend intermediates.
++            return (tensor->op == GGML_OP_CONT || tensor->op == GGML_OP_TRANSPOSE) && tensor->ne[1] == 2304;
+         });
+     }
+ 
+@@ -184,5 +200,6 @@
+     std::optional<std::vector<const ggml_tensor *>> roots_;
+     consumer_index matmul_consumers_;
+     consumer_index elementwise_consumers_;
++    consumer_index depth_consumers_;
+     std::optional<std::vector<gdn_use>> gdn_uses_;
+ };

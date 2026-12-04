@@ -20,6 +20,7 @@
 #include "cases/short-conv-dynamic.hpp"
 #include "cases/ssm-conv-gate.hpp"
 #include "cases/depth-mix.hpp"
+#include "cases/depth-score-blend.hpp"
 #include "cases/situ.hpp"
 #include "cases/loop-controller.hpp"
 #include "cases/dense-q4-swiglu.hpp"
@@ -55,6 +56,7 @@ int main() {
     short_conv_dynamic_cases::all();
     ssm_conv_gate_cases::all();
     depth_mix_cases::all();
+    depth_score_blend_cases::all();
     situ_cases::all();
     loop_controller_cases::all();
     dense_q4_swiglu_cases::all();

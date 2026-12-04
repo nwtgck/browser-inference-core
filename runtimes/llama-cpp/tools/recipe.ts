@@ -2388,6 +2388,20 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-depth-score-blend.patch',
+    target: 'llama-webgpu',
+    reason: 'Fuse closed single-query depth scores, softmax and the residual blend.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-depth-mix.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-argsort-trim-padding.patch',
     target: 'llama-webgpu',
     reason: 'Omit padding-only compare stages for ordered scores in batched descending argsort.',
