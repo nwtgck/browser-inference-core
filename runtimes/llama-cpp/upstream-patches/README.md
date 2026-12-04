@@ -3519,6 +3519,23 @@ transpose with equivalent precision and dispatch behavior.
   and model-wide performance remain unverified. Remove when upstream reuses
   direct KV loads with equivalent layout and arithmetic.
 
+## Vector Flash Attention with partial subgroups
+
+- **Patch** `ggml-webgpu-vector-attention-partial-subgroup.patch` against llama.cpp
+  b12973, after the two-head vector overlay. Applies in normal and GPU profile
+  builds.
+- **Scope and contract** Run the existing split algorithm with a contiguous run
+  of actual lanes when the workgroup contains a partial subgroup. Keep the
+  same dispatch, scratch, bindings, and uniforms for single- and two-head
+  kernels. The reducer reads every split even when its subgroup cannot assign
+  one lane to each split. A full workgroup subgroup passes constant lane geometry
+  to the shared split implementation. The reducer keeps its subgroup arithmetic
+  when coverage is known.
+- **Validation and removal** Replay both kernels and the reducer against a
+  single visible row with a known value, including a row in the last split.
+  Compare a full SG16 configuration and a reported SG32 configuration with
+  16 active lanes. Remove when upstream covers these partial configurations.
+
 ## Wider tiles for long BF16 prefill projections
 
 - **Patch** `ggml-webgpu-bf16-prefill-wide-columns.patch` against llama.cpp

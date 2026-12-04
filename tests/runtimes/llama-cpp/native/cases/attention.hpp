@@ -356,6 +356,14 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     limits.maxComputeWorkgroupSizeX = 256;
 
     const auto op = ggml_webgpu_flash_attn_prepare(ctx, q, k, v, mask, nullptr, dst);
+    auto reduce_shape = op.shader_lib_ctx;
+    BICORE_CHECK(ctx->shader_lib->get_flash_attn_vec_reduce_pipeline(reduce_shape).pipeline.Get() ==
+                 paired[2].pipeline.Get());
+    reduce_shape.min_subgroup_size /= 2u;
+    const auto varying_reduce = ctx->shader_lib->get_flash_attn_vec_reduce_pipeline(reduce_shape);
+    BICORE_CHECK(varying_reduce.pipeline.Get() != paired[2].pipeline.Get());
+    BICORE_CHECK(ctx->shader_lib->get_flash_attn_vec_reduce_pipeline(reduce_shape).pipeline.Get() ==
+                 varying_reduce.pipeline.Get());
     auto shape = op.shader_lib_ctx;
     auto head_mask = *mask;
     head_mask.ne[2] = heads;
@@ -879,9 +887,10 @@ static void vector_qk_pair_factory(const std::filesystem::path & output) {
         BICORE_CHECK(select_vec(ctx, {.keys = 3072}).pipeline.Get() == selected.pipeline.Get() &&
                      select_vec(ctx, {.keys = 1536}).pipeline.Get() == stock.pipeline.Get());
         const auto & emitted = selected.pipeline.Get()->code;
-        BICORE_CHECK(emitted.find("subgroupAdd(1u) == 16u") != std::string::npos);
+        BICORE_CHECK(emitted.find("num_subgroups == 1u && reported_subgroup_size == 16") != std::string::npos);
+        BICORE_CHECK(emitted.find("pair_qk_full_width = full_subgroup && subgroup_size == 16u") != std::string::npos);
         BICORE_CHECK(emitted.find("let kv_second = kv_first + stripe;") != std::string::npos);
-        BICORE_CHECK(emitted.find("let sum_bcast = subgroupShuffle(sum, num_of_threads * ty);") != std::string::npos);
+        BICORE_CHECK(emitted.find("subgroupShuffle(sum, first_lane + num_of_threads * ty)") != std::string::npos);
         for (const auto & shape :
              std::array{Geometry{.keys = 1024}, Geometry{.keys = 1792}, Geometry{.queries = 2}, Geometry{.heads = 32},
                         Geometry{.sinks = false}, Geometry{.overlap = true}, Geometry{.max_bias = 8.0f},

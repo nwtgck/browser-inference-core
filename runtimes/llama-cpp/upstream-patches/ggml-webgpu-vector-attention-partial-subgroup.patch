@@ -1,0 +1,443 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1838,6 +1838,7 @@
+ struct ggml_webgpu_flash_attn_vec_reduce_pipeline_key {
+     uint32_t  head_dim_v;
+     uint32_t  wg_size;
++    uint32_t  fixed_subgroup_size;
+     ggml_type dst_type;
+ };
+ 
+@@ -1846,6 +1847,7 @@
+         size_t seed = 0;
+         ggml_webgpu_hash_combine(seed, key.head_dim_v);
+         ggml_webgpu_hash_combine(seed, key.wg_size);
++        ggml_webgpu_hash_combine(seed, key.fixed_subgroup_size);
+         ggml_webgpu_hash_combine(seed, key.dst_type);
+         return seed;
+     }
+@@ -1853,7 +1855,8 @@
+ 
+ inline bool operator==(const ggml_webgpu_flash_attn_vec_reduce_pipeline_key & lhs,
+                        const ggml_webgpu_flash_attn_vec_reduce_pipeline_key & rhs) {
+-    return lhs.head_dim_v == rhs.head_dim_v && lhs.wg_size == rhs.wg_size && lhs.dst_type == rhs.dst_type;
++    return lhs.head_dim_v == rhs.head_dim_v && lhs.wg_size == rhs.wg_size &&
++           lhs.fixed_subgroup_size == rhs.fixed_subgroup_size && lhs.dst_type == rhs.dst_type;
+ }
+ 
+ struct ggml_webgpu_flash_attn_blk_pipeline_key {
+@@ -6526,6 +6529,8 @@
+         key.head_dim_v                                     = (uint32_t) context.src2->ne[0];
+         key.dst_type                                       = context.dst->type;
+         key.wg_size                                        = context.max_wg_size;
++        key.fixed_subgroup_size = context.min_subgroup_size == context.max_subgroup_size ?
++            context.min_subgroup_size : 0u;
+         auto it                                            = flash_attn_vec_reduce_pipelines.find(key);
+         if (it != flash_attn_vec_reduce_pipelines.end()) {
+             return it->second;
+@@ -6551,6 +6556,10 @@
+ 
+         defines.push_back(std::string("WG_SIZE=") + std::to_string(context.max_wg_size));
+         variant += std::string("_wg") + std::to_string(context.max_wg_size);
++
++        if (key.fixed_subgroup_size != 0u) {
++            defines.push_back("VEC_REDUCE_FIXED_SUBGROUP=" + std::to_string(key.fixed_subgroup_size));
++        }
+ 
+         webgpu_pipeline pipeline =
+             ggml_webgpu_create_pipeline(device, preprocessor.preprocess(wgsl_flash_attn_vec_reduce, defines), variant);
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+@@ -81,16 +81,17 @@
+ #ifdef BICORE_VEC_HEAD_PAIR
+ // Keep the softmax scan and rescale order for each head.
+ fn paired_tile_softmax(score_base: u32, output_base: u32, kv_tile: u32, subgroup_size: u32,
+-                       sg_inv_id: u32, slope: f32, has_bias: bool, apply_mask: bool,
++                       sg_inv_id: u32, selected_lane: bool, slope: f32, has_bias: bool, apply_mask: bool,
+                        prev_max: f32, exp_sum: f32) -> vec2<f32> {
+     var final_max = prev_max;
+     // pass 1: compute final max across the full KV tile in chunks
+     for (var kv_offset = 0u; kv_offset < KV_TILE; kv_offset += subgroup_size) {
+         let kv_idx = kv_offset + sg_inv_id;
+-        let kv_valid = kv_tile + kv_idx < params.seq_len_kv && kv_idx < KV_TILE;
+-        let softmax_term = select(FLOAT_MIN,
+-                                  calc_softmax_term(kv_idx, slope, has_bias, apply_mask, score_base),
+-                                  kv_valid);
++        let kv_valid = selected_lane && kv_tile + kv_idx < params.seq_len_kv && kv_idx < KV_TILE;
++        var softmax_term = FLOAT_MIN;
++        if (kv_valid) {
++            softmax_term = calc_softmax_term(kv_idx, slope, has_bias, apply_mask, score_base);
++        }
+         final_max = subgroupMax(max(final_max, softmax_term));
+     }
+ 
+@@ -98,26 +99,26 @@
+     // pass 2: compute exp sum and write P using final_max
+     for (var kv_offset = 0u; kv_offset < KV_TILE; kv_offset += subgroup_size) {
+         let kv_idx = kv_offset + sg_inv_id;
+-        let softmax_term = calc_softmax_term(kv_idx, slope, has_bias, apply_mask, score_base);
+-        let cur_p = select(0.0,
+-                           exp(softmax_term - final_max),
+-                           kv_tile + kv_idx < params.seq_len_kv && kv_idx < KV_TILE);
++        var cur_p = 0.0;
++        if (selected_lane && kv_tile + kv_idx < params.seq_len_kv && kv_idx < KV_TILE) {
++            cur_p = exp(calc_softmax_term(kv_idx, slope, has_bias, apply_mask, score_base) - final_max);
++        }
+         total_exp_term += subgroupAdd(cur_p);
+-        if (kv_idx < KV_TILE) {
++        if (selected_lane && kv_idx < KV_TILE) {
+             inter_shmem[score_base + kv_idx] = cur_p;
+         }
+     }
+ 
+     let cur_exp = exp(prev_max - final_max);
+ 
+-    for (var elem_idx = sg_inv_id; elem_idx < HEAD_DIM_V; elem_idx += subgroup_size) {
++    for (var elem_idx = sg_inv_id; selected_lane && elem_idx < HEAD_DIM_V; elem_idx += subgroup_size) {
+         o_shmem[output_base + elem_idx] = o_shmem[output_base + elem_idx] * cur_exp;
+     }
+     return vec2<f32>(final_max, exp_sum * cur_exp + total_exp_term);
+ }
+ 
+ fn paired_accumulate_output(lo: vec4<f32>, output_base: u32, vec_col: u32, ty_pv: u32,
+-                            ne_threads: u32, nl_threads: u32) {
++                            ne_threads: u32, nl_threads: u32, selected_lane: bool) {
+     var lo_x = lo.x;
+     var lo_y = lo.y;
+     var lo_z = lo.z;
+@@ -142,7 +143,7 @@
+         ty_delta >>= 1u;
+     }
+ 
+-    if (ty_pv == 0u) {
++    if (selected_lane && ty_pv == 0u) {
+         let elem_base = output_base + vec_col * 4u;
+         o_shmem[elem_base + 0u] = o_shmem[elem_base + 0u] + lo_x;
+         o_shmem[elem_base + 1u] = o_shmem[elem_base + 1u] + lo_y;
+@@ -195,18 +196,13 @@
+ }
+ 
+ #endif
+-@compute @workgroup_size(WG_SIZE)
+-fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
+-    @builtin(local_invocation_id) local_id: vec3<u32>,
+-    @builtin(subgroup_id) subgroup_id: u32,
+-    @builtin(subgroup_size) subgroup_size: u32,
+-    @builtin(num_subgroups) num_subgroups: u32,
+-    @builtin(subgroup_invocation_id) sg_inv_id: u32) {
++fn compute_query(wg_id: vec3<u32>, local_id: vec3<u32>, subgroup_size: u32,
++                 first_lane: u32, query_subgroup: bool, selected_lane: bool,
++                 sg_inv_id: u32, d_split: u32, full_subgroup: bool) {
+ #ifdef BICORE_VEC_PAIR_QK
+-    let pair_qk_full_width = subgroup_size == 16u && subgroupAdd(1u) == 16u;
+-#endif
+-    // Vec path processes exactly one query row per workgroup, so subgroup 0 can
+-    // keep the running softmax state in private storage.
++    let pair_qk_full_width = full_subgroup && subgroup_size == 16u;
++#endif
++    // One subgroup keeps the running softmax state in private storage.
+     var row_max = FLOAT_MIN;
+     var exp_sum = 0.0;
+ #ifdef BICORE_VEC_HEAD_PAIR
+@@ -362,14 +358,14 @@
+ 
+       // accumulate q block * k block into registers across the entire KV tile
+       if (!skip_tile) {
+-        let num_of_threads:u32 = D_SPLIT;
++        let num_of_threads = d_split;
+         let tx = sg_inv_id % num_of_threads;
+         let ty = sg_inv_id / num_of_threads;
+-          if (subgroup_id == 0u && q_row_start < params.seq_len_q) {
++          if (query_subgroup && q_row_start < params.seq_len_q) {
+ #ifdef BICORE_VEC_PAIR_QK
+               if (kv_count == KV_TILE && pair_qk_full_width) {
+                   // Reuse each Q packet across consecutive rows owned by the same lane stripe.
+-                  let stripe = subgroup_size / D_SPLIT;
++                  let stripe = subgroup_size / d_split;
+                   for (var kv_base = 0u; kv_base < KV_TILE; kv_base += 2u * stripe) {
+                       let kv_first = kv_base + ty;
+                       let kv_second = kv_first + stripe;
+@@ -397,8 +393,8 @@
+                           }
+                           tx_delta >>= 1u;
+                       }
+-                      let first_bcast = subgroupShuffle(first, num_of_threads * ty);
+-                      let second_bcast = subgroupShuffle(second, num_of_threads * ty);
++                      let first_bcast = subgroupShuffle(first, first_lane + num_of_threads * ty);
++                      let second_bcast = subgroupShuffle(second, first_lane + num_of_threads * ty);
+                       if (tx == 0u) {
+                           inter_shmem[kv_first] = first_bcast;
+                           inter_shmem[kv_second] = second_bcast;
+@@ -406,13 +402,13 @@
+                   }
+               } else {
+ #endif
+-              for (var kv_base : u32 = 0u; kv_base < KV_TILE; kv_base += subgroup_size / D_SPLIT) {
++              for (var kv_base : u32 = 0u; kv_base < KV_TILE; kv_base += subgroup_size / d_split) {
+                   let kv_idx = kv_base + ty;
+                   var partial_sum: f32 = 0.0;
+ #ifdef BICORE_VEC_HEAD_PAIR
+                   var second_partial: f32 = 0.0;
+ #endif
+-                  let kv_valid = kv_idx < KV_TILE && (kv_tile + kv_idx) < params.seq_len_kv;
++                  let kv_valid = selected_lane && kv_idx < KV_TILE && (kv_tile + kv_idx) < params.seq_len_kv;
+                   if (kv_valid) {
+                     for (var i = tx; i < (HEAD_DIM_QK / 4u); i += num_of_threads) {
+                         let q_off = i * 4u;
+@@ -496,9 +492,9 @@
+                       tx_delta >>= 1u;
+                   }
+ 
+-                  let sum_bcast = subgroupShuffle(sum, num_of_threads * ty);
+-#ifdef BICORE_VEC_HEAD_PAIR
+-                  let second_bcast = subgroupShuffle(second_partial, num_of_threads * ty);
++                  let sum_bcast = subgroupShuffle(sum, first_lane + num_of_threads * ty);
++#ifdef BICORE_VEC_HEAD_PAIR
++                  let second_bcast = subgroupShuffle(second_partial, first_lane + num_of_threads * ty);
+ #endif
+                   if (tx == 0u && kv_valid) {
+                       inter_shmem[kv_idx] = sum_bcast;
+@@ -532,11 +528,11 @@
+       workgroupBarrier();
+ 
+ #ifdef BICORE_VEC_HEAD_PAIR
+-      if (!skip_tile && subgroup_id == 0u && q_row_start < params.seq_len_q) {
++      if (!skip_tile && query_subgroup && q_row_start < params.seq_len_q) {
+           let first = paired_tile_softmax(0u, 0u, kv_tile, subgroup_size, sg_inv_id,
+-                                         slope, has_bias, apply_mask, row_max, exp_sum);
++                                         selected_lane, slope, has_bias, apply_mask, row_max, exp_sum);
+           let second = paired_tile_softmax(KV_TILE, HEAD_DIM_V, kv_tile, subgroup_size, sg_inv_id,
+-                                          slope, has_bias, apply_mask, second_max, second_sum);
++                                          selected_lane, slope, has_bias, apply_mask, second_max, second_sum);
+           row_max = first.x;
+           exp_sum = first.y;
+           second_max = second.x;
+@@ -544,16 +540,17 @@
+       }
+ #else
+       // online softmax
+-      if (!skip_tile && subgroup_id == 0u && q_row_start < params.seq_len_q) {
++      if (!skip_tile && query_subgroup && q_row_start < params.seq_len_q) {
+           var prev_max = row_max;
+           var final_max = prev_max;
+           // pass 1: compute final max across the full KV tile in chunks
+           for (var kv_offset = 0u; kv_offset < KV_TILE; kv_offset += subgroup_size) {
+               let kv_idx = kv_offset + sg_inv_id;
+-              let kv_valid = kv_tile + kv_idx < params.seq_len_kv && kv_idx < KV_TILE;
+-              let softmax_term = select(FLOAT_MIN,
+-                                        calc_softmax_term(kv_idx, slope, has_bias, apply_mask),
+-                                        kv_valid);
++              let kv_valid = selected_lane && kv_tile + kv_idx < params.seq_len_kv && kv_idx < KV_TILE;
++              var softmax_term = FLOAT_MIN;
++              if (kv_valid) {
++                  softmax_term = calc_softmax_term(kv_idx, slope, has_bias, apply_mask);
++              }
+               final_max = subgroupMax(max(final_max, softmax_term));
+           }
+ 
+@@ -561,12 +558,12 @@
+           // pass 2: compute exp sum and write P using final_max
+           for (var kv_offset = 0u; kv_offset < KV_TILE; kv_offset += subgroup_size) {
+               let kv_idx = kv_offset + sg_inv_id;
+-              let softmax_term = calc_softmax_term(kv_idx, slope, has_bias, apply_mask);
+-              let cur_p = select(0.0,
+-                                 exp(softmax_term - final_max),
+-                                 kv_tile + kv_idx < params.seq_len_kv && kv_idx < KV_TILE);
++              var cur_p = 0.0;
++              if (selected_lane && kv_tile + kv_idx < params.seq_len_kv && kv_idx < KV_TILE) {
++                  cur_p = exp(calc_softmax_term(kv_idx, slope, has_bias, apply_mask) - final_max);
++              }
+               total_exp_term += subgroupAdd(cur_p);
+-              if (kv_idx < KV_TILE) {
++              if (selected_lane && kv_idx < KV_TILE) {
+                   inter_shmem[kv_idx] = cur_p;
+               }
+           }
+@@ -576,7 +573,7 @@
+           row_max = final_max;
+           exp_sum = exp_sum * cur_exp + total_exp_term;
+ 
+-          for (var elem_idx = sg_inv_id; elem_idx < HEAD_DIM_V; elem_idx += subgroup_size) {
++          for (var elem_idx = sg_inv_id; selected_lane && elem_idx < HEAD_DIM_V; elem_idx += subgroup_size) {
+               o_shmem[elem_idx] = o_shmem[elem_idx] * cur_exp;
+           }
+       }
+@@ -612,11 +609,11 @@
+       if (!skip_tile) {
+           // we have P (KV_TILE) in inter_shmem and V (KV_TILE x head_dim_v) in kv_shmem
+           // we want to compute O += P * V across the full KV tile
+-          let ne_threads : u32 = subgroup_size / D_SPLIT;
++          let ne_threads : u32 = subgroup_size / d_split;
+           let nl_threads = max(1u, subgroup_size / ne_threads);
+           let tx_pv = sg_inv_id % nl_threads;
+           let ty_pv = sg_inv_id / nl_threads;
+-          if (subgroup_id == 0u && q_row_start < params.seq_len_q) {
++          if (query_subgroup && q_row_start < params.seq_len_q) {
+               for (var vec_col = tx_pv; vec_col < (HEAD_DIM_V / 4u); vec_col += nl_threads) {
+                   var lo = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+ #ifdef BICORE_VEC_HEAD_PAIR
+@@ -624,7 +621,7 @@
+ #endif
+                   for (var cc = 0u; cc * ne_threads < KV_TILE; cc += 1u) {
+                       let kv_idx = cc * ne_threads + ty_pv;
+-                      if (kv_idx >= KV_TILE) {
++                      if (!selected_lane || kv_idx >= KV_TILE) {
+                           continue;
+                       }
+                       let v_row = kv_tile + kv_idx;
+@@ -680,8 +677,8 @@
+                   }
+ 
+ #ifdef BICORE_VEC_HEAD_PAIR
+-                  paired_accumulate_output(lo, 0u, vec_col, ty_pv, ne_threads, nl_threads);
+-                  paired_accumulate_output(second_lo, HEAD_DIM_V, vec_col, ty_pv, ne_threads, nl_threads);
++                  paired_accumulate_output(lo, 0u, vec_col, ty_pv, ne_threads, nl_threads, selected_lane);
++                  paired_accumulate_output(second_lo, HEAD_DIM_V, vec_col, ty_pv, ne_threads, nl_threads, selected_lane);
+ #else
+                   var lo_x = lo.x;
+                   var lo_y = lo.y;
+@@ -707,7 +704,7 @@
+                       ty_delta >>= 1u;
+                   }
+ 
+-                  if (ty_pv == 0u) {
++                  if (selected_lane && ty_pv == 0u) {
+                       let elem_base = vec_col * 4u;
+                       o_shmem[elem_base + 0u] = o_shmem[elem_base + 0u] + lo_x;
+                       o_shmem[elem_base + 1u] = o_shmem[elem_base + 1u] + lo_y;
+@@ -728,28 +725,28 @@
+ 
+ #ifdef SINKS
+     // Sinks are global terms and must be applied exactly once across split workgroups.
+-    if (iwg == 0u && subgroup_id == 0u && q_row_start < params.seq_len_q) {
++    if (iwg == 0u && query_subgroup && q_row_start < params.seq_len_q) {
+         var prev_max = row_max;
+ 
+         // for non-sink threads, exp(FLOAT_MIN) effectively zeroes out their contribution to the sum
+-        let sink_val = select(FLOAT_MIN, sinks[params.offset_sinks + head_idx], sg_inv_id == 0u);
++        let sink_val = select(FLOAT_MIN, sinks[params.offset_sinks + head_idx], selected_lane && sg_inv_id == 0u);
+         let new_max = subgroupMax(max(prev_max, sink_val));
+         let max_exp = exp(prev_max - new_max);
+-        let sink_exp = exp(sink_val - new_max);
++        let sink_exp = select(0.0, exp(sink_val - new_max), selected_lane);
+ 
+         let sink_exp_sum = subgroupAdd(sink_exp);
+ 
+         row_max = new_max;
+         exp_sum = exp_sum * max_exp + sink_exp_sum;
+ 
+-        for (var elem_idx = sg_inv_id; elem_idx < HEAD_DIM_V; elem_idx += subgroup_size) {
++        for (var elem_idx = sg_inv_id; selected_lane && elem_idx < HEAD_DIM_V; elem_idx += subgroup_size) {
+             o_shmem[elem_idx] = o_shmem[elem_idx] * max_exp;
+         }
+     }
+     workgroupBarrier();
+ #endif
+ #ifdef BICORE_VEC_HEAD_PAIR
+-    if (subgroup_id == 0u && q_row_start < params.seq_len_q) {
++    if (query_subgroup && selected_lane && q_row_start < params.seq_len_q) {
+         store_paired_head(0u, head_idx, row_max, exp_sum, batch_idx, q_row_start,
+                           dst2_stride, dst3_stride, iwg, subgroup_size, sg_inv_id);
+         store_paired_head(HEAD_DIM_V, head_idx + 1u, second_max, second_sum, batch_idx, q_row_start,
+@@ -757,7 +754,7 @@
+     }
+ #else
+     let rows_per_batch = params.n_heads * params.seq_len_q;
+-    if (subgroup_id == 0u && q_row_start < params.seq_len_q) {
++    if (query_subgroup && selected_lane && q_row_start < params.seq_len_q) {
+         if (params.nwg == 1u) {
+             let scale = select(0.0, 1.0 / exp_sum, exp_sum != 0.0);
+             let row_base: u32 = params.offset_dst + batch_idx * dst3_stride + q_row_start * dst2_stride +
+@@ -798,3 +795,34 @@
+     }
+ #endif
+ }
++
++@compute @workgroup_size(WG_SIZE)
++fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
++    @builtin(local_invocation_id) local_id: vec3<u32>,
++    @builtin(subgroup_size) reported_subgroup_size: u32,
++    @builtin(num_subgroups) num_subgroups: u32,
++    @builtin(subgroup_invocation_id) physical_lane: u32) {
++    // Give the full subgroup constant lane geometry so the compiler
++    // can retain the original inner loops and specialize the reductions.
++    if (num_subgroups == 1u && reported_subgroup_size == WG_SIZE) {
++        compute_query(wg_id, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true);
++        return;
++    }
++    // Restrict shuffle reductions to a contiguous power-of-two run of lanes
++    // in the subgroup containing the first workgroup invocation.
++    let query_subgroup = subgroupAny(local_id.x == 0u);
++    let lane_mask = subgroupBallot(true);
++    var word = 0u;
++    while (word < 3u && lane_mask[word] == 0u) {
++        word += 1u;
++    }
++    let start = firstTrailingBit(lane_mask[word]);
++    let run = min(32u - start, firstTrailingBit(~(lane_mask[word] >> start)));
++    let first_lane = word * 32u + start;
++    let subgroup_size = 1u << firstLeadingBit(run);
++    let selected_lane = physical_lane >= first_lane && physical_lane < first_lane + subgroup_size;
++    let sg_inv_id = select(0u, physical_lane - first_lane, selected_lane);
++    let d_split = min(u32(D_SPLIT), subgroup_size);
++    compute_query(wg_id, local_id, subgroup_size, first_lane, query_subgroup, selected_lane,
++                  sg_inv_id, d_split, false);
++}
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_reduce.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_reduce.wgsl
+@@ -49,12 +49,44 @@
+     let dst3_stride = dst2_stride * params.seq_len_q;
+     let row_base = params.offset_dst + batch_idx * dst3_stride + q_row * dst2_stride + head_idx * HEAD_DIM_V;
+ 
+-    let thread = sg_inv_id;
+-    if (params.nwg > subgroup_size) {
++    let stats_base = params.tmp_stats_base + rid * (2u * params.nwg);
++    let row_tmp_base = params.tmp_data_base + rid * (HEAD_DIM_V * params.nwg);
++#ifdef VEC_REDUCE_FIXED_SUBGROUP
++    let missing_split_lanes = subgroup_size != VEC_REDUCE_FIXED_SUBGROUP ||
++        num_subgroups * VEC_REDUCE_FIXED_SUBGROUP != WG_SIZE || params.nwg > subgroup_size;
++#else
++    let participating = countOneBits(subgroupBallot(sg_inv_id < params.nwg));
++    let missing_split_lanes = participating.x + participating.y + participating.z + participating.w < params.nwg;
++#endif
++    if (missing_split_lanes) {
++        // A partial subgroup cannot represent one split per lane. The elected
++        // lane still owns this subgroup's feature columns and reads all splits.
++        if (subgroupElect()) {
++            var m = FLOAT_MIN;
++            for (var split = 0u; split < params.nwg; split += 1u) {
++                m = max(m, tmp[stats_base + 2u * split + 1u]);
++            }
++            var s = 0.0;
++            for (var split = 0u; split < params.nwg; split += 1u) {
++                let si = tmp[stats_base + 2u * split];
++                let mi = tmp[stats_base + 2u * split + 1u];
++                s += si * exp(mi - m);
++            }
++            let inv_s = select(0.0, 1.0 / s, s != 0.0);
++            for (var elem = subgroup_id * 4u; elem < HEAD_DIM_V; elem += num_subgroups * 4u) {
++                var total = vec4<f32>(0.0);
++                for (var split = 0u; split < params.nwg; split += 1u) {
++                    let src = row_tmp_base + split * HEAD_DIM_V + elem;
++                    let weight = exp(tmp[stats_base + 2u * split + 1u] - m);
++                    total += vec4<f32>(tmp[src], tmp[src + 1u], tmp[src + 2u], tmp[src + 3u]) * weight;
++                }
++                dst[(row_base + elem) >> 2u] = vec4<DST_TYPE>(total * inv_s);
++            }
++        }
+         return;
+     }
+ 
+-    let stats_base = params.tmp_stats_base + rid * (2u * params.nwg);
++    let thread = sg_inv_id;
+     let active_thread = thread < params.nwg;
+     let si = select(0.0, tmp[stats_base + 2u * thread + 0u], active_thread);
+     let mi = select(FLOAT_MIN, tmp[stats_base + 2u * thread + 1u], active_thread);
+@@ -63,7 +95,6 @@
+     let s = subgroupAdd(si * ms);
+     let inv_s = select(0.0, 1.0 / s, s != 0.0);
+ 
+-    let row_tmp_base = params.tmp_data_base + rid * (HEAD_DIM_V * params.nwg);
+     for (var elem_base = subgroup_id * 4u; elem_base < HEAD_DIM_V; elem_base += num_subgroups * 4u) {
+         var weighted = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+         if (active_thread) {

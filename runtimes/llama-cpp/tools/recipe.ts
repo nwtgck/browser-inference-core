@@ -2430,6 +2430,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-vector-attention-partial-subgroup.patch',
+    target: 'llama-webgpu',
+    reason: 'Cover all cache rows, features and splits when WebGPU reports nominal subgroup capacity with fewer active lanes.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_reduce.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-bf16-prefill-wide-columns.patch',
     target: 'llama-webgpu',
     reason: 'Share long BF16 projection weights across two groups of prefill columns and stage complete 128-element K tiles.',
