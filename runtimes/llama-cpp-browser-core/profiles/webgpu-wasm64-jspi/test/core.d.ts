@@ -830,6 +830,11 @@ interface WasmModule {
   _ggml_dsv4_hc_post(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<bigint>;
   _ggml_sgn(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_lightning_indexer(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<bigint>;
+  _ggml_backend_dev_supports_buft(_0: bigint, _1: bigint): Promise<number>;
+  _ggml_backend_sched_get_buffer_type(_0: bigint, _1: bigint): Promise<bigint>;
+  _ggml_backend_dev_supports_op(_0: bigint, _1: bigint): number;
+  _ggml_backend_buft_get_alloc_size(_0: bigint, _1: bigint): Promise<bigint>;
+  _ggml_backend_buft_get_max_size(_0: bigint): Promise<bigint>;
   _ggml_top_k_mask(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint): Promise<bigint>;
   _ggml_mul_mat_set_hint(_0: bigint, _1: number): Promise<void>;
   _ggml_get_type_traits(_0: number): Promise<bigint>;
@@ -910,7 +915,6 @@ interface WasmModule {
   _ggml_backend_event_wait(_0: bigint, _1: bigint): Promise<void>;
   _ggml_backend_event_record(_0: bigint, _1: bigint): Promise<void>;
   _ggml_backend_tensor_set_n(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint): Promise<void>;
-  _ggml_backend_sched_get_buffer_type(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_set_param(_0: bigint): Promise<void>;
   _ggml_graph_size(_0: bigint): Promise<number>;
   _ggml_opt_prepare_alloc(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<void>;
@@ -957,11 +961,9 @@ interface WasmModule {
   _ggml_geglu_erf(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_reglu(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_add_id(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<bigint>;
-  _ggml_backend_dev_supports_buft(_0: bigint, _1: bigint): Promise<number>;
   _ggml_flash_attn_ext_rows(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: number, _7: number, _8: number): Promise<bigint>;
   _ggml_flash_attn_ext_set_bias(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_flash_attn_ext_set_n_kv_max(_0: bigint, _1: number): Promise<void>;
-  _ggml_backend_dev_supports_op(_0: bigint, _1: bigint): number;
   _ggml_needs_scale(_0: number): Promise<number>;
   _ggml_get_no_alloc(_0: bigint): Promise<number>;
   _ggml_unary(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
@@ -1120,6 +1122,7 @@ interface WasmModule {
   _ggml_prec_get_src(_0: bigint, _1: number): Promise<number>;
   _ggml_are_same_stride(_0: bigint, _1: bigint): Promise<number>;
   _ggml_is_contiguously_allocated(_0: bigint): Promise<number>;
+  _ggml_backend_buffer_get_alloc_size(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_unary_op_name(_0: number): Promise<bigint>;
   _ggml_set_abort_callback(_0: bigint): Promise<bigint>;
   _ggml_status_to_string(_0: number): Promise<bigint>;
@@ -1267,13 +1270,10 @@ interface WasmModule {
   _ggml_quantize_init(_0: number): Promise<void>;
   _ggml_quantize_requires_imatrix(_0: number): Promise<number>;
   _ggml_backend_buffer_get_alignment(_0: bigint): Promise<bigint>;
-  _ggml_backend_buffer_get_alloc_size(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_gallocr_new_n(_0: bigint, _1: number): Promise<bigint>;
-  _ggml_backend_buft_get_max_size(_0: bigint): Promise<bigint>;
   _ggml_gallocr_new(_0: bigint): Promise<bigint>;
   _ggml_gallocr_free(_0: bigint): Promise<void>;
   _ggml_gallocr_reserve_n_size(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<void>;
-  _ggml_backend_buft_get_alloc_size(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_gallocr_reserve_n(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<number>;
   _ggml_gallocr_reserve(_0: bigint, _1: bigint): Promise<number>;
   _ggml_gallocr_alloc_graph(_0: bigint, _1: bigint): Promise<number>;

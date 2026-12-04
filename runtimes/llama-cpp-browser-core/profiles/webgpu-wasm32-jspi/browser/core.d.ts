@@ -978,6 +978,8 @@ interface WasmModule {
   _ggml_dsv4_hc_post(_0: number, _1: number, _2: number, _3: number, _4: number): Promise<number>;
   _ggml_sgn(_0: number, _1: number): Promise<number>;
   _ggml_lightning_indexer(_0: number, _1: number, _2: number, _3: number, _4: number): Promise<number>;
+  _ggml_backend_buft_get_alloc_size(_0: number, _1: number): Promise<number>;
+  _ggml_backend_buft_get_max_size(_0: number): Promise<number>;
   _ggml_neg(_0: number, _1: number): Promise<number>;
   _ggml_dsv4_hc_pre(_0: number, _1: number, _2: number): Promise<number>;
   _ggml_diag(_0: number, _1: number): Promise<number>;
@@ -1116,6 +1118,7 @@ interface WasmModule {
   _ggml_prec_get_src(_0: number, _1: number): Promise<number>;
   _ggml_are_same_stride(_0: number, _1: number): Promise<number>;
   _ggml_is_contiguously_allocated(_0: number): Promise<number>;
+  _ggml_backend_buffer_get_alloc_size(_0: number, _1: number): Promise<number>;
   _ggml_unary_op_name(_0: number): Promise<number>;
   _ggml_set_abort_callback(_0: number): Promise<number>;
   _ggml_status_to_string(_0: number): Promise<number>;
@@ -1263,13 +1266,10 @@ interface WasmModule {
   _ggml_quantize_init(_0: number): Promise<void>;
   _ggml_quantize_requires_imatrix(_0: number): Promise<number>;
   _ggml_backend_buffer_get_alignment(_0: number): Promise<number>;
-  _ggml_backend_buffer_get_alloc_size(_0: number, _1: number): Promise<number>;
   _ggml_gallocr_new_n(_0: number, _1: number): Promise<number>;
-  _ggml_backend_buft_get_max_size(_0: number): Promise<number>;
   _ggml_gallocr_new(_0: number): Promise<number>;
   _ggml_gallocr_free(_0: number): Promise<void>;
   _ggml_gallocr_reserve_n_size(_0: number, _1: number, _2: number, _3: number, _4: number): Promise<void>;
-  _ggml_backend_buft_get_alloc_size(_0: number, _1: number): Promise<number>;
   _ggml_gallocr_reserve_n(_0: number, _1: number, _2: number, _3: number): Promise<number>;
   _ggml_gallocr_reserve(_0: number, _1: number): Promise<number>;
   _ggml_gallocr_alloc_graph(_0: number, _1: number): Promise<number>;
