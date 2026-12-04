@@ -1,0 +1,20 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4519,8 +4519,15 @@
+         const bool q8_extra_wide = (n >= 64 && n <= 128 && ((k == 320 && m == 10240) || (k == 640 && m == 2560))) ||
+                                    (n == 128 && ((k == 2560 && (m == 6144 || m == 10240 || m == 12288)) ||
+                                                  (k == 6144 && (m == 2560 || m == 5120)) || (k == 5120 && m == 6144)));
+-        const bool q8_extra_narrow = n >= 64 && n <= 128 &&
+-                                     ((k == 10240 && m == 320) || (k == 2560 && m == 640));
++        // Keep the number of row groups for long-K projections with small M.
++        const bool q8_long_k_narrow = k == 8192 && (m == 256 || m == 260) && n == 128 &&
++                                      context.max_wg_size >= 64 &&
++                                      ggml_is_matrix(context.src0) && ggml_is_matrix(context.src1) &&
++                                      ggml_is_contiguous(context.src0) && ggml_is_contiguous(context.src1) &&
++                                      ggml_is_contiguous(context.dst);
++        const bool q8_extra_narrow = q8_long_k_narrow ||
++                                    (n >= 64 && n <= 128 &&
++                                     ((k == 10240 && m == 320) || (k == 2560 && m == 640)));
+         const bool q8_extra_pairs = key.src0_type == GGML_TYPE_Q8_0 &&
+                                     context.dst->ne[2] == 1 && context.dst->ne[3] == 1 &&
+                                     context.wg_mem_limit_bytes >= 4 * 1024 &&

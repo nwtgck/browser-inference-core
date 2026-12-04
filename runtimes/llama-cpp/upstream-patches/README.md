@@ -594,6 +594,60 @@ commit with different bytes or invent a future artifact identity.
   meeting the proof, or withdrawal by the owner. Remove the option, preparation,
   hook, exception and reporting together without disturbing file-backed rows.
 
+## Ranked QSA on WebGPU
+
+- **Patches:** `ggml-webgpu-qsa-ranked.patch`,
+  `ggml-webgpu-qsa-ranked-subgroup8.patch`, `ggml-webgpu-qsa-radix-topk.patch`,
+  and `qwen4exp-ranked-qsa-webgpu-placement.patch`.
+- **Accepted scope:** score ranked pools and build the attention mask on the
+  WebGPU device that holds the pooled key cache. The graph admits the actual
+  batch layout and device limits. When just the mask is unsupported, retain
+  device scoring and ranking and use the existing scatter graph.
+- **Why / alternatives:** the pinned WebGPU backend cannot score these pools
+  itself. The scheduler transfers pooled keys to the CPU, and the resulting
+  selection flows back to GPU attention. The upstream CPU-scoring path remains
+  available for other shapes and placements.
+- **Dependencies:** the Qwen sparse attention graph's packed 128-dimensional,
+  four-head scores, positive head weights, and 0/-infinity visibility. The
+  direct mask implementation uses 512 picks, four cells per pick and three tail
+  cells, and preserves F16 or F32 mask bits. The private op-parameter marker
+  limits admission to that graph. Tiled prefill requires at least 8 KiB of
+  workgroup storage. Single-token subgroup scoring requires the device's
+  subgroup feature, WGSL subgroup ID, and an advertised width of 16 or 32.
+  Its portable alternative uses the same bindings. Both WebGPU providers
+  compile the same shader sources.
+- **Ranking:** the QSA mask observes the selected set. At eligible shapes,
+  radix cutoff selection packs the result using scratch space inside the
+  existing TOP_K reservation. The sort path remains available when limits or
+  optional pipeline compilation require it. Other TOP_K users retain their
+  existing output behavior.
+- **Validation / limits:** compare scheduler placement and buffer admission at
+  generation and prefill shapes, and exercise both mask types with invisible
+  candidates and tail cells. A tie at the selection threshold can keep a
+  different equally scored pool. Timing from a recorded graph or software
+  WebGPU does not establish physical-device throughput.
+- **Removal condition:** equivalent upstream WebGPU scoring and mask placement,
+  or a change to the indexer contract that invalidates the current specialization.
+
+## Q8_0 projection tiling
+
+- **Patches:** `ggml-webgpu-q8-long-k-narrow-prefill.patch` and
+  `ggml-webgpu-q8-independent-short-projections.patch`.
+- **Scope:** use the existing 32-row paired-half tile for contiguous
+  K8192, M256 or M260 projections with 128 input columns. For single-token
+  K256/M8192 and K512/M2048 projections, use the independent subgroup matvec
+  on devices with a fixed reported subgroup width of 16 or 32.
+- **Behavior:** these routes use the original buffers and existing shader
+  implementations. The prefill tile keeps the row-group count, including the
+  partial group at M260. Unsupported shapes, resource limits and device
+  configurations use the existing dispatch.
+- **Validation:** the normal and GPU-profile provider tests check the
+  selected pipeline, dispatch geometry, nonzero input offsets, and fallback
+  conditions. Software WebGPU comparisons cover the selected prefill and
+  decode shaders. Device and model throughput depend on the overall graph.
+- **Removal condition:** upstream dispatch selection covers these shapes with
+  equivalent performance and numerical behavior.
+
 ## Four-stream HC PRE/POST fusion
 
 The narrow overlay `ggml-webgpu-hc-pre-post.patch`

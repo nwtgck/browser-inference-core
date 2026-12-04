@@ -1,0 +1,205 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
+index 8eda879..b125ed7 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
+@@ -5,6 +5,7 @@ namespace webgpu_qsa_ranked {
+ constexpr uint32_t indexer_workgroup = 128;
+ constexpr uint32_t mask_workgroup = 64;
+ constexpr uint32_t pools_per_group = 4;
++constexpr uint32_t subgroup_pools_per_group = 8;
+ constexpr uint32_t picks = 512;
+ constexpr uint32_t block_cells = 4;
+ constexpr uint32_t tail_cells = 3;
+@@ -109,7 +110,7 @@ static std::pair<uint32_t, uint32_t> workgroups(const wgpu::Limits & limits, uin
+     return {x, y};
+ }
+ 
+-static webgpu_encoded_op encode(webgpu_context & ctx, ggml_tensor * dst) {
++static webgpu_encoded_op encode(webgpu_context & ctx, ggml_tensor * dst, const webgpu_pipeline & subgroup_indexer = {}) {
+     using pipeline = webgpu_qsa_pipeline;
+     GGML_ASSERT(supports(ctx->global_ctx, dst));
+     const auto & limits = ctx->global_ctx->capabilities.limits;
+@@ -118,10 +119,14 @@ static webgpu_encoded_op encode(webgpu_context & ctx, ggml_tensor * dst) {
+         std::array<uint32_t, 5> offsets{};
+         auto entries = tensor_bindings(ctx, dst, offsets);
+         const auto pools = uint32_t(dst->ne[0]);
+-        const auto [x, y] = workgroups(limits, indexer_groups(pools, tokens, limits));
+         const std::array<uint32_t, 7> params{
+             offsets[0], offsets[1], offsets[2], offsets[3], offsets[4], pools, tokens,
+         };
++        if (subgroup_indexer.pipeline && tokens == 1) {
++            const auto [x, y] = workgroups(limits, CEIL_DIV(pools, subgroup_pools_per_group));
++            return ggml_backend_webgpu_build(ctx, subgroup_indexer, params, entries, x, y);
++        }
++        const auto [x, y] = workgroups(limits, indexer_groups(pools, tokens, limits));
+         const auto variant = tokens_per_group(tokens, limits) == 4 ? pipeline::indexer_prefill : pipeline::indexer;
+         return ggml_backend_webgpu_build(ctx, ctx->shader_lib->get_qsa_ranked_pipeline(variant), params, entries, x, y);
+     }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+index 4761cce..6395f9b 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2410,6 +2410,8 @@ class ggml_webgpu_shader_lib {
+     std::unique_ptr<relative_bias_cache_type> optional_relative_bias;
+     using router_sort_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+     std::unique_ptr<router_sort_cache_type> optional_router_sort;
++    using qsa_indexer_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
++    std::unique_ptr<qsa_indexer_cache_type> optional_qsa_indexer;
+     using flash_gqa_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+     std::unique_ptr<flash_gqa_cache_type> optional_flash_gqa;
+     using rms_scale_mul_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t,
+@@ -3657,6 +3659,23 @@ class ggml_webgpu_shader_lib {
+         return pipeline;
+     }
+ 
++    webgpu_pipeline get_qsa_ranked_subgroup_indexer_pipeline(bool & created) {
++        created = false;
++        require_healthy_device();
++        if (!optional_qsa_indexer) {
++            optional_qsa_indexer = std::make_unique<qsa_indexer_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_qsa_indexer->select(0u, true, [&] {
++                created = true;
++                return create_scoped_pipeline(wgsl_lightning_indexer_qsa_subgroup8, "qsa_ranked_indexer_subgroup8");
++            }, [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional QSA subgroup indexer pipeline is terminal: %s", error.what());
++        }
++    }
++
+ 
+     const webgpu_pipeline & get_gated_delta_net_pipeline(const ggml_webgpu_shader_lib_context & context) {
+         ggml_webgpu_gated_delta_net_pipeline_key key = {};
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+index aad3346..bafa55e 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -370,6 +370,7 @@ struct webgpu_bind_group_cache {
+ struct webgpu_capabilities {
+     wgpu::Limits limits;
+     bool         supports_subgroups       = false;
++    bool         supports_qsa_indexer_subgroups = false;
+     bool         subgroup_size_control_enabled = false;
+     bool         supports_subgroup_matrix = false;
+     bool         supports_dot_product     = false;
+@@ -6955,7 +6956,24 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
+         case GGML_OP_TOP_K:
+             // we reuse the same argsort implementation for top_k
+             return ggml_webgpu_argsort(ctx, src0, node);
+-        case GGML_OP_LIGHTNING_INDEXER:
++        case GGML_OP_LIGHTNING_INDEXER: {
++            webgpu_pipeline subgroup;
++            if (ctx->global_ctx->capabilities.supports_qsa_indexer_subgroups && node->ne[1] == 1 &&
++                webgpu_qsa_ranked::supports(ctx->global_ctx, node)) {
++                bool subgroup_created = false;
++                subgroup = ctx->shader_lib->get_qsa_ranked_subgroup_indexer_pipeline(subgroup_created);
++                if (subgroup_created) {
++                    fusion_views.invalidate();
++                    if (!refresh_after_pipeline()) {
++                        return std::nullopt;
++                    }
++                    if (node->op != GGML_OP_LIGHTNING_INDEXER) {
++                        return ggml_webgpu_encode(ctx, cgraph, node_idx, fusion_views, num_encoded_ops, allow_iq4_binned);
++                    }
++                }
++            }
++            return webgpu_qsa_ranked::encode(ctx, node, subgroup);
++        }
+         case GGML_OP_TOP_K_MASK:
+             return webgpu_qsa_ranked::encode(ctx, node);
+         case GGML_OP_CUMSUM:
+@@ -8437,6 +8455,13 @@ static void create_webgpu_device(ggml_backend_webgpu_reg_context * ctx) {
+ 
+     ctx->webgpu_global_ctx->capabilities.subgroup_size_control_enabled = request_size_control &&
+         ctx->webgpu_global_ctx->device.HasFeature(wgpu::FeatureName::SubgroupSizeControl);
++    ctx->webgpu_global_ctx->capabilities.supports_qsa_indexer_subgroups =
++        ctx->webgpu_global_ctx->capabilities.supports_subgroups &&
++        (info.subgroupMinSize == 16 || info.subgroupMinSize == 32) &&
++        (info.subgroupMaxSize == 16 || info.subgroupMaxSize == 32) &&
++        info.subgroupMinSize <= info.subgroupMaxSize &&
++        ctx->webgpu_global_ctx->device.HasFeature(wgpu::FeatureName::Subgroups) &&
++        ctx->webgpu_global_ctx->instance.HasWGSLLanguageFeature(wgpu::WGSLLanguageFeatureName::SubgroupId);
+ 
+     ggml_webgpu_init_memset_pipeline(ctx->webgpu_global_ctx);
+     ggml_webgpu_init_scatter_write_pipeline(ctx->webgpu_global_ctx);
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl
+new file mode 100644
+index 0000000..b089aaa
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl
+@@ -0,0 +1,73 @@
++enable subgroups;
++requires subgroup_id;
++
++const keys_per_tile: u32 = 8u;
++
++struct Params {
++    offset_q: u32,
++    offset_k: u32,
++    offset_w: u32,
++    offset_mask: u32,
++    offset_dst: u32,
++    pools: u32,
++    tokens: u32,
++};
++@group(0) @binding(0) var<storage, read_write> q: array<f32>;
++@group(0) @binding(1) var<storage, read_write> k: array<f32>;
++@group(0) @binding(2) var<storage, read_write> w: array<f32>;
++@group(0) @binding(3) var<storage, read_write> mask: array<u32>;
++@group(0) @binding(4) var<storage, read_write> dst: array<u32>;
++@group(0) @binding(5) var<uniform> params: Params;
++
++@compute @workgroup_size(128)
++fn main(@builtin(workgroup_id) wg: vec3<u32>,
++        @builtin(num_workgroups) num_wg: vec3<u32>,
++        @builtin(subgroup_id) sg: u32,
++        @builtin(subgroup_invocation_id) lane: u32,
++        @builtin(num_subgroups) subgroup_count: u32) {
++    let tiles = (params.pools + keys_per_tile - 1u) / keys_per_tile;
++    let tile = wg.y * num_wg.x + wg.x;
++    let token = tile / tiles;
++    if (token >= params.tokens) { return; }
++    // At this uniform point, compute invocation IDs are dense from zero.
++    // The number of active lanes can be smaller than subgroup_size.
++    let width = subgroupAdd(1u);
++    let rounds = (keys_per_tile + subgroup_count - 1u) / subgroup_count;
++    let q_base = params.offset_q + token * 512u;
++    let wb = params.offset_w + token * 4u;
++    for (var round = 0u; round < rounds; round++) {
++        let slot = round * subgroup_count + sg;
++        let pool = (tile % tiles) * keys_per_tile + slot;
++        let valid = slot < keys_per_tile && pool < params.pools;
++        var mask_bits = 0xfc00u;
++        if (valid) {
++            let mi = params.offset_mask + token * params.pools + pool;
++            mask_bits = (mask[mi / 2u] >> (16u * (mi & 1u))) & 0xffffu;
++        }
++        let finite_mask = (mask_bits & 0x7c00u) != 0x7c00u;
++        var acc = vec4<f32>(0.0);
++        if (valid && finite_mask) {
++            let k_base = params.offset_k + pool * 128u;
++            for (var j = lane; j < 128u; j += width) {
++                let key = k[k_base + j];
++                let queries = vec4<f32>(q[q_base + j], q[q_base + j + 128u],
++                                        q[q_base + j + 256u], q[q_base + j + 384u]);
++                acc += queries * key;
++            }
++        }
++        // Every lane reaches the reduction, including masked and absent keys.
++        let total = subgroupAdd(acc);
++        if (lane == 0u && valid) {
++            let i = params.offset_dst + token * params.pools + pool;
++            if (!finite_mask) {
++                let fraction = mask_bits & 0x03ffu;
++                dst[i] = ((mask_bits & 0x8000u) << 16u) | 0x7f800000u |
++                         (fraction << 13u) | select(0u, 0x00400000u, fraction != 0u);
++            } else {
++                let partial = max(total, vec4<f32>(0.0)) * vec4<f32>(w[wb], w[wb + 1u], w[wb + 2u], w[wb + 3u]);
++                let score = ((partial.x + partial.y) + partial.z) + partial.w;
++                dst[i] = bitcast<u32>(score + unpack2x16float(mask_bits).x);
++            }
++        }
++    }
++}

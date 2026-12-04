@@ -2162,6 +2162,58 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-qsa-ranked.patch',
+    target: 'llama-webgpu',
+    reason: 'Score ranked QSA candidates and build their attention masks on the device holding the key cache.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/top_k_mask_qsa_fill.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/top_k_mask_qsa_scatter.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-qsa-ranked-subgroup8.patch',
+    target: 'llama-webgpu',
+    reason: 'Use independent subgroups for single-token QSA scores on supported devices.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-qsa-radix-topk.patch',
+    target: 'llama-webgpu',
+    reason: 'Find the ranked QSA cutoff with bounded histograms instead of sorting every candidate.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-qsa-radix-topk.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/qsa_radix_topk.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-q8-long-k-narrow-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse paired-half prefill for long-K Q8 projections while preserving the row-group count.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-q8-independent-short-projections.patch',
+    target: 'llama-webgpu',
+    reason: 'Cover more rows per workgroup on short Q8 projections with the existing independent subgroup pipeline.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
@@ -2300,6 +2352,12 @@ export const modelPatches = {
     file: 'qwen4exp-host-all-pools-mask.patch',
     target: 'llama',
     reason: 'Build one shared all-pools attention mask for small single-token decode on the host.',
+    files: ['src/models/qwen4exp.cpp'],
+  },
+  qsaRankedPlacement: {
+    file: 'qwen4exp-ranked-qsa-webgpu-placement.patch',
+    target: 'llama',
+    reason: 'Keep ranked QSA with the pooled cache on WebGPU when the actual batch and device can execute the graph.',
     files: ['src/models/qwen4exp.cpp'],
   },
   inklingRowViews: {

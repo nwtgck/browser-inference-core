@@ -78,6 +78,12 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
     }),
     'ggml-webgpu-add-cast-f16-shaders.hpp': edited({ names: ['add_cast_f16.wgsl'] }),
     'ggml-webgpu-hc-shaders.hpp': edited({ names: ['hc_pre.wgsl', 'hc_post.wgsl'] }),
+    'ggml-webgpu-qsa-ranked-shaders.hpp': edited({
+      names: [
+        'lightning_indexer_qsa.wgsl', 'lightning_indexer_qsa_subgroup8.wgsl', 'qsa_radix_topk.wgsl',
+        'top_k_mask_qsa_fill.wgsl', 'top_k_mask_qsa_scatter.wgsl',
+      ],
+    }),
     'ggml-webgpu-moe-sum-shaders.hpp': edited({ names: ['moe_expert_sum.wgsl'] }),
     'ggml-webgpu-scale-unary-shaders.hpp': edited({ names: ['scale_unary.wgsl'] }),
     'ggml-webgpu-rms-scale-shaders.hpp': { 'rms_norm_scale.wgsl': join(patched, shaderBase, 'row_norm.wgsl') },
@@ -314,6 +320,9 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       if (qsa) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsa }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaHostSelection }));
+        if (webgpu) {
+          patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaRankedPlacement }));
+        }
       }
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.chat }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.boundedOutputStorage }));

@@ -1,0 +1,101 @@
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index d9318ea..a46b2cd 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include <algorithm>
+ #include <cinttypes>
++#include <cstring>
+ 
+ // bad metadata must be catchable: GGML_ASSERT aborts the whole process
+ static void qwen4exp_require_nonzero(const llama_model_loader & ml, llm_kv kid, uint32_t value) {
+@@ -933,13 +934,14 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
+     }
+ 
+     ggml_tensor * score;
++    ggml_tensor * pooled_rows = nullptr;
+     if (all_pools) {
+         // Ranking cannot exclude a pool. Keep visibility, sentinel and scatter
+         // handling instead of substituting dense attention across sequences.
+         score = ggml_cast(ctx0, inp_kpool->pool_mask, GGML_TYPE_F32);
+     } else {
+-        ggml_tensor * pooled = kpool_cache.gather_pooled(inp_kpool->pool_cells);
+-        pooled = ggml_reshape_3d(ctx0, pooled, idx_dim, 1, n_pool);
++        pooled_rows = kpool_cache.gather_pooled(inp_kpool->pool_cells);
++        ggml_tensor * pooled = ggml_reshape_3d(ctx0, pooled_rows, idx_dim, 1, n_pool);
+         cb(pooled, "indexer_k", il);
+ 
+         ggml_tensor * q = build_lora_mm(model.layers[il].index_q_proj, cur);
+@@ -964,17 +966,67 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
+         ggml_tensor * top_k = ggml_top_k(ctx0, score, n_top_pool); // [n_top_pool, n_tokens], unordered
+         cb(top_k, "indexer_top_k", il);
+ 
++        const auto device = model.dev_layer(il);
++        const auto registry = device ? ggml_backend_dev_backend_reg(device) : nullptr;
++        const bool webgpu_layer = registry && std::strcmp(ggml_backend_reg_name(registry), "WebGPU") == 0;
++        ggml_backend_t ranked_backend = nullptr;
++        if (webgpu_layer && sched && cparams.offload_kqv) {
++            const auto * cache_view = pooled_rows->src[0];
++            const auto * storage = cache_view->view_src ? cache_view->view_src : cache_view;
++            const auto buft = storage->buffer ? ggml_backend_buffer_get_type(storage->buffer) : nullptr;
++            if (buft && ggml_backend_buft_get_device(buft) == device && ggml_backend_dev_supports_buft(device, buft)) {
++                for (int i = 0; i < ggml_backend_sched_get_n_backends(sched); ++i) {
++                    const auto backend = ggml_backend_sched_get_backend(sched, i);
++                    if (ggml_backend_get_device(backend) == device) {
++                        ranked_backend = backend;
++                        break;
++                    }
++                }
++            }
++        }
++
++        if (ranked_backend) {
++            // This graph supplies a 0/-inf visibility mask and a positive constant per head.
++            score->op_params[0] = 1;
++            top_k->op_params[1] = 0x51534152; // WebGPU ranked QSA selector
++            const auto buft = ggml_backend_sched_get_buffer_type(sched, ranked_backend);
++            if (ggml_backend_dev_supports_op(device, pooled_rows) &&
++                ggml_backend_dev_supports_op(device, score->src[2]) &&
++                ggml_backend_dev_supports_op(device, score) &&
++                ggml_backend_dev_supports_op(device, top_k) &&
++                ggml_backend_buft_get_alloc_size(buft, top_k) <= ggml_backend_buft_get_max_size(buft)) {
++                for (auto * node : {pooled_rows, score->src[2], score, top_k}) {
++                    ggml_backend_sched_set_tensor_backend(sched, node, ranked_backend);
++                }
++            } else {
++                score->op_params[0] = 0;
++                top_k->op_params[1] = 0;
++                ranked_backend = nullptr;
++            }
++        }
++
+         // keep the cells of the live picked pools and the tail, -inf elsewhere
+         // all retained cells are in the token's sequence, so the kq_mask is not needed
+-        if (cparams.fused_top_k_mask) {
++        // A single-token device probe cannot admit the mask for a larger WebGPU ubatch.
++        if (webgpu_layer ? ranked_backend != nullptr : cparams.fused_top_k_mask) {
+             GGML_ASSERT(kpool*n_top_pool + inp_kpool->tail_idxs->ne[0] == inp_kpool->n_sel);
+ 
+             ggml_tensor * keep = ggml_fill(ctx0, ggml_new_tensor_1d(ctx0, type_mask, inp_kpool->n_kv), 0.0f);
+             ggml_tensor * sel  = ggml_top_k_mask(ctx0, keep, top_k, score, inp_kpool->pool_idxs, inp_kpool->tail_idxs); // [n_kv, n_tokens]
+-            res->add_fused_node({LLM_FUSED_OP_TOP_K_MASK, sel, il});
+-            cb(sel, "indexer_sel", il);
++            if (ranked_backend) {
++                sel->op_params[0] = 1;
++            }
++            if (!ranked_backend || (ggml_backend_dev_supports_op(device, keep) && ggml_backend_dev_supports_op(device, sel))) {
++                if (ranked_backend) {
++                    ggml_backend_sched_set_tensor_backend(sched, keep, ranked_backend);
++                    ggml_backend_sched_set_tensor_backend(sched, sel, ranked_backend);
++                }
++                res->add_fused_node({LLM_FUSED_OP_TOP_K_MASK, sel, il});
++                cb(sel, "indexer_sel", il);
+ 
+-            return sel;
++                return sel;
++            }
++            // The rejected candidate was not added to the graph, so no mask payload is reserved for it.
+         }
+ 
+         sel_idx = ggml_get_rows(ctx0, inp_kpool->pool_idxs,

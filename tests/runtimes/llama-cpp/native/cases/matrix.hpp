@@ -275,6 +275,8 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
             case 32:
                 if (shape.paired_rows == 128) {
                     suffix = shape.type == GGML_TYPE_Q2_0 ? "_half_pairs_m8_wg128" : "_half_pairs_m16";
+                } else if (shape.paired_rows == 32) {
+                    suffix = "_half_pairs";
                 } else {
                     const bool partial_n = n % 32 && shape.type != GGML_TYPE_Q4_0 && shape.type != GGML_TYPE_Q4_K;
                     suffix = partial_n ? "_half_pairs_m8_partial_n" : "_half_pairs_m8";
@@ -289,7 +291,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                                                                               suffix + (shared_k4 ? "_k4" : ""));
         const bool four_shared = pipeline.code.find("var<workgroup> shmem: array<vec4<f16>,") != std::string::npos;
         BICORE_CHECK(four_shared == shared_k4);
-        const uint32_t groups = (shape.m / (paired ? shape.paired_rows : 32)) * CEIL_DIV(n, columns_per_group);
+        const uint32_t groups = CEIL_DIV(shape.m, paired ? shape.paired_rows : 32) * CEIL_DIV(n, columns_per_group);
         BICORE_CHECK(dispatch.x <= limits.maxComputeWorkgroupsPerDimension && dispatch.z == 1);
         BICORE_CHECK(limits.maxComputeWorkgroupsPerDimension < groups ? dispatch.y > 1
                                                                       : dispatch.x == groups && dispatch.y == 1);
@@ -499,6 +501,20 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(narrow_q8, 39, 0, false, false, nullptr) != narrow_n24);
     limits.maxComputeWorkgroupStorageSize = 6144;
     BICORE_CHECK(run(narrow_q8, 39, 0, true, false, nullptr) != narrow_n24);
+
+    constexpr Shape long_k_q8{8192, 260, GGML_TYPE_Q8_0, 32};
+    limits.maxComputeWorkgroupStorageSize = 4096;
+    const auto long_k_paired = run_short(long_k_q8, 128, 32, "q8-dense-k8192-m260-n128");
+    BICORE_CHECK(run_short(long_k_q8, 128, 32, "q8-dense-k8192-m260-n128-offset", 34) == long_k_paired);
+    BICORE_CHECK(run_short({8192, 256, GGML_TYPE_Q8_0, 32}, 128, 32) == long_k_paired);
+    BICORE_CHECK(run(long_k_q8, 84, 0, false, false, nullptr) != long_k_paired);
+    BICORE_CHECK(run(long_k_q8, 127, 0, false, false, nullptr) != long_k_paired);
+    BICORE_CHECK(run(long_k_q8, 129, 0, false, false, nullptr) != long_k_paired);
+    BICORE_CHECK(run({8160, 260, GGML_TYPE_Q8_0}, 128, 0, false, false, nullptr) != long_k_paired);
+    BICORE_CHECK(run({8192, 257, GGML_TYPE_Q8_0}, 128, 0, false, false, nullptr) != long_k_paired);
+    BICORE_CHECK(run(long_k_q8, 128, 0, true, false, nullptr) != long_k_paired);
+    --limits.maxComputeWorkgroupStorageSize;
+    BICORE_CHECK(run(long_k_q8, 128, 0, false, false, "q8-dense-k8192-m260-n128-stock") != long_k_paired);
 
     constexpr Shape wide_q8{320, 10240, GGML_TYPE_Q8_0};
     constexpr Shape extra_rows_q8{320, 10240, GGML_TYPE_Q8_0, 128};

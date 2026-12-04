@@ -307,6 +307,7 @@ static void encoding_and_upload() {
 #include "cases/cache.hpp"
 #include "cases/expert.hpp"
 #include "cases/attention.hpp"
+#include "cases/qsa-ranked.hpp"
 
 static void export_q4_geglu_shaders(const std::filesystem::path & output) {
     const auto backend = recording_context();
@@ -350,6 +351,7 @@ int main(int argc, char ** argv) {
     cache_cases::all();
     expert_cases::all(argv[1]);
     attention_cases::all(argv[1]);
+    qsa_ranked_cases::admission();
 #ifdef GGML_WEBGPU_GPU_PROFILE
     profile_query_cases::all();
 #endif

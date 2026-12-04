@@ -1,0 +1,465 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
+new file mode 100644
+index 0000000..8eda879
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
+@@ -0,0 +1,147 @@
++#pragma once
++
++namespace webgpu_qsa_ranked {
++
++constexpr uint32_t indexer_workgroup = 128;
++constexpr uint32_t mask_workgroup = 64;
++constexpr uint32_t pools_per_group = 4;
++constexpr uint32_t picks = 512;
++constexpr uint32_t block_cells = 4;
++constexpr uint32_t tail_cells = 3;
++constexpr uint32_t shared_bytes_per_token = indexer_workgroup * 4 * sizeof(float);
++
++static bool packed_shape(const ggml_tensor * tensor, ggml_type type,
++                         int64_t columns, int64_t rows, int64_t depth, uint64_t max_binding) {
++    uint64_t bytes;
++    return tensor && tensor->type == type &&
++           tensor->ne[0] == columns && tensor->ne[1] == rows &&
++           tensor->ne[2] == depth && tensor->ne[3] == 1 &&
++           webgpu_checked_tensor_binding::packed_bytes(tensor, bytes) &&
++           bytes <= max_binding && bytes % 4 == 0 && tensor->view_offs % 4 == 0 &&
++           (!tensor->data || reinterpret_cast<uintptr_t>(tensor->data) % 4 == 0);
++}
++
++static uint32_t tokens_per_group(uint32_t tokens, const wgpu::Limits & limits) {
++    return tokens >= 4 && limits.maxComputeWorkgroupStorageSize >= 4 * shared_bytes_per_token ? 4 : 1;
++}
++
++static uint32_t indexer_groups(uint32_t pools, uint32_t tokens, const wgpu::Limits & limits) {
++    return CEIL_DIV(pools, pools_per_group) * CEIL_DIV(tokens, tokens_per_group(tokens, limits));
++}
++
++static bool supports(const webgpu_global_context & global, const ggml_tensor * op) {
++    // Only the model graph that validates this QSA layout can opt in.
++    if (ggml_get_op_params_i32(op, 0) != 1 || op->view_src || op->view_offs) {
++        return false;
++    }
++    const auto & limits = global->capabilities.limits;
++    const bool indexer = op->op == GGML_OP_LIGHTNING_INDEXER;
++    const uint32_t workgroup = indexer ? indexer_workgroup : mask_workgroup;
++    const uint32_t bindings = indexer ? 5 : 6;
++    if (limits.maxStorageBuffersPerShaderStage < bindings ||
++        limits.maxBindingsPerBindGroup < bindings + 1 || limits.maxUniformBuffersPerShaderStage < 1 ||
++        limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES ||
++        limits.maxComputeInvocationsPerWorkgroup < workgroup || limits.maxComputeWorkgroupSizeX < workgroup ||
++        (indexer && limits.maxComputeWorkgroupStorageSize < shared_bytes_per_token)) {
++        return false;
++    }
++
++    const uint64_t align = limits.minStorageBufferOffsetAlignment;
++    const uint64_t limit = std::min({limits.maxBufferSize, limits.maxStorageBufferBindingSize, uint64_t(UINT32_MAX)});
++    if (align < 4 || (align & (align - 1)) || limit <= align) {
++        return false;
++    }
++    const uint64_t binding = limit - align;
++    const auto fits_grid = [dim = uint64_t(limits.maxComputeWorkgroupsPerDimension)](uint64_t count) {
++        return count > 0 && count <= dim * dim;
++    };
++    const int64_t tokens = op->ne[1];
++    const auto * score = op->src[2];
++    const int64_t pools = indexer ? op->ne[0] : score ? score->ne[0] : 0;
++    if (tokens < 1 || tokens > 128 || pools < 576 || pools > 65600 || pools % 64 != 0) {
++        return false;
++    }
++    if (indexer) {
++        return packed_shape(op->src[0], GGML_TYPE_F32, 128, 4, tokens, binding) &&
++               packed_shape(op->src[1], GGML_TYPE_F32, 128, 1, pools, binding) &&
++               packed_shape(op->src[2], GGML_TYPE_F32, 4, tokens, 1, binding) &&
++               packed_shape(op->src[3], GGML_TYPE_F16, pools, tokens, 1, binding) &&
++               packed_shape(op, GGML_TYPE_F32, pools, tokens, 1, binding) &&
++               fits_grid(indexer_groups(pools, tokens, limits));
++    }
++    const int64_t kv = op->ne[0];
++    if (kv < 256 || kv > 262144 || kv % 256 != 0 ||
++        (op->type != GGML_TYPE_F16 && op->type != GGML_TYPE_F32)) {
++        return false;
++    }
++    const uint64_t words = uint64_t(kv) * tokens / (op->type == GGML_TYPE_F16 ? 2 : 1);
++    return packed_shape(op->src[0], op->type, kv, 1, 1, binding) &&
++           packed_shape(op->src[1], GGML_TYPE_I32, picks, tokens, 1, binding) &&
++           packed_shape(score, GGML_TYPE_F32, pools, tokens, 1, binding) &&
++           packed_shape(op->src[3], GGML_TYPE_I32, block_cells, pools, 1, binding) &&
++           packed_shape(op->src[4], GGML_TYPE_I32, tail_cells, tokens, 1, binding) &&
++           packed_shape(op, op->type, kv, tokens, 1, binding) &&
++           fits_grid(CEIL_DIV(words, mask_workgroup)) &&
++           fits_grid(CEIL_DIV((picks * block_cells + tail_cells) * tokens, mask_workgroup));
++}
++
++template<size_t N>
++static auto tensor_bindings(webgpu_context & ctx, const ggml_tensor * dst, std::array<uint32_t, N> & offsets) {
++    using namespace webgpu_checked_tensor_binding;
++    std::array<buffer_facts, N> facts{};
++    std::array<binding, N> bounds{};
++    std::array<wgpu::BindGroupEntry, N> entries{};
++    for (uint32_t i = 0; i < N; ++i) {
++        GGML_ASSERT(get_binding(ctx, i + 1 == N ? dst : dst->src[i], facts, bounds[i]));
++        // All bindings use the same storage access mode, so the ranges must be disjoint.
++        for (uint32_t j = 0; j < i; ++j) {
++            GGML_ASSERT(!bindings_overlap(bounds[j], bounds[i]));
++        }
++        offsets[i] = bounds[i].element_offset;
++        entries[i] = ggml_webgpu_make_bind_group_entry(i, bounds[i].buffer, bounds[i].offset, bounds[i].size);
++    }
++    return entries;
++}
++
++static std::pair<uint32_t, uint32_t> workgroups(const wgpu::Limits & limits, uint32_t groups) {
++    uint32_t x, y;
++    compute_2d_workgroups(groups, limits.maxComputeWorkgroupsPerDimension, x, y);
++    return {x, y};
++}
++
++static webgpu_encoded_op encode(webgpu_context & ctx, ggml_tensor * dst) {
++    using pipeline = webgpu_qsa_pipeline;
++    GGML_ASSERT(supports(ctx->global_ctx, dst));
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    const auto tokens = uint32_t(dst->ne[1]);
++    if (dst->op == GGML_OP_LIGHTNING_INDEXER) {
++        std::array<uint32_t, 5> offsets{};
++        auto entries = tensor_bindings(ctx, dst, offsets);
++        const auto pools = uint32_t(dst->ne[0]);
++        const auto [x, y] = workgroups(limits, indexer_groups(pools, tokens, limits));
++        const std::array<uint32_t, 7> params{
++            offsets[0], offsets[1], offsets[2], offsets[3], offsets[4], pools, tokens,
++        };
++        const auto variant = tokens_per_group(tokens, limits) == 4 ? pipeline::indexer_prefill : pipeline::indexer;
++        return ggml_backend_webgpu_build(ctx, ctx->shader_lib->get_qsa_ranked_pipeline(variant), params, entries, x, y);
++    }
++
++    const bool half = dst->type == GGML_TYPE_F16;
++    const uint32_t kv = dst->ne[0];
++    const uint32_t words = kv * tokens / (half ? 2 : 1);
++    std::array<uint32_t, 6> offsets{};
++    auto entries = tensor_bindings(ctx, dst, offsets);
++    auto fill_entry = entries.back();
++    fill_entry.binding = 0;
++    const auto & fill = ctx->shader_lib->get_qsa_ranked_pipeline(half ? pipeline::mask_fill_f16 : pipeline::mask_fill_f32);
++    const auto & scatter = ctx->shader_lib->get_qsa_ranked_pipeline(half ? pipeline::mask_scatter_f16 : pipeline::mask_scatter_f32);
++    return ggml_backend_webgpu_build_multi(ctx, {
++        {fill, {offsets.back() / (half ? 2 : 1), words}, {fill_entry}, workgroups(limits, CEIL_DIV(words, mask_workgroup))},
++        {scatter,
++         {offsets[0], offsets[1], offsets[2], offsets[3], offsets[4], offsets[5], kv, tokens, 1, picks,
++          uint32_t(dst->src[2]->ne[0]), block_cells, tail_cells},
++         {entries.begin(), entries.end()}, workgroups(limits, CEIL_DIV((picks * block_cells + tail_cells) * tokens, mask_workgroup))},
++    });
++}
++
++} // namespace webgpu_qsa_ranked
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+index 19b74e1..4761cce 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -27,6 +27,7 @@
+ #include "ggml-webgpu-mul-mat-id-gather-logical32-shaders.hpp"
+ #include "ggml-webgpu-iq3s-id-subgroup-shaders.hpp"
+ #include "ggml-webgpu-iq3s-coacc-shaders.hpp"
++#include "ggml-webgpu-qsa-ranked-shaders.hpp"
+ #include "ggml.h"
+ #include "pre_wgsl.hpp"
+ #include "ggml-webgpu-optional-pipeline.hpp"
+@@ -34,6 +35,7 @@
+ #include <webgpu/webgpu_cpp.h>
+ 
+ #include <algorithm>
++#include <array>
+ #include <bit>
+ #include <chrono>
+ #include <memory>
+@@ -58,6 +60,16 @@
+ 
+ inline constexpr uint32_t ggml_webgpu_l2_clip_workgroup_size = 128;
+ 
++enum class webgpu_qsa_pipeline : uint32_t {
++    indexer,
++    indexer_prefill,
++    mask_fill_f16,
++    mask_scatter_f16,
++    mask_fill_f32,
++    mask_scatter_f32,
++    count
++};
++
+ // Matrix multiplication parameters
+ 
+ // Register tiling parameters
+@@ -2423,6 +2435,7 @@ class ggml_webgpu_shader_lib {
+     std::unordered_map<int, webgpu_pipeline> scale_unary_pipelines;
+     std::unordered_map<int, webgpu_pipeline> moe_sum_pipelines;
+     std::unordered_map<int, webgpu_pipeline> hc_pipelines;
++    std::array<webgpu_pipeline, static_cast<size_t>(webgpu_qsa_pipeline::count)> qsa_ranked_pipelines{};
+     std::unordered_map<int, webgpu_pipeline> sum_rows_pipelines;            // key is whether to compute the mean
+     std::unordered_map<int, webgpu_pipeline> argmax_pipelines;              // key is vec4
+     std::unordered_map<ggml_webgpu_argsort_pipeline_key, webgpu_pipeline,
+@@ -3620,6 +3633,30 @@ class ggml_webgpu_shader_lib {
+         return pipeline;
+     }
+ 
++    const webgpu_pipeline & get_qsa_ranked_pipeline(webgpu_qsa_pipeline variant) {
++        using kind = webgpu_qsa_pipeline;
++        const auto index = static_cast<size_t>(variant);
++        auto & pipeline = qsa_ranked_pipelines[index];
++        if (pipeline.pipeline) {
++            return pipeline;
++        }
++        const bool indexer = variant == kind::indexer || variant == kind::indexer_prefill;
++        const bool half = variant == kind::mask_fill_f16 || variant == kind::mask_scatter_f16;
++        const bool fill = variant == kind::mask_fill_f16 || variant == kind::mask_fill_f32;
++        const char * shader = indexer ? wgsl_lightning_indexer_qsa :
++            fill ? wgsl_top_k_mask_qsa_fill : wgsl_top_k_mask_qsa_scatter;
++        const std::vector<std::string> defines = indexer
++            ? std::vector<std::string>{ variant == kind::indexer_prefill ? "QSA_TOKEN_TILE=4u" : "QSA_TOKEN_TILE=1u" }
++            : half ? std::vector<std::string>{"MASK_F16"} : std::vector<std::string>{};
++        static constexpr std::array labels = {
++            "qsa_ranked_indexer", "qsa_ranked_indexer_prefill4",
++            "qsa_ranked_fill_f16", "qsa_ranked_scatter_f16", "qsa_ranked_fill_f32", "qsa_ranked_scatter_f32",
++        };
++        const auto code = preprocessor.preprocess(shader, defines);
++        pipeline = ggml_webgpu_create_pipeline(device, code, labels[index]);
++        return pipeline;
++    }
++
+ 
+     const webgpu_pipeline & get_gated_delta_net_pipeline(const ggml_webgpu_shader_lib_context & context) {
+         ggml_webgpu_gated_delta_net_pipeline_key key = {};
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+index 493fb0f..aad3346 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -6710,6 +6710,7 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_fwht_1024(webgpu_context & c
+ }
+ 
+ #include "ggml-webgpu-add-cast-f16.hpp"
++#include "ggml-webgpu-qsa-ranked.hpp"
+ #include "ggml-webgpu-relative-bias.hpp"
+ #include "ggml-webgpu-router-sort.hpp"
+ 
+@@ -6954,6 +6955,9 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
+         case GGML_OP_TOP_K:
+             // we reuse the same argsort implementation for top_k
+             return ggml_webgpu_argsort(ctx, src0, node);
++        case GGML_OP_LIGHTNING_INDEXER:
++        case GGML_OP_TOP_K_MASK:
++            return webgpu_qsa_ranked::encode(ctx, node);
+         case GGML_OP_CUMSUM:
+             return ggml_webgpu_cumsum(ctx, src0, node);
+         case GGML_OP_DSV4_HC_PRE:
+@@ -8832,6 +8836,10 @@ static bool ggml_webgpu_expert_storage_supports(ggml_backend_dev_t dev, const gg
+ static bool ggml_backend_webgpu_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
+     ggml_backend_webgpu_device_context * ctx = static_cast<ggml_backend_webgpu_device_context *>(dev->context);
+ 
++    if (op->op == GGML_OP_LIGHTNING_INDEXER || op->op == GGML_OP_TOP_K_MASK) {
++        return webgpu_qsa_ranked::supports(ctx->webgpu_global_ctx, op);
++    }
++
+     if (op->op == GGML_OP_DSV4_HC_PRE || op->op == GGML_OP_DSV4_HC_POST) {
+         const auto & limits = ctx->webgpu_global_ctx->capabilities.limits;
+         return ggml_webgpu_hc_supported(op, {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa.wgsl
+new file mode 100644
+index 0000000..76848db
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa.wgsl
+@@ -0,0 +1,102 @@
++struct Params {
++    offset_q: u32,
++    offset_k: u32,
++    offset_w: u32,
++    offset_mask: u32,
++    offset_dst: u32,
++    pools: u32,
++    tokens: u32,
++};
++// Sources and output can occupy disjoint slices of one graph buffer.
++@group(0) @binding(0) var<storage, read_write> q: array<f32>;
++@group(0) @binding(1) var<storage, read_write> k: array<f32>;
++@group(0) @binding(2) var<storage, read_write> w: array<f32>;
++@group(0) @binding(3) var<storage, read_write> mask: array<u32>;
++@group(0) @binding(4) var<storage, read_write> dst: array<u32>;
++@group(0) @binding(5) var<uniform> params: Params;
++
++// Four keys per workgroup, with 32 logical lanes per key. Each key load
++// serves four query heads and, in the prefill variant, four adjacent tokens.
++const TOKEN_TILE: u32 = QSA_TOKEN_TILE;
++const LANES: u32 = 128u;
++var<workgroup> sums: array<vec4<f32>, LANES * TOKEN_TILE>;
++
++fn pool_mask_bits(token: u32, pool: u32) -> u32 {
++    let index = params.offset_mask + token * params.pools + pool;
++    return (mask[index / 2u] >> (16u * (index & 1u))) & 0xffffu;
++}
++
++fn half_nonfinite_to_f32_bits(bits: u32) -> u32 {
++    let fraction = bits & 0x03ffu;
++    return ((bits & 0x8000u) << 16u) | 0x7f800000u |
++           (fraction << 13u) | select(0u, 0x00400000u, fraction != 0u);
++}
++
++@compute @workgroup_size(128)
++fn main(@builtin(local_invocation_index) tid: u32,
++        @builtin(workgroup_id) wg: vec3<u32>,
++        @builtin(num_workgroups) num_wg: vec3<u32>) {
++    let pool_tiles = (params.pools + 3u) / 4u;
++    let tile = wg.y * num_wg.x + wg.x;
++    let token_base = (tile / pool_tiles) * TOKEN_TILE;
++    if (token_base >= params.tokens) { return; }
++    let pool = (tile % pool_tiles) * 4u + tid / 32u;
++    let lane = tid % 32u;
++
++    var visibility: array<u32, TOKEN_TILE>;
++    var visible: array<bool, TOKEN_TILE>;
++    var any_visible = false;
++    var accum: array<vec4<f32>, TOKEN_TILE>;
++    for (var i = 0u; i < TOKEN_TILE; i++) {
++        visibility[i] = 0xfc00u;
++        if (pool < params.pools && token_base + i < params.tokens) {
++            visibility[i] = pool_mask_bits(token_base + i, pool);
++        }
++        visible[i] = (visibility[i] & 0x7c00u) != 0x7c00u;
++        any_visible = any_visible || visible[i];
++        accum[i] = vec4<f32>(0.0);
++    }
++    if (any_visible) {
++        let key_base = params.offset_k + pool * 128u;
++        for (var j = lane; j < 128u; j += 32u) {
++            let key = k[key_base + j];
++            for (var i = 0u; i < TOKEN_TILE; i++) {
++                if (visible[i]) {
++                    let q_base = params.offset_q + (token_base + i) * 512u + j;
++                    let queries = vec4<f32>(q[q_base], q[q_base + 128u], q[q_base + 256u], q[q_base + 384u]);
++                    accum[i] += queries * key;
++                }
++            }
++        }
++    }
++
++    for (var i = 0u; i < TOKEN_TILE; i++) {
++        sums[i * LANES + tid] = accum[i];
++    }
++    workgroupBarrier();
++    for (var stride = 16u; stride > 0u; stride /= 2u) {
++        if (lane < stride) {
++            for (var i = 0u; i < TOKEN_TILE; i++) {
++                let index = i * LANES + tid;
++                sums[index] += sums[index + stride];
++            }
++        }
++        workgroupBarrier();
++    }
++
++    if (lane == 0u && pool < params.pools) {
++        for (var i = 0u; i < TOKEN_TILE; i++) {
++            let token = token_base + i;
++            if (token >= params.tokens) { break; }
++            let index = params.offset_dst + token * params.pools + pool;
++            if (!visible[i]) {
++                dst[index] = half_nonfinite_to_f32_bits(visibility[i]);
++                continue;
++            }
++            let wb = params.offset_w + token * 4u;
++            let partial = max(sums[i * LANES + tid], vec4<f32>(0.0)) * vec4<f32>(w[wb], w[wb + 1u], w[wb + 2u], w[wb + 3u]);
++            let score = ((partial.x + partial.y) + partial.z) + partial.w;
++            dst[index] = bitcast<u32>(score + unpack2x16float(visibility[i]).x);
++        }
++    }
++}
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/top_k_mask_qsa_fill.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/top_k_mask_qsa_fill.wgsl
+new file mode 100644
+index 0000000..46fa5e9
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/top_k_mask_qsa_fill.wgsl
+@@ -0,0 +1,17 @@
++struct Params {
++    offset_dst_words: u32,
++    words: u32,
++};
++@group(0) @binding(0) var<storage, read_write> dst: array<u32>;
++@group(0) @binding(1) var<uniform> params: Params;
++
++@compute @workgroup_size(64)
++fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) num_wg: vec3<u32>) {
++    let i = gid.x + num_wg.x * 64u * gid.y;
++    if (i >= params.words) { return; }
++#ifdef MASK_F16
++    dst[params.offset_dst_words + i] = 0xfc00fc00u;
++#else
++    dst[params.offset_dst_words + i] = 0xff800000u;
++#endif
++}
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/top_k_mask_qsa_scatter.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/top_k_mask_qsa_scatter.wgsl
+new file mode 100644
+index 0000000..efd4ed4
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/top_k_mask_qsa_scatter.wgsl
+@@ -0,0 +1,66 @@
++struct Params {
++    offset_mask: u32,
++    offset_top: u32,
++    offset_score: u32,
++    offset_blocks: u32,
++    offset_extra: u32,
++    offset_dst: u32,
++    kv: u32,
++    tokens: u32,
++    mask_rows: u32,
++    picks: u32,
++    pools: u32,
++    block: u32,
++    extra: u32,
++};
++// Sources and output can occupy disjoint slices of one graph buffer.
++@group(0) @binding(0) var<storage, read_write> mask: array<u32>;
++@group(0) @binding(1) var<storage, read_write> top: array<i32>;
++@group(0) @binding(2) var<storage, read_write> scores: array<u32>;
++@group(0) @binding(3) var<storage, read_write> blocks: array<i32>;
++@group(0) @binding(4) var<storage, read_write> extra: array<i32>;
++@group(0) @binding(5) var<storage, read_write> dst: array<atomic<u32>>;
++@group(0) @binding(6) var<uniform> params: Params;
++
++// CPU contract: copy the original mask bits for valid selected cells.
++// The preceding fill dispatch initializes every destination cell to -inf.
++// Duplicate picks and tails copy the same value to one cell; adjacent F16
++// cells modify disjoint halves. Update only bits that differ from -inf.
++// Every writer changes each bit in one direction, so all updates commute.
++fn keep(cell: i32, token: u32) {
++    if (cell < 0 || u32(cell) >= params.kv) { return; }
++    let src = params.offset_mask + (token % params.mask_rows) * params.kv + u32(cell);
++    let out = params.offset_dst + token * params.kv + u32(cell);
++#ifdef MASK_F16
++    let value = (mask[src / 2u] >> (16u * (src & 1u))) & 0xffffu;
++    let shift = 16u * (out & 1u);
++    let clear_bits = 0xfc00u & ~value;
++    let set_bits = 0x03ffu & value;
++    if (clear_bits != 0u) { atomicAnd(&dst[out / 2u], ~(clear_bits << shift)); }
++    if (set_bits != 0u) { atomicOr(&dst[out / 2u], set_bits << shift); }
++#else
++    let value = mask[src];
++    if (value != 0xff800000u) { atomicStore(&dst[out], value); }
++#endif
++}
++
++@compute @workgroup_size(64)
++fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) num_wg: vec3<u32>) {
++    let i = gid.x + num_wg.x * 64u * gid.y;
++    let selected = params.picks * params.block;
++    let per_row = selected + params.extra;
++    let token = i / per_row;
++    if (token >= params.tokens) { return; }
++    let slot = i % per_row;
++    if (slot >= selected) {
++        keep(extra[params.offset_extra + token * params.extra + (slot - selected)], token);
++        return;
++    }
++    let pool = top[params.offset_top + token * params.picks + slot / params.block];
++    if (pool < 0 || u32(pool) >= params.pools) { return; }
++    // Bit test equivalent to CPU !(score > -INFINITY), including NaNs,
++    // without relying on shader floating-point treatment of NaN values.
++    let bits = scores[params.offset_score + token * params.pools + u32(pool)];
++    if (bits == 0xff800000u || (bits & 0x7fffffffu) > 0x7f800000u) { return; }
++    keep(blocks[params.offset_blocks + u32(pool) * params.block + slot % params.block], token);
++}
