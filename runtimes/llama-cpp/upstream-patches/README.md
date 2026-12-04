@@ -550,6 +550,15 @@ equivalent leaf check.
 - **No-patch alternative:** materialize the candidate array and run the upstream greedy sampler.
 - **Removal:** remove the patch and its recipe entry when upstream can select directly from full-vocabulary logits with the same semantics.
 
+## Greedy sampling constrained by a grammar
+
+- **Patch:** `llama-sampler-grammar-greedy.patch`, after `llama-sampler-raw-greedy.patch`.
+- **Scope:** for raw logits and a built-in CPU grammar followed by greedy, validate the first maximum against the existing grammar. An accepted maximum can bypass full-vocabulary candidate staging and grammar masking. Rejected candidates and ambiguous nonfinite maxima use full filtering. Selection with other sampling stages or backend-produced outputs follows the existing path.
+- **Integration:** use the prepared sampler in normal and diagnostic WebGPU builds. The grammar probe reads the current grammar state. The ordinary sample path accepts the selected token once, advancing that state.
+- **Validation and limits:** a native contract uses the prepared sampler and real vocabulary loader to compare public sampling with full grammar filtering across accepted and rejected maxima, ties, lazy activation, EOG, nonfinite rows, and backend-produced token IDs. A rejected probe incurs a vocabulary scan before full filtering. Physical-device throughput and the rate of accepted probes remain unmeasured.
+- **No-patch alternative:** stage every logit and run full grammar filtering before selecting a token.
+- **Removal:** remove the patch and its recipe entry when upstream can skip equivalent candidate work while preserving grammar state and greedy selection.
+
 ## Bounded synchronous WebGPU model upload
 
 - **Patch:** `llama-model-loader-webgpu-chunked-upload.patch`.

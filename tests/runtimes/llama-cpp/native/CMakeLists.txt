@@ -65,4 +65,21 @@ if(LCB_NATIVE_CPU_CONTRACTS)
     add_test(NAME mtmd-upload COMMAND mtmd-upload)
     add_subdirectory(cpu)
     add_subdirectory("${LCB_COMPILE_ROOT}/tests/runtimes/llama_cpp/inkling-output" inkling-output)
+
+    add_executable(sampler-grammar-greedy sampler-grammar-greedy.cpp)
+    # The fixture supplies context outputs and runs the complete sampler and vocabulary code.
+    foreach(unit llama llama-grammar llama-vocab llama-model-loader llama-arch llama-mmap llama-impl
+            unicode unicode-data llama-model llama-hparams llama-adapter llama-graph llama-batch
+            llama-moe-cache llama-cparams)
+        target_sources(sampler-grammar-greedy PRIVATE "${LCB_PREPARED_SOURCE}/src/${unit}.cpp")
+    endforeach()
+    get_target_property(llama_binary_dir llama BINARY_DIR)
+    target_include_directories(sampler-grammar-greedy PRIVATE "${LCB_PREPARED_SOURCE}/src"
+        "${LCB_PREPARED_SOURCE}/include" "${LCB_PREPARED_SOURCE}/ggml/src" "${llama_binary_dir}")
+    target_compile_definitions(sampler-grammar-greedy PRIVATE GGML_SCHED_MAX_COPIES=4)
+    target_compile_options(sampler-grammar-greedy PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(sampler-grammar-greedy PRIVATE -Wl,--gc-sections)
+    target_link_libraries(sampler-grammar-greedy PRIVATE ggml)
+    add_test(NAME sampler-grammar-greedy COMMAND sampler-grammar-greedy
+        "${LCB_PREPARED_SOURCE}/models/ggml-vocab-qwen35.gguf")
 endif()

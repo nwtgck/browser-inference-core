@@ -1,0 +1,58 @@
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -900,6 +900,7 @@
+ }
+ 
+ static llama_token llama_sampler_try_raw_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab);
++static llama_token llama_sampler_try_grammar_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab);
+ 
+ llama_token llama_sampler_sample(struct llama_sampler * smpl, struct llama_context * ctx, int32_t idx) {
+     // Settle all backends and evaluation metrics once before reading host outputs.
+@@ -950,7 +951,10 @@
+     } else {
+         const auto * logits = ctx->get_logits_ith(idx);
+         GGML_ASSERT(logits != nullptr);
+-        const llama_token greedy_token = llama_sampler_try_raw_greedy(smpl, logits, n_vocab);
++        llama_token greedy_token = llama_sampler_try_raw_greedy(smpl, logits, n_vocab);
++        if (greedy_token == LLAMA_TOKEN_NULL) {
++            greedy_token = llama_sampler_try_grammar_greedy(smpl, logits, n_vocab);
++        }
+         if (greedy_token != LLAMA_TOKEN_NULL) {
+             llama_sampler_accept(smpl, greedy_token);
+             return greedy_token;
+@@ -2845,6 +2849,35 @@
+     /* .backend_reset     = */ nullptr,
+     /* .copy_state        = */ nullptr,
+ };
++
++static llama_token llama_sampler_try_grammar_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab) {
++    if (smpl->iface != &llama_sampler_chain_i) {
++        return LLAMA_TOKEN_NULL;
++    }
++    auto * chain = static_cast<llama_sampler_chain *>(smpl->ctx);
++    if (chain->samplers.size() != 2) {
++        return LLAMA_TOKEN_NULL;
++    }
++    const auto & grammar = chain->samplers[0];
++    const auto & selection = chain->samplers[1];
++    if (grammar.ptr->iface != &llama_sampler_grammar_i ||
++            (chain->is_init && (grammar.is_backend || selection.is_backend))) {
++        return LLAMA_TOKEN_NULL;
++    }
++
++    time_meas tm(chain->t_sample_us, chain->params.no_perf);
++    const llama_token best = llama_sampler_try_raw_greedy(selection.ptr, logits, n_vocab);
++    if (best == LLAMA_TOKEN_NULL || !(logits[best] > -INFINITY)) {
++        return LLAMA_TOKEN_NULL;
++    }
++
++    // Grammar only masks logits. If it leaves the first maximum eligible,
++    // adding the other candidates cannot change greedy selection.
++    llama_token_data candidate = {best, logits[best], 0.0f};
++    llama_token_data_array probe = {&candidate, 1, -1, false};
++    llama_sampler_apply(grammar.ptr, &probe);
++    return candidate.logit > -INFINITY ? best : LLAMA_TOKEN_NULL;
++}
+ 
+ static struct llama_sampler * llama_sampler_init_grammar_impl(
+         const struct llama_vocab * vocab,

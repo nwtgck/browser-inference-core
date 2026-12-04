@@ -275,6 +275,15 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'llama-sampler-grammar-greedy.patch',
+    target: 'llama-webgpu',
+    reason: 'check the raw greedy maximum against grammar before staging the full vocabulary',
+    files: [
+      'src/llama-sampler.cpp',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-matmul-vec4-layout.patch',
     target: 'llama-webgpu',
     reason: 'matmul vec4 layout',
