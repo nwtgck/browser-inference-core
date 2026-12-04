@@ -4288,6 +4288,24 @@ when the upstream kernel provides an equivalent column layout.
   output indices and probability values with the ordinary sequence in
   software WebGPU. Remove when upstream provides equivalent fusion.
 
+## Fused softmax and expert sort for decode
+
+- **Patch** `ggml-webgpu-router-softmax-sort.patch` against llama.cpp `78ab1ed222`.
+  Applies to normal and GPU-profile builds after the shared argsort changes.
+- **Scope** Fuse one in-place F32 softmax over 256 values and its full
+  descending argsort when the original softmax uses 1,024 lanes. A
+  metadata-only probability reshape may occur between the two operations.
+- **Contract** Reproduce the original softmax tree and keep all probabilities
+  and IDs in their original ranges. Sort rounded probabilities with the
+  existing compare order. Omit padded comparisons only when the normalization
+  sum proves all probabilities are finite. Check buffer ranges and revalidate
+  graph edges after the optional pipeline wait. Other layouts and rejected
+  pipelines use the ordinary operations.
+- **Validation and removal** Cover the two graph outputs, the reshape, and
+  fallbacks for layout, device limits, and optional compilation. Compare the
+  emitted shader with the ordinary softmax and sort, including tied and
+  non-finite inputs. Remove when upstream provides equivalent fusion.
+
 ## Packed positions for relative attention prefill
 
 - **Patches** `ggml-webgpu-indexed-relative-positions.patch` and

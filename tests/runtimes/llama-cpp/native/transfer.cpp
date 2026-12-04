@@ -30,6 +30,7 @@
 #include "cases/relative-bias.hpp"
 #include "cases/qsa-direct-indexer.hpp"
 #include "cases/router-sigmoid-bias-sort.hpp"
+#include "cases/router-softmax-sort.hpp"
 #include "cases/rms-scale-mul.hpp"
 #include "cases/rms-mul-add.hpp"
 #include "cases/hc-post-rms.hpp"
@@ -69,6 +70,7 @@ int main(int argc, char ** argv) {
     relative_bias_cases::all();
     qsa_direct_indexer_cases::all();
     router_sigmoid_bias_sort_cases::all();
+    router_softmax_sort_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
     rms_scale_mul_cases::all();
     rms_mul_add_cases::all({});
     hc_post_rms_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
