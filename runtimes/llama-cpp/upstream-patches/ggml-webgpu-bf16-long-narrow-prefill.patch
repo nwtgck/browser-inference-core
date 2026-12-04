@@ -1,5 +1,5 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-index 7612378..0db5e0f 100644
+index 7612378..7593620 100644
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 @@ -2030,4 +2030,5 @@ struct ggml_webgpu_mul_mat_pipeline_key {
@@ -22,24 +22,28 @@ index 7612378..0db5e0f 100644
 +        }
          if (key.dense_row_windows) {
              ggml_webgpu_hash_combine(seed, key.dense_row_windows);
-@@ -4578,5 +4583,9 @@ class ggml_webgpu_shader_lib {
+@@ -4578,5 +4583,12 @@ class ggml_webgpu_shader_lib {
          const bool packed_standard_shape = (k == 4608 && m == 64) || (k == 2304 && m == 128) ||
              (k == 2048 && m == 256) || (k == 2560 && (m == 48 || m == 512)) || (k == 5120 && m == 48);
 -        const bool packed_bf16_shape = (k == 10240 && m == 320) ||
 +        constexpr int64_t packed_column_tile = WEBGPU_MUL_MAT_WG_SIZE_N * WEBGPU_MUL_MAT_TILE_N;
 +        const bool long_narrow_bf16_guarded = k == 8192 && m == 260 &&
 +            n > packed_column_tile && n <= 3 * packed_column_tile && n != 64;
++        const bool tiled_bf16_projection = ((k == 2048 && (m == 64 || m == 128)) || (k == 256 && m == 8192)) &&
++            n > packed_column_tile && n <= 4 * packed_column_tile;
 +        const bool packed_bf16_shape = (k == 10240 && m == 320) || long_narrow_bf16_guarded ||
++            tiled_bf16_projection ||
 +            (k == 8192 && m == 260 && (n == 64 || n == 128)) ||
              (k == 2560 && (m == 48 || m == 128 || m == 512)) ||
              (k == 2304 && m == 384 && (n == 64 || n == 128));
-@@ -4608,4 +4617,5 @@ class ggml_webgpu_shader_lib {
+@@ -4608,4 +4620,6 @@ class ggml_webgpu_shader_lib {
              (packed_compatible && packed_shape && n >= 16 && n <= 128 &&
               context.wg_mem_limit_bytes >= packed_shared_bytes);
-+        key.packed_guarded_edges = key.src0_type == GGML_TYPE_BF16 && key.packed_half && long_narrow_bf16_guarded;
++        key.packed_guarded_edges = key.src0_type == GGML_TYPE_BF16 && key.packed_half &&
++            (long_narrow_bf16_guarded || (tiled_bf16_projection && n % packed_column_tile != 0));
          // The direct column kernel pays for repeated weight loads by skipping per-tile synchronization.
          key.packed_direct = key.packed_half && packed_small_shape && n >= 97;
-@@ -4868,7 +4878,11 @@ class ggml_webgpu_shader_lib {
+@@ -4868,7 +4882,11 @@ class ggml_webgpu_shader_lib {
              tile_k = packed_tile_k;
              defines.push_back("PACKED_F32_REG_TILE");
 -            if (key.packed_short_columns_per_lane) {

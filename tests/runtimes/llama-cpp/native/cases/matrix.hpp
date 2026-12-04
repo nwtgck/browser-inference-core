@@ -1251,6 +1251,16 @@ static void all(const std::filesystem::path & output) {
     cases.push_back(bf16_half(8192, 260, 97, 8192, false));
     cases.push_back(bf16_half(8192, 260, 128, 8191, false));
     cases.push_back(bf16_half(8192, 260, 128, 8192, true));
+    for (const auto [k, m] : {std::pair{2048, 64}, {2048, 128}, {256, 8192}}) {
+        cases.push_back(bf16_half(k, m, 32, 8192, false));
+        auto partial = bf16_half(k, m, 61, 8192, true);
+        partial.packed_guarded_edges = true;
+        cases.push_back(partial);
+        cases.push_back(bf16_half(k, m, 96, 8192, true));
+        cases.push_back(bf16_half(k, m, 128, 8192, true));
+        cases.push_back(bf16_half(k, m, 129, 8192, false));
+    }
+    cases.push_back(bf16_half(2048, 64, 61, 8191, false));
     cases.push_back(bf16_half(2560, 128, 64, 8192, true));
     cases.push_back(bf16_half(2560, 48, 64, 8192, true));
     cases.push_back(bf16_half(2560, 512, 128, 8192, true));

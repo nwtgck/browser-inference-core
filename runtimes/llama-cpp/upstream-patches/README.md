@@ -719,9 +719,10 @@ equivalent leaf check.
 - **Patches:** `ggml-webgpu-bf16-long-narrow-prefill.patch` and
   `ggml-webgpu-bf16-long-narrow-short-wide-decode.patch`.
 - **Scope:** use the existing packed K64 tile for aligned BF16 K8192/M260
-  with two or three 32-column tiles or exactly 128 input columns. Use the
-  paired independent shader on eligible single-token K8192/M260 and K256/M8192
-  projections with logical subgroup width 16 or 32.
+  with two or three 32-column tiles or exactly 128 input columns. Aligned
+  K2048/M64, K2048/M128, and K256/M8192 use the same tile for 33 to 128 columns.
+  Use the paired independent shader on eligible single-token K8192/M260 and
+  K256/M8192 projections with logical subgroup width 16 or 32.
 - **Behavior:** the long decode shape keeps one four-row group per logical
   subgroup, including the final four rows. The short-K shape places multiple
   independent subgroups in each workgroup. Existing alignment, layout and
@@ -1364,6 +1365,16 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   including combined bindings and deferred queue consumption. Compare uniforms,
   bindings and allocations. The recorder measures native host allocations.
   Remove the patch when upstream avoids the equivalent temporary allocations.
+
+## Local descriptors for copy, scale, RMS norm with multiply, and softmax
+
+- **Patch** `ggml-webgpu-stack-hot-encode.patch` against llama.cpp `b12973`.
+- **Scope** Stage uniforms and storage descriptors locally and borrow pipelines
+  from the existing insertion-only caches during synchronous encoding. The
+  single-dispatch builder retains the queued resources and profile labels.
+- **Validation and removal** Recorder tests exercise warm allocations, uniform
+  bytes and optional bindings in both modes, including aliases and deferred
+  submission. Remove when upstream offers equivalent staging and cache reuse.
 
 ## Cached pipelines for convolution, GDN and elementwise dispatches
 
