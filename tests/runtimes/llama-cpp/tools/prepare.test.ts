@@ -86,6 +86,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     ['mul_mat_id_group.wgsl', 'ggml-webgpu-mul-mat-id-group-shaders.hpp'],
     ['mul_mat_id_group_decls.tmpl', 'ggml-webgpu-mul-mat-id-group-shaders.hpp'],
     ['qsa_radix_topk.wgsl', 'ggml-webgpu-qsa-ranked-shaders.hpp'],
+    ['lightning_indexer_qsa_subgroup8.wgsl', 'ggml-webgpu-qsa-ranked-shaders.hpp'],
     ['qsa_ranked_dispatch.wgsl', 'ggml-webgpu-qsa-ranked-shaders.hpp'],
   ] as const) {
     const prepared = receipt.outputs[`ggml/src/ggml-webgpu/wgsl-shaders/${name}`];

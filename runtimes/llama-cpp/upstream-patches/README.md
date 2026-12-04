@@ -740,6 +740,7 @@ equivalent leaf check.
   `qwen4exp-ranked-qsa-webgpu-placement.patch`,
   `ggml-webgpu-qsa-direct-indexer.patch`,
   `ggml-webgpu-qsa-direct-short-batch.patch`,
+  `ggml-webgpu-qsa-direct-shared-queries.patch`,
   `qwen4exp-qsa-direct-indexer-order.patch`,
   `ggml-webgpu-qsa-stock-ties.patch` and
   `qwen4exp-qsa-stock-ties-mask-only.patch`.
@@ -775,8 +776,14 @@ equivalent leaf check.
   layout, or 0 and 256 for the compact layout. Single-token decode places
   the weight fill ahead of the fusion. Short batches keep the original graph
   and encode the intervening fill before direct scoring.
+  For a single token on adapters with a fixed advertised subgroup width of 16
+  or 32, each lane reuses its query values across four pools. This covers 32
+  pools per workgroup. It preserves each pool's slot within its original
+  eight-pool tile and uses the same accumulation order at the same effective
+  subgroup geometry. The variant uses the same buffer ranges and falls back
+  to the ordinary direct scorer when its pipeline is unavailable.
   Other readers, invalid or overlapping bindings, and rejected optional
-  pipelines keep the ordinary gather and scorer. The scheduler can still
+  direct scorers keep the ordinary gather and scorer. The scheduler can still
   reserve the gather tensor's storage.
 - **Ranking:** the QSA mask observes the selected set. At eligible shapes,
   radix cutoff selection packs the result using scratch space inside the

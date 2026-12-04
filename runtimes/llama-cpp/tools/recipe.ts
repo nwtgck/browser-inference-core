@@ -2826,6 +2826,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-qsa-direct-shared-queries.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse query values across four ranked QSA candidates per lane in single-token decode.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

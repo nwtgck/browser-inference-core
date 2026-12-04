@@ -54,8 +54,8 @@ static void admission() {
 static void export_shaders(const std::filesystem::path & output) {
     auto ctx = recording_context();
     using Indexer = webgpu_qsa_subgroup_indexer;
-    for (const auto variant :
-         {Indexer::gathered, Indexer::direct, Indexer::direct_short_batch, Indexer::direct_wide_batch}) {
+    for (const auto variant : {Indexer::gathered, Indexer::direct, Indexer::direct_short_batch,
+                               Indexer::direct_wide_batch, Indexer::direct_shared_queries}) {
         bool created = false;
         const auto pipeline = ctx->shader_lib->get_qsa_ranked_subgroup_indexer_pipeline(variant, created);
         BICORE_CHECK(created && pipeline.pipeline);

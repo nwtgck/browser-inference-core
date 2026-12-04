@@ -19,13 +19,20 @@ enum class Test {
     insufficient_bindings,
     unsupported_subgroups,
     variable_subgroups,
+    rejected_shared_queries,
+    rejected_shared_queries_cold_reader,
     rejected
 };
 
 static void run(Test test, bool compact, int64_t tokens = 1, uint32_t subgroup = 32) {
-    const std::string_view direct_label = tokens == 1   ? "qsa_ranked_indexer_subgroup8_direct_f16"
-                                          : tokens <= 4 ? "qsa_ranked_indexer_subgroup8_direct_f16_short_batch"
-                                                        : "qsa_ranked_indexer_subgroup8_direct_f16_wide_batch";
+    const bool try_shared_queries = tokens == 1 && test != Test::variable_subgroups;
+    const bool reject_shared_queries =
+        test == Test::rejected_shared_queries || test == Test::rejected_shared_queries_cold_reader;
+    constexpr std::string_view stock_direct_label = "qsa_ranked_indexer_subgroup8_direct_f16";
+    const std::string_view direct_label = try_shared_queries ? "qsa_ranked_indexer_subgroup8_direct_f16_shared_queries"
+                                          : tokens == 1      ? stock_direct_label
+                                          : tokens <= 4      ? "qsa_ranked_indexer_subgroup8_direct_f16_short_batch"
+                                                             : "qsa_ranked_indexer_subgroup8_direct_f16_wide_batch";
     constexpr int64_t width = 128;
     const int64_t rows = compact ? 8226 : 8192;
     const int64_t pitch = compact ? width : 2 * width;
@@ -96,7 +103,7 @@ static void run(Test test, bool compact, int64_t tokens = 1, uint32_t subgroup =
         view->src[0] = nullptr;
         ggml_build_forward_expand(graph, ggml_dup(mem, view));
         BICORE_CHECK(view->view_src == gather && ggml_hash_contains(&graph->visited_hash_set, view));
-    } else if (test == Test::cold_reader) {
+    } else if (test == Test::cold_reader || test == Test::rejected_shared_queries_cold_reader) {
         auto * input = ggml_new_tensor_2d(mem, GGML_TYPE_F32, width, pools);
         late_reader = ggml_dup(mem, input);
         ggml_build_forward_expand(graph, late_reader);
@@ -118,18 +125,27 @@ static void run(Test test, bool compact, int64_t tokens = 1, uint32_t subgroup =
     weights->data = static_cast<char *>(weights->data) + weight_offset * sizeof(float);
 
     unsigned attempts = 0;
+    unsigned fallbacks = 0;
     bool stock_gather = false;
-    const bool fused = (test == Test::direct || test == Test::offset_fill) && tokens <= 8;
+    const bool fused = ((test == Test::direct || test == Test::offset_fill) && tokens <= 8) ||
+                       test == Test::rejected_shared_queries || (test == Test::variable_subgroups && tokens == 1);
     commands = {};
     resources.before_compute_pipeline_create = [&](const std::string & name) {
         stock_gather |= name.starts_with("get_rows_f16");
         if (name == direct_label) {
             ++attempts;
-            if (test == Test::rejected) {
+            if (test == Test::rejected || reject_shared_queries) {
                 inject = WGPUErrorType_Validation;
             } else if (test == Test::cold_marker_removed) {
                 on_wait_once = [&] { score->op_params[2] = 0; };
             } else if (late_reader) {
+                on_wait_once = [&] { late_reader->src[0] = gather; };
+            }
+        } else if (try_shared_queries && name == stock_direct_label) {
+            ++fallbacks;
+            if (test == Test::rejected) {
+                inject = WGPUErrorType_Validation;
+            } else if (test == Test::rejected_shared_queries_cold_reader) {
                 on_wait_once = [&] { late_reader->src[0] = gather; };
             }
         }
@@ -175,7 +191,8 @@ static void run(Test test, bool compact, int64_t tokens = 1, uint32_t subgroup =
         ggml_backend_synchronize(&gpu.backend);
         if (fused) {
             const auto & score_dispatch = commands.dispatches.back();
-            const auto grid = webgpu_qsa_ranked::workgroups(caps.limits, uint32_t(pools / 8));
+            const uint32_t pool_tile = try_shared_queries && test != Test::rejected_shared_queries ? 32 : 8;
+            const auto grid = webgpu_qsa_ranked::workgroups(caps.limits, uint32_t(pools) / pool_tile);
             BICORE_CHECK(score_dispatch.x == grid.first && score_dispatch.y == grid.second);
             BICORE_CHECK(commands.dispatches.size() == size_t(2 * (i + 1)));
         }
@@ -188,18 +205,19 @@ static void run(Test test, bool compact, int64_t tokens = 1, uint32_t subgroup =
     if (test == Test::cold_marker_removed) {
         BICORE_CHECK(!on_wait_once && score->op_params[2] == 0);
     }
-    const bool attempted_fusion = fused || test == Test::rejected || test == Test::cold_reader ||
-                                  test == Test::cold_marker_removed;
+    const bool attempted_fusion = fused || reject_shared_queries || test == Test::rejected ||
+                                  test == Test::cold_reader || test == Test::cold_marker_removed;
     BICORE_CHECK(attempts == (attempted_fusion ? 1 : 0));
+    BICORE_CHECK(fallbacks == (try_shared_queries && (reject_shared_queries || test == Test::rejected) ? 1 : 0));
     BICORE_CHECK(direct_dispatches == (fused ? 2 : 0) && stock_gather == !fused);
     BICORE_CHECK(checked_fills == (test == Test::offset_fill ? 2 : 0));
     BICORE_CHECK(commands.dispatches.size() == commands.executed);
 }
 
 static void all() {
-    for (const auto test : {Test::direct, Test::below_threshold, Test::interposed_fill,
-                            Test::exposed_gather, Test::external_view, Test::cold_reader, Test::binding_alias,
-                            Test::insufficient_bindings, Test::unsupported_subgroups, Test::rejected}) {
+    for (const auto test : {Test::direct, Test::below_threshold, Test::interposed_fill, Test::exposed_gather,
+                            Test::external_view, Test::cold_reader, Test::binding_alias, Test::insufficient_bindings,
+                            Test::unsupported_subgroups, Test::rejected}) {
         run(test, false);
         run(test, true);
     }
@@ -211,6 +229,10 @@ static void all() {
     }
     run(Test::ordinary_prefill, true, 4);
     run(Test::ordinary_prefill, true, 8);
+    run(Test::direct, true, 1, 16);
+    run(Test::variable_subgroups, true);
+    run(Test::rejected_shared_queries, true);
+    run(Test::rejected_shared_queries_cold_reader, true);
     run(Test::direct, true, 8, 16);
     run(Test::variable_subgroups, true, 8);
     for (const auto test : {Test::external_view, Test::cold_reader, Test::cold_marker_removed, Test::fill_cache_alias,
