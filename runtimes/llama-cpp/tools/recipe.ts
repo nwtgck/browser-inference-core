@@ -2595,6 +2595,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-q8-hc-narrow-prefill-guarded.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse paired-half tiles for narrow Q8 prefill and guard partial input columns.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

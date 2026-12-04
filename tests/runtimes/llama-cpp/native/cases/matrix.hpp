@@ -303,7 +303,9 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                 if (shape.paired_rows == 128) {
                     suffix = shape.type == GGML_TYPE_Q2_0 ? "_half_pairs_m8_wg128" : "_half_pairs_m16";
                 } else if (shape.paired_rows == 32) {
-                    suffix = "_half_pairs";
+                    const bool hc_partial = shape.type == GGML_TYPE_Q8_0 && shape.k == 8192 && shape.m == 260 &&
+                                            n >= 33 && n <= 96 && n % 32 != 0;
+                    suffix = hc_partial ? "_half_pairs_partial_n" : "_half_pairs";
                 } else {
                     const bool partial_n = n % 32 && shape.type != GGML_TYPE_Q4_0 && shape.type != GGML_TYPE_Q4_K &&
                                            (shape.type != GGML_TYPE_Q6_K || n < 32);
@@ -576,7 +578,28 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     limits.maxComputeWorkgroupStorageSize = 8192;
     BICORE_CHECK(run_short({8192, 256, GGML_TYPE_Q8_0, 32}, 128, 32) == long_k_paired);
     limits.maxComputeWorkgroupStorageSize = 4096;
-    BICORE_CHECK(run(long_k_q8, 84, 0, false, false, nullptr) != long_k_paired);
+    const auto long_k_partial = run_short(long_k_q8, 33, 32);
+    BICORE_CHECK(long_k_partial != long_k_paired);
+    for (const int64_t n : {61, 65, 84, 95}) {
+        BICORE_CHECK(run_short(long_k_q8, n, 32) == long_k_partial);
+    }
+    BICORE_CHECK(run_short(long_k_q8, 64, 32, "q8-hc-full-n64") == long_k_paired);
+    BICORE_CHECK(run_short(long_k_q8, 96, 32, "q8-hc-full-n96") == long_k_paired);
+    BICORE_CHECK(run(long_k_q8, 61, 34, false, true, "q8-hc-partial-n61-offset", Precision::automatic, 32, false, 16,
+                     20) == long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 95, 34, false, true, "q8-hc-partial-n95-offset", Precision::automatic, 32, false, 16,
+                     20) == long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 32, 0, false, false, "q8-hc-stock-n32") != long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 97, 0, false, false, "q8-hc-stock-n97") != long_k_partial);
+    BICORE_CHECK(run({8192, 256, GGML_TYPE_Q8_0, 32}, 61, 0, false, false, nullptr) != long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 61, 0, true, false, nullptr) != long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 61, 0, false, false, nullptr, Precision::accumulator) != long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 61, 0, false, false, nullptr, Precision::input) != long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 61, 0, false, false, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) !=
+                 long_k_partial);
+    --limits.maxComputeWorkgroupSizeX;
+    BICORE_CHECK(run(long_k_q8, 61, 0, false, false, nullptr) != long_k_partial);
+    ++limits.maxComputeWorkgroupSizeX;
     BICORE_CHECK(run(long_k_q8, 127, 0, false, false, nullptr) != long_k_paired);
     BICORE_CHECK(run(long_k_q8, 129, 0, false, false, nullptr) != long_k_paired);
     BICORE_CHECK(run({8160, 260, GGML_TYPE_Q8_0}, 128, 0, false, false, nullptr) != long_k_paired);
@@ -584,6 +607,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(long_k_q8, 128, 0, true, false, nullptr) != long_k_paired);
     --limits.maxComputeWorkgroupStorageSize;
     BICORE_CHECK(run(long_k_q8, 128, 0, false, false, "q8-dense-k8192-m260-n128-stock") != long_k_paired);
+    BICORE_CHECK(run(long_k_q8, 61, 0, false, false, nullptr) != long_k_partial);
 
     constexpr Shape wide_short_k_q8{2048, 12288, GGML_TYPE_Q8_0};
     limits.maxComputeWorkgroupStorageSize = 6144;

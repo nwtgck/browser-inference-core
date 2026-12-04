@@ -806,20 +806,24 @@ distribution samples become available from upstream or are no longer needed.
 ## Q8_0 projection tiling
 
 - **Patches:** `ggml-webgpu-q8-long-k-narrow-prefill.patch`,
-  `ggml-webgpu-q8-independent-short-projections.patch`, and
-  `ggml-webgpu-q8-wide-projection-prefill.patch`.
+  `ggml-webgpu-q8-independent-short-projections.patch`,
+  `ggml-webgpu-q8-wide-projection-prefill.patch`, and
+  `ggml-webgpu-q8-hc-narrow-prefill-guarded.patch`.
 - **Scope:** use the existing 32-row paired-half tile for contiguous
-  K8192, M256 or M260 projections with 128 input columns. Use the existing
-  64-row paired-half tile for a contiguous K2048/M12288 projection with
-  128 input columns and at least 6 KiB of workgroup storage. For single-token
+  K8192, M256 or M260 projections with 128 input columns. The K8192/M260
+  tile also supports 33–96 input columns with default precision and no source
+  scales. Use the existing 64-row paired-half tile for a contiguous
+  K2048/M12288 projection with 128 input columns and at least 6 KiB of
+  workgroup storage. For single-token
   K256/M8192 and K512/M2048 projections, use the independent subgroup matvec
   on devices with a fixed reported subgroup width of 16 or 32.
 - **Behavior:** these routes use the original buffers and existing shader
   implementations. The 32-row tile keeps the row-group count, including the
-  partial group at M260. The 64-row tile reuses the activation panel across
-  twice as many output rows in each of 768 workgroups. Unsupported shapes,
-  resource limits and device
-  configurations use the existing dispatch.
+  partial group at M260. When the last column tile is partial, its loader
+  zero-fills the unused columns without reading them. The 64-row tile reuses
+  the activation panel across twice as many output rows in each of 768
+  workgroups. Unsupported shapes, resource limits and device configurations
+  use the existing dispatch.
 - **Validation:** the normal and GPU-profile provider tests check the
   selected pipeline, dispatch geometry, nonzero input offsets, and fallback
   conditions. Software WebGPU comparisons cover the selected prefill and
