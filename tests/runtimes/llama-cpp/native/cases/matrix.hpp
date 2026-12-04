@@ -295,6 +295,9 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
             case 64:
                 suffix = "_half_pairs_m8_n64";
                 break;
+            case 128:
+                suffix = "_half_pairs_m8_n128";
+                break;
             case 32:
                 if (shape.paired_rows == 128) {
                     suffix = shape.type == GGML_TYPE_Q2_0 ? "_half_pairs_m8_wg128" : "_half_pairs_m16";
@@ -709,6 +712,40 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run_short({2048, 12224, GGML_TYPE_Q6_K}, 128, 32) == q6_stock);
     BICORE_CHECK(run_short({5888, 2560, GGML_TYPE_Q6_K}, 128, 32) == q6_stock);
     BICORE_CHECK(run_short({6144, 2496, GGML_TYPE_Q6_K}, 128, 32) == q6_stock);
+
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 256;
+    limits.maxComputeWorkgroupStorageSize = 12288;
+    for (const Shape shape : {wide_q4, wide_q6}) {
+        const bool q4 = shape.type == GGML_TYPE_Q4_K;
+        const uint32_t fallback_columns = q4 ? 32 : 64;
+        const auto fallback = q4 ? q4_stock : q6_n64;
+        const auto stock = q4 ? q4_stock : q6_stock;
+        const auto n128 = run(shape, 128, ggml_type_size(shape.type), false, true,
+                              q4 ? "q4-dense-k2048-m12288-n128-n128" : "q6-dense-k2048-m12288-n128-n128",
+                              Precision::automatic, 128, false, 12, 32);
+        BICORE_CHECK(n128 != fallback && run_short(shape, 128, 128) == n128);
+        --limits.maxComputeWorkgroupStorageSize;
+        BICORE_CHECK(run_short(shape, 128, fallback_columns) == fallback);
+        ++limits.maxComputeWorkgroupStorageSize;
+        --limits.maxComputeWorkgroupSizeX;
+        BICORE_CHECK(run_short(shape, 128, fallback_columns) == fallback);
+        ++limits.maxComputeWorkgroupSizeX;
+        --limits.maxComputeInvocationsPerWorkgroup;
+        BICORE_CHECK(run_short(shape, 128, fallback_columns) == fallback);
+        ++limits.maxComputeInvocationsPerWorkgroup;
+        for (int64_t n : {61, 84, 127, 129}) {
+            BICORE_CHECK(run_short(shape, n, 32) == stock);
+        }
+        BICORE_CHECK(run_short({1792, 12288, shape.type}, 128, 32) == stock);
+        BICORE_CHECK(run_short({2048, 12224, shape.type}, 128, 32) == stock);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::input) == stock);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::accumulator) == stock);
+        BICORE_CHECK(run(shape, 128, 0, true, false, nullptr) != n128);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, true) == stock);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) ==
+                     stock);
+    }
+    BICORE_CHECK(run_short(long_k_q6, 128, 64) == q6_n64);
 }
 
 static void compact_bf16_matvec(const std::filesystem::path & output) {

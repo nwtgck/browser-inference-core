@@ -4087,6 +4087,25 @@ when the upstream kernel provides an equivalent column layout.
   product with packed GGUF weights. Physical-device timing is unverified.
   Remove when upstream selects an equivalent tile for this layout.
 
+## Full-column tile for wide Q4_K and Q6_K prefill projections
+
+- **Patch** `ggml-webgpu-dense-qk-projection-n128.patch` against llama.cpp
+  b12973, in normal and GPU profile WebGPU builds. It extends the paired-half
+  tile selection after `ggml-webgpu-dense-q6-wide-n64.patch`.
+- **Scope** Contiguous single-matrix K2048/M12288/N128 projections with
+  Q4_K or Q6_K weights, F32 activations and output, default precision, and
+  separate binding ranges. The device needs 256 workgroup invocations on the
+  X axis and 12 KiB of workgroup storage. The narrower tiles remain available.
+- **Contract** Share one packed weight panel across all 128 columns. The
+  existing shader retains scalar global loads, half staging, the same
+  8-by-4 outputs per invocation, and F32 accumulation in K order. The
+  three storage bindings, binding-relative offsets, and uniform are unchanged.
+- **Validation and removal** The native provider checks cache reuse, dispatch,
+  layout, and fallback at the resource boundaries. Software WebGPU replay
+  with packed GGUF weights checks every output against the narrower tile and
+  samples an independent dot product. Physical-device timing is unverified.
+  Remove when upstream selects an equivalent tile for this layout.
+
 ## Short Q6_K prefill with paired shared loads
 
 - **Patch** `ggml-webgpu-q6-short-prefill.patch` against llama.cpp
