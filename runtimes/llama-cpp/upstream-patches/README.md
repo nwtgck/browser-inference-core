@@ -2164,6 +2164,27 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   products and check disjoint input/output ranges of a shared GPU buffer.
   Remove when the upstream path handles paired BF16 loads equivalently.
 
+## Paired BF16 loads across a few projection columns
+
+- **Patch** `ggml-webgpu-bf16-few-column-matvec.patch` against llama.cpp
+  b12986. Apply after the independent BF16 decode groups and subsequent
+  matvec and shader overlays in the normal and GPU profile modes.
+- **Scope** Apply to K8192/M260 with two to four activation columns,
+  BF16 weights, F32 input and output, and the aligned, disjoint bindings
+  and subgroup capabilities of the logical SG32 single-column variant.
+  Explicit precision, scales, fused epilogues and batched matrices use
+  their existing selection.
+- **Contract** Load each paired BF16 word once for the group of columns.
+  Preserve each column's two F32 accumulation chains, logical lane order,
+  subgroup reduction, strides and four-row tile from the single-column
+  kernel. Use one dispatch with the existing buffers and uniform layout.
+- **Alternative and removal** Use the cooperative shader for short columns.
+  Remove the overlay when upstream offers equivalent sharing and layout.
+  Check encoder admission and distinguish the cached variants by column count.
+  Compare the production shader with independent single-column dispatches and
+  the cooperative shader using real BF16 weights. Physical-device throughput
+  requires measurement.
+
 ## Packed F32 register tiles for long-K prefill
 
 - **Patch** `ggml-webgpu-f32-packed-prefill.patch` against llama.cpp

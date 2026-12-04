@@ -62,6 +62,8 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
                                                : ctx->shader_lib->get_mul_mat_fast_pipeline(input, overlap, aligned);
         BICORE_CHECK(dispatch.pipeline == expected.pipeline.Get()->id);
     }
+    ctx->param_arena.flush(ctx->global_ctx->queue);
+    drain_queue(ctx->global_ctx->queue.Get());
 #ifndef GGML_WEBGPU_GPU_PROFILE
     ctx->active_compute_pass.End();
 #endif
@@ -70,6 +72,7 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
 
 #include "cases/q8-short.hpp"
 #include "cases/quant-matvec.hpp"
+#include "cases/bf16-few-columns.hpp"
 
 static void fixed_f32_projection() {
     auto backend = recording_context();
@@ -420,6 +423,7 @@ int main(int argc, char ** argv) {
     BICORE_CHECK(argc == 2);
     BICORE_CHECK(run_q8_short_cases(argc, argv) == 0);
     BICORE_CHECK(run_quant_matvec_cases(argc, argv) == 0);
+    bf16_few_column_matvec(argv[1]);
     export_q4_geglu_shaders(argv[1]);
     fixed_f32_projection();
     shared_f32_weight_row(argv[1]);

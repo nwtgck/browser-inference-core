@@ -1,0 +1,94 @@
+#pragma once
+
+static void bf16_few_column_matvec(const std::filesystem::path & output) {
+    auto backend = recording_context();
+    std::unique_ptr<ggml_context, decltype(&ggml_free)> memory(ggml_init({64 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(memory);
+
+    struct Case {
+        int64_t n = 2;
+        int64_t m = 260;
+        uint32_t subgroup = 32;
+        uint32_t workgroup_x = 256;
+        uint32_t weight_offset = 16;
+        uint32_t activation_offset = 16;
+        uint32_t activation_padding = 16;
+        bool source_overlap = false;
+        bool output_overlap = false;
+        bool explicit_accumulator = false;
+    };
+    const auto run = [&](Case test) {
+        ggml_webgpu_shader_lib_context input{};
+        input.src0 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_BF16, 8192, test.m);
+        input.src1 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, 8192, test.n);
+        input.dst = ggml_mul_mat(memory.get(), input.src0, input.src1);
+        input.supports_subgroups = test.subgroup != 0;
+        input.min_subgroup_size = input.max_subgroup_size = test.subgroup;
+        input.max_wg_size = 256;
+        input.mat_max_workgroup_x = test.workgroup_x;
+        if (test.explicit_accumulator) {
+            BICORE_CHECK(ggml_prec_set_acc(input.dst, GGML_PREC_F32));
+        }
+
+        std::string encoded_name;
+        resources.before_compute_pipeline_create = [&](const std::string & name) { encoded_name = name; };
+        const auto grid =
+            production_dispatch(input, 16, test.source_overlap, std::nullopt, test.weight_offset,
+                                test.activation_offset, test.workgroup_x, test.activation_padding, test.output_overlap);
+        resources.before_compute_pipeline_create = {};
+        BICORE_CHECK(!encoded_name.empty() && commands.dispatches.size() == 1);
+        if (encoded_name.ends_with("_cols" + std::to_string(test.n))) {
+            BICORE_CHECK((grid == std::array<uint32_t, 2>{13, 5}));
+            uint32_t words[16];
+            BICORE_CHECK(commands.writes.size() == 1 && commands.writes.front().bytes.size() >= sizeof(words));
+            std::memcpy(words, commands.writes.front().bytes.data(), sizeof(words));
+            BICORE_CHECK(words[0] == test.weight_offset / 2 && words[1] == test.activation_offset / sizeof(float));
+            BICORE_CHECK(words[3] == test.m && words[4] == test.n && words[5] == 8192);
+            BICORE_CHECK(words[6] == 8192 && words[7] == 8192 + test.activation_padding / sizeof(float));
+        }
+        return std::make_pair(input, encoded_name);
+    };
+    const auto store_shader = [&](const webgpu_pipeline & pipeline, const std::string & name) {
+        std::ofstream shader(output / (name + ".wgsl"));
+        shader << pipeline.pipeline.Get()->code;
+        BICORE_CHECK(bool(shader));
+    };
+
+    auto [single, single_name] = run({.n = 1});
+    BICORE_CHECK(single_name == "mul_mat_vec_bf16_f32_independent_sg32_wg32_compact_paired");
+    store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(single, false, true), "bf16-few-columns-single");
+    std::array<unsigned, 3> pipeline_ids{};
+    for (int64_t n = 2; n <= 4; ++n) {
+        auto [input, name] = run({.n = n});
+        BICORE_CHECK(name == single_name + "_cols" + std::to_string(n));
+        const auto fallback = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
+        BICORE_CHECK(fallback.name == "mul_mat_vec_bf16_f32_sg_reduce");
+        input.bf16_few_column_matvec = true;
+        const auto selected = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
+        const auto config = std::static_pointer_cast<ggml_webgpu_mul_mat_vec_shader_decisions>(selected.context);
+        BICORE_CHECK(selected.name == name && config->wg_size == 32 && config->outputs_per_wg == 4);
+        BICORE_CHECK(backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true).pipeline.Get() ==
+                     selected.pipeline.Get());
+        pipeline_ids[n - 2] = selected.pipeline.Get()->id;
+        store_shader(fallback, "bf16-few-columns-stock-" + std::to_string(n));
+        store_shader(selected, "bf16-few-columns-shared-" + std::to_string(n));
+    }
+    BICORE_CHECK(pipeline_ids[0] != pipeline_ids[1] && pipeline_ids[0] != pipeline_ids[2] &&
+                 pipeline_ids[1] != pipeline_ids[2]);
+    for (const auto & test : {
+             Case{.n = 5},
+             Case{.m = 256},
+             Case{.subgroup = 0},
+             Case{.subgroup = 16},
+             Case{.workgroup_x = 31},
+             Case{.weight_offset = 4},
+             Case{.activation_offset = 4},
+             Case{.activation_padding = 4},
+             Case{.source_overlap = true},
+             Case{.output_overlap = true},
+             Case{.explicit_accumulator = true},
+         }) {
+        const auto name = run(test).second;
+        BICORE_CHECK(name.find("_compact_paired_cols") == std::string::npos);
+    }
+}
