@@ -2204,6 +2204,20 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   the emitted shaders with actual packed weights and separate single-column
   dispatches, and confirm physical-device throughput on a published build.
 
+## Unrolled paired BF16 K8192 decode
+
+- **Patch** `ggml-webgpu-bf16-k8192-unroll.patch` against llama.cpp b12986.
+  Apply after the BF16 and Q6_K few-column changes to the accumulator template.
+- **Scope** K8192/M260, BF16 weights, one F32 activation column and output,
+  fixed logical SG32/WG32, using the existing paired kernel's layout checks.
+- **Contract** Advance four pairs per loop while preserving the F32 low and
+  high accumulation chains in lane order. The tile, subgroup reduction,
+  bindings and weight layout are unchanged.
+- **Alternative and removal** Use the ordinary paired BF16 loop. Compare the
+  emitted shaders with real BF16 weights, and check physical-device throughput
+  independently. Remove when the upstream paired kernel provides equivalent
+  loop scheduling for this shape.
+
 ## Packed F32 register tiles for long-K prefill
 
 - **Patch** `ggml-webgpu-f32-packed-prefill.patch` against llama.cpp

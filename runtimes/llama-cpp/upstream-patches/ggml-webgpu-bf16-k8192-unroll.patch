@@ -1,0 +1,92 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1998,7 +1998,7 @@
+ struct ggml_webgpu_mul_mat_vec_pipeline_key {
+     enum class subgroup_mode_kind : uint32_t {
+         legacy, requested_size, compact_bf16, single_block_q8, single_block_q4_0, f32_projection_k2304, paired_bf16,
+-        f32_gate_k4608, packed_q4_k, packed_q6_k_r8, vector_q6_k_r8
++        f32_gate_k4608, packed_q4_k, packed_q6_k_r8, vector_q6_k_r8, paired_bf16_k8192
+     };
+     subgroup_mode_kind subgroup_mode = subgroup_mode_kind::legacy;
+     uint32_t requested_subgroup_size = 0;
+@@ -4340,6 +4340,9 @@
+                         // A single logical subgroup covers each complete four-row tile
+                         // of the 260-row projection. Wider groups are safe for 8192 rows.
+                         key.workgroup_size = k == 320 || short_k_wide ? 64u : independent_width;
++                        if (long_k_narrow && independent_width == 32 && fixed_width) {
++                            key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16_k8192;
++                        }
+                     } else if (projection_2304) {
+                         // Retain more lanes per workgroup when the dispatch has only six or eight groups.
+                         key.workgroup_size = m == 384 ? 64 : 128;
+@@ -4605,13 +4608,19 @@
+             defines.push_back("Q4_0_SINGLE_BLOCK_PER_LANE");
+             variant += "_single_block";
+         }
+-        const bool paired_bf16 = key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16;
++        const bool paired_bf16_k8192 = key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16_k8192;
++        const bool paired_bf16 = paired_bf16_k8192 ||
++            key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16;
+         if (paired_bf16 || key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::compact_bf16) {
+             defines.push_back("COMPACT_BF16_MATVEC");
+             variant += "_compact";
+             if (paired_bf16) {
+                 defines.push_back("PAIRED_BF16_MATVEC");
+                 variant += "_paired";
++                if (paired_bf16_k8192) {
++                    defines.push_back("PAIRED_BF16_K8192_UNROLL4");
++                    variant += "_k8192_u4";
++                }
+                 if (key.num_cols > 1) {
+                     variant += "_cols" + std::to_string(key.num_cols);
+                 }
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -45,6 +45,18 @@
+ #endif // SCALAR
+ 
+ #ifdef MUL_ACC_FLOAT
++#ifdef PAIRED_BF16_K8192_UNROLL4
++fn accumulate_bf16_word(word: u32, row_words: u32, offset: u32,
++                        lo_sum: ptr<function, vec4<f32>>, hi_sum: ptr<function, vec4<f32>>) {
++    let packed = vec4<u32>(SRC0[word], SRC0[word + row_words],
++        SRC0[word + 2u * row_words], SRC0[word + 3u * row_words]);
++    let lo = bitcast<vec4<f32>>(packed << vec4<u32>(16u));
++    let hi = bitcast<vec4<f32>>(packed & vec4<u32>(0xffff0000u));
++    *lo_sum += lo * SRC1[offset];
++    *hi_sum += hi * SRC1[offset + 1u];
++}
++#endif
++
+ fn accumulate_vec_dot(thread_id: u32, row_base: u32, src0_batch_offset: u32, src1_idx_base: u32) -> array<array<f32, OUTPUTS_PER_WG>, NUM_COLS> {
+ #ifdef PAIRED_BF16_MATVEC
+     // Each lane owns both BF16 values of an aligned 32-bit word. Keep
+@@ -60,6 +72,18 @@
+     var lo_sum = vec4<f32>(0.0);
+     var hi_sum = vec4<f32>(0.0);
+ #endif
++#ifdef PAIRED_BF16_K8192_UNROLL4
++    // K is exactly 8192. Four steps cover complete paired words for all
++    // 32 logical lanes, preserving both accumulation chains in K order.
++    for (var k = 2u * thread_id; k < 8192u; k += 256u) {
++        let offset = src1_idx_base + k;
++        accumulate_bf16_word(word, row_words, offset, &lo_sum, &hi_sum);
++        accumulate_bf16_word(word + 32u, row_words, offset + 64u, &lo_sum, &hi_sum);
++        accumulate_bf16_word(word + 64u, row_words, offset + 128u, &lo_sum, &hi_sum);
++        accumulate_bf16_word(word + 96u, row_words, offset + 192u, &lo_sum, &hi_sum);
++        word += 128u;
++    }
++#else
+     for (var k = 2u * thread_id; k < params.k; k += 2u * WG_SIZE) {
+         let packed = vec4<u32>(SRC0[word], SRC0[word + row_words],
+             SRC0[word + 2u * row_words], SRC0[word + 3u * row_words]);
+@@ -77,6 +101,7 @@
+ #endif
+         word += WG_SIZE;
+     }
++#endif
+ #if NUM_COLS > 1
+     var result: array<array<f32, OUTPUTS_PER_WG>, NUM_COLS>;
+     for (var col = 0u; col < NUM_COLS; col++) {

@@ -16,6 +16,7 @@ static void bf16_few_column_matvec(const std::filesystem::path & output) {
         bool source_overlap = false;
         bool output_overlap = false;
         bool explicit_accumulator = false;
+        bool variable_subgroup = false;
     };
     const auto run = [&](Case test) {
         ggml_webgpu_shader_lib_context input{};
@@ -23,7 +24,8 @@ static void bf16_few_column_matvec(const std::filesystem::path & output) {
         input.src1 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, 8192, test.n);
         input.dst = ggml_mul_mat(memory.get(), input.src0, input.src1);
         input.supports_subgroups = test.subgroup != 0;
-        input.min_subgroup_size = input.max_subgroup_size = test.subgroup;
+        input.min_subgroup_size = test.variable_subgroup ? 16 : test.subgroup;
+        input.max_subgroup_size = test.subgroup;
         input.max_wg_size = 256;
         input.mat_max_workgroup_x = test.workgroup_x;
         if (test.explicit_accumulator) {
@@ -37,7 +39,7 @@ static void bf16_few_column_matvec(const std::filesystem::path & output) {
                                 test.activation_offset, test.workgroup_x, test.activation_padding, test.output_overlap);
         resources.before_compute_pipeline_create = {};
         BICORE_CHECK(!encoded_name.empty() && commands.dispatches.size() == 1);
-        if (encoded_name.ends_with("_cols" + std::to_string(test.n))) {
+        if (encoded_name.ends_with("_cols" + std::to_string(test.n)) || encoded_name.ends_with("_k8192_u4")) {
             BICORE_CHECK((grid == std::array<uint32_t, 2>{13, 5}));
             uint32_t words[16];
             BICORE_CHECK(commands.writes.size() == 1 && commands.writes.front().bytes.size() >= sizeof(words));
@@ -55,12 +57,17 @@ static void bf16_few_column_matvec(const std::filesystem::path & output) {
     };
 
     auto [single, single_name] = run({.n = 1});
-    BICORE_CHECK(single_name == "mul_mat_vec_bf16_f32_independent_sg32_wg32_compact_paired");
+    const std::string paired = "mul_mat_vec_bf16_f32_independent_sg32_wg32_compact_paired";
+    BICORE_CHECK(single_name == paired + "_k8192_u4");
     store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(single, false, true), "bf16-few-columns-single");
+    for (const auto & test : {Case{.n = 1, .m = 256}, Case{.n = 1, .subgroup = 16}, Case{.n = 1, .variable_subgroup = true},
+                              Case{.n = 1, .weight_offset = 4}, Case{.n = 1, .activation_offset = 4}}) {
+        BICORE_CHECK(!run(test).second.ends_with("_k8192_u4"));
+    }
     std::array<unsigned, 3> pipeline_ids{};
     for (int64_t n = 2; n <= 4; ++n) {
         auto [input, name] = run({.n = n});
-        BICORE_CHECK(name == single_name + "_cols" + std::to_string(n));
+        BICORE_CHECK(name == paired + "_cols" + std::to_string(n));
         const auto fallback = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
         BICORE_CHECK(fallback.name == "mul_mat_vec_bf16_f32_sg_reduce");
         input.bf16_few_column_matvec = true;

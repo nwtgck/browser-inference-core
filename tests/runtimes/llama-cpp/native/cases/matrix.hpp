@@ -797,7 +797,8 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
                          pipeline.pipeline.Get());
             const auto aligned = ctx->shader_lib->get_mul_mat_vec_pipeline(input, overlap, true);
             const bool paired = compact || projection_wg != 0 || independent_wg != 0;
-            BICORE_CHECK(aligned.name.ends_with("_compact_paired") == paired);
+            const bool unrolled = independent_wg == 32 && subgroup == 32 && fixture.a.ne[0] == 8192 && fixture.dst.ne[0] == 260;
+            BICORE_CHECK(aligned.name.ends_with(unrolled ? "_compact_paired_k8192_u4" : "_compact_paired") == paired);
             BICORE_CHECK((pipeline.pipeline.Get() != aligned.pipeline.Get()) == paired);
             const auto & aligned_decisions =
                 *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(aligned.context.get());
