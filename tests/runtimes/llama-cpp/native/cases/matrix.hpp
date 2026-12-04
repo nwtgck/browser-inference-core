@@ -18,6 +18,8 @@ struct Case {
     bool explicit_acc = false;
     bool packed_direct = false;
     bool q4_shared_k4 = false;
+    bool packed_wide_columns = false;
+    uint32_t max_workgroup_x = 256;
 };
 static unsigned mode(const Case & c) {
     if (c.expected_mode)
@@ -63,6 +65,7 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         c.src1 = &b;
         c.dst = &dst;
         c.max_wg_size = input.max_wg_size;
+        c.mat_max_workgroup_x = input.max_workgroup_x;
         c.wg_mem_limit_bytes = input.shared_bytes;
         c.supports_subgroup_matrix = input.subgroup;
         c.min_subgroup_size = c.max_subgroup_size = 16;
@@ -77,8 +80,11 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         BICORE_CHECK((pipeline.name.find("_half_pairs_m8") != std::string::npos) == (selected >= 2));
         BICORE_CHECK(pipeline.name.ends_with("_half_pairs_m8_partial_n") == (selected == 3));
         BICORE_CHECK(d.use_subgroup_matrix == input.subgroup);
-        BICORE_CHECK(pipeline.name.ends_with("_packed_k64") == (input.packed_half && !input.packed_direct));
+        BICORE_CHECK(pipeline.name.ends_with("_packed_k64") ==
+                     (input.packed_half && !input.packed_direct && !input.packed_wide_columns));
         BICORE_CHECK((pipeline.name.find("_guarded_edges_") != std::string::npos) == input.packed_guarded_edges);
+        BICORE_CHECK((pipeline.name.find("_guarded_rows_") != std::string::npos) ==
+                     (input.packed_wide_columns && !input.packed_guarded_edges));
         BICORE_CHECK(pipeline.name.ends_with("_packed_direct") == input.packed_direct);
         BICORE_CHECK(pipeline.name.ends_with("_n8_packed_k64") == (input.packed_short_columns_per_lane == 1));
         BICORE_CHECK(pipeline.name.ends_with("_n16_packed_k64") == (input.packed_short_columns_per_lane == 2));
@@ -88,8 +94,18 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
             const uint32_t regular_columns =
                 input.packed_short_columns_per_lane ? input.packed_short_columns_per_lane : 4u;
             const uint32_t columns = one_column ? 1u : regular_columns;
-            BICORE_CHECK(d.tile_m == 4 && d.tile_n == columns && d.tile_k == 64 &&
-                         d.wg_size == (one_column ? 32u : 64u));
+            const uint32_t wg_size = input.packed_wide_columns ? 128u : one_column ? 32u : 64u;
+            BICORE_CHECK(pipeline.name.ends_with("_packed_n64_k128") == input.packed_wide_columns);
+            BICORE_CHECK(d.tile_m == 4 && d.tile_n == columns && d.tile_k == (input.packed_wide_columns ? 128u : 64u) &&
+                         d.wg_size == wg_size);
+            if (input.packed_wide_columns) {
+                const auto & wgsl = pipeline.pipeline.Get()->code;
+                const auto row_guard = wgsl.find("if (global_m >= params.m)");
+                const auto weight_load = wgsl.find("let packed = src0[");
+                BICORE_CHECK(weight_load != std::string::npos && row_guard < weight_load);
+                BICORE_CHECK((wgsl.find("if (global_n >= params.n)") != std::string::npos) ==
+                             input.packed_guarded_edges);
+            }
             if (input.packed_short_columns_per_lane) {
                 const bool has_second_column =
                     pipeline.pipeline.Get()->code.find("var acc1: vec4<f32>") != std::string::npos;
@@ -142,8 +158,9 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
             const bool verify_pipeline =
                 input.expected_small_m.has_value() || input.expected_mode.has_value() || input.shared_bytes != 0;
             const auto expected_matvec = verify_pipeline ? std::optional{input.n < 5} : std::nullopt;
-            BICORE_CHECK((production_dispatch(c, 65535, input.overlap, expected_matvec, input.source_byte_offset) ==
-                          std::array<uint32_t, 2>{input.expected_grid_x, 1}));
+            BICORE_CHECK(
+                (production_dispatch(c, 65535, input.overlap, expected_matvec, input.source_byte_offset, 0,
+                                     input.max_workgroup_x) == std::array<uint32_t, 2>{input.expected_grid_x, 1}));
             if (input.packed_direct) {
                 BICORE_CHECK((production_dispatch(c, 2, input.overlap, expected_matvec, input.source_byte_offset) ==
                               std::array<uint32_t, 2>{2, 2}));
@@ -1298,6 +1315,29 @@ static void all(const std::filesystem::path & output) {
     cases.push_back(bf16_half(8192, 260, 128, 8191, false));
     cases.push_back(bf16_half(8192, 260, 128, 8192, true));
     cases.push_back(bf16_half(8192, 260, 129, 8192, false));
+    for (const auto columns : {61, 128}) {
+        auto wide = bf16_half(8192, 260, columns, 24576, true);
+        wide.packed_guarded_edges = columns == 61;
+        wide.packed_wide_columns = true;
+        wide.expected_grid_x = 9 * CEIL_DIV(columns, 64);
+        wide.max_wg_size = wide.max_workgroup_x = 128;
+        cases.push_back(wide);
+
+        auto fallback = wide;
+        fallback.packed_wide_columns = false;
+        fallback.expected_grid_x = 9 * CEIL_DIV(columns, 32);
+        fallback.shared_bytes = 24575;
+        cases.push_back(fallback);
+        fallback.shared_bytes = 24576;
+        fallback.max_wg_size = 127;
+        cases.push_back(fallback);
+        fallback.max_wg_size = 128;
+        fallback.max_workgroup_x = 127;
+        cases.push_back(fallback);
+    }
+    auto nearby_columns = bf16_guarded_edges(62);
+    nearby_columns.shared_bytes = 24576;
+    cases.push_back(nearby_columns);
     for (const auto [k, m] : {std::pair{2048, 64}, {2048, 128}, {256, 8192}}) {
         cases.push_back(bf16_half(k, m, 32, 8192, false));
         auto partial = bf16_half(k, m, 61, 8192, true);

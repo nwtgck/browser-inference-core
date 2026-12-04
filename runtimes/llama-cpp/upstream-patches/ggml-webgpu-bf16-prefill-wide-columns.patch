@@ -1,0 +1,100 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -141,6 +141,7 @@
+     uint32_t    max_storage_buffers      = 0;
+     uint32_t    max_workgroups_per_dim = 0;
+     uint32_t    flash_vec_max_workgroup_x = 0;
++    uint32_t    mat_max_workgroup_x = 0;
+     uint64_t    max_storage_binding_bytes = 0;
+     bool        supports_q2_paired_prefill = false;
+     bool        supports_q2_paired_m128 = false;
+@@ -2043,6 +2044,7 @@
+     bool      src_overlap;
+     bool      packed_half;
+     bool      packed_guarded_edges;
++    bool      packed_wide_columns;
+     uint32_t  packed_short_columns_per_lane;
+     bool      packed_direct;
+     bool      dense_row_windows;
+@@ -2056,6 +2058,7 @@
+                small_m_tile == other.small_m_tile && shared_mode == other.shared_mode &&
+                packed_half == other.packed_half &&
+                packed_guarded_edges == other.packed_guarded_edges &&
++               packed_wide_columns == other.packed_wide_columns &&
+                packed_short_columns_per_lane == other.packed_short_columns_per_lane &&
+                packed_direct == other.packed_direct &&
+                dense_row_windows == other.dense_row_windows && dense_q4_shared_k4 == other.dense_q4_shared_k4 &&
+@@ -2077,6 +2080,9 @@
+         }
+         if (key.packed_guarded_edges) {
+             ggml_webgpu_hash_combine(seed, key.packed_guarded_edges);
++        }
++        if (key.packed_wide_columns) {
++            ggml_webgpu_hash_combine(seed, key.packed_wide_columns);
+         }
+         if (key.dense_row_windows) {
+             ggml_webgpu_hash_combine(seed, key.dense_row_windows);
+@@ -4691,6 +4697,16 @@
+              context.wg_mem_limit_bytes >= packed_shared_bytes);
+         key.packed_guarded_edges = key.src0_type == GGML_TYPE_BF16 && key.packed_half &&
+             (long_narrow_bf16_guarded || (tiled_bf16_projection && n % packed_column_tile != 0));
++        constexpr uint32_t wide_packed_wg_n = 2 * WEBGPU_MUL_MAT_WG_SIZE_N;
++        constexpr uint32_t wide_packed_tile_k = 2 * packed_tile_k;
++        constexpr uint32_t wide_packed_invocations = WEBGPU_MUL_MAT_WG_SIZE_M * wide_packed_wg_n;
++        constexpr uint32_t wide_packed_bytes = wide_packed_tile_k * GGML_WEBGPU_F16_SIZE_BYTES *
++            (packed_tile_rows + wide_packed_wg_n * WEBGPU_MUL_MAT_TILE_N);
++        // Two groups of output columns share one load of each BF16 weight tile.
++        key.packed_wide_columns = key.packed_half && key.src0_type == GGML_TYPE_BF16 &&
++            k == 8192 && m == 260 && (n == 61 || n == 128) &&
++            context.max_wg_size >= wide_packed_invocations && context.mat_max_workgroup_x >= wide_packed_invocations &&
++            context.wg_mem_limit_bytes >= wide_packed_bytes;
+         // The direct column kernel pays for repeated weight loads by skipping per-tile synchronization.
+         key.packed_direct = key.packed_half && packed_small_shape && n >= 97;
+         key.vectorized = key.vectorized || key.packed_half;
+@@ -4858,7 +4874,8 @@
+                                 WEBGPU_MUL_MAT_TILE_N;
+         const uint32_t wg_m   = q2_m128 ? WEBGPU_MUL_MAT_Q2_M128_WG_M :
+                                 key.small_m_tile ? 1u : WEBGPU_MUL_MAT_WG_SIZE_M;
+-        const uint32_t wg_n   = wide_n ? 16u : key.small_m_tile ? 32u : WEBGPU_MUL_MAT_WG_SIZE_N;
++        const uint32_t wg_n   = key.packed_wide_columns ? wide_packed_wg_n :
++                                wide_n ? 16u : key.small_m_tile ? 32u : WEBGPU_MUL_MAT_WG_SIZE_N;
+         const char * shader_src = key.use_subgroup_matrix ? wgsl_mul_mat_subgroup_matrix : wgsl_mul_mat_reg_tile;
+         if (key.shared_mode != shared_mode::scalar) {
+             shader_src = wgsl_mul_mat_reg_tile_half_pairs;
+@@ -4956,12 +4973,12 @@
+         if (key.use_subgroup_matrix) {
+             tile_k = is_quant ? WEBGPU_MUL_MAT_SUBGROUP_TILE_K_QUANT : WEBGPU_MUL_MAT_SUBGROUP_TILE_K_FLOAT;
+         } else if (key.packed_half) {
+-            tile_k = packed_tile_k;
++            tile_k = key.packed_wide_columns ? wide_packed_tile_k : packed_tile_k;
+             defines.push_back("PACKED_F32_REG_TILE");
+             if (key.packed_short_columns_per_lane || key.packed_guarded_edges) {
+                 defines.push_back("PACKED_F32_GUARD_INPUT_COLUMNS");
+             }
+-            if (key.packed_guarded_edges) {
++            if (key.packed_guarded_edges || key.packed_wide_columns) {
+                 defines.push_back("PACKED_F32_GUARD_INPUT_ROWS");
+-                variant += "_guarded_edges";
++                variant += key.packed_guarded_edges ? "_guarded_edges" : "_guarded_rows";
+             }
+@@ -5018,7 +5035,7 @@
+             defines.push_back("PACKED_F32_DIRECT_COLUMN");
+             variant += "_packed_direct";
+         } else if (key.packed_half) {
+-            variant += "_packed_k64";
++            variant += key.packed_wide_columns ? "_packed_n64_k128" : "_packed_k64";
+         }
+ 
+         if (key.shared_mode != shared_mode::scalar) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2215,6 +2215,7 @@
+     shader_lib_ctx.src1                     = src1;
+     shader_lib_ctx.dst                      = dst;
+     shader_lib_ctx.max_wg_size              = ctx->global_ctx->capabilities.limits.maxComputeInvocationsPerWorkgroup;
++    shader_lib_ctx.mat_max_workgroup_x      = ctx->global_ctx->capabilities.limits.maxComputeWorkgroupSizeX;
+     shader_lib_ctx.supports_subgroups       = ctx->global_ctx->capabilities.supports_subgroups;
+     shader_lib_ctx.subgroup_size_control_enabled = ctx->global_ctx->capabilities.subgroup_size_control_enabled;
+     shader_lib_ctx.supports_subgroup_matrix = ctx->global_ctx->capabilities.supports_subgroup_matrix;

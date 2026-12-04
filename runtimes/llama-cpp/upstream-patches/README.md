@@ -3430,6 +3430,22 @@ transpose with equivalent precision and dispatch behavior.
   and model-wide performance remain unverified. Remove when upstream reuses
   direct KV loads with equivalent layout and arithmetic.
 
+## Wider tiles for long BF16 prefill projections
+
+- **Patch** `ggml-webgpu-bf16-prefill-wide-columns.patch` against llama.cpp
+  b12973. Applies in normal and GPU profile builds.
+- **Scope** The existing packed BF16 K8192/M260 projection with F32 inputs
+  and output, at 61 or 128 columns. Require 128 invocations on the X axis and
+  24 KiB of workgroup storage. Other devices and shapes use their existing tile.
+- **Contract** Stage 128 K elements for 32 output rows and 64 columns in the
+  existing packed register shader. Share the weights between both groups of
+  columns. Retain BF16 storage, F16 staging, ascending K accumulation in F32,
+  bounds handling, and the same bindings and uniform. No extra GPU buffers.
+- **Validation and removal** The provider checks both geometries, cache keys,
+  grid and resource boundaries. Software WebGPU compares isolated projections
+  with original packed BF16 weights. Physical GPU and model-wide performance
+  remain unverified. Remove when upstream selects an equivalent projection tile.
+
 ## Q8_0 matvec sigmoid gate
 
 - **Patch** `ggml-webgpu-q8-sigmoid-mul.patch` against llama.cpp `c212d25ad`.
