@@ -1,0 +1,322 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+index b356474..a81f8ab 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -18,6 +18,7 @@ public:
+         roots_.reset();
+         matmul_consumers_.reset();
+         elementwise_consumers_.reset();
++        gdn_uses_.reset();
+     }
+ 
+     bool contains(const ggml_tensor * source) {
+@@ -66,7 +67,79 @@ public:
+         });
+     }
+ 
++    bool has_other_gdn_state_use(const ggml_tensor * gdn, const ggml_tensor * snapshot, const ggml_tensor * copy) {
++        const std::less<const ggml_tensor *> order;
++        const auto & visited = graph_.visited_hash_set;
++        const auto original_use_count = [&](const ggml_tensor * tensor) -> int64_t {
++            if (!graph_.use_counts) {
++                return -1;
++            }
++            const size_t slot = ggml_hash_find(&visited, tensor);
++            return slot < visited.size && ggml_bitset_get(visited.used, slot) ? graph_.use_counts[slot] : -1;
++        };
++
++        // The scheduler can replace a later split's operand with a copy and
++        // still read the original tensor when it transfers that split's input.
++        if (original_use_count(snapshot) != 1) {
++            return true;
++        }
++        if (!gdn_uses_) {
++            auto & uses = gdn_uses_.emplace();
++            const auto record = [&](const ggml_tensor * tensor, const ggml_tensor * consumer) {
++                const auto * root = tensor->view_src ? tensor->view_src : tensor;
++                if (root->op == GGML_OP_GATED_DELTA_NET) {
++                    uses.push_back({root, tensor, consumer});
++                }
++            };
++
++            // Include raw views and consumers in other backend or evaluation slices.
++            for (size_t word = 0; word < ggml_bitset_size(visited.size); ++word) {
++                for (ggml_bitset_t used = visited.used[word]; used; used &= used - 1) {
++                    const auto * tensor = visited.keys[(word << BITSET_SHR) + std::countr_zero(used)];
++                    if (tensor->view_src) {
++                        record(tensor, nullptr);
++                    }
++                    for (const auto * input : tensor->src) {
++                        if (input) {
++                            record(input, tensor);
++                        }
++                    }
++                }
++            }
++            std::sort(uses.begin(), uses.end(), [&](const auto & a, const auto & b) { return order(a.root, b.root); });
++        }
++
++        const auto & uses = *gdn_uses_;
++        auto it = std::lower_bound(uses.begin(), uses.end(), gdn,
++            [&](const auto & use, const auto * target) { return order(use.root, target); });
++        const size_t prefix = snapshot->view_offs;
++        bool matched_copy = false;
++        int64_t root_uses = 0;
++        for (; it != uses.end() && it->root == gdn; ++it) {
++            const auto * tensor = it->tensor;
++            if (tensor == gdn && it->consumer && ggml_op_is_empty(it->consumer->op) && it->consumer->view_src == gdn) {
++                // The view's own byte range is checked by its other entry.
++                ++root_uses;
++                continue;
++            }
++            if (tensor == snapshot && (!it->consumer || it->consumer == copy)) {
++                matched_copy |= it->consumer == copy;
++                continue;
++            }
++            if (!ggml_is_empty(tensor) && (tensor->view_offs > prefix || ggml_nbytes(tensor) > prefix - tensor->view_offs)) {
++                return true;
++            }
++        }
++        return !matched_copy || root_uses != original_use_count(gdn);
++    }
++
+ private:
++    struct gdn_use {
++        const ggml_tensor * root;
++        const ggml_tensor * tensor;
++        const ggml_tensor * consumer;
++    };
++
+     using consumer_index = std::optional<std::vector<std::pair<const ggml_tensor *, const ggml_tensor *>>>;
+ 
+     // A slice retains the visit set. Index matching live edges once per graph
+@@ -106,4 +179,5 @@ private:
+     std::optional<std::vector<const ggml_tensor *>> roots_;
+     consumer_index matmul_consumers_;
+     consumer_index elementwise_consumers_;
++    std::optional<std::vector<gdn_use>> gdn_uses_;
+ };
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+index 6199d60..32c5ff2 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -136,6 +136,7 @@ struct ggml_webgpu_shader_lib_context {
+     ggml_tensor * dst;
+     ggml_tensor * dst_fuse;
+ 
++    bool        gdn_inplace_cache     = false;
+     uint32_t    max_wg_size;
+     uint32_t    max_storage_buffers      = 0;
+     uint32_t    max_workgroups_per_dim = 0;
+@@ -1281,12 +1282,13 @@ struct ggml_webgpu_gated_delta_net_pipeline_key {
+     int  s_v;
+     int  kda;
+     bool fused_cache;
++    bool inplace_cache;
+     bool replay;
+     bool replay_split;
+ 
+     bool operator==(const ggml_webgpu_gated_delta_net_pipeline_key & other) const {
+         return type == other.type && s_v == other.s_v && kda == other.kda && fused_cache == other.fused_cache &&
+-               replay == other.replay && replay_split == other.replay_split;
++               inplace_cache == other.inplace_cache && replay == other.replay && replay_split == other.replay_split;
+     }
+ };
+ 
+@@ -1296,6 +1298,8 @@ struct ggml_webgpu_gated_delta_net_pipeline_key_hash {
+         ggml_webgpu_hash_combine(seed, key.type);
+         ggml_webgpu_hash_combine(seed, key.s_v);
+         ggml_webgpu_hash_combine(seed, key.kda);
++        ggml_webgpu_hash_combine(seed, key.fused_cache);
++        ggml_webgpu_hash_combine(seed, key.inplace_cache);
+         ggml_webgpu_hash_combine(seed, key.replay);
+         ggml_webgpu_hash_combine(seed, key.replay_split);
+         return seed;
+@@ -3755,6 +3759,7 @@ class ggml_webgpu_shader_lib {
+         key.s_v                                      = (int) context.src2->ne[0];
+         key.kda                                      = context.src3->ne[0] == context.src2->ne[0];
+         key.fused_cache                              = context.dst_fuse != nullptr;
++        key.inplace_cache                            = context.gdn_inplace_cache;
+         key.replay                                   = context.dst->src[6] != nullptr;
+         key.replay_split =
+             ggml_webgpu_gated_delta_net_split_replay(context.dst, key.fused_cache, context.max_storage_buffers);
+@@ -3785,6 +3790,11 @@ class ggml_webgpu_shader_lib {
+             variant += "_fused_cache";
+         }
+ 
++        if (key.inplace_cache) {
++            defines.push_back("INPLACE_CACHE");
++            variant += "_inplace";
++        }
++
+         if (key.replay_split) {
+             defines.push_back("REPLAY_SPLIT");
+             variant += "_replay_split";
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+index 4b8d430..dce23e6 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -1864,7 +1864,9 @@ static webgpu_encoded_op ggml_webgpu_gated_delta_net(webgpu_context & ctx,
+                                                      ggml_tensor *    src4,
+                                                      ggml_tensor *    src5,
+                                                      ggml_tensor *    dst,
+-                                                     ggml_tensor *    dst_fuse) {
++                                                     ggml_tensor *    dst_fuse,
++                                                     bool             inplace_cache = false) {
++    GGML_ASSERT(!inplace_cache || (dst_fuse && !dst->src[6]));
+     ggml_webgpu_shader_lib_context shader_lib_ctx = {};
+     shader_lib_ctx.src0                           = src0;
+     shader_lib_ctx.src1                           = src1;
+@@ -1873,6 +1875,7 @@ static webgpu_encoded_op ggml_webgpu_gated_delta_net(webgpu_context & ctx,
+     shader_lib_ctx.src4                           = src4;
+     shader_lib_ctx.dst                            = dst;
+     shader_lib_ctx.dst_fuse                       = dst_fuse;
++    shader_lib_ctx.gdn_inplace_cache              = inplace_cache;
+     shader_lib_ctx.max_wg_size         = ctx->global_ctx->capabilities.limits.maxComputeInvocationsPerWorkgroup;
+     shader_lib_ctx.max_storage_buffers = ctx->global_ctx->capabilities.limits.maxStorageBuffersPerShaderStage;
+ 
+@@ -1950,7 +1953,9 @@ static webgpu_encoded_op ggml_webgpu_gated_delta_net(webgpu_context & ctx,
+     }
+ 
+     if (!ggml_webgpu_gated_delta_net_split_replay(dst, dst_fuse != nullptr, shader_lib_ctx.max_storage_buffers)) {
+-        append_binding(src5);
++        if (!inplace_cache) {
++            append_binding(src5);
++        }
+         if (pend_k) {
+             append_binding(pend_k);
+             append_binding(pend_v);
+@@ -6564,10 +6569,54 @@ static bool ggml_webgpu_can_fuse_rms_norm_mul(const struct ggml_cgraph * cgraph,
+     return !views.contains(rms_norm);
+ }
+ 
+-static bool ggml_webgpu_can_fuse_gdn_cache(const webgpu_global_context & global_ctx,
++static bool ggml_webgpu_can_use_inplace_gdn_cache(webgpu_context & ctx,
++                                                 const ggml_tensor * gdn,
++                                                 const ggml_tensor * copy) {
++    using namespace webgpu_checked_tensor_binding;
++    const auto * v = gdn->src[2];
++    const auto * state = gdn->src[5];
++    const auto * snapshot = copy->src[0];
++    const auto * cache = copy->src[1];
++    const std::array<int64_t, GGML_MAX_DIMS> state_shape = {v->ne[0], v->ne[0], v->ne[1], 1};
++    if (v->ne[2] != 1 || v->ne[3] != 1 || gdn->src[3]->ne[0] != 1 || ggml_get_op_params_i32(gdn, 0) != 1 ||
++        gdn->src[6] || !state || state->type != GGML_TYPE_F32 ||
++        !std::equal(state_shape.begin(), state_shape.end(), state->ne) ||
++        !state->view_src || state->view_src != cache->view_src || state->view_offs != cache->view_offs ||
++        gdn->view_src || !gdn->buffer || ggml_backend_buffer_get_usage(gdn->buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE ||
++        (gdn->flags & GGML_TENSOR_FLAG_INPUT)) {
++        return false;
++    }
++
++    uint64_t state_bytes, cache_bytes;
++    std::array<buffer_facts, 8> facts{};
++    binding input_state, cache_state;
++    if (!packed_bytes(state, state_bytes) || !packed_bytes(cache, cache_bytes) || state_bytes != cache_bytes ||
++        snapshot->type != GGML_TYPE_F32 || ggml_nbytes(snapshot) != state_bytes ||
++        !get_binding_for_span(ctx, state, state_bytes, facts, input_state) ||
++        !get_binding_for_span(ctx, cache, cache_bytes, facts, cache_state) ||
++        input_state.buffer.Get() != cache_state.buffer.Get() || input_state.offset != cache_state.offset ||
++        input_state.element_offset != cache_state.element_offset || input_state.size != cache_state.size) {
++        return false;
++    }
++
++    // These bindings keep the ordinary shader's zero-relative element addressing.
++    const std::array<const ggml_tensor *, 6> other = {gdn->src[0], gdn->src[1], v, gdn->src[3], gdn->src[4], gdn};
++    for (const auto * tensor : other) {
++        binding storage;
++        if (!get_binding_for_span(ctx, tensor, ggml_nbytes(tensor), facts, storage) || storage.element_offset != 0 ||
++            bindings_overlap(storage, cache_state)) {
++            return false;
++        }
++    }
++    return true;
++}
++
++static bool ggml_webgpu_can_fuse_gdn_cache(webgpu_context & ctx,
+                                            const struct ggml_cgraph *    cgraph,
+                                            int                           node_idx,
+-                                           int &                         num_encoded_ops) {
++                                           webgpu_fusion_view_sources &  views,
++                                           int &                         num_encoded_ops,
++                                           bool &                        inplace_cache) {
+     const ggml_tensor * gdn = cgraph->nodes[node_idx];
+ 
+     // the kernel skips the snapshot tail, so the gdn output must not be a graph output
+@@ -6595,7 +6644,7 @@ static bool ggml_webgpu_can_fuse_gdn_cache(const webgpu_global_context & global_
+         if (ggml_op_is_empty(n->op) || ggml_is_empty(n)) {
+             continue;
+         }
+-        if (n->op != GGML_OP_CPY || (n->flags & GGML_TENSOR_FLAG_OUTPUT)) {
++        if (n->op != GGML_OP_CPY || (n->flags & GGML_TENSOR_FLAG_COMPUTE) == 0 || (n->flags & GGML_TENSOR_FLAG_OUTPUT)) {
+             return false;
+         }
+         cpy     = n;
+@@ -6623,12 +6672,19 @@ static bool ggml_webgpu_can_fuse_gdn_cache(const webgpu_global_context & global_
+         return false;
+     }
+ 
+-    // the input state can be read straight from the cache the kernel writes to; webgpu rejects a
+-    // writable binding that overlaps another binding of the same dispatch
+-    if (ggml_webgpu_tensor_binding_overlap(global_ctx, gdn->src[5], cpy_dst)) {
++    // WebGPU rejects overlapping writable bindings. The exact in-place case
++    // reads and writes the same rows through a single binding.
++    const bool overlap = ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, gdn->src[5], cpy_dst);
++    if (overlap && !ggml_webgpu_can_use_inplace_gdn_cache(ctx, gdn, cpy)) {
+         return false;
+     }
+ 
++    if ((cpy_src->flags & (GGML_TENSOR_FLAG_INPUT | GGML_TENSOR_FLAG_OUTPUT)) ||
++        views.has_other_gdn_state_use(gdn, cpy_src, cpy)) {
++        return false;
++    }
++
++    inplace_cache = overlap;
+     num_encoded_ops = cpy_idx - node_idx + 1;
+ 
+     return true;
+@@ -6969,15 +7025,17 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
+         case GGML_OP_SSM_SCAN:
+             return ggml_webgpu_ssm_scan(ctx, src0, src1, src2, node->src[3], node->src[4], node->src[5], node->src[6],
+                                         node);
+-        case GGML_OP_GATED_DELTA_NET:
+-            if (ggml_webgpu_can_fuse_gdn_cache(ctx->global_ctx, cgraph, node_idx, num_encoded_ops)) {
++        case GGML_OP_GATED_DELTA_NET: {
++            bool inplace_cache = false;
++            if (ggml_webgpu_can_fuse_gdn_cache(ctx, cgraph, node_idx, fusion_views, num_encoded_ops, inplace_cache)) {
+                 ggml_tensor * dst_fuse = cgraph->nodes[node_idx + num_encoded_ops - 1]->src[1];
+                 return ggml_webgpu_gated_delta_net(ctx, src0, src1, src2, node->src[3], node->src[4], node->src[5],
+-                                                   node, dst_fuse);
++                                                   node, dst_fuse, inplace_cache);
+             } else {
+                 return ggml_webgpu_gated_delta_net(ctx, src0, src1, src2, node->src[3], node->src[4], node->src[5],
+                                                    node, nullptr);
+             }
++        }
+         case GGML_OP_ARANGE:
+             return ggml_webgpu_arange(ctx, node);
+         case GGML_OP_POOL_1D:
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl
+index dac07d6..12b4acf 100644
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl
+@@ -27,7 +27,7 @@ var<storage, read_write> dst_fuse: array<f32>;
+ #endif
+ 
+ // REPLAY runs the pending tokens of ggml_gated_delta_net_ext in this pass. REPLAY_SPLIT runs them in the separate pipeline.
+-#ifdef REPLAY_SPLIT
++#if defined(REPLAY_SPLIT) || defined(INPLACE_CACHE)
+ #define PARAMS_BINDING NEXT_BINDING
+ #else
+ @group(0) @binding(NEXT_BINDING)
+@@ -129,8 +129,8 @@ fn main(
+ 
+     var state: array<f32, S_V>;
+     for (var i = 0u; i < S_V; i++) {
+-#ifdef REPLAY_SPLIT
+-        // each thread reads back the row it alone wrote in the replay pass, and overwrites it at most once below
++#if defined(REPLAY_SPLIT) || defined(INPLACE_CACHE)
++        // Each invocation exclusively owns this state row for both reading and writing.
+         state[i] = DST_SNAP[snap_off + state_out_base + col * S_V + i];
+ #else
+         state[i] = src_state[state_in_base + col * S_V + i];

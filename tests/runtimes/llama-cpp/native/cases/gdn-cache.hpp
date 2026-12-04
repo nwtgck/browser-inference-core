@@ -1,0 +1,148 @@
+#pragma once
+
+#include "support/transfer-backend.hpp"
+
+namespace gdn_cache_cases {
+
+enum class Consumer { none, snapshot, whole_output, cpu_snapshot, cpu_whole_output, inactive_copy };
+
+static void verify(bool alias, Consumer consumer) {
+    using namespace transfer_cases;
+    constexpr int64_t width = 16;
+    constexpr int64_t heads = 2;
+    constexpr int64_t state_elements = width * width * heads;
+    constexpr size_t cell_bytes = state_elements * sizeof(float);
+    constexpr size_t scores_bytes = width * heads * sizeof(float);
+    const bool fuse = consumer == Consumer::none;
+    const bool inactive = consumer == Consumer::inactive_copy;
+    const bool cpu_reader = consumer == Consumer::cpu_snapshot || consumer == Consumer::cpu_whole_output;
+    const bool read_whole = consumer == Consumer::whole_output || consumer == Consumer::cpu_whole_output;
+    const size_t source_offset = cell_bytes + (alias && fuse ? 28 : 0);
+    const size_t target_offset = alias ? source_offset : 2 * cell_bytes;
+
+    Backend gpu(BackendKind::webgpu);
+    Backend cpu(BackendKind::host);
+    const Memory persistent(ggml_init({32768, nullptr, true}), ggml_free);
+    const Memory graph_memory(ggml_init({65536, nullptr, true}), ggml_free);
+    auto * ctx = graph_memory.get();
+    auto * cache = ggml_new_tensor_2d(persistent.get(), GGML_TYPE_F32, state_elements, 3);
+    const Buffer cache_storage(ggml_backend_alloc_ctx_tensors_from_buft(persistent.get(), &gpu.type),
+                               ggml_backend_buffer_free);
+    BICORE_CHECK(cache_storage);
+    auto * q = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, width, 1, 1, 1);
+    auto * k = ggml_dup_tensor(ctx, q);
+    auto * v = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, width, heads, 1, 1);
+    auto * g = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 1, heads, 1, 1);
+    auto * beta = ggml_dup_tensor(ctx, g);
+    auto * cell = ggml_view_2d(ctx, cache, state_elements, 1, cell_bytes, source_offset);
+    auto * state = ggml_reshape_4d(ctx, cell, width, width, heads, 1);
+    auto * gdn = ggml_gated_delta_net_ext(ctx, q, k, v, g, beta, state, nullptr, nullptr, nullptr, nullptr, false);
+    auto * snapshot = ggml_view_1d(ctx, gdn, state_elements, scores_bytes);
+    auto * target = ggml_view_2d(ctx, cache, state_elements, 1, cell_bytes, target_offset);
+    auto * copy = ggml_cpy(ctx, snapshot, target);
+    auto * scores = ggml_view_1d(ctx, gdn, width * heads, 0);
+    auto * output = ggml_dup(ctx, scores);
+    auto * graph = ggml_new_graph_custom(ctx, 128, false);
+    if (inactive) {
+        ggml_tensor * choices[] = {copy, output};
+        BICORE_CHECK(ggml_build_forward_select(graph, choices, 2, 1) == output);
+        BICORE_CHECK((gdn->flags & GGML_TENSOR_FLAG_COMPUTE) && !(copy->flags & GGML_TENSOR_FLAG_COMPUTE));
+    } else {
+        ggml_build_forward_expand(graph, copy);
+        ggml_build_forward_expand(graph, output);
+    }
+
+    ggml_tensor * reader = nullptr;
+    if (!fuse && !inactive) {
+        reader = ggml_dup(ctx, read_whole ? gdn : snapshot);
+        ggml_build_forward_expand(graph, reader);
+    }
+    Scheduler scheduler(nullptr, ggml_backend_sched_free);
+    std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)> allocator(nullptr, ggml_gallocr_free);
+    if (cpu_reader) {
+        ggml_backend_t backends[] = {&gpu.backend, &cpu.backend};
+        scheduler.reset(ggml_backend_sched_new(backends, nullptr, 2, 128, false, true));
+        BICORE_CHECK(scheduler);
+        for (auto * value : {cache, q, k, v, g, beta, cell, state, gdn, snapshot, target, copy, scores, output}) {
+            ggml_backend_sched_set_tensor_backend(scheduler.get(), value, &gpu.backend);
+        }
+        ggml_backend_sched_set_tensor_backend(scheduler.get(), reader, &cpu.backend);
+        const auto * original = reader->src[0];
+        const size_t slot = ggml_hash_find(&graph->visited_hash_set, original);
+        BICORE_CHECK(ggml_backend_sched_alloc_graph(scheduler.get(), graph));
+        BICORE_CHECK(ggml_backend_sched_get_n_splits(scheduler.get()) >= 2);
+        BICORE_CHECK(reader->src[0] != original && !reader->src[0]->view_src);
+        BICORE_CHECK(graph->use_counts[slot] == (read_whole ? 3 : 2));
+    } else {
+        allocator.reset(ggml_gallocr_new(&gpu.type));
+        BICORE_CHECK(ggml_gallocr_alloc_graph(allocator.get(), graph));
+    }
+
+    const auto node_index = [&](const ggml_tensor * tensor) {
+        return int(std::find(graph->nodes, graph->nodes + graph->n_nodes, tensor) - graph->nodes);
+    };
+    const int first = node_index(gdn);
+    const int last = node_index(copy);
+    BICORE_CHECK(first < last && last < graph->n_nodes);
+    auto slice = ggml_graph_view(graph, first, last + 1);
+    webgpu_fusion_view_sources views(slice);
+    auto & webgpu = gpu.context;
+    commands = {};
+    webgpu->param_arena.reset();
+    webgpu->bind_group_cache.begin_graph(0);
+    webgpu->active_command_encoder = webgpu->global_ctx->device.CreateCommandEncoder();
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    webgpu->profile_timestamp_query_count = 0;
+#else
+    webgpu->active_compute_pass = webgpu->active_command_encoder.BeginComputePass();
+#endif
+    int consumed = 1;
+    const auto encoded = ggml_webgpu_encode(webgpu, &slice, 0, views, consumed);
+    BICORE_CHECK(encoded && encoded->num_kernels == 1 && commands.dispatches.size() == 1);
+    BICORE_CHECK(consumed == (fuse ? slice.n_nodes : 1));
+    const auto & slot = webgpu->bind_group_cache.slots.front();
+    const auto & pipeline = *slot.pipeline.Get();
+    const auto * expected = !fuse   ? "gated_delta_net_f32"
+                            : alias ? "gated_delta_net_f32_fused_cache_inplace"
+                                    : "gated_delta_net_f32_fused_cache";
+    BICORE_CHECK(pipeline.name == expected);
+    if (fuse && alias) {
+        BICORE_CHECK(slot.bindings.size() == 8 && slot.bindings[6].binding_index == 6 &&
+                     slot.bindings[7].binding_index == 7);
+        BICORE_CHECK(slot.bindings[6].offset == cell_bytes && slot.bindings[6].size == cell_bytes + 28);
+        uint32_t state_offset;
+        std::memcpy(&state_offset,
+                    webgpu->param_arena.upload_data.data() + slot.bindings[7].offset + 18 * sizeof(uint32_t),
+                    sizeof(state_offset));
+        BICORE_CHECK(state_offset == 7 && pipeline.code.find("state[i] = dst_fuse[snap_off") != std::string::npos);
+    }
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    BICORE_CHECK(encoded->pipeline_names.size() == 1 && encoded->pipeline_names[0] == expected);
+    BICORE_CHECK(commands.timestamp_pairs.size() == 1);
+#endif
+    if (!fuse) {
+        consumed = 1;
+        const auto copied = ggml_webgpu_encode(webgpu, &slice, last - first, views, consumed);
+        if (inactive) {
+            BICORE_CHECK(!copied && commands.dispatches.size() == 1);
+        } else {
+            BICORE_CHECK(copied && copied->num_kernels == 1 && commands.dispatches.size() == 2);
+            BICORE_CHECK(webgpu->bind_group_cache.slots[1].pipeline.Get()->name == "cpy_f32_f32");
+        }
+    }
+#ifndef GGML_WEBGPU_GPU_PROFILE
+    webgpu->active_compute_pass.End();
+    webgpu->active_compute_pass = nullptr;
+#endif
+}
+
+static void all() {
+    for (const bool alias : {false, true}) {
+        for (const auto consumer : {Consumer::none, Consumer::snapshot, Consumer::whole_output, Consumer::cpu_snapshot,
+                                    Consumer::cpu_whole_output, Consumer::inactive_copy}) {
+            verify(alias, consumer);
+        }
+    }
+}
+
+} // namespace gdn_cache_cases

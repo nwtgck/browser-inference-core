@@ -24,6 +24,7 @@ test('concrete normal/profile recipes preserve order and isolate dedicated templ
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-indexed-iq2-s-field-loads.patch')?.target, 'iq3s');
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-indexed-iq3-xxs-selected-code.patch')?.target, 'iq3s');
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-aligned-word-load.patch')?.target, 'word-template');
+    assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-gdn-cache-inplace.patch')?.target, 'llama-webgpu');
   }
   assert.equal(normal.some(patch => patch.file.endsWith('-profile.patch')), false);
   assert.ok(profile.some(patch => patch.file === 'ggml-webgpu-q8-diagnostic.patch'));
@@ -44,7 +45,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     python: 'python3',
   });
   for (const name of ['argsort.wgsl', 'argsort_merge.wgsl', 'mul_mat_fwht_1024.wgsl', 'flash_attn_tile.wgsl', 'flash_attn_vec_split.wgsl', 'flash_attn_decls.tmpl',
-    'row_norm.wgsl', 'mul_mat_reg_tile.wgsl', 'mul_mat_decls.tmpl', 'mul_mat_vec.wgsl']) {
+    'gated_delta_net.wgsl', 'row_norm.wgsl', 'mul_mat_reg_tile.wgsl', 'mul_mat_decls.tmpl', 'mul_mat_vec.wgsl']) {
     const shader = `ggml/src/ggml-webgpu/wgsl-shaders/${name}`;
     const prepared = receipt.outputs[shader];
     assert.ok(prepared);

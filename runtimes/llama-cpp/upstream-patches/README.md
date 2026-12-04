@@ -47,6 +47,23 @@ limits and removal condition. Current compilation uses the final composition,
 not a chain of historical generated-header fixtures. Historical numerical
 comparisons, when retained by tests, own their reference inputs separately.
 
+## WebGPU recurrent state updates
+
+- `ggml-webgpu-gdn-cache-inplace.patch` applies to llama.cpp b12973. For one
+  sequence, one token, one snapshot and a scalar gate without pending replay,
+  Gated Delta Net can update the exact F32 recurrent cache cell through a
+  single writable binding. The recurrence and state layout are unchanged.
+- Both this path and the existing disjoint-cache fusion require an active copy
+  and a private snapshot. The matcher uses the graph's original use counts
+  alongside its current views because the scheduler can replace an operand
+  while retaining a transfer from the original tensor. Recheck the snapshot
+  layout, per-invocation state ownership and scheduler bookkeeping on pin updates.
+- The existing two-dispatch path remains available. Native provider tests
+  exercise both fusions, inactive copies and snapshot readers, including
+  readers on another backend. The prepared shader is included in the canonical
+  embed. Remove the patch when upstream provides equivalent writes and
+  preserves the same graph observations.
+
 ## Compact CPU expert routes
 
 - `ggml-cpu-moe-compact-routes.patch` changes the CPU `MUL_MAT_ID` scratch
