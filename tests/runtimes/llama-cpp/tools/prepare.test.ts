@@ -72,6 +72,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     ['mul_mat_id_k64_m64_loop.tmpl', 'ggml-webgpu-indexed-q4-k-m64-shaders.hpp'],
     ['ssm_conv_gate.wgsl', 'ggml-webgpu-ssm-conv-gate-shaders.hpp'],
     ['short_conv_concat_state.wgsl', 'ggml-webgpu-short-conv-residual-shaders.hpp'],
+    ['ssm_conv_state_silu.wgsl', 'ggml-webgpu-short-conv-residual-shaders.hpp'],
     ['indexed_vec_mask.wgsl', 'ggml-webgpu-indexed-vec-mask-shaders.hpp'],
     ['indexed_vec_mask_block.wgsl', 'ggml-webgpu-indexed-vec-mask-shaders.hpp'],
     ['flash_attn_gqa.wgsl', 'ggml-webgpu-flash-attn-gqa-shaders.hpp'],

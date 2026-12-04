@@ -2814,6 +2814,18 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-short-conv-state.hpp'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-short-conv-state-silu.patch',
+    target: 'llama-webgpu',
+    reason: 'Run four-tap single-token convolution, SiLU and in-place state update without materializing the history.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-short-conv-state.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
