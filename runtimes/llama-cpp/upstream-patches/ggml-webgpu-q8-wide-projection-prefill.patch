@@ -1,0 +1,22 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4608,11 +4608,18 @@
+         const bool q8_c8_short_shape = n == 128 &&
+                                        ((k == 2304 && (m == 1024 || m == 3072)) ||
+                                         (k == 3072 && m == 2304));
++        // The wide single-matrix projection keeps 768 groups with the 64-row tile.
++        const bool q8_c8_wide_shape = k == 2048 && m == 12288 && n == 128 &&
++                                      context.max_wg_size >= 64 && context.wg_mem_limit_bytes >= 6 * 1024 &&
++                                      ggml_is_matrix(context.src0) && ggml_is_matrix(context.src1) &&
++                                      ggml_is_contiguous(context.src0) && ggml_is_contiguous(context.src1) &&
++                                      ggml_is_contiguous(context.dst);
+         // Divide the minimum group count by the column tiles rather than multiplying extents.
+         const bool q8_c8 = key.src0_type == GGML_TYPE_Q8_0 && k % 32 == 0 &&
+                            m >= 64 && m % 64 == 0 && n >= 128 && n % 32 == 0 &&
+                            context.dst->ne[2] == 1 && context.dst->ne[3] == 1 &&
+-                           (q8_c8_short_shape || (k >= 5120 && m / 64 >= 1 + (q8_min_groups - 1) / (n / 32)));
++                           (q8_c8_short_shape || q8_c8_wide_shape ||
++                            (k >= 5120 && m / 64 >= 1 + (q8_min_groups - 1) / (n / 32)));
+         // Retain the original group count for these narrower output widths.
+         const bool q8_c4 = key.src0_type == GGML_TYPE_Q8_0 && n == 128 &&
+                            ((k == 10240 && m == 320) || (k == 2304 && m == 384)) &&

@@ -212,7 +212,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     const auto run = [&](const Shape & shape, int64_t n, size_t prefix, bool overlap, bool paired, const char * capture,
                          Precision precision = Precision::automatic, uint32_t columns_per_group = 32,
                          bool shared_k4 = false, size_t activation_prefix = 0, size_t output_prefix = 0,
-                         bool overlap_output = false) {
+                         bool overlap_output = false, size_t activation_row_padding = 0) {
         std::array<ggml_tensor, 3> tensors{};
         const std::array columns{shape.k, shape.k, shape.m};
         const std::array rows{shape.m, n, n};
@@ -226,7 +226,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
             tensor.ne[1] = rows[i];
             tensor.ne[2] = tensor.ne[3] = 1;
             tensor.nb[0] = ggml_type_size(tensor.type);
-            tensor.nb[1] = ggml_row_size(tensor.type, tensor.ne[0]);
+            tensor.nb[1] = ggml_row_size(tensor.type, tensor.ne[0]) + (i == 1 ? activation_row_padding : 0);
             tensor.nb[2] = tensor.nb[3] = tensor.nb[1] * tensor.ne[1];
             const size_t offset = std::array{prefix, activation_prefix, output_prefix}[i];
             auto * buffer = new WGPUBufferImpl;
@@ -305,14 +305,15 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
             const size_t weight_bytes = prefix + shape.m * blocks_per_row * block_bytes;
             BICORE_CHECK(slot.bindings.size() == 4 && slot.bindings[0].offset == 0 &&
                          slot.bindings[0].size == ROUNDUP_POW2(weight_bytes, 4));
-            BICORE_CHECK(slot.bindings[1].offset == 0 &&
-                         slot.bindings[1].size == activation_prefix + sizeof(float) * shape.k * n);
+            const size_t activation_bytes = sizeof(float) * shape.k * n + activation_row_padding * (n - 1);
+            BICORE_CHECK(slot.bindings[1].offset == 0 && slot.bindings[1].size == activation_prefix + activation_bytes);
             BICORE_CHECK(slot.bindings[2].offset == 0 &&
                          slot.bindings[2].size == output_prefix + sizeof(float) * shape.m * n);
             const uint32_t k = static_cast<uint32_t>(shape.k);
             const uint32_t m = static_cast<uint32_t>(shape.m);
             const uint32_t cols = static_cast<uint32_t>(n);
             const uint32_t stride = static_cast<uint32_t>(blocks_per_row);
+            const uint32_t activation_stride = k + static_cast<uint32_t>(activation_row_padding / sizeof(float));
             const std::array<uint32_t, 16> expected{
                 static_cast<uint32_t>(prefix / block_bytes),
                 static_cast<uint32_t>(activation_prefix / sizeof(float)),
@@ -321,11 +322,11 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                 cols,
                 k,
                 stride,
-                k,
+                activation_stride,
                 stride * m,
-                k * cols,
+                activation_stride * cols,
                 stride * m,
-                k * cols,
+                activation_stride * cols,
                 1,
                 1,
                 1,
@@ -518,6 +519,26 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(long_k_q8, 128, 0, true, false, nullptr) != long_k_paired);
     --limits.maxComputeWorkgroupStorageSize;
     BICORE_CHECK(run(long_k_q8, 128, 0, false, false, "q8-dense-k8192-m260-n128-stock") != long_k_paired);
+
+    constexpr Shape wide_short_k_q8{2048, 12288, GGML_TYPE_Q8_0};
+    limits.maxComputeWorkgroupStorageSize = 6144;
+    const auto wide_short_k_paired = run_short(wide_short_k_q8, 128, 32, "q8-dense-k2048-m12288-n128-m64");
+    BICORE_CHECK(run(wide_short_k_q8, 128, 34, false, true, "q8-dense-k2048-m12288-n128-m64-offset",
+                     Precision::automatic, 32, false, 12, 32) == wide_short_k_paired);
+    --limits.maxComputeWorkgroupStorageSize;
+    const auto wide_short_k_stock = run(wide_short_k_q8, 128, 0, false, false, "q8-dense-k2048-m12288-n128-stock");
+    BICORE_CHECK(wide_short_k_stock != wide_short_k_paired);
+    ++limits.maxComputeWorkgroupStorageSize;
+    BICORE_CHECK(run(wide_short_k_q8, 84, 0, false, false, nullptr) == wide_short_k_stock);
+    BICORE_CHECK(run(wide_short_k_q8, 127, 0, false, false, nullptr) == wide_short_k_stock);
+    BICORE_CHECK(run(wide_short_k_q8, 129, 0, false, false, nullptr) == wide_short_k_stock);
+    BICORE_CHECK(run({2016, 12288, GGML_TYPE_Q8_0}, 128, 0, false, false, nullptr) == wide_short_k_stock);
+    BICORE_CHECK(run({2048, 12224, GGML_TYPE_Q8_0}, 128, 0, false, false, nullptr) == wide_short_k_stock);
+    BICORE_CHECK(run({2048, 12288, GGML_TYPE_BF16}, 128, 0, false, false, nullptr) != wide_short_k_paired);
+    BICORE_CHECK(run(wide_short_k_q8, 128, 0, true, false, nullptr) != wide_short_k_paired);
+    BICORE_CHECK(run(wide_short_k_q8, 128, 0, false, false, "q8-dense-k2048-m12288-n128-strided", Precision::automatic,
+                     32, false, 0, 0, false, 16) == wide_short_k_stock);
+    BICORE_CHECK(run_short(wide_short_k_q8, 128, 32) == wide_short_k_paired);
 
     constexpr Shape wide_q8{320, 10240, GGML_TYPE_Q8_0};
     constexpr Shape extra_rows_q8{320, 10240, GGML_TYPE_Q8_0, 128};

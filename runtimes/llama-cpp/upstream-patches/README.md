@@ -651,15 +651,20 @@ commit with different bytes or invent a future artifact identity.
 
 ## Q8_0 projection tiling
 
-- **Patches:** `ggml-webgpu-q8-long-k-narrow-prefill.patch` and
-  `ggml-webgpu-q8-independent-short-projections.patch`.
+- **Patches:** `ggml-webgpu-q8-long-k-narrow-prefill.patch`,
+  `ggml-webgpu-q8-independent-short-projections.patch`, and
+  `ggml-webgpu-q8-wide-projection-prefill.patch`.
 - **Scope:** use the existing 32-row paired-half tile for contiguous
-  K8192, M256 or M260 projections with 128 input columns. For single-token
+  K8192, M256 or M260 projections with 128 input columns. Use the existing
+  64-row paired-half tile for a contiguous K2048/M12288 projection with
+  128 input columns and at least 6 KiB of workgroup storage. For single-token
   K256/M8192 and K512/M2048 projections, use the independent subgroup matvec
   on devices with a fixed reported subgroup width of 16 or 32.
 - **Behavior:** these routes use the original buffers and existing shader
-  implementations. The prefill tile keeps the row-group count, including the
-  partial group at M260. Unsupported shapes, resource limits and device
+  implementations. The 32-row tile keeps the row-group count, including the
+  partial group at M260. The 64-row tile reuses the activation panel across
+  twice as many output rows in each of 768 workgroups. Unsupported shapes,
+  resource limits and device
   configurations use the existing dispatch.
 - **Validation:** the normal and GPU-profile provider tests check the
   selected pipeline, dispatch geometry, nonzero input offsets, and fallback
@@ -728,6 +733,22 @@ no-patch option is the existing staged graph. See
 removal, continuous software-GPU validation and remaining physical-GPU/model
 measurements. Local preparation, host tests and standalone numerical checks do
 not establish target-device speed.
+
+## Batched F32 single-row projection
+
+`ggml-webgpu-f32-shared-weight-row.patch` stages one 2,048-element weight row in
+4 KiB of workgroup storage. Each lane processes one input column, preserving
+the existing binary16 conversion and F32 accumulation order. This replaces the
+repeated staging and barriers of the small-M register tile. No device buffer
+or parameter layout changes are required.
+
+The fast path covers 32 to 128 columns, contiguous single-matrix F32 tensors,
+aligned input bindings and non-overlapping ranges under the default precision
+policy. Other shapes and devices keep the existing matvec, register tile or
+subgroup matrix route. Native tests check routing and binding boundaries.
+Software WebGPU checks both shapes used in the short and full prefill batches
+with real weight rows and independent numerical references. Remove the overlay
+when the upstream kernels cover this case with equivalent behavior.
 
 ## Single-token HC POST and grouped RMS normalization
 

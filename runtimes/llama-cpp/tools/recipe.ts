@@ -2261,6 +2261,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-q8-wide-projection-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse the 64-row paired-half prefill tile for a wide Q8 projection.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-hc-post-rms-single-token.patch',
     target: 'llama-webgpu',
     reason: 'Combine four-stream residual updates and grouped normalization in one single-token dispatch.',
@@ -2270,6 +2277,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
       'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
       'ggml/src/ggml-webgpu/wgsl-shaders/hc_post_rms_single_token.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-f32-shared-weight-row.patch',
+    target: 'llama-webgpu',
+    reason: 'Stage a frequently reused F32 weight row once per group for batched projections.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_f32_shared_weight_row.wgsl',
     ],
     modes: ['normal', 'profile'],
   },

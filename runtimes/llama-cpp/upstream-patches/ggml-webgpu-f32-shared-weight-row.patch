@@ -1,0 +1,140 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -8,6 +8,7 @@
+ #include "ggml-webgpu-l2-clip-shaders.hpp"
+ #include "ggml-webgpu-hc-shaders.hpp"
+ #include "ggml-webgpu-moe-sum-shaders.hpp"
++#include "ggml-webgpu-f32-shared-weight-row-shaders.hpp"
+ #include "ggml-webgpu-scale-unary-shaders.hpp"
+ #include "ggml-webgpu-f32-matvec-epilogue-shaders.hpp"
+ #include "ggml-webgpu-quant-half-pairs-shaders.hpp"
+@@ -142,6 +143,7 @@
+     bool        supports_q2_paired_prefill = false;
+     bool        supports_q2_paired_m128 = false;
+     bool        supports_iq4_xs_paired_prefill = false;
++    bool        f32_shared_weight_row = false;
+     bool        dense_row_windows = false;
+     uint32_t    indexed_extra_weight_bindings = 0;
+     bool        indexed_src0_aligned = false;
+@@ -2032,6 +2034,7 @@
+     bool      dense_row_windows;
+     bool      dense_q4_shared_k4 = false;
+     bool      dense_q2_shared_k4 = false;
++    bool      f32_shared_weight_row = false;
+ 
+     bool operator==(const ggml_webgpu_mul_mat_pipeline_key & other) const {
+         return src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
+@@ -2041,7 +2044,8 @@
+                packed_short_columns_per_lane == other.packed_short_columns_per_lane &&
+                packed_direct == other.packed_direct &&
+                dense_row_windows == other.dense_row_windows && dense_q4_shared_k4 == other.dense_q4_shared_k4 &&
+-               dense_q2_shared_k4 == other.dense_q2_shared_k4;
++               dense_q2_shared_k4 == other.dense_q2_shared_k4 &&
++               f32_shared_weight_row == other.f32_shared_weight_row;
+     }
+ };
+ 
+@@ -2050,6 +2054,7 @@
+         size_t seed = 0;
+         ggml_webgpu_hash_combine(seed, static_cast<uint32_t>(key.shared_mode));
+         ggml_webgpu_hash_combine(seed, key.small_m_tile);
++        ggml_webgpu_hash_combine(seed, key.f32_shared_weight_row);
+         ggml_webgpu_hash_combine(seed, key.packed_half);
+         ggml_webgpu_hash_combine(seed, key.packed_short_columns_per_lane);
+         if (key.packed_direct) {
+@@ -4528,6 +4533,7 @@
+         key.use_subgroup_matrix = context.supports_subgroup_matrix;
+         key.dense_row_windows = context.dense_row_windows;
+         key.src_overlap         = src_overlap;
++        key.f32_shared_weight_row = context.f32_shared_weight_row;
+         // N<=4 retains the existing host matvec route. Reuse the pinned TK8
+         // accumulator; only remove the unused M extent of register tiles.
+         const bool bf16_long_k_small_m = key.src0_type == GGML_TYPE_BF16 &&
+@@ -4940,6 +4946,11 @@
+             variant += "_k4";
+         }
+ 
++        if (key.f32_shared_weight_row) {
++            shader_src = wgsl_mul_mat_f32_shared_weight_row;
++            variant += "_shared_weight";
++            tile_k = 2048;
++        }
+         auto processed = preprocessor.preprocess(shader_src, defines);
+ 
+         auto decisions                 = std::make_shared<ggml_webgpu_mul_mat_shader_decisions>();
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2521,6 +2521,20 @@
+                 ctx->global_ctx->capabilities.limits.maxComputeWorkgroupSizeX >= 64 &&
+                 !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, dst) &&
+                 !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst);
++        }
++        const auto & limits = ctx->global_ctx->capabilities.limits;
++        const bool one_f32_row = src0->type == GGML_TYPE_F32 && src0->ne[0] == 2048 && src0->ne[1] == 1 &&
++            dst->ne[0] == 1 && dst->ne[1] >= 32 && dst->ne[1] <= 128 && dst->ne[2] == 1 && dst->ne[3] == 1;
++        if (one_f32_row && src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 && vec4_aligned &&
++            !src_overlap && !shader_lib_ctx.supports_subgroup_matrix && limits.maxComputeInvocationsPerWorkgroup >= 32 &&
++            limits.maxComputeWorkgroupSizeX >= 32 && limits.maxComputeWorkgroupStorageSize >= 4096 &&
++            src0->ne[2] == 1 && src0->ne[3] == 1 && src1->ne[0] == src0->ne[0] && src1->ne[1] == dst->ne[1] &&
++            src1->ne[2] == 1 && src1->ne[3] == 1 &&
++            ggml_is_contiguous(src0) && ggml_is_contiguous(src1) && ggml_is_contiguous(dst) &&
++            ggml_prec_get_acc(dst) == GGML_PREC_UNDEFINED && ggml_prec_get_src(dst, 1) == GGML_PREC_UNDEFINED &&
++            !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, dst) &&
++            !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst)) {
++            shader_lib_ctx.f32_shared_weight_row = true;
+         }
+         selected_pipeline = &ctx->shader_lib->get_mul_mat_fast_pipeline(shader_lib_ctx, src_overlap,
+                                                                      vec4_aligned && offset_dst % 4 == 0);
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_f32_shared_weight_row.wgsl
+@@ -0,0 +1,50 @@
++enable f16;
++
++struct Parameters {
++    weight_offset: u32,
++    input_offset: u32,
++    output_offset: u32,
++    m: u32,
++    n: u32,
++    k: u32,
++    weight_stride: u32,
++    input_stride: u32,
++};
++
++@group(0) @binding(0) var<storage, read_write> weights: array<vec4<f32>>;
++@group(0) @binding(1) var<storage, read_write> inputs: array<vec4<f32>>;
++@group(0) @binding(2) var<storage, read_write> output: array<f32>;
++@group(0) @binding(3) var<uniform> args: Parameters;
++
++fn binary16(value: vec4<f32>) -> vec4<f32> {
++    let rounded = bitcast<vec2<u32>>(vec4<f16>(value));
++    return vec4<f32>(unpack2x16float(rounded.x), unpack2x16float(rounded.y));
++}
++
++var<workgroup> cache: array<vec4<f16>, 512>;
++
++@compute @workgroup_size(32)
++fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) grid: vec3<u32>,
++        @builtin(local_invocation_index) lane: u32) {
++    let column = 32u * (group.y * grid.x + group.x) + lane;
++    let weight_base = args.weight_offset / 4u;
++    for (var i = lane; i < 512u; i += 32u) {
++        cache[i] = vec4<f16>(weights[weight_base + i]);
++    }
++    workgroupBarrier();
++    if (column >= args.n) {
++        return;
++    }
++
++    let input_base = (args.input_offset + column * args.input_stride) / 4u;
++    var sum = 0.0;
++    for (var i = 0u; i < args.k / 4u; i += 1u) {
++        let a = vec4<f32>(cache[i]);
++        let b = binary16(inputs[input_base + i]);
++        sum += a.x * b.x;
++        sum += a.y * b.y;
++        sum += a.z * b.z;
++        sum += a.w * b.w;
++    }
++    output[args.output_offset + column] = sum;
++}

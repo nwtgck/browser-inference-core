@@ -4,11 +4,14 @@
 
 static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_context & input, uint32_t dimension,
                                                    bool overlap, std::optional<bool> expected_matvec = std::nullopt,
-                                                   uint32_t source_byte_offset = 0,
-                                                   uint32_t activation_byte_offset = 0) {
+                                                   uint32_t source_byte_offset = 0, uint32_t activation_byte_offset = 0,
+                                                   uint32_t max_workgroup_x = 0) {
     auto ctx = recording_context();
     auto & capabilities = ctx->global_ctx->capabilities;
     capabilities.limits.maxComputeInvocationsPerWorkgroup = input.max_wg_size;
+    if (max_workgroup_x) {
+        capabilities.limits.maxComputeWorkgroupSizeX = max_workgroup_x;
+    }
     capabilities.limits.maxComputeWorkgroupStorageSize = uint32_t(input.wg_mem_limit_bytes);
     capabilities.limits.maxComputeWorkgroupsPerDimension = dimension;
     capabilities.limits.minStorageBufferOffsetAlignment = 256;
@@ -95,6 +98,45 @@ static void fixed_f32_projection() {
     BICORE_CHECK(!general.name.ends_with("_k2304") && candidate.pipeline.Get() != general.pipeline.Get());
     BICORE_CHECK(backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true).pipeline.Get() ==
                  candidate.pipeline.Get());
+}
+
+static void shared_f32_weight_row(const std::filesystem::path & output) {
+    const auto backend = recording_context();
+    const auto memory =
+        std::unique_ptr<ggml_context, decltype(&ggml_free)>(ggml_init({64 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(memory);
+    const auto run = [&](int64_t k, int64_t tokens, uint32_t x_limit, uint32_t shared, uint32_t input_offset,
+                         bool overlap, bool explicit_acc, bool selected) {
+        ggml_webgpu_shader_lib_context input{};
+        input.src0 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, k, 1);
+        input.src1 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, k, tokens);
+        input.dst = ggml_mul_mat(memory.get(), input.src0, input.src1);
+        input.max_wg_size = 256;
+        input.wg_mem_limit_bytes = shared;
+        input.f32_shared_weight_row = selected;
+        if (explicit_acc) {
+            BICORE_CHECK(ggml_prec_set_acc(input.dst, GGML_PREC_F32));
+        }
+        const auto grid = production_dispatch(input, 65535, overlap, false, 0, input_offset, x_limit);
+        BICORE_CHECK((grid == std::array<uint32_t, 2>{uint32_t(CEIL_DIV(tokens, 32)), 1}));
+        return backend->shader_lib->get_mul_mat_fast_pipeline(input, overlap, input_offset % 16 == 0);
+    };
+    const auto baseline = run(2048, 128, 32, 4095, 0, false, false, false);
+    const auto selected = run(2048, 128, 32, 4096, 0, false, false, true);
+    BICORE_CHECK(baseline.pipeline.Get() != selected.pipeline.Get());
+    BICORE_CHECK(selected.name == "mul_mat_reg_tile_f32_f32_small_m1_shared_weight");
+    BICORE_CHECK(run(2048, 32, 32, 4096, 16, false, false, true).pipeline.Get() == selected.pipeline.Get());
+    BICORE_CHECK(run(2048, 61, 32, 4096, 16, false, false, true).pipeline.Get() == selected.pipeline.Get());
+    run(2048, 31, 32, 4096, 0, false, false, false);
+    run(2048, 129, 32, 4096, 0, false, false, false);
+    run(2044, 128, 32, 4096, 0, false, false, false);
+    run(2048, 128, 31, 4096, 0, false, false, false);
+    run(2048, 128, 32, 4096, 4, false, false, false);
+    run(2048, 128, 32, 4096, 0, true, false, false);
+    run(2048, 128, 32, 4096, 0, false, true, false);
+    std::ofstream shader(output / (selected.name + ".wgsl"));
+    shader << selected.pipeline.Get()->code;
+    BICORE_CHECK(bool(shader));
 }
 
 static void geometry_and_offsets() {
@@ -335,6 +377,7 @@ int main(int argc, char ** argv) {
     BICORE_CHECK(run_quant_matvec_cases(argc, argv) == 0);
     export_q4_geglu_shaders(argv[1]);
     fixed_f32_projection();
+    shared_f32_weight_row(argv[1]);
     geometry_and_offsets();
     cache_identity_and_lifetime();
     encoding_and_upload();
