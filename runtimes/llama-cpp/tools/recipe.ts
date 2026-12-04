@@ -2462,6 +2462,20 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-qsa-stock-ties.patch',
+    target: 'llama-webgpu',
+    reason: 'Keep stock visible QSA ties and special-score behavior while selecting the single-token cutoff.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-qsa-radix-topk.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/qsa_radix_topk.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/qsa_ranked_dispatch.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
@@ -2624,6 +2638,12 @@ export const modelPatches = {
     file: 'qwen4exp-qsa-direct-indexer-order.patch',
     target: 'llama',
     reason: 'Schedule the weight fill before the long single-token ranked QSA gather and scorer.',
+    files: ['src/models/qwen4exp.cpp'],
+  },
+  qsaStockTiesMaskOnly: {
+    file: 'qwen4exp-qsa-stock-ties-mask-only.patch',
+    target: 'llama',
+    reason: 'Identify ranked QSA indices consumed only by an accepted fused attention mask.',
     files: ['src/models/qwen4exp.cpp'],
   },
   inklingRowViews: {

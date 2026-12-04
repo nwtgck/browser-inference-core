@@ -1,0 +1,588 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -5037,7 +5037,7 @@
+     return ggml_backend_webgpu_build_multi(ctx, dispatches);
+ }
+ 
+-static webgpu_encoded_op ggml_webgpu_argsort(webgpu_context & ctx, ggml_tensor * src, ggml_tensor * dst) {
++static std::vector<webgpu_dispatch_desc> ggml_webgpu_argsort_dispatches(webgpu_context & ctx, ggml_tensor * src, ggml_tensor * dst) {
+     bool is_top_k = dst->op == GGML_OP_TOP_K;
+ 
+     ggml_webgpu_shader_lib_context shader_lib_ctx = {};
+@@ -5111,7 +5111,7 @@
+     });
+ 
+     if (merge_passes == 0) {
+-        return ggml_backend_webgpu_build_multi(ctx, dispatches);
++        return dispatches;
+     }
+ 
+     webgpu_pipeline argsort_merge_pipeline = ctx->shader_lib->get_argsort_merge_pipeline(shader_lib_ctx);
+@@ -5171,7 +5171,11 @@
+         in_is_tmp = !in_is_tmp;
+     }
+ 
+-    return ggml_backend_webgpu_build_multi(ctx, dispatches);
++    return dispatches;
++}
++
++static webgpu_encoded_op ggml_webgpu_argsort(webgpu_context & ctx, ggml_tensor * src, ggml_tensor * dst) {
++    return ggml_backend_webgpu_build_multi(ctx, ggml_webgpu_argsort_dispatches(ctx, src, dst));
+ }
+ 
+ static webgpu_encoded_op ggml_webgpu_cumsum(webgpu_context & ctx, ggml_tensor * src, ggml_tensor * dst) {
+@@ -7050,7 +7054,7 @@
+     }
+     if (node->op == GGML_OP_TOP_K) {
+         bool radix_created = false;
+-        auto selected = webgpu_qsa_radix_topk::encode(ctx, *cgraph, node_idx, radix_created);
++        auto selected = webgpu_qsa_radix_topk::encode(ctx, *cgraph, node_idx, fusion_views, radix_created);
+         if (radix_created) {
+             fusion_views.invalidate();
+         }
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2436,7 +2436,13 @@
+     histogram,
+     cutoff,
+     scatter,
+-};
++    scatter_stock_ties,
++    classify,
++};
++
++static constexpr uint32_t ggml_webgpu_qsa_ranked_max_indirect_stages = 16;
++static constexpr size_t ggml_webgpu_qsa_ranked_args_bytes =
++    ggml_webgpu_qsa_ranked_max_indirect_stages * 3 * sizeof(uint32_t);
+ 
+ class ggml_webgpu_shader_lib {
+     std::unordered_map<ggml_webgpu_group_norm_pipeline_key, webgpu_pipeline, ggml_webgpu_group_norm_pipeline_key_hash>
+@@ -2466,6 +2472,8 @@
+     using qsa_pipeline_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+     std::unique_ptr<qsa_pipeline_cache_type> optional_qsa_indexer;
+     std::unique_ptr<qsa_pipeline_cache_type> optional_qsa_radix_topk;
++    using qsa_buffer_cache_type = ggml_webgpu_optional::OptionalCache<wgpu::Buffer, uint32_t, std::hash<uint32_t>>;
++    std::unique_ptr<qsa_buffer_cache_type> optional_qsa_ranked_args;
+     using flash_tile_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t, std::hash<uint32_t>>;
+     std::unique_ptr<flash_tile_cache_type> optional_flash_gqa;
+     std::unique_ptr<flash_tile_cache_type> optional_flash_sparse;
+@@ -3021,6 +3029,8 @@
+             std::pair{"QSA_RADIX_HISTOGRAM", "qsa_radix_topk_histogram"},
+             std::pair{"QSA_RADIX_CUTOFF", "qsa_radix_topk_cutoff"},
+             std::pair{"QSA_RADIX_SCATTER", "qsa_radix_topk_scatter"},
++            std::pair{"QSA_RADIX_SCATTER", "qsa_radix_topk_scatter_stock_ties"},
++            std::pair{"", "qsa_radix_topk_classify"},
+         };
+         const auto key = static_cast<uint32_t>(stage);
+         GGML_ASSERT(key < stages.size());
+@@ -3028,11 +3038,39 @@
+             return optional_qsa_radix_topk->select(key, true, [&] {
+                 created = true;
+                 const auto [define, label] = stages[key];
+-                const auto shader = preprocessor.preprocess(wgsl_qsa_radix_topk, {define});
+-                return create_scoped_pipeline(shader, label);
++                if (stage == ggml_webgpu_qsa_radix_stage::classify) {
++                    return create_scoped_pipeline(wgsl_qsa_ranked_dispatch, label);
++                }
++                std::vector<std::string> defines{define};
++                if (stage == ggml_webgpu_qsa_radix_stage::scatter_stock_ties) {
++                    defines.push_back("QSA_RADIX_STOCK_TIES");
++                }
++                return create_scoped_pipeline(preprocessor.preprocess(wgsl_qsa_radix_topk, defines), label);
+             }, [] { return webgpu_pipeline{}; }).pipeline;
+         } catch (const std::exception & error) {
+             GGML_ABORT("ggml_webgpu: optional QSA radix TOP_K pipeline is terminal: %s", error.what());
++        }
++    }
++
++    wgpu::Buffer get_qsa_ranked_args_buffer(bool & created) {
++        require_healthy_device();
++        if (!optional_qsa_ranked_args) {
++            optional_qsa_ranked_args = std::make_unique<qsa_buffer_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_qsa_ranked_args->select(0, true, [&] {
++                created = true;
++                return create_scoped([&] {
++                    wgpu::BufferDescriptor desc = {};
++                    desc.label = "qsa ranked indirect dispatch";
++                    desc.size = ggml_webgpu_qsa_ranked_args_bytes;
++                    desc.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect;
++                    return device.CreateBuffer(&desc);
++                }, [](const wgpu::Buffer & candidate) { return bool(candidate); });
++            }, [] { return wgpu::Buffer{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional QSA indirect buffer is terminal: %s", error.what());
+         }
+     }
+ 
+@@ -7020,27 +7058,35 @@
+     }
+ 
+   private:
+-    ggml_webgpu_optional::Attempt<webgpu_pipeline> create_scoped_pipeline(
+-        const std::string & source, const std::string & label) {
++    template<class Factory, class Valid>
++    auto create_scoped(const Factory & factory, const Valid & is_valid)
++        -> ggml_webgpu_optional::Attempt<decltype(factory())> {
++        using Resource = decltype(factory());
+         struct ops {
+-            using Pipeline = webgpu_pipeline;
++            using Pipeline = Resource;
+             wgpu::Device & device;
+             wgpu::Instance & instance;
+-            const std::string & source;
+-            const std::string & label;
++            const Factory & factory;
++            const Valid & is_valid;
+             std::uint64_t now_ns() const noexcept {
+                 return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                     std::chrono::steady_clock::now().time_since_epoch()).count());
+             }
+             void push(wgpu::ErrorFilter filter) { device.PushErrorScope(filter); }
+-            Pipeline create() { return ggml_webgpu_create_pipeline(device, source, label); }
++            Pipeline create() { return factory(); }
+             wgpu::Future pop(wgpu::CallbackMode mode,
+                 void (*callback)(wgpu::PopErrorScopeStatus, wgpu::ErrorType, wgpu::StringView, ggml_webgpu_optional::Ticket*) noexcept,
+                 ggml_webgpu_optional::Ticket * ticket) { return device.PopErrorScope(mode, callback, ticket); }
+             wgpu::WaitStatus wait(wgpu::Future future, std::uint64_t timeout) { return instance.WaitAny(future, timeout); }
+-            bool valid(const Pipeline & value) { return static_cast<bool>(value.pipeline); }
+-        } api{device, instance, source, label};
++            bool valid(const Pipeline & value) { return is_valid(value); }
++        } api{device, instance, factory, is_valid};
+         return ggml_webgpu_optional::create_optional(api, optional_device->control, 5000000000ull);
++    }
++
++    ggml_webgpu_optional::Attempt<webgpu_pipeline> create_scoped_pipeline(
++        const std::string & source, const std::string & label) {
++        return create_scoped([&] { return ggml_webgpu_create_pipeline(device, source, label); },
++                             [](const webgpu_pipeline & value) { return bool(value.pipeline); });
+     }
+ 
+     static webgpu_pipeline ggml_webgpu_create_pipeline(wgpu::Device & device,
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -16,6 +16,7 @@
+ 
+     void invalidate() noexcept {
+         roots_.reset();
++        top_k_consumers_.reset();
+         matmul_consumers_.reset();
+         elementwise_consumers_.reset();
+         half_gather_consumers_.reset();
+@@ -44,6 +45,12 @@
+             std::sort(roots.begin(), roots.end(), order);
+         }
+         return std::binary_search(roots_->begin(), roots_->end(), source, order);
++    }
++
++    bool has_other_top_k_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
++        return has_other_consumer(top_k_consumers_, source, allowed, [](const ggml_tensor * tensor) {
++            return tensor->op == GGML_OP_TOP_K;
++        });
+     }
+ 
+     bool has_other_matmul_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
+@@ -208,6 +215,7 @@
+     const ggml_cgraph & graph_;
+     std::optional<std::vector<const ggml_tensor *>> roots_;
+     consumer_index matmul_consumers_;
++    consumer_index top_k_consumers_;
+     consumer_index elementwise_consumers_;
+     consumer_index half_gather_consumers_;
+     consumer_index depth_consumers_;
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-qsa-radix-topk.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-radix-topk.hpp
+@@ -8,6 +8,7 @@
+ // the order of its output and must keep its existing implementation.
+ constexpr int32_t marker = 0x51534152;
+ constexpr uint32_t marker_slot = 1;
++constexpr uint32_t mask_only_slot = 2;
+ constexpr uint32_t picks = 512;
+ constexpr uint32_t lanes = 128;
+ constexpr uint32_t tile_pools = 1024;
+@@ -15,6 +16,10 @@
+ constexpr uint32_t histogram_stripes = 4;
+ constexpr uint32_t uniform_words = 8;
+ constexpr uint32_t dispatch_count = 9;
++constexpr uint32_t max_classified_dispatches = 1 + ggml_webgpu_qsa_ranked_max_indirect_stages;
++// WGSL rounds each top-level workgroup variable to a 16-byte multiple.
++constexpr uint32_t stock_ties_scratch =
++    tile_pools * sizeof(uint32_t) + lanes * 2 * sizeof(uint32_t) + 4 * 16;
+ 
+ struct plan {
+     binding scores;
+@@ -25,9 +30,29 @@
+     uint32_t pools;
+     uint32_t rows;
+     uint32_t tiles;
++    uint32_t stock_width;
+ };
+ 
+-static std::optional<plan> make_plan(webgpu_context & ctx, const ggml_cgraph & graph, int index) {
++static bool private_mask(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                         const ggml_tensor * dst, webgpu_fusion_view_sources & views) {
++    // An eval callback can split the graph immediately after TOP_K and
++    // observe its packed IDs without marking the tensor as an output.
++    if (index + 1 >= graph.n_nodes || !graph.use_counts || !graph.visited_hash_set.size) {
++        return false;
++    }
++    const auto * mask = graph.nodes[index + 1];
++    if (!mask || mask->op != GGML_OP_TOP_K_MASK || !(mask->flags & GGML_TENSOR_FLAG_COMPUTE) ||
++        mask->src[1] != dst || mask->src[2] != dst->src[0] || !webgpu_qsa_ranked::supports(ctx->global_ctx, mask)) {
++        return false;
++    }
++    const auto & visited = graph.visited_hash_set;
++    const size_t slot = ggml_hash_find(&visited, dst);
++    return slot < visited.size && ggml_bitset_get(visited.used, slot) &&
++        graph.use_counts[slot] == 1 && !views.contains(dst) && !views.has_other_top_k_consumer(dst, mask);
++}
++
++static std::optional<plan> make_plan(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                     webgpu_fusion_view_sources & views) {
+     if (index < 0 || index >= graph.n_nodes) {
+         return std::nullopt;
+     }
+@@ -40,10 +65,13 @@
+     const auto * src = dst->src[0];
+     const int64_t pools = src->ne[0];
+     const int64_t rows = src->ne[1];
++    const bool stock_ties = rows == 1 && pools >= 4096 && pools < 8192 &&
++        ggml_get_op_params_i32(dst, mask_only_slot) == 1 && !(dst->flags & GGML_TENSOR_FLAG_OUTPUT) &&
++        private_mask(ctx, graph, index, dst, views);
+     // Four radix rounds are worthwhile for long decode or parallel prefill.
+     // Keep the full sort for the cheaper short and narrow cases.
+     if (pools < 1088 || pools > 65600 || pools % 64 != 0 || rows <= 0 || rows > 128 ||
+-        (pools < 8192 && rows < 32) || !shape(src, GGML_TYPE_F32, pools, rows) ||
++        (pools < 8192 && rows < 32 && !stock_ties) || !shape(src, GGML_TYPE_F32, pools, rows) ||
+         !shape(dst, GGML_TYPE_I32, picks, rows)) {
+         return std::nullopt;
+     }
+@@ -71,6 +99,16 @@
+     result.pools = uint32_t(pools);
+     result.rows = uint32_t(rows);
+     result.tiles = tiles;
++    if (stock_ties) {
++        const auto size = ggml_webgpu_argsort_workgroups(pools, ggml_webgpu_argsort_max_workgroup_size(limits),
++                                                        limits.maxComputeWorkgroupStorageSize);
++        if (size.workgroup_size != size.network_size || size.network_size < lanes || size.network_size > tile_pools ||
++            tile_pools % size.network_size || limits.maxComputeWorkgroupStorageSize < stock_ties_scratch ||
++            limits.maxBufferSize < ggml_webgpu_qsa_ranked_args_bytes) {
++            return std::nullopt;
++        }
++        result.stock_width = size.network_size;
++    }
+     std::array<buffer_facts, 2> facts{};
+     if (!get_binding(ctx, src, facts, result.scores) || !get_binding(ctx, dst, facts, result.output) ||
+         !dst->buffer->buft || bindings_overlap(result.scores, result.output)) {
+@@ -90,6 +128,10 @@
+         return std::nullopt;
+     }
+     const uint64_t end = payload + alloc;
++    if (stock_ties && bindings_overlap(result.scores,
++            {result.output.buffer, result.output.offset, end - result.output.offset, 0})) {
++        return std::nullopt;
++    }
+     const uint64_t alignment = limits.minStorageBufferOffsetAlignment;
+     uint64_t cursor = result.output.offset + result.output.size;
+     const auto reserve = [&](uint64_t size, binding & slice) {
+@@ -111,9 +153,58 @@
+     return result;
+ }
+ 
++static std::optional<webgpu_encoded_op> encode_classified(webgpu_context & ctx,
++        const plan & buffers, const webgpu_pipeline & classifier, const wgpu::Buffer & args,
++        const std::array<webgpu_dispatch_view, dispatch_count> & radix, ggml_tensor * dst) {
++    // Reuse ordinary TOP_K planning, including ping-pong placement and the
++    // actual shader's first-stage width. Only dispatch activation differs.
++    const auto stock = ggml_webgpu_argsort_dispatches(ctx, dst->src[0], dst);
++    const auto total = radix.size() + stock.size();
++    const auto & arena = ctx->param_arena;
++    if (total > ggml_webgpu_qsa_ranked_max_indirect_stages ||
++        arena.slot_count - arena.next_slot < 1 + total ||
++        arena.slot_size < (4 + ggml_webgpu_qsa_ranked_max_indirect_stages) * sizeof(uint32_t)) {
++        return std::nullopt;
++    }
++#ifdef GGML_WEBGPU_GPU_PROFILE
++    if (ctx->profile_timestamp_query_count + 2 * (1 + total) > WEBGPU_MAX_PROFILE_QUERY_COUNT) {
++        return std::nullopt;
++    }
++#endif
++
++    // Uniform array<vec4<u32>> packs four X values per 16-byte row. Every
++    // Y and Z is 1 here, so no separate grid table or upload is necessary.
++    std::array<uint32_t, 4 + ggml_webgpu_qsa_ranked_max_indirect_stages> params{};
++    params[0] = buffers.pools;
++    params[1] = buffers.scores.element_offset;
++    params[2] = radix.size();
++    params[3] = total;
++    const std::array entries{
++        ggml_webgpu_make_bind_group_entry(0, buffers.scores.buffer, buffers.scores.offset, buffers.scores.size),
++        ggml_webgpu_make_bind_group_entry(1, args, 0, ggml_webgpu_qsa_ranked_args_bytes),
++    };
++    std::vector<webgpu_dispatch_view> dispatches;
++    dispatches.reserve(1 + total);
++    dispatches.push_back({classifier, params, entries, {1, 1}});
++    for (const auto & stage : radix) {
++        dispatches.push_back(stage);
++    }
++    for (const auto & stage : stock) {
++        dispatches.push_back({stage.pipeline, stage.params, stage.bind_group_entries, stage.workgroups});
++    }
++    for (size_t i = 1; i < dispatches.size(); ++i) {
++        if (dispatches[i].workgroups.second != 1) {
++            return std::nullopt;
++        }
++        params[3 + i] = dispatches[i].workgroups.first;
++    }
++    return ggml_backend_webgpu_build_impl<max_classified_dispatches>(ctx, dispatches.data(), dispatches.size(),
++                                                                     webgpu_dispatch_indexed_indirect{args});
++}
++
+ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
+-                                               bool & created) {
+-    auto buffers = make_plan(ctx, graph, index);
++                                               webgpu_fusion_view_sources & views, bool & created) {
++    auto buffers = make_plan(ctx, graph, index, views);
+     if (!buffers) {
+         return std::nullopt;
+     }
+@@ -127,13 +218,28 @@
+     if (!cutoff.pipeline) {
+         return std::nullopt;
+     }
+-    auto scatter = ctx->shader_lib->get_qsa_radix_topk_pipeline(stage::scatter, created);
++    const auto stock_width = buffers->stock_width;
++    const auto scatter_stage = stock_width ? stage::scatter_stock_ties : stage::scatter;
++    auto scatter = ctx->shader_lib->get_qsa_radix_topk_pipeline(scatter_stage, created);
+     if (!scatter.pipeline) {
+         return std::nullopt;
+     }
++    webgpu_pipeline classifier;
++    wgpu::Buffer args;
++    if (stock_width) {
++        classifier = ctx->shader_lib->get_qsa_radix_topk_pipeline(stage::classify, created);
++        if (!classifier.pipeline) {
++            return std::nullopt;
++        }
++        args = ctx->shader_lib->get_qsa_ranked_args_buffer(created);
++        if (!args) {
++            return std::nullopt;
++        }
++    }
+     if (created) {
+-        buffers = make_plan(ctx, graph, index);
+-        if (!buffers) {
++        views.invalidate();
++        buffers = make_plan(ctx, graph, index, views);
++        if (!buffers || buffers->stock_width != stock_width) {
+             return std::nullopt;
+         }
+     }
+@@ -154,7 +260,7 @@
+     const auto uniform = [&](uint32_t shift) {
+         return std::array<uint32_t, uniform_words>{
+             buffers->pools, buffers->rows, picks, buffers->tiles, shift,
+-            buffers->scores.element_offset, buffers->output.element_offset, 0,
++            buffers->scores.element_offset, buffers->output.element_offset, stock_width,
+         };
+     };
+     const std::array params{uniform(24), uniform(16), uniform(8), uniform(0)};
+@@ -170,6 +276,9 @@
+         webgpu_dispatch_view{scatter, params.back(), scatter_entries, tile_grid},
+     };
+     static_assert(dispatches.size() == dispatch_count);
++    if (stock_width) {
++        return encode_classified(ctx, *buffers, classifier, args, dispatches, graph.nodes[index]);
++    }
+     return ggml_backend_webgpu_build_impl<dispatch_count>(ctx, dispatches.data(), dispatches.size());
+ }
+ 
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/qsa_radix_topk.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/qsa_radix_topk.wgsl
+@@ -15,7 +15,7 @@
+     shift: u32,
+     score_offset: u32,
+     result_offset: u32,
+-    padding: u32,
++    stock_width: u32,
+ };
+ 
+ struct RowState {
+@@ -167,6 +167,55 @@
+ @group(0) @binding(3) var<storage, read_write> result: array<u32>;
+ 
+ var<workgroup> group_scan: array<vec2<u32>, WIDTH>;
++
++#ifdef QSA_RADIX_STOCK_TIES
++var<workgroup> group_total: vec2<u32>;
++var<workgroup> split_start: u32;
++var<workgroup> split_above: u32;
++var<workgroup> split_ties_before: u32;
++var<workgroup> stock_indices: array<u32, TILE>;
++
++fn prefix_at(pool: u32) -> vec2<u32> {
++    if (pool == TILE) {
++        return group_total;
++    }
++    return group_scan[pool / ITEMS_PER_LANE];
++}
++
++fn stock_score(source: u32, id: u32) -> f32 {
++    return bitcast<f32>(scores[source + id]);
++}
++
++fn stock_bitonic_swap(source: u32, a: u32, b: u32, descending: bool) -> bool {
++    if (descending) {
++        return a >= params.pools || (b < params.pools && stock_score(source, a) < stock_score(source, b));
++    }
++    return b >= params.pools || (a < params.pools && stock_score(source, a) > stock_score(source, b));
++}
++
++fn sort_boundary_tile(lane: u32, source: u32, first: u32) {
++    for (var location = lane; location < params.stock_width; location += WIDTH) {
++        stock_indices[location] = min(params.pools, first + location);
++    }
++    workgroupBarrier();
++    for (var run = 2u; run <= params.stock_width; run <<= 1u) {
++        for (var span = run >> 1u; span > 0u; span >>= 1u) {
++            for (var a = lane; a < params.stock_width; a += WIDTH) {
++                let b = a ^ span;
++                if (b > a) {
++                    let a_idx = stock_indices[a];
++                    let b_idx = stock_indices[b];
++                    if (stock_bitonic_swap(source, a_idx, b_idx, (a & run) == 0u)) {
++                        stock_indices[a] = b_idx;
++                        stock_indices[b] = a_idx;
++                    }
++                }
++            }
++            workgroupBarrier();
++        }
++    }
++}
++#endif
+ 
+ @compute @workgroup_size(WIDTH)
+ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
+@@ -203,6 +252,9 @@
+         stride *= 2u;
+     }
+     if (lane == 0u) {
++#ifdef QSA_RADIX_STOCK_TIES
++        group_total = group_scan[WIDTH - 1u];
++#endif
+         group_scan[WIDTH - 1u] = vec2<u32>(0u);
+     }
+     workgroupBarrier();
+@@ -217,7 +269,34 @@
+         workgroupBarrier();
+     }
+ 
++#ifdef QSA_RADIX_STOCK_TIES
++    let earlier = tile_prefixes[tile_index(row, tile)];
++    if (lane == 0u) {
++        split_start = 0xffffffffu;
++        // Zero is the radix key for invisible scores. Their tie order cannot
++        // change the attention mask. Exact boundaries need no local sort.
++        if (state.prefix != 0u && earlier.y < state.remaining && state.remaining < earlier.y + group_total.y) {
++            let tile_ties_needed = state.remaining - earlier.y;
++            for (var start = 0u; start < TILE; start += params.stock_width) {
++                let before = prefix_at(start);
++                let after = prefix_at(start + params.stock_width);
++                if (tile_ties_needed <= after.y) {
++                    if (tile_ties_needed < after.y) {
++                        split_start = tile * TILE + start;
++                        split_above = after.x - before.x;
++                        split_ties_before = earlier.y + before.y;
++                    }
++                    break;
++                }
++            }
++        }
++    }
++    let first = workgroupUniformLoad(&split_start);
++
++    var offsets = earlier + group_scan[lane];
++#else
+     var offsets = tile_prefixes[tile_index(row, tile)] + group_scan[lane];
++#endif
+     let output = params.result_offset + row * params.picks;
+     let tie_base = params.picks - state.remaining;
+     for (var item = 0u; item < ITEMS_PER_LANE; item += 1u) {
+@@ -226,11 +305,25 @@
+             result[output + offsets.x] = id;
+             offsets.x += 1u;
+         } else if (classes[item] == 2u) {
++#ifdef QSA_RADIX_STOCK_TIES
++            if (offsets.y < state.remaining && (id < first || id - first >= params.stock_width)) {
++#else
+             if (offsets.y < state.remaining) {
++#endif
+                 result[output + tie_base + offsets.y] = id;
+             }
+             offsets.y += 1u;
+         }
+     }
+-}
+-#endif
++#ifdef QSA_RADIX_STOCK_TIES
++    if (first != 0xffffffffu) {
++        sort_boundary_tile(lane, source, first);
++        let count = state.remaining - split_ties_before;
++        let start = output + tie_base + split_ties_before;
++        for (var id = lane; id < count; id += WIDTH) {
++            result[start + id] = stock_indices[split_above + id];
++        }
++    }
++#endif
++}
++#endif
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/qsa_ranked_dispatch.wgsl
+@@ -0,0 +1,44 @@
++struct Params {
++    pools: u32,
++    score_offset: u32,
++    ranked_stages: u32,
++    total_stages: u32,
++    grid_x: array<vec4<u32>, 4>,
++};
++
++@group(0) @binding(0) var<storage, read> scores: array<u32>;
++@group(0) @binding(1) var<storage, read_write> indirect: array<u32>;
++@group(0) @binding(2) var<uniform> params: Params;
++
++var<workgroup> must_use_stock: atomic<u32>;
++
++@compute @workgroup_size(128)
++fn main(@builtin(local_invocation_index) lane: u32) {
++    if (lane == 0u) {
++        atomicStore(&must_use_stock, 0u);
++    }
++    workgroupBarrier();
++
++    var has_special = false;
++    for (var id = lane; id < params.pools; id += 128u) {
++        let magnitude = scores[params.score_offset + id] & 0x7fffffffu;
++        let nan = magnitude > 0x7f800000u;
++        let subnormal = magnitude != 0u && magnitude < 0x00800000u;
++        if (nan || subnormal) {
++            has_special = true;
++        }
++    }
++    if (has_special) {
++        atomicOr(&must_use_stock, 1u);
++    }
++    workgroupBarrier();
++
++    if (lane < params.total_stages) {
++        let stock = atomicLoad(&must_use_stock) != 0u;
++        let launches = (lane >= params.ranked_stages) == stock;
++        let offset = lane * 3u;
++        indirect[offset] = select(0u, params.grid_x[lane / 4u][lane % 4u], launches);
++        indirect[offset + 1u] = 1u;
++        indirect[offset + 2u] = 1u;
++    }
++}

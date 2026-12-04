@@ -82,7 +82,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
     'ggml-webgpu-qsa-ranked-shaders.hpp': edited({
       names: [
         'lightning_indexer_qsa.wgsl', 'lightning_indexer_qsa_subgroup8.wgsl', 'qsa_radix_topk.wgsl',
-        'top_k_mask_qsa_fill.wgsl', 'top_k_mask_qsa_scatter.wgsl',
+        'top_k_mask_qsa_fill.wgsl', 'top_k_mask_qsa_scatter.wgsl', 'qsa_ranked_dispatch.wgsl',
       ],
     }),
     'ggml-webgpu-moe-sum-shaders.hpp': edited({ names: ['moe_expert_sum.wgsl'] }),
@@ -330,6 +330,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         if (webgpu) {
           patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaRankedPlacement }));
           patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaDirectIndexerOrder }));
+          patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaStockTiesMaskOnly }));
         }
       }
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.chat }));

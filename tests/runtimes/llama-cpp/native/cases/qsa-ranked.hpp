@@ -51,7 +51,7 @@ static void admission() {
     }
 }
 
-static void export_subgroup_indexers(const std::filesystem::path & output) {
+static void export_shaders(const std::filesystem::path & output) {
     auto ctx = recording_context();
     for (bool direct : {false, true}) {
         bool created = false;
@@ -60,6 +60,207 @@ static void export_subgroup_indexers(const std::filesystem::path & output) {
         std::ofstream shader(output / (pipeline.name + ".wgsl"));
         BICORE_CHECK(bool(shader << pipeline.pipeline.Get()->code));
     }
+    using Kind = ggml_webgpu_qsa_radix_stage;
+    for (const auto stage : {Kind::histogram, Kind::cutoff, Kind::scatter, Kind::scatter_stock_ties, Kind::classify}) {
+        bool created = false;
+        const auto pipeline = ctx->shader_lib->get_qsa_radix_topk_pipeline(stage, created);
+        BICORE_CHECK(created && pipeline.pipeline);
+        std::ofstream shader(output / (pipeline.name + ".wgsl"));
+        BICORE_CHECK(bool(shader << pipeline.pipeline.Get()->code));
+    }
+}
+
+enum class StockTies {
+    eligible,
+    special_scores,
+    max_dispatches,
+    max_dispatches_no_room,
+    missing_mask,
+    output,
+    callback_slice,
+    other_reader,
+    raw_view,
+    arena,
+    profile_budget,
+    reject_args,
+    refresh,
+    cold_reader,
+    long_decode
+};
+
+static void stock_ties(StockTies test) {
+    const bool max_dispatches = test == StockTies::max_dispatches || test == StockTies::max_dispatches_no_room;
+    const bool routed =
+        test == StockTies::eligible || test == StockTies::special_scores || test == StockTies::max_dispatches;
+    const bool legacy_radix = test == StockTies::long_decode;
+    auto ctx = recording_context();
+    auto & limits = ctx->global_ctx->capabilities.limits;
+    limits.maxBufferSize = limits.maxStorageBufferBindingSize = 20 * 1024 * 1024;
+    limits.minStorageBufferOffsetAlignment = limits.minUniformBufferOffsetAlignment = 256;
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = max_dispatches ? 128 : 256;
+    limits.maxComputeWorkgroupsPerDimension = 65535;
+    limits.maxStorageBuffersPerShaderStage = 6;
+    limits.maxUniformBuffersPerShaderStage = 1;
+    limits.maxUniformBufferBindingSize = WEBGPU_PARAMS_BUF_SIZE_BYTES;
+    limits.maxBindingsPerBindGroup = 7;
+    limits.maxComputeWorkgroupStorageSize = 8192;
+    ctx->param_arena.init(ctx->global_ctx->device, WEBGPU_PARAMS_BUF_SIZE_BYTES, 48, 256);
+    if (test == StockTies::arena) {
+        ctx->param_arena.next_slot = ctx->param_arena.slot_count - 10;
+    } else if (max_dispatches) {
+        ctx->param_arena.next_slot = ctx->param_arena.slot_count - (routed ? 17 : 16);
+    }
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    if (test == StockTies::profile_budget) {
+        ctx->profile_timestamp_query_count = WEBGPU_MAX_PROFILE_QUERY_COUNT - 24;
+    }
+#endif
+
+    ggml_backend_webgpu_device_context dev_ctx{ctx->global_ctx, "QSA", "ranked stock tie test"};
+    ggml_backend_device device{};
+    device.context = &dev_ctx;
+    ggml_backend_buffer_type type{};
+    type.device = &device;
+    type.iface.get_alloc_size = ggml_backend_webgpu_buffer_type_get_alloc_size;
+    ggml_backend_webgpu_buffer_context storage{wgpu::Buffer::Acquire(new WGPUBufferImpl), "QSA", ctx->global_ctx};
+    ggml_backend_buffer allocation{};
+    allocation.context = &storage;
+    allocation.buft = &type;
+    allocation.iface.get_base = ggml_backend_webgpu_buffer_get_base;
+
+    const uint32_t pools = legacy_radix ? 8256 : max_dispatches ? 8128 : 4160;
+    std::unique_ptr<ggml_context, decltype(&ggml_free)> memory(ggml_init({32 * 1024, nullptr, true}), ggml_free);
+    auto * scores = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, pools, 1);
+    auto * rank = ggml_top_k(memory.get(), scores, 512);
+    rank->flags |= GGML_TENSOR_FLAG_COMPUTE;
+    rank->op_params[1] = webgpu_qsa_radix_topk::marker;
+    rank->op_params[2] = test == StockTies::missing_mask ? 0 : 1;
+    if (test == StockTies::output) {
+        ggml_set_output(rank);
+    }
+    auto * keep = ggml_new_tensor_1d(memory.get(), GGML_TYPE_F16, 4 * pools);
+    auto * blocks = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, 4, pools);
+    auto * tail = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, 3, 1);
+    auto * mask = ggml_top_k_mask(memory.get(), keep, rank, scores, blocks, tail);
+    mask->op_params[0] = 1;
+    auto * full = ggml_new_graph_custom(memory.get(), 64, false);
+    ggml_build_forward_expand(full, mask);
+    BICORE_CHECK(full->n_nodes == 2 && full->nodes[0] == rank && full->nodes[1] == mask);
+    if (test == StockTies::other_reader) {
+        ggml_build_forward_expand(full, ggml_dup(memory.get(), rank));
+    }
+    if (test == StockTies::raw_view) {
+        auto * view = ggml_view_tensor(memory.get(), rank);
+        view->op = GGML_OP_NONE;
+        view->src[0] = nullptr;
+        ggml_build_forward_expand(full, ggml_dup(memory.get(), view));
+    }
+    ggml_tensor * late_reader = nullptr;
+    if (test == StockTies::cold_reader) {
+        late_reader = ggml_dup(memory.get(), ggml_new_tensor_1d(memory.get(), GGML_TYPE_I32, 512));
+        ggml_build_forward_expand(full, late_reader);
+    }
+    const auto base = reinterpret_cast<uintptr_t>(webgpu_ptr_base);
+    const uint64_t score_offset = 68;
+    const auto rank_offset = GGML_PAD(score_offset + ggml_nbytes(scores), 256) + 52;
+    allocation.size = rank_offset + ggml_backend_buffer_get_alloc_size(&allocation, rank);
+    storage.buffer.Get()->logical_size = allocation.size;
+    storage.buffer.Get()->usage = WGPUBufferUsage_Storage;
+    scores->data = reinterpret_cast<void *>(base + score_offset);
+    rank->data = reinterpret_cast<void *>(base + rank_offset);
+    scores->buffer = rank->buffer = &allocation;
+    auto graph = ggml_graph_view(full, 0, test == StockTies::callback_slice ? 1 : 2);
+    webgpu_fusion_view_sources views(graph);
+
+    if (test == StockTies::reject_args) {
+        resources.buffer_error = [](uint64_t size) {
+            return size == ggml_webgpu_qsa_ranked_args_bytes ? WGPUErrorType_Validation : WGPUErrorType_NoError;
+        };
+    }
+    if (test == StockTies::refresh) {
+        on_wait_once = [&] { rank->op_params[2] = 0; };
+    } else if (late_reader) {
+        on_wait_once = [&] { late_reader->src[0] = rank; };
+    }
+    commands = {};
+    ctx->bind_group_cache.begin_graph(0);
+#ifndef GGML_WEBGPU_GPU_PROFILE
+    ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
+#endif
+    int used = 1;
+    auto result = ggml_webgpu_encode(ctx, &graph, 0, views, used);
+#ifndef GGML_WEBGPU_GPU_PROFILE
+    ctx->active_compute_pass.End();
+    ctx->active_compute_pass = nullptr;
+#endif
+    resources.buffer_error = {};
+    BICORE_CHECK(result && used == 1 && !on_wait_once);
+    ctx->bind_group_cache.end_graph();
+    const auto & slots = ctx->bind_group_cache.slots;
+    const auto & first = slots.front();
+    const auto label = first.pipeline.Get()->name;
+    if (routed) {
+        BICORE_CHECK(label == "qsa_radix_topk_classify");
+        const uint32_t total = max_dispatches ? 16 : 15;
+        BICORE_CHECK(result->num_kernels == 1 + total && ctx->param_arena.next_slot <= ctx->param_arena.slot_count);
+        BICORE_CHECK(slots[9].pipeline.Get()->name == "qsa_radix_topk_scatter_stock_ties");
+        BICORE_CHECK(slots[10].pipeline.Get()->name == "argsort_order1");
+        const auto params =
+            max_dispatches
+                ? std::array<uint32_t, 20>{8128, 17, 9, 16, 8, 1, 8, 1, 8, 1, 8, 1, 8, 64, 32, 16, 8, 4, 2, 1}
+                : std::array<uint32_t, 20>{4160, 17, 9, 15, 5, 1, 5, 1, 5, 1, 5, 1, 5, 17, 9, 5, 3, 2, 1, 0};
+        const auto & args = first.bindings[1];
+        BICORE_CHECK(args.size == ggml_webgpu_qsa_ranked_args_bytes);
+        const auto args_buffer = args.buffer.Get();
+        const bool stock = test == StockTies::special_scores;
+        commands.on_direct_dispatch = [&, args_buffer](const WGPUBindGroupImpl & group) {
+            BICORE_CHECK(group.bindings[1].buffer == args_buffer);
+            const auto & uniform = group.bindings.back();
+            BICORE_CHECK(std::memcmp(uniform.buffer->bytes.data() + uniform.offset, params.data(), sizeof(params)) ==
+                         0);
+            // Emulate the classifier in the recorder. Suppressing a dispatch keeps
+            // the same argument offsets, including the inactive stock stages.
+            std::array<uint32_t, 48> dispatched{};
+            for (size_t i = 0; i < total; ++i) {
+                dispatched[3 * i] = (i >= 9) == stock ? params[4 + i] : 0;
+                dispatched[3 * i + 1] = dispatched[3 * i + 2] = 1;
+            }
+            std::memcpy(args_buffer->bytes.data(), dispatched.data(), sizeof(dispatched));
+        };
+        ctx->param_arena.flush(ctx->global_ctx->queue);
+        const auto finished = ctx->active_command_encoder.Finish();
+        ctx->global_ctx->queue.Submit(1, &finished);
+        drain_queue(ctx->global_ctx->queue.Get());
+        commands.on_direct_dispatch = {};
+        BICORE_CHECK(commands.indirect_grids.size() == total);
+        for (size_t i = 0; i < commands.indirect_grids.size(); ++i) {
+            BICORE_CHECK(commands.indirect_grids[i][0] == ((i >= 9) == stock ? params[4 + i] : 0));
+        }
+    } else {
+        BICORE_CHECK(label == (legacy_radix ? "qsa_radix_topk_histogram" : "argsort_order1"));
+        BICORE_CHECK(result->num_kernels == (legacy_radix ? 9 : max_dispatches ? 7 : 6));
+        ctx->param_arena.flush(ctx->global_ctx->queue);
+        const auto finished = ctx->active_command_encoder.Finish();
+        ctx->global_ctx->queue.Submit(1, &finished);
+        drain_queue(ctx->global_ctx->queue.Get());
+        BICORE_CHECK(commands.indirect_grids.empty());
+    }
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    BICORE_CHECK(commands.timestamp_pairs.size() == result->num_kernels);
+#endif
+}
+
+static void stock_ties_all() {
+    for (const auto test :
+         {StockTies::eligible, StockTies::special_scores, StockTies::max_dispatches, StockTies::max_dispatches_no_room,
+          StockTies::missing_mask, StockTies::output, StockTies::callback_slice, StockTies::other_reader,
+          StockTies::raw_view, StockTies::arena, StockTies::reject_args, StockTies::refresh, StockTies::cold_reader,
+          StockTies::long_decode}) {
+        stock_ties(test);
+    }
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    stock_ties(StockTies::profile_budget);
+#endif
 }
 
 } // namespace qsa_ranked_cases

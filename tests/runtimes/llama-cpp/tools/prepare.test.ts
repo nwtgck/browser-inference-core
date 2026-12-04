@@ -25,6 +25,7 @@ test('concrete normal/profile recipes preserve order and isolate dedicated templ
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-indexed-iq3-xxs-selected-code.patch')?.target, 'iq3s');
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-aligned-word-load.patch')?.target, 'word-template');
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-gdn-cache-inplace.patch')?.target, 'llama-webgpu');
+    assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-qsa-stock-ties.patch')?.target, 'llama-webgpu');
   }
   assert.equal(normal.some(patch => patch.file.endsWith('-profile.patch')), false);
   assert.ok(profile.some(patch => patch.file === 'ggml-webgpu-q8-diagnostic.patch'));
@@ -74,6 +75,8 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     ['iq3s_coacc.wgsl', 'ggml-webgpu-iq3s-coacc-shaders.hpp'],
     ['mul_mat_id_group.wgsl', 'ggml-webgpu-mul-mat-id-group-shaders.hpp'],
     ['mul_mat_id_group_decls.tmpl', 'ggml-webgpu-mul-mat-id-group-shaders.hpp'],
+    ['qsa_radix_topk.wgsl', 'ggml-webgpu-qsa-ranked-shaders.hpp'],
+    ['qsa_ranked_dispatch.wgsl', 'ggml-webgpu-qsa-ranked-shaders.hpp'],
   ] as const) {
     const prepared = receipt.outputs[`ggml/src/ggml-webgpu/wgsl-shaders/${name}`];
     assert.ok(prepared);

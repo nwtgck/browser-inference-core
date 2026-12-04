@@ -691,8 +691,10 @@ equivalent leaf check.
 - **Patches:** `ggml-webgpu-qsa-ranked.patch`,
   `ggml-webgpu-qsa-ranked-subgroup8.patch`, `ggml-webgpu-qsa-radix-topk.patch`,
   `qwen4exp-ranked-qsa-webgpu-placement.patch`,
-  `ggml-webgpu-qsa-direct-indexer.patch`, and
-  `qwen4exp-qsa-direct-indexer-order.patch`.
+  `ggml-webgpu-qsa-direct-indexer.patch`,
+  `qwen4exp-qsa-direct-indexer-order.patch`,
+  `ggml-webgpu-qsa-stock-ties.patch` and
+  `qwen4exp-qsa-stock-ties-mask-only.patch`.
 - **Accepted scope:** score ranked pools and build the attention mask on the
   WebGPU device that holds the pooled key cache. The graph admits the actual
   batch layout and device limits. When just the mask is unsupported, retain
@@ -722,11 +724,22 @@ equivalent leaf check.
   existing TOP_K reservation. The sort path remains available when limits or
   optional pipeline compilation require it. Other TOP_K users retain their
   existing output behavior.
+- **Intermediate decode:** one token at 4096–8191 pools can use the cutoff
+  selector when the adjacent marked fused mask in the active slice is the
+  rank's only reader. The cutoff replays
+  the original bitonic comparisons only for the stock tile containing a
+  partially selected visible tie. NaNs and subnormals select the complete
+  original sort plan on the device. A scoped 192-byte indirect dispatch
+  buffer is cached per provider. The rank tensor reservation is unchanged.
+  Missing resources, unsupported limits or insufficient batch slots select
+  the original sort.
 - **Validation / limits:** compare scheduler placement and buffer admission at
   generation and prefill shapes, and exercise both mask types with invisible
-  candidates and tail cells. A tie at the selection threshold can keep a
-  different equally scored pool. Timing from a recorded graph or software
-  WebGPU does not establish physical-device throughput.
+  candidates and tail cells. Other accepted radix shapes can keep a different
+  equally scored pool at the selection threshold. The intermediate decode
+  path preserves the original visible selection and tests both active and
+  inactive dispatch grids. Timing from a recorded graph or software WebGPU does
+  not establish physical-device throughput.
 - **Removal condition:** equivalent upstream WebGPU scoring and mask placement,
   or a change to the indexer contract that invalidates the current specialization.
 
