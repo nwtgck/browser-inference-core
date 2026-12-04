@@ -2261,6 +2261,19 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-indexed-q5-q6-m64-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Pair packed K64 weight loads and use 64 output rows for full indexed expert down projections.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_q4_k_m64.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_q5_q6_m64.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_k64_m64_loop.tmpl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-q8-wide-projection-prefill.patch',
     target: 'llama-webgpu',
     reason: 'Reuse the 64-row paired-half prefill tile for a wide Q8 projection.',

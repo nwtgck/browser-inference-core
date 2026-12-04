@@ -217,7 +217,7 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
                  (((iq2 || iq3) && tokens == 128) || short_iq2_rows));
     if (tokens == 1) {
         const bool independent = subgroups && (shape.type != GGML_TYPE_IQ1_M || fixed_subgroup_width != 0) &&
-            (shape.experts != 256 || caps.max_subgroup_size == 32);
+                                 (shape.experts != 256 || caps.max_subgroup_size == 32);
         const uint32_t independent_width = independent ? caps.max_subgroup_size : 0;
         if (independent_width) {
             BICORE_CHECK(shader.name.find("_independent_sg" + std::to_string(independent_width) + "_wg128") !=
@@ -245,6 +245,44 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
         BICORE_CHECK(main_dispatch.x == 3432);
     } else if (shape.type == GGML_TYPE_Q4_K && tokens == 128) {
         BICORE_CHECK(shader.name.find("_tk64_paired_split_weights") != std::string::npos);
+    } else if (shape.type == GGML_TYPE_Q5_K || shape.type == GGML_TYPE_Q6_K) {
+        const bool transposed =
+            shape.k == 512 && tokens == 128 && workgroup_storage >= 12560 && shape.accumulator == GGML_PREC_UNDEFINED;
+        BICORE_CHECK((shader.name.find("_m64_transposed") != std::string::npos) == transposed);
+        const uint32_t tiles = ggml_webgpu_mul_mat_id_max_tiles(output);
+        const uint32_t groups = tiles * shape.m / (transposed ? 64 : 32);
+        BICORE_CHECK(main_dispatch.x == groups && main_dispatch.y == 1 && main_dispatch.z == 1);
+        if (shape.k == 512) {
+            const auto split_pipeline = main_dispatch.pipeline;
+            limits.maxStorageBufferBindingSize = plan->total();
+            BICORE_CHECK(ggml_backend_dev_supports_op(&gpu.device, output));
+            commands = {};
+            BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
+            ggml_backend_synchronize(&gpu.backend);
+            BICORE_CHECK(commands.dispatches.size() == 2);
+            const auto & unsplit_dispatch = commands.dispatches.back();
+            BICORE_CHECK(unsplit_dispatch.pipeline != split_pipeline && !unsplit_dispatch.arguments);
+            BICORE_CHECK(unsplit_dispatch.x == groups && unsplit_dispatch.y == 1 && unsplit_dispatch.z == 1);
+            const auto & unsplit = gpu.context->bind_group_cache.slots[1];
+            BICORE_CHECK(unsplit.bindings.size() == 6 && unsplit.bindings.front().offset == alignment &&
+                         unsplit.bindings.front().size == plan->total());
+            const auto & name = unsplit.pipeline.Get()->name;
+            BICORE_CHECK(name.find("_split_weights") == std::string::npos);
+            BICORE_CHECK((name.find("_m64_transposed") != std::string::npos) == transposed);
+            if (transposed) {
+                BICORE_CHECK(ggml_prec_set_acc(output, GGML_PREC_F32));
+                limits.maxStorageBufferBindingSize = binding_cap;
+                BICORE_CHECK(!ggml_backend_dev_supports_op(&gpu.device, output));
+                limits.maxStorageBufferBindingSize = plan->total();
+                BICORE_CHECK(ggml_backend_dev_supports_op(&gpu.device, output));
+                commands = {};
+                BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
+                ggml_backend_synchronize(&gpu.backend);
+                BICORE_CHECK(commands.dispatches.size() == 2 && commands.dispatches.back().x == tiles * shape.m / 32);
+                BICORE_CHECK(gpu.context->bind_group_cache.slots[1].pipeline.Get()->name.find("_m64_transposed") ==
+                             std::string::npos);
+            }
+        }
     } else if (shape.type == GGML_TYPE_IQ4_NL || shape.type == GGML_TYPE_NVFP4 || shape.type == GGML_TYPE_IQ1_M) {
         BICORE_CHECK(shader.name.find(workgroup_storage == 16384 ? "_tm10" : "_tm16") != std::string::npos);
         if (shape.type == GGML_TYPE_NVFP4) {
@@ -264,6 +302,11 @@ static void all() {
         check_encoded(shape, 1, true, false, 32768, storage_cap, 16);
         check_encoded(shape, 1, false);
         check_encoded(shape, 128);
+    }
+    for (const auto & shape : {q5_k_down, q6_k_down}) {
+        check_encoded(shape, 127);
+        check_encoded(shape, 128, true, false, 12559, storage_cap, 32);
+        check_encoded(shape, 128, true, false, 12560, storage_cap, 32);
     }
     check_encoded(q4_gate, 1, false);
     check_encoded(mxfp4, 1, false);

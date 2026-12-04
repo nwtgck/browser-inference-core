@@ -697,8 +697,9 @@ commit with different bytes or invent a future artifact identity.
 ## WebGPU placement and tiling for 256-expert projections
 
 - **Patches:** `ggml-webgpu-indexed-256-expert-placement.patch`,
-  `ggml-webgpu-indexed-256-expert-subgroups.patch`, and
-  `ggml-webgpu-indexed-q4-k-m64-prefill.patch`.
+  `ggml-webgpu-indexed-256-expert-subgroups.patch`,
+  `ggml-webgpu-indexed-q4-k-m64-prefill.patch`, and
+  `ggml-webgpu-indexed-q5-q6-m64-prefill.patch`.
 - **Placement:** allow the existing disjoint weight bindings for eligible
   K2048/M512 IQ4_XS, Q4_K and Q5_K and K512/M2048 Q4_K, Q5_K and Q6_K banks.
   A device with a 128 MiB storage binding limit can bind the original
@@ -712,14 +713,17 @@ commit with different bytes or invent a future artifact identity.
   group 64 output rows with transposed half staging. The tile requires 12,560
   bytes of workgroup storage and aligned activations. It uses the existing
   route gather and adds no device buffers. The lower bound includes measured
-  short prefill batches. Smaller and larger batches and split weights keep
-  their existing dispatch.
+  short prefill batches. The 64-row tile also covers 128-token Q5_K and Q6_K
+  down projections with one or two ranges, using the original packed blocks
+  and the same half-precision accumulation order. Other batches, explicit
+  precision modes and split Q4_K retain their existing dispatch.
 - **Validation:** both providers exercise checked loader admission, binding
   offsets, independent and cooperative dispatch, the Q4_K tile geometry and
   fallback. Software WebGPU compares all six expert bank layouts with
   independent references. Tests of the 64-row tile cover both prefill bounds,
   full E256/T128 output parity and single-range timing comparisons at 61, 80
-  and 128 tokens.
+  and 128 tokens. The Q5_K and Q6_K down fixtures also cover two weight
+  bindings at E256/T128, activation alignment and the shared-memory limit.
 - **Removal condition:** upstream handles the same weight ranges and tiles with
   equivalent placement, numerical behavior, and performance.
 

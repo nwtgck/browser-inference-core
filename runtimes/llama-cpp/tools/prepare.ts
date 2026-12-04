@@ -101,7 +101,9 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
     'ggml-webgpu-q4-geglu-shaders.hpp': edited({ names: ['q4_geglu.wgsl'] }),
     'ggml-webgpu-q4-prefill-geglu-shaders.hpp': edited({ names: ['q4_prefill_geglu.wgsl'] }),
     'ggml-webgpu-mul-mat-id-gather-logical32-shaders.hpp': edited({ names: ['mul_mat_id_gather_logical32.wgsl'] }),
-    'ggml-webgpu-indexed-q4-k-m64-shaders.hpp': edited({ names: ['mul_mat_id_q4_k_m64.wgsl'] }),
+    'ggml-webgpu-indexed-q4-k-m64-shaders.hpp': edited({
+      names: ['mul_mat_id_q4_k_m64.wgsl', 'mul_mat_id_q5_q6_m64.wgsl', 'mul_mat_id_k64_m64_loop.tmpl'],
+    }),
     'ggml-webgpu-q8-subgroup-shaders.hpp': { ...common, ...edited({ names: ['mul_mat_vec_acc.tmpl', 'q8_subgroup_matvec.wgsl'] }) },
     'ggml-webgpu-iq3s-id-subgroup-shaders.hpp': { ...common, ...edited({ names: ['iq3s_id_subgroup.wgsl'] }), 'mul_mat_vec_acc.tmpl': join(iq3s, shaderBase, 'mul_mat_vec_acc.tmpl') },
     'ggml-webgpu-mul-mat-id-group-shaders.hpp': {
