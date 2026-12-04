@@ -3410,6 +3410,26 @@ transpose with equivalent precision and dispatch behavior.
   when upstream vector attention skips fully masked tiles with equivalent
   layout and arithmetic guarantees.
 
+## Two query heads per vector Flash Attention workgroup
+
+- **Patch** `ggml-webgpu-vector-attention-head-pair.patch` against llama.cpp
+  b12973. Applies in normal and GPU profile builds.
+- **Scope** Single-query, single-batch D256 attention with 16 F32 query heads,
+  two direct F16 KV heads, F32 output and one shared F16 mask. Require at least
+  16,384 KV rows, 32-row tiles, a fixed 16- or 32-lane subgroup, and no sinks,
+  ALiBi, softcap or indexed bias.
+- **Contract** Reuse the lane's direct K/V values for the two adjacent query
+  heads. Keep independent score, softmax and output accumulators in the
+  existing arithmetic and storage order. Split workgroups are halved, and
+  the classifier, reducer, scratch layout, bindings and uniforms are reused.
+  The 5,520-byte workgroup budget covers both Q/O rows and score rows, the mask,
+  the declared direct-path scale cache, and a 16-byte allowance for the bitset.
+- **Validation and removal** The native provider checks the dispatch and
+  buffer contracts in both modes. Software WebGPU replay compares split and
+  final output for SG16 with sparse and fully masked rows. Physical SG32
+  and model-wide performance remain unverified. Remove when upstream reuses
+  direct KV loads with equivalent layout and arithmetic.
+
 ## Q8_0 matvec sigmoid gate
 
 - **Patch** `ggml-webgpu-q8-sigmoid-mul.patch` against llama.cpp `c212d25ad`.
