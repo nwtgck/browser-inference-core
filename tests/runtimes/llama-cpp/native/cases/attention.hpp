@@ -268,6 +268,17 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
         std::vector<Region> buffers;
         std::vector<uint32_t> params;
     };
+    const auto suffix = "_head_pair_sg" + std::to_string(subgroup);
+    const auto save = [&](const char * suffix_name, const Dispatch & item) {
+        if (output.empty()) { return; }
+        const std::string stem = "vec-head-pair-sg" + std::to_string(subgroup);
+        std::ofstream shader_file(output / (stem + suffix_name + ".wgsl"));
+        std::ofstream params_file(output / (stem + suffix_name + ".params"), std::ios::binary);
+        shader_file << item.pipeline.Get()->code;
+        params_file.write(reinterpret_cast<const char *>(item.params.data()),
+                          item.params.size() * sizeof(uint32_t));
+        BICORE_CHECK(bool(shader_file) && bool(params_file));
+    };
     auto encode = [&](bool paired, bool cold = false) {
         auto generation = ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed);
         ctx->bind_group_cache.begin_graph(generation);
@@ -324,12 +335,21 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     limits.maxComputeWorkgroupStorageSize = shared_bytes;
     const auto pushes_before = pushes;
     if (reject) {
+        const bool reject_masked_dot = subgroup == 16u;
         inject = WGPUErrorType_Validation;
-        const auto fallback = encode(false, true);
-        BICORE_CHECK(inject == WGPUErrorType_NoError && pushes == pushes_before + 3);
-        BICORE_CHECK(fallback[1].pipeline.Get() == stock[1].pipeline.Get());
-        BICORE_CHECK(fallback[1].buffers == stock[1].buffers && fallback[1].params == stock[1].params);
-        BICORE_CHECK(encode(false)[1].pipeline.Get() == stock[1].pipeline.Get() && pushes == pushes_before + 3);
+        const auto fallback = encode(reject_masked_dot, true);
+        const auto pushes_after = pushes_before + (reject_masked_dot ? 6 : 3);
+        BICORE_CHECK(inject == WGPUErrorType_NoError && pushes == pushes_after);
+        if (reject_masked_dot) {
+            BICORE_CHECK(fallback[1].pipeline.Get()->name.ends_with(suffix));
+            save("-main", fallback[1]);
+        } else {
+            BICORE_CHECK(fallback[1].pipeline.Get() == stock[1].pipeline.Get());
+        }
+        for (size_t i = 0; i < stock.size(); ++i) {
+            BICORE_CHECK(fallback[i].buffers == stock[i].buffers && fallback[i].params == stock[i].params);
+        }
+        BICORE_CHECK(encode(reject_masked_dot)[1].pipeline.Get() == fallback[1].pipeline.Get() && pushes == pushes_after);
         return;
     }
     auto moved_q = *q;
@@ -340,8 +360,7 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     BICORE_CHECK(moved[1].params[0] == stock[1].params[0] + 4);
     dst->src[0] = q;
     const auto paired = encode(true);
-    const auto suffix = "_head_pair_sg" + std::to_string(subgroup);
-    BICORE_CHECK(paired[1].pipeline.Get()->name.ends_with(suffix) &&
+    BICORE_CHECK(paired[1].pipeline.Get()->name.ends_with(suffix + (subgroup == 16u ? "_masked_dot" : "")) &&
                  stock[1].pipeline.Get() != paired[1].pipeline.Get());
     BICORE_CHECK(paired[0].pipeline.Get() == stock[0].pipeline.Get() &&
                  paired[2].pipeline.Get() == stock[2].pipeline.Get());
@@ -369,9 +388,12 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     head_mask.ne[2] = heads;
     shape.src3 = &head_mask;
     const auto ineligible = [&](bool overlap = false) {
-        bool created = false;
-        const auto selected = ctx->shader_lib->get_flash_attn_vec_head_pair_pipeline(shape, overlap, created);
-        BICORE_CHECK(!selected.pipeline && !created && pushes == pushes_before + 3);
+        for (const bool prefer_masked_dot : {false, true}) {
+            bool created = false;
+            const auto selected = ctx->shader_lib->get_flash_attn_vec_head_pair_pipeline(shape, overlap, created,
+                                                                                       prefer_masked_dot);
+            BICORE_CHECK(!selected.pipeline && !created && pushes == pushes_before + 3);
+        }
     };
     ineligible();
     shape = op.shader_lib_ctx;
@@ -397,20 +419,9 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     shape.src3 = &short_mask;
     ineligible();
 
-    if (!output.empty()) {
-        const std::string stem = "vec-head-pair-sg" + std::to_string(subgroup);
-        const auto save = [&](const char * suffix_name, const Dispatch & item) {
-            std::ofstream shader_file(output / (stem + suffix_name + ".wgsl"));
-            std::ofstream params_file(output / (stem + suffix_name + ".params"), std::ios::binary);
-            shader_file << item.pipeline.Get()->code;
-            params_file.write(reinterpret_cast<const char *>(item.params.data()),
-                              item.params.size() * sizeof(uint32_t));
-            BICORE_CHECK(bool(shader_file) && bool(params_file));
-        };
-        save("-stock", stock[1]);
-        save("-main", paired[1]);
-        save("-reduce", paired[2]);
-    }
+    save("-stock", stock[1]);
+    save(subgroup == 16u ? "-masked-dot" : "-main", paired[1]);
+    save("-reduce", paired[2]);
 
 #ifdef GGML_WEBGPU_GPU_PROFILE
     if (subgroup == 32) {
@@ -1098,6 +1109,7 @@ static void all(const std::filesystem::path & output) {
     vector_head_pair_dispatch(output, 16);
     vector_head_pair_dispatch(output, 32);
     vector_head_pair_dispatch(output, 16, true);
+    vector_head_pair_dispatch(output, 32, true);
     vector_qk_pair_factory(output);
     vector_qk_pair_dispatch(output, 1280, true);
     vector_qk_pair_dispatch(output, 1536, false);

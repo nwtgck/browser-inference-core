@@ -2451,6 +2451,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-vector-attention-masked-dot.patch',
+    target: 'llama-webgpu',
+    reason: 'Omit bounded query-key dot products for exactly masked F16 keys in dense mixed tiles.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-bf16-prefill-wide-columns.patch',
     target: 'llama-webgpu',
     reason: 'Share long BF16 projection weights across two groups of prefill columns and stage complete 128-element K tiles.',
