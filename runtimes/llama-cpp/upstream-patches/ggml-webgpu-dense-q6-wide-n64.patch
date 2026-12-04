@@ -61,15 +61,17 @@
              defines.push_back("PAIRED_PARTIAL_N_TILE");
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -2523,6 +2523,19 @@
+@@ -2523,6 +2523,21 @@
                  !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst);
          }
          const auto & limits = ctx->global_ctx->capabilities.limits;
++        const bool q6_paired_n64_shape = (src0->ne[0] == 2048 && src0->ne[1] == 12288) ||
++                                         (src0->ne[0] == 6144 && src0->ne[1] == 2560);
 +        shader_lib_ctx.supports_q6_paired_n64 =
-+            src0->type == GGML_TYPE_Q6_K &&
-+            src0->ne[0] == 2048 && src0->ne[1] == 12288 && dst->ne[0] == 12288 && dst->ne[1] == 128 &&
++            src0->type == GGML_TYPE_Q6_K && q6_paired_n64_shape &&
++            dst->ne[0] == src0->ne[1] && dst->ne[1] == 128 &&
 +            src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
-+            src1->ne[0] == 2048 && src1->ne[1] == 128 &&
++            src1->ne[0] == src0->ne[0] && src1->ne[1] == 128 &&
 +            ggml_is_matrix(src0) && ggml_is_matrix(src1) && ggml_is_matrix(dst) &&
 +            ggml_is_contiguous(src0) && ggml_is_contiguous(src1) && ggml_is_contiguous(dst) &&
 +            limits.maxComputeInvocationsPerWorkgroup >= 128 && limits.maxComputeWorkgroupSizeX >= 128 &&

@@ -3987,7 +3987,8 @@ when the upstream kernel provides an equivalent column layout.
 - **Patch** `ggml-webgpu-dense-q6-wide-n64.patch` against llama.cpp b12973, in normal
   and GPU profile WebGPU builds.
 - **Scope** Use a 64-row, 64-column tile for contiguous, single-matrix
-  Q6_K K2048/M12288/N128 projections with F32 activation and output.
+  Q6_K K2048/M12288 and K6144/M2560 projections at N128, with F32
+  activation and output.
   The ordinary 32-column tile remains available. The provider requires
   default precision, no external scales or overlapping bindings,
   128 workgroup invocations on the X axis, and 8 KiB of workgroup storage.

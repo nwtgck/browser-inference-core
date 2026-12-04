@@ -618,34 +618,43 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(iq4_xs, 128, 0, false, false, nullptr) == iq4_scalar);
 
     constexpr Shape wide_q6{2048, 12288, GGML_TYPE_Q6_K};
+    constexpr Shape long_k_q6{6144, 2560, GGML_TYPE_Q6_K};
     constexpr Shape wide_q4{2048, 12288, GGML_TYPE_Q4_K};
     limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 128;
     limits.maxComputeWorkgroupStorageSize = 8191;
     const auto q6_stock = run_short(wide_q6, 128, 32, "q6-dense-k2048-m12288-n128-stock");
+    BICORE_CHECK(run(long_k_q6, 128, 210, false, true, "q6-dense-k6144-m2560-n128-stock", Precision::automatic, 32,
+                     false, 32, 32) == q6_stock);
     const auto q4_stock = run_short(wide_q4, 128, 32);
     ++limits.maxComputeWorkgroupStorageSize;
     const auto q6_n64 =
         run(wide_q6, 128, 210, false, true, "q6-dense-k2048-m12288-n128-n64", Precision::automatic, 64, false, 12, 32);
+    BICORE_CHECK(run(long_k_q6, 128, 210, false, true, "q6-dense-k6144-m2560-n128-n64", Precision::automatic, 64, false,
+                     32, 32) == q6_n64);
     BICORE_CHECK(q6_n64 != q6_stock);
     BICORE_CHECK(run_short(wide_q4, 128, 32) == q4_stock);
-    --limits.maxComputeWorkgroupSizeX;
-    BICORE_CHECK(run_short(wide_q6, 128, 32) == q6_stock);
-    ++limits.maxComputeWorkgroupSizeX;
-    --limits.maxComputeInvocationsPerWorkgroup;
-    BICORE_CHECK(run_short(wide_q6, 128, 32) == q6_stock);
-    ++limits.maxComputeInvocationsPerWorkgroup;
-    for (int64_t cols : {61, 84, 127, 129}) {
-        BICORE_CHECK(run_short(wide_q6, cols, 32) == q6_stock);
+    for (const Shape shape : {wide_q6, long_k_q6}) {
+        --limits.maxComputeWorkgroupSizeX;
+        BICORE_CHECK(run_short(shape, 128, 32) == q6_stock);
+        ++limits.maxComputeWorkgroupSizeX;
+        --limits.maxComputeInvocationsPerWorkgroup;
+        BICORE_CHECK(run_short(shape, 128, 32) == q6_stock);
+        ++limits.maxComputeInvocationsPerWorkgroup;
+        for (int64_t cols : {61, 84, 127, 129}) {
+            BICORE_CHECK(run_short(shape, cols, 32) == q6_stock);
+        }
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::input) == q6_stock);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::accumulator) == q6_stock);
+        BICORE_CHECK(run(shape, 128, 0, true, false, nullptr) != q6_n64);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, true) == q6_stock);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) ==
+                     q6_stock);
+        BICORE_CHECK(run_short(shape, 128, 64) == q6_n64);
     }
     BICORE_CHECK(run_short({1792, 12288, GGML_TYPE_Q6_K}, 128, 32) == q6_stock);
     BICORE_CHECK(run_short({2048, 12224, GGML_TYPE_Q6_K}, 128, 32) == q6_stock);
-    BICORE_CHECK(run(wide_q6, 128, 0, false, true, nullptr, Precision::input) == q6_stock);
-    BICORE_CHECK(run(wide_q6, 128, 0, false, true, nullptr, Precision::accumulator) == q6_stock);
-    BICORE_CHECK(run(wide_q6, 128, 0, true, false, nullptr) != q6_n64);
-    BICORE_CHECK(run(wide_q6, 128, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, true) == q6_stock);
-    BICORE_CHECK(run(wide_q6, 128, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) ==
-                 q6_stock);
-    BICORE_CHECK(run_short(wide_q6, 128, 64) == q6_n64);
+    BICORE_CHECK(run_short({5888, 2560, GGML_TYPE_Q6_K}, 128, 32) == q6_stock);
+    BICORE_CHECK(run_short({6144, 2496, GGML_TYPE_Q6_K}, 128, 32) == q6_stock);
 }
 
 static void compact_bf16_matvec(const std::filesystem::path & output) {
