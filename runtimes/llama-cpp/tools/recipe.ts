@@ -2224,8 +2224,11 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-bf16-long-narrow-prefill.patch',
     target: 'llama-webgpu',
-    reason: 'Use the packed K64 tile for eligible long-K BF16 projections with a partial output row tile.',
-    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    reason: 'Use the packed K64 tile with bounded loads for additional long-K BF16 prefill shapes.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl',
+    ],
     modes: ['normal', 'profile'],
   },
   {

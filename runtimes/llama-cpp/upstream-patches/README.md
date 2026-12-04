@@ -719,17 +719,18 @@ equivalent leaf check.
 - **Patches:** `ggml-webgpu-bf16-long-narrow-prefill.patch` and
   `ggml-webgpu-bf16-long-narrow-short-wide-decode.patch`.
 - **Scope:** use the existing packed K64 tile for aligned BF16 K8192/M260
-  with 64 or 128 input columns. Use the paired independent shader on eligible
-  single-token K8192/M260 and K256/M8192 projections with logical subgroup
-  width 16 or 32.
+  with two or three 32-column tiles or exactly 128 input columns. Use the
+  paired independent shader on eligible single-token K8192/M260 and K256/M8192
+  projections with logical subgroup width 16 or 32.
 - **Behavior:** the long decode shape keeps one four-row group per logical
   subgroup, including the final four rows. The short-K shape places multiple
   independent subgroups in each workgroup. Existing alignment, layout and
   resource checks apply. The packed tile keeps the established prefill input
-  staging format, and decode accumulates from BF16 weights in F32. These
+  staging format. The added prefill cases check source rows and columns before
+  loading an edge tile. Decode accumulates from BF16 weights in F32. Both
   routes reuse the original weight storage.
 - **Validation:** both providers check the dispatch and fallback, including
-  the partial M tile, nonzero input offsets, and resource or subgroup limits.
+  partial M and N tiles, nonzero input offsets, and resource or subgroup limits.
   Software WebGPU compares the selected shaders with the previous shader and
   independent numerical references.
 - **Removal condition:** upstream selection covers the tested shapes and layouts

@@ -1,11 +1,65 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+index 7612378..0db5e0f 100644
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -4448,7 +4448,7 @@
-         const bool packed_small_shape = key.small_m_tile == 4 && m == 4 && k == 10240;
+@@ -2030,4 +2030,5 @@ struct ggml_webgpu_mul_mat_pipeline_key {
+     bool      src_overlap;
+     bool      packed_half;
++    bool      packed_guarded_edges;
+     uint32_t  packed_short_columns_per_lane;
+     bool      packed_direct;
+@@ -2042,4 +2043,5 @@ struct ggml_webgpu_mul_mat_pipeline_key {
+                small_m_tile == other.small_m_tile && shared_mode == other.shared_mode &&
+                packed_half == other.packed_half &&
++               packed_guarded_edges == other.packed_guarded_edges &&
+                packed_short_columns_per_lane == other.packed_short_columns_per_lane &&
+                packed_direct == other.packed_direct &&
+@@ -2061,4 +2063,7 @@ struct ggml_webgpu_mul_mat_pipeline_key_hash {
+             ggml_webgpu_hash_combine(seed, key.packed_direct);
+         }
++        if (key.packed_guarded_edges) {
++            ggml_webgpu_hash_combine(seed, key.packed_guarded_edges);
++        }
+         if (key.dense_row_windows) {
+             ggml_webgpu_hash_combine(seed, key.dense_row_windows);
+@@ -4578,5 +4583,9 @@ class ggml_webgpu_shader_lib {
          const bool packed_standard_shape = (k == 4608 && m == 64) || (k == 2304 && m == 128) ||
              (k == 2048 && m == 256) || (k == 2560 && (m == 48 || m == 512)) || (k == 5120 && m == 48);
 -        const bool packed_bf16_shape = (k == 10240 && m == 320) ||
-+        const bool packed_bf16_shape = (k == 10240 && m == 320) || (k == 8192 && m == 260 && (n == 64 || n == 128)) ||
++        constexpr int64_t packed_column_tile = WEBGPU_MUL_MAT_WG_SIZE_N * WEBGPU_MUL_MAT_TILE_N;
++        const bool long_narrow_bf16_guarded = k == 8192 && m == 260 &&
++            n > packed_column_tile && n <= 3 * packed_column_tile && n != 64;
++        const bool packed_bf16_shape = (k == 10240 && m == 320) || long_narrow_bf16_guarded ||
++            (k == 8192 && m == 260 && (n == 64 || n == 128)) ||
              (k == 2560 && (m == 48 || m == 128 || m == 512)) ||
              (k == 2304 && m == 384 && (n == 64 || n == 128));
-         const bool packed_shape = (key.src0_type == GGML_TYPE_F32 && (packed_small_shape || packed_standard_shape)) ||
+@@ -4608,4 +4617,5 @@ class ggml_webgpu_shader_lib {
+             (packed_compatible && packed_shape && n >= 16 && n <= 128 &&
+              context.wg_mem_limit_bytes >= packed_shared_bytes);
++        key.packed_guarded_edges = key.src0_type == GGML_TYPE_BF16 && key.packed_half && long_narrow_bf16_guarded;
+         // The direct column kernel pays for repeated weight loads by skipping per-tile synchronization.
+         key.packed_direct = key.packed_half && packed_small_shape && n >= 97;
+@@ -4868,7 +4878,11 @@ class ggml_webgpu_shader_lib {
+             tile_k = packed_tile_k;
+             defines.push_back("PACKED_F32_REG_TILE");
+-            if (key.packed_short_columns_per_lane) {
++            if (key.packed_short_columns_per_lane || key.packed_guarded_edges) {
+                 defines.push_back("PACKED_F32_GUARD_INPUT_COLUMNS");
+             }
++            if (key.packed_guarded_edges) {
++                defines.push_back("PACKED_F32_GUARD_INPUT_ROWS");
++                variant += "_guarded_edges";
++            }
+             if (key.small_m_tile || key.packed_short_columns_per_lane == 1) {
+                 defines.push_back("PACKED_F32_ONE_COLUMN");
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+index a81a0f6..28d7f32 100644
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+@@ -54,5 +54,5 @@ fn init_shmem_src0(thread_id: u32, batch_offset: u32, offset_m: u32, k_outer: u3
+         let tile_k = elem_idx % TILE_K;
+         let global_m = offset_m + tile_m;
+-#ifdef PACKED_F32_TWO_COLUMNS
++#if defined(PACKED_F32_TWO_COLUMNS) || defined(PACKED_F32_GUARD_INPUT_ROWS)
+         if (global_m >= params.m) {
+             store_shmem(SHMEM_TYPE(0.0), elem_idx);
