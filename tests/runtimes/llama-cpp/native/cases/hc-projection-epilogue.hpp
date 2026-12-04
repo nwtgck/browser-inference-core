@@ -71,7 +71,7 @@ static void hc_projection_epilogue(const std::filesystem::path & output) {
         }
         run(1);
         const auto dispatch = commands.dispatches.front();
-        BICORE_CHECK(dispatch.x == 65 && dispatch.y == 1);
+        BICORE_CHECK(dispatch.x == (type == GGML_TYPE_BF16 ? 33 : 65) && dispatch.y == 1);
         run(1);
         BICORE_CHECK(commands.dispatches.front().pipeline == dispatch.pipeline);
 

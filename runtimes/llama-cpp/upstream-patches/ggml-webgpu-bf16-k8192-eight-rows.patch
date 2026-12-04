@@ -1,0 +1,142 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4438,8 +4438,8 @@
+                     key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16;
+                     if (independent_width) {
+                         key.subgroup_size = independent_width;
+-                        // A single logical subgroup covers each complete four-row tile
+-                        // of the 260-row projection. Wider groups are safe for 8192 rows.
++                        // Keep one logical subgroup per workgroup for the narrow projection.
++                        // The K8192 variant covers two four-row tiles per logical subgroup.
+                         key.workgroup_size = k == 320 || short_k_wide ? 64u : independent_width;
+                         if (long_k_narrow && independent_width == 32 && fixed_width) {
+                             key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16_k8192;
+@@ -4696,7 +4696,8 @@
+         const bool packed_q4_k = key.subgroup_mode == mode::packed_q4_k;
+         const bool vector_q6_k = key.subgroup_mode == mode::vector_q6_k_r8;
+         const bool q6_rows8 = key.subgroup_mode == mode::packed_q6_k_r8 || vector_q6_k;
+-        if (packed_q4_k || q6_rows8) { outputs_per_wg = 8; }
++        const bool paired_bf16_k8192 = key.subgroup_mode == mode::paired_bf16_k8192;
++        if (packed_q4_k || q6_rows8 || paired_bf16_k8192) { outputs_per_wg = 8; }
+ 
+         if (key.use_mmvq) {
+             defines.push_back("MMVQ");
+@@ -4757,7 +4758,6 @@
+             defines.push_back("Q4_0_SINGLE_BLOCK_PER_LANE");
+             variant += "_single_block";
+         }
+-        const bool paired_bf16_k8192 = key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16_k8192;
+         const bool paired_bf16 = paired_bf16_k8192 ||
+             key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16;
+         if (paired_bf16 || key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::compact_bf16) {
+@@ -4768,7 +4768,7 @@
+                 variant += "_paired";
+                 if (paired_bf16_k8192) {
+                     defines.push_back("PAIRED_BF16_K8192_UNROLL4");
+-                    variant += "_k8192_u4";
++                    variant += "_k8192_u4_r8";
+                 }
+                 if (key.num_cols > 1) {
+                     variant += "_cols" + std::to_string(key.num_cols);
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -66,7 +66,25 @@
+     (*hi_sum)[3] += hi * SRC1[offset + 3u * params.stride_11 + 1u];
+ #endif
+ }
+-#elif defined(PAIRED_BF16_K8192_UNROLL4) || defined(HC_PRE_MIX_K256_UNROLL4)
++#elif defined(PAIRED_BF16_K8192_UNROLL4)
++fn accumulate_bf16_quad(word: u32, row_words: u32, x: vec2<f32>,
++                        lo_sum: ptr<function, vec4<f32>>, hi_sum: ptr<function, vec4<f32>>) {
++    let packed = vec4<u32>(SRC0[word], SRC0[word + row_words],
++        SRC0[word + 2u * row_words], SRC0[word + 3u * row_words]);
++    *lo_sum += bitcast<vec4<f32>>(packed << vec4<u32>(16u)) * x.x;
++    *hi_sum += bitcast<vec4<f32>>(packed & vec4<u32>(0xffff0000u)) * x.y;
++}
++
++fn accumulate_bf16_octet(word: u32, row_words: u32, offset: u32, second_quad: bool,
++                        lo_sum: ptr<function, vec4<f32>>, hi_sum: ptr<function, vec4<f32>>,
++                        lo_upper: ptr<function, vec4<f32>>, hi_upper: ptr<function, vec4<f32>>) {
++    let x = vec2<f32>(SRC1[offset], SRC1[offset + 1u]);
++    accumulate_bf16_quad(word, row_words, x, lo_sum, hi_sum);
++    if (second_quad) {
++        accumulate_bf16_quad(word + 4u * row_words, row_words, x, lo_upper, hi_upper);
++    }
++}
++#elif defined(HC_PRE_MIX_K256_UNROLL4)
+ fn accumulate_bf16_word(word: u32, row_words: u32, offset: u32,
+                         lo_sum: ptr<function, vec4<f32>>, hi_sum: ptr<function, vec4<f32>>) {
+     let packed = vec4<u32>(SRC0[word], SRC0[word + row_words],
+@@ -99,14 +117,18 @@
+     var hi_sum = vec4<f32>(0.0);
+ #endif
+ #ifdef PAIRED_BF16_K8192_UNROLL4
++    var lo_upper = vec4<f32>(0.0);
++    var hi_upper = vec4<f32>(0.0);
++    // The final tile contains the four injection rows only.
++    let second_quad = row_base + 4u < params.m;
+     // K is exactly 8192. Four steps cover complete paired words for all
+     // 32 logical lanes, preserving both accumulation chains in K order.
+     for (var k = 2u * thread_id; k < 8192u; k += 256u) {
+         let offset = src1_idx_base + k;
+-        accumulate_bf16_word(word, row_words, offset, &lo_sum, &hi_sum);
+-        accumulate_bf16_word(word + 32u, row_words, offset + 64u, &lo_sum, &hi_sum);
+-        accumulate_bf16_word(word + 64u, row_words, offset + 128u, &lo_sum, &hi_sum);
+-        accumulate_bf16_word(word + 96u, row_words, offset + 192u, &lo_sum, &hi_sum);
++        accumulate_bf16_octet(word, row_words, offset, second_quad, &lo_sum, &hi_sum, &lo_upper, &hi_upper);
++        accumulate_bf16_octet(word + 32u, row_words, offset + 64u, second_quad, &lo_sum, &hi_sum, &lo_upper, &hi_upper);
++        accumulate_bf16_octet(word + 64u, row_words, offset + 128u, second_quad, &lo_sum, &hi_sum, &lo_upper, &hi_upper);
++        accumulate_bf16_octet(word + 96u, row_words, offset + 192u, second_quad, &lo_sum, &hi_sum, &lo_upper, &hi_upper);
+         word += 128u;
+     }
+ #elif defined(HC_PRE_MIX_K256_UNROLL4)
+@@ -151,7 +173,13 @@
+     return result;
+ #else
+     let sums = lo_sum + hi_sum;
++#ifdef PAIRED_BF16_K8192_UNROLL4
++    let upper = lo_upper + hi_upper;
++    return array<array<f32, OUTPUTS_PER_WG>, NUM_COLS>(array<f32, OUTPUTS_PER_WG>(
++        sums.x, sums.y, sums.z, sums.w, upper.x, upper.y, upper.z, upper.w));
++#else
+     return array<array<f32, OUTPUTS_PER_WG>, NUM_COLS>(array<f32, OUTPUTS_PER_WG>(sums.x, sums.y, sums.z, sums.w));
++#endif
+ #endif
+ #elif defined(COMPACT_BF16_MATVEC)
+     // A full four-row tile with even weight strides. Each lane keeps its
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
+@@ -9,7 +9,6 @@
+ constexpr uint32_t input_width = 8192;
+ constexpr uint32_t rows = 260;
+ constexpr uint32_t gate_rows = 256;
+-constexpr uint32_t output_groups = rows / 4;
+ constexpr int operations = 4;
+ 
+ struct plan {
+@@ -72,8 +71,7 @@
+     if (limits.maxStorageBuffersPerShaderStage < 3 || limits.maxBindingsPerBindGroup < 4 ||
+         limits.maxUniformBuffersPerShaderStage < 1 || limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES ||
+         ctx->param_arena.slot_size < WEBGPU_PARAMS_BUF_SIZE_BYTES ||
+-        limits.maxComputeWorkgroupSizeX < 16 ||
+-        uint64_t(limits.maxComputeWorkgroupsPerDimension) * limits.maxComputeWorkgroupsPerDimension < output_groups) {
++        limits.maxComputeWorkgroupSizeX < 16) {
+         return std::nullopt;
+     }
+     binding weight_binding, activation, raw, scale_output, silu_output;
+@@ -128,7 +126,11 @@
+         if (!dispatch || dispatch->weights->type != weight_type) { return std::nullopt; }
+     }
+     const auto & config = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(pipeline.context.get());
+-    if (limits.maxComputeWorkgroupSizeX < config.wg_size) { return std::nullopt; }
++    const auto output_groups = CEIL_DIV(rows, config.outputs_per_wg);
++    if (limits.maxComputeWorkgroupSizeX < config.wg_size ||
++        uint64_t(limits.maxComputeWorkgroupsPerDimension) * limits.maxComputeWorkgroupsPerDimension < output_groups) {
++        return std::nullopt;
++    }
+     std::array<wgpu::BindGroupEntry, 3> entries;
+     for (size_t i = 0; i < entries.size(); ++i) {
+         const auto & binding = dispatch->bindings[i];

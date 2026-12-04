@@ -2252,6 +2252,12 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Contract** Advance four pairs per loop while preserving the F32 low and
   high accumulation chains in lane order. The tile, subgroup reduction,
   bindings and weight layout are unchanged.
+- **Wider row tile** `ggml-webgpu-bf16-k8192-eight-rows.patch` applies after
+  the unrolled kernel and HC projection epilogue. Each workgroup streams
+  eight outputs in two four-row groups from the original weights and shares
+  each F32 activation load. The final four rows skip the second group. The
+  fused and unfused projections take their dispatch geometry from the selected
+  pipeline to preserve the same coverage and reductions.
 - **Alternative and removal** Use the ordinary paired BF16 loop. Compare the
   emitted shaders with real BF16 weights, and check physical-device throughput
   independently. Remove when the upstream paired kernel provides equivalent

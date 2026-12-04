@@ -798,7 +798,7 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
             const auto aligned = ctx->shader_lib->get_mul_mat_vec_pipeline(input, overlap, true);
             const bool paired = compact || projection_wg != 0 || independent_wg != 0;
             const bool unrolled = independent_wg == 32 && subgroup == 32 && fixture.a.ne[0] == 8192 && fixture.dst.ne[0] == 260;
-            BICORE_CHECK(aligned.name.ends_with(unrolled ? "_compact_paired_k8192_u4" : "_compact_paired") == paired);
+            BICORE_CHECK(aligned.name.ends_with(unrolled ? "_compact_paired_k8192_u4_r8" : "_compact_paired") == paired);
             BICORE_CHECK((pipeline.pipeline.Get() != aligned.pipeline.Get()) == paired);
             const auto & aligned_decisions =
                 *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(aligned.context.get());
@@ -808,7 +808,7 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
                                                                              : 256u;
             BICORE_CHECK(aligned_decisions.wg_size == expected_wg);
             const uint32_t logical_width = independent_wg ? fixture.max_sg : 0;
-            const uint32_t output_rows = logical_width ? 4 * independent_wg / logical_width : 4;
+            const uint32_t output_rows = logical_width ? (unrolled ? 8u : 4u) * independent_wg / logical_width : 4u;
             BICORE_CHECK(aligned_decisions.logical_subgroup_size == logical_width &&
                          aligned_decisions.outputs_per_wg == output_rows && aligned_decisions.vec_size == 1);
             if (dispatch) {

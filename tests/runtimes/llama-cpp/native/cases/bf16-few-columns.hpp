@@ -42,8 +42,11 @@ static void bf16_few_column_matvec(const std::filesystem::path & output) {
                                 test.activation_offset, test.workgroup_x, test.activation_padding, test.output_overlap);
         resources.before_compute_pipeline_create = {};
         BICORE_CHECK(!encoded_name.empty() && commands.dispatches.size() == 1);
-        if (encoded_name.ends_with("_cols" + std::to_string(test.n)) || encoded_name.ends_with("_k8192_u4")) {
-            BICORE_CHECK((grid == std::array<uint32_t, 2>{13, 5}));
+        const bool eight_rows = encoded_name.ends_with("_k8192_u4_r8");
+        if (encoded_name.ends_with("_cols" + std::to_string(test.n)) || eight_rows) {
+            const std::array<uint32_t, 2> expected = eight_rows ? std::array<uint32_t, 2>{11, 3}
+                                                               : std::array<uint32_t, 2>{13, 5};
+            BICORE_CHECK(grid == expected);
             uint32_t words[16];
             BICORE_CHECK(commands.writes.size() == 1 && commands.writes.front().bytes.size() >= sizeof(words));
             std::memcpy(words, commands.writes.front().bytes.data(), sizeof(words));
@@ -61,12 +64,12 @@ static void bf16_few_column_matvec(const std::filesystem::path & output) {
 
     auto [single, single_name] = run({.n = 1});
     const std::string paired = "mul_mat_vec_bf16_f32_independent_sg32_wg32_compact_paired";
-    BICORE_CHECK(single_name == paired + "_k8192_u4");
+    BICORE_CHECK(single_name == paired + "_k8192_u4_r8");
     store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(single, false, true), "bf16-few-columns-single");
     for (const auto & test :
          {Case{.n = 1, .m = 256}, Case{.n = 1, .subgroup = 16}, Case{.n = 1, .variable_subgroup = true},
           Case{.n = 1, .weight_offset = 4}, Case{.n = 1, .activation_offset = 4}}) {
-        BICORE_CHECK(!run(test).second.ends_with("_k8192_u4"));
+        BICORE_CHECK(!run(test).second.ends_with("_k8192_u4_r8"));
     }
     std::set<unsigned> pipeline_ids;
     for (int64_t n = 2; n <= 8; ++n) {
