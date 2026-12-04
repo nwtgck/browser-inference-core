@@ -2185,6 +2185,25 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   the cooperative shader using real BF16 weights. Physical-device throughput
   requires measurement.
 
+## Packed Q6_K vocabulary projection across a few columns
+
+- **Patch** `ggml-webgpu-q6-vocabulary-few-columns.patch` against llama.cpp
+  b12986. Apply after the packed Q6_K and the independent BF16 few-column
+  overlays, which supply the common column writer and admission plumbing.
+- **Scope** Use K2048/M248320, two to four F32 activation columns, F32
+  destination, and fixed logical SG32 in WG128. Require complete Q6_K blocks,
+  aligned activation rows, disjoint bindings and one matrix. Explicit precision,
+  scales and fused epilogues retain their existing path.
+- **Contract** Reuse packed weight loads and conversion of their six-bit
+  integers across columns. Use the original single-column lane, multiply/add,
+  and subgroup reduction order independently for each column. Preserve the
+  weight layout, existing output rows, buffer bindings and uniforms.
+- **Alternative and removal** Use the cooperative matvec, whose reduction
+  order can produce different low bits. Remove this overlay when upstream
+  provides equivalent packed decode reuse. Exercise encoder admission, replay
+  the emitted shaders with actual packed weights and separate single-column
+  dispatches, and confirm physical-device throughput on a published build.
+
 ## Packed F32 register tiles for long-K prefill
 
 - **Patch** `ggml-webgpu-f32-packed-prefill.patch` against llama.cpp

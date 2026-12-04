@@ -1,0 +1,148 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2479,11 +2479,6 @@
+     const webgpu_pipeline * selected_pipeline = &pipeline;
+     std::vector<webgpu_dispatch_desc> dispatches;
+     const bool src_overlap = ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, src1) && !use_mmvq;
+-    if (use_mat_vec && dst->ne[1] > 1 && !src_overlap && ggml_webgpu_bf16_few_column_shape(shader_lib_ctx)) {
+-        shader_lib_ctx.bf16_few_column_matvec =
+-            !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, dst) &&
+-            !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst);
+-    }
+ 
+     uint32_t offset_src0   = (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, src0) / ggml_type_size(src0->type));
+     uint32_t offset_src1   = (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, src1) / ggml_type_size(src1->type));
+@@ -2500,6 +2495,15 @@
+ 
+     const uint32_t offset_dst =
+         (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, dst) / ggml_type_size(dst->type));
++    if (use_mat_vec && dst->ne[1] > 1 && !src_overlap) {
++        const bool bf16_shape = ggml_webgpu_bf16_few_column_shape(shader_lib_ctx);
++        const bool q6_shape = ggml_webgpu_q6_vocabulary_few_column_shape(shader_lib_ctx);
++        if ((bf16_shape || q6_shape) && !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, dst) &&
++            !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst)) {
++            shader_lib_ctx.bf16_few_column_matvec = bf16_shape;
++            shader_lib_ctx.q6_vocabulary_few_column_matvec = q6_shape;
++        }
++    }
+     // The packed Q4_K and Q6_K matvecs only vectorize the F32 activation binding.
+     const bool packed_quant_input = use_mat_vec && src1->type == GGML_TYPE_F32 &&
+                                     (src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q6_K);
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -149,6 +149,7 @@
+     bool        supports_qk_paired_n128 = false;
+     bool        supports_iq4_xs_paired_prefill = false;
+     bool        bf16_few_column_matvec = false;
++    bool        q6_vocabulary_few_column_matvec = false;
+     uint32_t    f32_shared_weight_k = 0;
+     bool        dense_row_windows = false;
+     uint32_t    indexed_extra_weight_bindings = 0;
+@@ -358,6 +359,23 @@
+            x->ne[1] == dst->ne[1] && dst->ne[1] >= 2 && dst->ne[1] <= 4 &&
+            context.supports_subgroups && ggml_webgpu_matvec_logical_width(context) == 32 &&
+            context.max_wg_size >= 256 && context.mat_max_workgroup_x >= 32 &&
++           context.matvec_epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&
++           ggml_is_matrix(a) && ggml_is_matrix(x) && ggml_is_matrix(dst) &&
++           ggml_is_contiguous(a) && ggml_is_contiguous_rows(x) && ggml_is_contiguous(dst) &&
++           ggml_prec_get_acc(dst) == GGML_PREC_UNDEFINED &&
++           ggml_prec_get_src(dst, 0) == GGML_PREC_UNDEFINED && ggml_prec_get_src(dst, 1) == GGML_PREC_UNDEFINED &&
++           !ggml_get_src_scale(dst, 0) && !ggml_get_src_scale(dst, 1);
++}
++
++inline bool ggml_webgpu_q6_vocabulary_few_column_shape(const ggml_webgpu_shader_lib_context & context) {
++    const auto * a = context.src0;
++    const auto * x = context.src1;
++    const auto * dst = context.dst;
++    return a->type == GGML_TYPE_Q6_K && x->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
++           a->ne[0] == 2048 && a->ne[1] == 248320 && x->ne[0] == a->ne[0] && dst->ne[0] == a->ne[1] &&
++           x->ne[1] == dst->ne[1] && dst->ne[1] >= 2 && dst->ne[1] <= 4 &&
++           context.supports_subgroups && context.min_subgroup_size == 32 && context.max_subgroup_size == 32 &&
++           context.max_wg_size >= 128 && context.mat_max_workgroup_x >= 128 &&
+            context.matvec_epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&
+            ggml_is_matrix(a) && ggml_is_matrix(x) && ggml_is_matrix(dst) &&
+            ggml_is_contiguous(a) && ggml_is_contiguous_rows(x) && ggml_is_contiguous(dst) &&
+@@ -4284,6 +4302,11 @@
+             key.subgroup_size = key.workgroup_size = 32;
+             key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16;
+         }
++        if (context.q6_vocabulary_few_column_matvec && vec4_aligned && !src_overlap && !key.use_mmvq) {
++            key.subgroup_size = 32;
++            key.workgroup_size = 128;
++            key.q6_packed_vec4 = true;
++        }
+         if (key.src0_type == GGML_TYPE_BF16 && key.src1_type == GGML_TYPE_F32 &&
+             context.dst->type == GGML_TYPE_F32 && key.num_cols == 1 && !key.src_overlap &&
+             key.epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&
+@@ -4556,6 +4579,9 @@
+                 variant += "_requested" + std::to_string(key.requested_subgroup_size);
+             }
+             variant += "_independent_sg" + std::to_string(logical_subgroup_size) + "_wg" + std::to_string(wg_size);
++            if (key.q6_packed_vec4 && key.num_cols > 1) {
++                variant += "_cols" + std::to_string(key.num_cols);
++            }
+             // The accumulator macro describes rows per subgroup; dispatch decisions
+             // describe all output rows covered by the actual workgroup.
+             outputs_per_wg *= wg_size / logical_subgroup_size;
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -1011,6 +1011,12 @@
+     let hi = src0[word + upper_half];
+     return (lo >> (16u * upper_half)) | (hi << (16u * upper_half));
+ }
++#if NUM_COLS > 1
++fn q6_unpack_four(word: u32) -> vec4<f32> {
++    let q = (vec4<u32>(word) >> vec4<u32>(0u, 8u, 16u, 24u)) & vec4<u32>(255u);
++    return vec4<f32>(vec4<i32>(q) - vec4<i32>(32));
++}
++#endif
+ #endif
+ 
+ fn accumulate_vec_dot(thread_id: u32, row_base: u32, src0_batch_offset: u32, src1_idx_base: u32) -> array<array<f32, OUTPUTS_PER_WG>, NUM_COLS> {
+@@ -1046,6 +1052,13 @@
+         let x_y = vec4<f32>(x0.y, x1.y, x2.y, x3.y);
+         let x_z = vec4<f32>(x0.z, x1.z, x2.z, x3.z);
+         let x_w = vec4<f32>(x0.w, x1.w, x2.w, x3.w);
++#elif NUM_COLS > 1
++        var x_block: array<array<vec4<f32>, 4>, NUM_COLS>;
++        for (var col = 0u; col < NUM_COLS; col++) {
++            let col_base = (x_base + col * params.stride_11) / 4u;
++            x_block[col] = array<vec4<f32>, 4>(
++                SRC1[col_base], SRC1[col_base + 8u], SRC1[col_base + 16u], SRC1[col_base + 24u]);
++        }
+ #else
+         let x_block = array<vec4<f32>, 4>(
+             SRC1[base], SRC1[base + 8u], SRC1[base + 16u], SRC1[base + 24u]);
+@@ -1109,11 +1122,24 @@
+                 acc[0][row] += d * (sums[0] * f32(sc0) + sums[1] * f32(sc2) +
+                                     sums[2] * f32(sc4) + sums[3] * f32(sc6));
+ #else
++#if defined(Q6_PACKED_VEC4) && NUM_COLS > 1
++                // Keep each column's dot order and reuse the decoded bytes.
++                let dq0 = q6_unpack_four(packed0);
++                let dq1 = q6_unpack_four(packed1);
++                let dq2 = q6_unpack_four(packed2);
++                let dq3 = q6_unpack_four(packed3);
++#endif
+                 for (var col = 0u;col < NUM_COLS;col += 1) {
+                     var sums = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+ 
+                     for (var l = 0u; l < 4u; l++) {
+ #ifdef Q6_PACKED_VEC4
++#if NUM_COLS > 1
++                        sums[0] += x_block[col][0][l] * dq0[l];
++                        sums[1] += x_block[col][1][l] * dq1[l];
++                        sums[2] += x_block[col][2][l] * dq2[l];
++                        sums[3] += x_block[col][3][l] * dq3[l];
++#else
+                         let dq0 = f32(i32(byte_of(packed0, l)) - 32);
+                         let dq1 = f32(i32(byte_of(packed1, l)) - 32);
+                         let dq2 = f32(i32(byte_of(packed2, l)) - 32);
+@@ -1123,6 +1149,7 @@
+                         sums[1] += x_block[1][l] * dq1;
+                         sums[2] += x_block[2][l] * dq2;
+                         sums[3] += x_block[3][l] * dq3;
++#endif
+ #else
+                         let q1b = byte_of(ql1_u32, l);
+                         let q2b = byte_of(ql2_u32, l);
