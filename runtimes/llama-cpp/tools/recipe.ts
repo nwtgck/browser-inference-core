@@ -2385,6 +2385,16 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-flash-attn-tile-partial-subgroup.patch',
+    target: 'llama-webgpu',
+    reason: 'Cover every scalar attention score and output chunk when physical subgroups are partially populated.',
+    files: [
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile_body.tmpl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-argsort-score-cache.patch',
     target: 'llama-webgpu',
     reason: 'Load each score once for a full descending 256-element argsort.',

@@ -1,0 +1,1174 @@
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl
+@@ -115,6 +115,57 @@
+ }
+ #endif
+ 
++fn staged_key_dot(q_base: u32, kv_local: u32) -> f32 {
++    var dot_val = 0.0;
++    for (var chunk = 0u; chunk < Q_CHUNKS; chunk += 1u) {
++        let q_off = q_base + chunk * 4u;
++        let qv = vec4<Q_TYPE>(
++            q_shmem[q_off + 0u],
++            q_shmem[q_off + 1u],
++            q_shmem[q_off + 2u],
++            q_shmem[q_off + 3u]);
++        let kv_off = kv_local * K_ROW_STRIDE + chunk * 4u;
++        let kv = vec4<f16>(
++            kv_shmem[kv_off + 0u],
++            kv_shmem[kv_off + 1u],
++            kv_shmem[kv_off + 2u],
++            kv_shmem[kv_off + 3u]);
++        dot_val += dot(vec4<f32>(qv), vec4<f32>(kv));
++    }
++    return dot_val;
++}
++
++// Only lanes that run out of score registers need to recompute a score in
++// the probability scan. The original query/key and mask remain live there.
++fn overflow_score(q_base: u32, kv_local: u32, batch: u32, head: u32,
++                  query: u32, key: u32, slope: f32) -> f32 {
++    var score = staged_key_dot(q_base, kv_local);
++#ifdef LOGIT_SOFTCAP
++    score = params.logit_softcap * tanh(score);
++#endif
++#ifdef MASK
++#ifdef BICORE_INDEXED_HALF_BIAS
++    score += slope * f32(combined_mask(batch, head, query, key));
++#else
++    let mask_offset = params.offset_mask + (batch % params.mask_ne3) * params.stride_mask3 +
++        (head % params.mask_ne2) * params.stride_mask2 + query * params.seq_len_kv;
++    score += slope * f32(mask[mask_offset + key]);
++#endif
++#endif
++    return score;
++}
++
++#define BICORE_FLASH_ATTN_PARTIAL_LANES
++fn flash_attn_partial_tile(wg_id: vec3<u32>,
++        local_id: vec3<u32>,
++        subgroup_id: u32,
++        subgroup_size: u32,
++        num_subgroups: u32,
++        sg_inv_id: u32) {
++#include "flash_attn_tile_body.tmpl"
++}
++#undef BICORE_FLASH_ATTN_PARTIAL_LANES
++
+ @compute @workgroup_size(WG_SIZE)
+ fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
+         @builtin(local_invocation_id) local_id: vec3<u32>,
+@@ -122,482 +173,11 @@
+         @builtin(subgroup_size) subgroup_size: u32,
+         @builtin(num_subgroups) num_subgroups: u32,
+         @builtin(subgroup_invocation_id) sg_inv_id: u32) {
+-    if (subgroup_size == 0u || num_subgroups < Q_TILE) {
++    // If the upper bound is attained, all subgroups have their full
++    // advertised maximum population. Otherwise check active lanes.
++    if (num_subgroups * MAX_SUBGROUP_SIZE != WG_SIZE) {
++        flash_attn_partial_tile(wg_id, local_id, subgroup_id, subgroup_size, num_subgroups, sg_inv_id);
+         return;
+     }
+-
+-    let wg_per_head = (params.seq_len_q + Q_TILE - 1u) / Q_TILE;
+-    let wg_per_batch = wg_per_head * params.n_heads;
+-
+-    let dst2_stride = HEAD_DIM_V * params.n_heads;
+-    let dst3_stride = dst2_stride * params.seq_len_q;
+-
+-    let batch_idx = wg_id.x / wg_per_batch;
+-    let q_batch_offset = params.offset_q + batch_idx * params.stride_q3;
+-    let k_batch_offset = params.offset_k + batch_idx * params.stride_k3;
+-    let v_batch_offset = params.offset_v + batch_idx * params.stride_v3;
+-    let dst_batch_offset = params.offset_dst + batch_idx * dst3_stride;
+-    let wg_in_batch = wg_id.x % wg_per_batch;
+-
+-    let head_idx = wg_in_batch / wg_per_head;
+-    let q_head_offset = q_batch_offset + head_idx * params.stride_q2;
+-    let k_head_idx = head_idx / params.q_per_kv;
+-    let v_head_offset = v_batch_offset + k_head_idx * params.stride_v2;
+-    let k_head_offset = k_batch_offset + k_head_idx * params.stride_k2;
+-
+-    let wg_in_head = wg_in_batch % wg_per_head;
+-    let q_row_start = wg_in_head * Q_TILE;
+-    let global_q_row = q_row_start + subgroup_id;
+-    let row_active = subgroup_id < Q_TILE && global_q_row < params.seq_len_q;
+-
+-#if defined(MASK) && !defined(BICORE_INDEXED_HALF_BIAS)
+-    let mask_global_offset = params.offset_mask + (batch_idx % params.mask_ne3) * params.stride_mask3 + (head_idx % params.mask_ne2) * params.stride_mask2 + q_row_start * params.seq_len_kv;
+-#endif
+-
+-    let dst_global_offset = dst_batch_offset + q_row_start * dst2_stride + head_idx * HEAD_DIM_V;
+-
+-    let head = f32(head_idx);
+-    let slope = select(1.0,
+-        select(pow(params.m1, 2.0 * (head - params.n_head_log2) + 1.0),
+-                pow(params.m0, head + 1.0),
+-                head < params.n_head_log2),
+-        params.max_bias > 0.0);
+-
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-    // Extra full subgroups can stage data even when they do not own a query.
+-    let qsa_sparse = subgroup_size == MIN_SUBGROUP_SIZE && num_subgroups == WG_SIZE / MIN_SUBGROUP_SIZE;
+-    var risky_q = false;
+-#endif
+-    for (var elem_idx = local_id.x; elem_idx < Q_TILE * HEAD_DIM_QK; elem_idx += WG_SIZE) {
+-        let q_tile_row = elem_idx / HEAD_DIM_QK;
+-        let q_col = elem_idx % HEAD_DIM_QK;
+-        let head_q_row = q_row_start + q_tile_row;
+-        let global_q_row_offset = q_head_offset + head_q_row * params.stride_q1;
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-        let staged_q = select(
+-#else
+-        q_shmem[elem_idx] = select(
+-#endif
+-            0.0,
+-            Q_TYPE(Q[global_q_row_offset + q_col]) * params.scale,
+-            head_q_row < params.seq_len_q);
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-        q_shmem[elem_idx] = staged_q;
+-        if (qsa_sparse) {
+-            // Finite |Q| <= 2^100 leaves a 4-bit exponent margin for D256 QK with F16 K.
+-            risky_q = risky_q || (bitcast<u32>(f32(staged_q)) & 0x7fffffffu) > 0x71800000u;
+-        }
+-#endif
+-    }
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-    if (risky_q) {
+-        atomicOr(&qsa_risky, 1u);
+-    }
+-#endif
+-
+-#ifdef SKIP_MASKED_TILES
+-    // A partial subgroup may not have an active lane 0. Default its vote to
+-    // visible before the existing Q staging barrier.
+-#ifdef BICORE_INDEXED_HALF_BIAS
+-    let consider_prefix = params.max_bias == 0.0 && params.seq_len_kv / 2u > params.relative_buckets && params.seq_len_kv > KV_TILE;
+-    if (local_id.x < Q_TILE) {
+-        mask_tile_rows[local_id.x] = select(1u, 0u, consider_prefix);
+-    }
+-#else
+-    if (local_id.x < Q_TILE) {
+-        mask_tile_rows[local_id.x] = 1u;
+-    }
+-#endif
+-#endif
+-    workgroupBarrier();
+-
+-    var row_max = FLOAT_MIN;
+-    var exp_sum = 0.0;
+-    var out_regs: array<vec4<f32>, OUT_REGS_PER_LANE>;
+-    for (var reg_idx = 0u; reg_idx < OUT_REGS_PER_LANE; reg_idx += 1u) {
+-        out_regs[reg_idx] = vec4<f32>(0.0);
+-    }
+-
+-    let q_base = subgroup_id * HEAD_DIM_QK;
+-    let subgroup_p_offset = subgroup_id * KV_TILE;
+-
+-#ifdef SKIP_MASKED_TILES
+-    let full_subgroup = subgroupAdd(1u) == subgroup_size;
+-#endif
+-#if defined(BICORE_INDEXED_HALF_BIAS) && defined(SKIP_MASKED_TILES)
+-    var start = 0u;
+-    if (consider_prefix) {
+-        let flat_query = batch_idx * params.seq_len_q + global_q_row;
+-        let mask_base = params.offset_mask + flat_query * params.seq_len_kv;
+-        let bias_base = params.bias_offset + (flat_query * params.n_heads + head_idx) * params.relative_buckets;
+-        var sample_masked = false;
+-        if (row_active && sg_inv_id == 0u) {
+-            sample_masked = negative_inf(mask[mask_base]) && negative_inf(mask[mask_base + (KV_TILE - 1u)]);
+-        }
+-        let sampled = subgroupAny(sample_masked);
+-        var exceptional = false;
+-        if (sampled && full_subgroup) {
+-            for (var bucket = sg_inv_id; bucket < params.relative_buckets; bucket += subgroup_size) {
+-                let bits = bitcast<u32>(bias_table[bias_base + bucket]);
+-                exceptional = exceptional || (bits == 0x7f800000u || (bits & 0x7fffffffu) > 0x7f800000u);
+-            }
+-        }
+-        let row_has_exception = subgroupAny(exceptional);
+-        // An inactive but partial subgroup also votes visible in the ordinary tile loop.
+-        var first_visible = select(0u, params.seq_len_kv, !row_active && full_subgroup);
+-        if (sampled && full_subgroup && !row_has_exception) {
+-            first_visible = params.seq_len_kv;
+-            for (var key = sg_inv_id; key < params.seq_len_kv; key += subgroup_size) {
+-                if (!negative_inf(mask[mask_base + key])) {
+-                    first_visible = key;
+-                    break;
+-                }
+-            }
+-        }
+-        let first_in_row = subgroupMin(first_visible);
+-        if (sg_inv_id == 0u && subgroup_id < Q_TILE) {
+-            mask_tile_rows[subgroup_id] = first_in_row;
+-        }
+-        workgroupBarrier();
+-        if (local_id.x == 0u) {
+-            var first_in_wg = params.seq_len_kv;
+-            for (var row = 0u; row < Q_TILE; row += 1u) {
+-                first_in_wg = min(first_in_wg, mask_tile_rows[row]);
+-            }
+-            mask_tile_any = first_in_wg;
+-        }
+-        let bound = workgroupUniformLoad(&mask_tile_any);
+-        start = select((bound / KV_TILE) * KV_TILE, params.seq_len_kv, bound == params.seq_len_kv);
+-        // A partial subgroup may lack an executing lane zero. Keep its
+-        // vote visible on later tiles, as in the ordinary shader.
+-        if (local_id.x < Q_TILE) {
+-            mask_tile_rows[local_id.x] = 1u;
+-        }
+-        workgroupBarrier();
+-    }
+-    for (var kv_tile = start; kv_tile < params.seq_len_kv; kv_tile += KV_TILE) {
+-#else
+-    for (var kv_tile = 0u; kv_tile < params.seq_len_kv; kv_tile += KV_TILE) {
+-#endif
+-        let kv_count = min(KV_TILE, params.seq_len_kv - kv_tile);
+-        let score_slots = min(SCORE_REGS_PER_LANE, (kv_count + subgroup_size - 1u) / subgroup_size);
+-        let out_slots = min(OUT_REGS_PER_LANE, (V_CHUNKS + subgroup_size - 1u) / subgroup_size);
+-#ifdef BICORE_INDEXED_HALF_BIAS
+-        var mask_values: array<f16, SCORE_REGS_PER_LANE>;
+-        if (row_active) {
+-            for (var slot = 0u; slot < score_slots; slot += 1u) {
+-                let kv_local = sg_inv_id + slot * subgroup_size;
+-                if (kv_local < kv_count) {
+-                    mask_values[slot] = combined_mask(batch_idx, head_idx, global_q_row, kv_tile + kv_local);
+-                }
+-            }
+-        }
+-#endif
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-        var qsa_live = vec2<u32>(0xffffffffu);
+-        var qsa_union = vec2<u32>(0xffffffffu);
+-        var qsa_values: array<f16, SCORE_REGS_PER_LANE>;
+-        if (qsa_sparse) {
+-            let row_mask = mask_global_offset + subgroup_id * params.seq_len_kv + kv_tile;
+-            qsa_live = vec2<u32>(0u);
+-            var risky_mask = false;
+-            for (var slot = 0u; slot < SCORE_REGS_PER_LANE; slot += 1u) {
+-                let block = slot * MIN_SUBGROUP_SIZE;
+-                let row = block + sg_inv_id;
+-                var live = false;
+-                if (row_active && row < kv_count) {
+-                    let value = mask[row_mask + row];
+-                    qsa_values[slot] = value;
+-                    let raw = bitcast<u32>(vec2<f16>(value, 0.0h)) & 0xffffu;
+-                    live = raw != 0xfc00u;
+-                    risky_mask = risky_mask || (live && (raw & 0x7fffu) != 0u);
+-                }
+-                let bit = select(0u, 1u << (row % 32u), live);
+-                qsa_live[block / 32u] |= bit;
+-            }
+-            if (risky_mask) {
+-                atomicOr(&qsa_risky, 1u);
+-            }
+-            qsa_live = subgroupOr(qsa_live);
+-            if (sg_inv_id == 0u && subgroup_id < Q_TILE) {
+-                qsa_live_rows[subgroup_id] = qsa_live;
+-            }
+-            workgroupBarrier();
+-            if (local_id.x == 0u) {
+-                qsa_live_union = qsa_live_rows[0] | qsa_live_rows[1] | qsa_live_rows[2] | qsa_live_rows[3];
+-            }
+-            qsa_union = workgroupUniformLoad(&qsa_live_union);
+-            if (all(qsa_union == vec2<u32>(0u))) {
+-                continue;
+-            }
+-        }
+-#endif
+-#ifdef SKIP_MASKED_TILES
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-        if (!qsa_sparse && params.max_bias == 0.0 && params.seq_len_kv > KV_TILE) {
+-#else
+-        if (params.max_bias == 0.0 && params.seq_len_kv > KV_TILE) {
+-#endif
+-            // Partial subgroups cannot vote on every score slot. Keep their tile.
+-            var visible = !full_subgroup;
+-            if (row_active && !visible) {
+-                for (var slot = 0u; slot < score_slots; slot += 1u) {
+-                    let kv_local = sg_inv_id + slot * subgroup_size;
+-                    if (kv_local < kv_count) {
+-#ifdef BICORE_INDEXED_HALF_BIAS
+-                        let raw = bitcast<u32>(vec2<f16>(mask_values[slot], 0.0h));
+-#else
+-                        let index = mask_global_offset + subgroup_id * params.seq_len_kv + kv_tile + kv_local;
+-                        let raw = bitcast<u32>(vec2<f16>(mask[index], 0.0h));
+-#endif
+-                        visible = visible || (raw & 0xffffu) != 0xfc00u;
+-                    }
+-                }
+-            }
+-            let row_visible = subgroupAny(visible);
+-            if (sg_inv_id == 0u && subgroup_id < Q_TILE) {
+-                mask_tile_rows[subgroup_id] = select(0u, 1u, row_visible);
+-            }
+-            workgroupBarrier();
+-            if (local_id.x == 0u) {
+-                mask_tile_any = 0u;
+-                for (var row = 0u; row < Q_TILE; row += 1u) {
+-                    mask_tile_any |= mask_tile_rows[row];
+-                }
+-            }
+-            if (workgroupUniformLoad(&mask_tile_any) == 0u) {
+-                continue;
+-            }
+-        }
+-#endif
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-        let full = qsa_full_bits(kv_count);
+-        let mixed_query = qsa_sparse && any(qsa_live != full);
+-#endif
+-        var local_scores: array<f32, SCORE_REGS_PER_LANE>;
+-        for (var slot = 0u; slot < SCORE_REGS_PER_LANE; slot += 1u) {
+-            local_scores[slot] = FLOAT_MIN;
+-        }
+-
+-        // The tile path stages K/V in shared memory so each tile can be reused across
+-        // Q_TILE query rows. It therefore does not use the direct path.
+-#ifndef K_DIRECT
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-        if (qsa_sparse && atomicLoad(&qsa_risky) == 0u) {
+-            qsa_stage_checked(local_id.x, kv_count, kv_tile, k_head_offset, true);
+-        } else {
+-            load_k_tile_block(local_id.x, kv_count, kv_tile, k_head_offset);
+-        }
+-#else
+-        load_k_tile_block(local_id.x, kv_count, kv_tile, k_head_offset);
+-#endif
+-#endif
+-
+-        workgroupBarrier();
+-
+-#ifdef BICORE_FLASH_ATTN_REUSE_Q
+-        let reuse_q = kv_count == 64u && subgroup_size == 16u && score_slots == 4u && full_subgroup;
+-#endif
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-        let skip_hidden_qk = mixed_query && atomicLoad(&qsa_risky) == 0u;
+-#endif
+-        var local_max = FLOAT_MIN;
+-        if (row_active) {
+-#ifdef BICORE_FLASH_ATTN_REUSE_Q
+-            var dots = vec4<f32>(0.0);
+-            if (reuse_q) {
+-                for (var chunk = 0u; chunk < Q_CHUNKS; chunk += 1u) {
+-                    let q_off = q_base + chunk * 4u;
+-                    let qv = vec4<Q_TYPE>(
+-                        q_shmem[q_off + 0u],
+-                        q_shmem[q_off + 1u],
+-                        q_shmem[q_off + 2u],
+-                        q_shmem[q_off + 3u]);
+-                    let offset_0 = (sg_inv_id + 0u) * K_ROW_STRIDE + chunk * 4u;
+-                    let k0 = vec4<f16>(kv_shmem[offset_0 + 0u], kv_shmem[offset_0 + 1u],
+-                                             kv_shmem[offset_0 + 2u], kv_shmem[offset_0 + 3u]);
+-                    dots.x += dot(vec4<f32>(qv), vec4<f32>(k0));
+-                    let offset_1 = (sg_inv_id + 16u) * K_ROW_STRIDE + chunk * 4u;
+-                    let k1 = vec4<f16>(kv_shmem[offset_1 + 0u], kv_shmem[offset_1 + 1u],
+-                                             kv_shmem[offset_1 + 2u], kv_shmem[offset_1 + 3u]);
+-                    dots.y += dot(vec4<f32>(qv), vec4<f32>(k1));
+-                    let offset_2 = (sg_inv_id + 32u) * K_ROW_STRIDE + chunk * 4u;
+-                    let k2 = vec4<f16>(kv_shmem[offset_2 + 0u], kv_shmem[offset_2 + 1u],
+-                                             kv_shmem[offset_2 + 2u], kv_shmem[offset_2 + 3u]);
+-                    dots.z += dot(vec4<f32>(qv), vec4<f32>(k2));
+-                    let offset_3 = (sg_inv_id + 48u) * K_ROW_STRIDE + chunk * 4u;
+-                    let k3 = vec4<f16>(kv_shmem[offset_3 + 0u], kv_shmem[offset_3 + 1u],
+-                                             kv_shmem[offset_3 + 2u], kv_shmem[offset_3 + 3u]);
+-                    dots.w += dot(vec4<f32>(qv), vec4<f32>(k3));
+-                }
+-            }
+-#endif
+-            for (var slot = 0u; slot < score_slots; slot += 1u) {
+-                let kv_local = sg_inv_id + slot * subgroup_size;
+-                if (kv_local >= kv_count) {
+-                    continue;
+-                }
+-
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-                if (skip_hidden_qk && !qsa_row_live(qsa_live, kv_local)) {
+-                    local_scores[slot] = f32(qsa_values[slot]);
+-                    continue;
+-                }
+-#endif
+-                let global_k_row = kv_tile + kv_local;
+-                var dot_val = 0.0;
+-#ifdef BICORE_FLASH_ATTN_REUSE_Q
+-                if (reuse_q) {
+-                    dot_val = dots[slot];
+-                } else {
+-#endif
+-                    for (var chunk = 0u; chunk < Q_CHUNKS; chunk += 1u) {
+-                        let q_off = q_base + chunk * 4u;
+-                        let qv = vec4<Q_TYPE>(
+-                            q_shmem[q_off + 0u],
+-                            q_shmem[q_off + 1u],
+-                            q_shmem[q_off + 2u],
+-                            q_shmem[q_off + 3u]);
+-                        let kv_off = kv_local * K_ROW_STRIDE + chunk * 4u;
+-                        let kv = vec4<f16>(
+-                            kv_shmem[kv_off + 0u],
+-                            kv_shmem[kv_off + 1u],
+-                            kv_shmem[kv_off + 2u],
+-                            kv_shmem[kv_off + 3u]);
+-                        dot_val += dot(vec4<f32>(qv), vec4<f32>(kv));
+-                    }
+-#ifdef BICORE_FLASH_ATTN_REUSE_Q
+-                }
+-#endif
+-#ifdef LOGIT_SOFTCAP
+-                dot_val = params.logit_softcap * tanh(dot_val);
+-#endif
+-#ifdef MASK
+-#ifdef BICORE_INDEXED_HALF_BIAS
+-                dot_val += slope * f32(mask_values[slot]);
+-#else
+-                let mask_idx = mask_global_offset + subgroup_id * params.seq_len_kv + global_k_row;
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-                if (qsa_sparse) {
+-                    dot_val += slope * f32(qsa_values[slot]);
+-                } else {
+-                    dot_val += slope * f32(mask[mask_idx]);
+-                }
+-#else
+-                dot_val += slope * f32(mask[mask_idx]);
+-#endif
+-#endif
+-#endif
+-                local_scores[slot] = dot_val;
+-                local_max = max(local_max, dot_val);
+-            }
+-        }
+-
+-        let tile_max = subgroupMax(local_max);
+-        let new_max = max(row_max, tile_max);
+-        let cur_exp = exp(row_max - new_max);
+-        exp_sum *= cur_exp;
+-        for (var reg_idx = 0u; reg_idx < OUT_REGS_PER_LANE; reg_idx += 1u) {
+-            out_regs[reg_idx] *= cur_exp;
+-        }
+-
+-        var local_sum = 0.0;
+-        for (var slot = 0u; slot < score_slots; slot += 1u) {
+-            let kv_local = sg_inv_id + slot * subgroup_size;
+-            if (row_active && kv_local < kv_count) {
+-                let p = exp(local_scores[slot] - new_max);
+-                p_shmem[subgroup_p_offset + kv_local] = f16(p);
+-                local_sum += p;
+-            }
+-        }
+-
+-        workgroupBarrier();
+-
+-        // The tile path stages K/V in shared memory so each tile can be reused across
+-        // Q_TILE query rows. It therefore does not use the direct path.
+-#ifndef V_DIRECT
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-        if (qsa_sparse && atomicLoad(&qsa_risky) == 0u) {
+-            qsa_stage_checked(local_id.x, kv_count, kv_tile, v_head_offset, false);
+-        } else {
+-            load_v_tile_block(local_id.x, kv_count, kv_tile, v_head_offset);
+-        }
+-#else
+-        load_v_tile_block(local_id.x, kv_count, kv_tile, v_head_offset);
+-#endif
+-#endif
+-
+-        workgroupBarrier();
+-
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-        let skip_hidden_pv = mixed_query && atomicLoad(&qsa_risky) == 0u;
+-#endif
+-        let tile_sum = subgroupAdd(local_sum);
+-        exp_sum += tile_sum;
+-        row_max = new_max;
+-
+-        if (row_active) {
+-            for (var reg_idx = 0u; reg_idx < out_slots; reg_idx += 1u) {
+-                let chunk = sg_inv_id + reg_idx * subgroup_size;
+-                if (chunk >= V_CHUNKS) {
+-                    continue;
+-                }
+-
+-                var acc = out_regs[reg_idx];
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-                // Rescaling can make a negative zero or a subnormal. Even adding
+-                // a zero product can then change the stock accumulator bits.
+-                let acc_bits = bitcast<vec4<u32>>(acc);
+-                let magnitude = acc_bits & vec4<u32>(0x7fffffffu);
+-                let restore_zero_products = any(acc_bits == vec4<u32>(0x80000000u)) ||
+-                    any(magnitude - vec4<u32>(1u) < vec4<u32>(0x007fffffu));
+-#endif
+-                for (var kv_local = 0u; kv_local < kv_count; kv_local += 1u) {
+-#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+-                    if (skip_hidden_pv && !restore_zero_products && !qsa_row_live(qsa_live, kv_local)) {
+-                        continue;
+-                    }
+-#endif
+-                    let p = f32(p_shmem[subgroup_p_offset + kv_local]);
+-                    let kv_off = kv_local * HEAD_DIM_V + chunk * 4u;
+-                    let v4 = vec4<f16>(
+-                        kv_shmem[kv_off + 0u],
+-                        kv_shmem[kv_off + 1u],
+-                        kv_shmem[kv_off + 2u],
+-                        kv_shmem[kv_off + 3u]);
+-                    acc += p * vec4<f32>(v4);
+-                }
+-                out_regs[reg_idx] = acc;
+-            }
+-        }
+-
+-        workgroupBarrier();
+-    }
+-
+-#ifdef SINKS
+-    if (row_active) {
+-        let sink_score = sinks[params.offset_sinks + head_idx];
+-        let sink_max = max(row_max, sink_score);
+-        let sink_scale = exp(row_max - sink_max);
+-        for (var reg_idx = 0u; reg_idx < OUT_REGS_PER_LANE; reg_idx += 1u) {
+-            out_regs[reg_idx] *= sink_scale;
+-        }
+-        exp_sum = exp_sum * sink_scale + exp(sink_score - sink_max);
+-        row_max = sink_max;
+-    }
+-#endif
+-
+-    if (row_active) {
+-        let inv_exp_sum = select(0.0, 1.0 / exp_sum, exp_sum != 0.0);
+-        let row_base = dst_global_offset + subgroup_id * dst2_stride;
+-        let out_slots = min(OUT_REGS_PER_LANE, (V_CHUNKS + subgroup_size - 1u) / subgroup_size);
+-        for (var reg_idx = 0u; reg_idx < out_slots; reg_idx += 1u) {
+-            let chunk = sg_inv_id + reg_idx * subgroup_size;
+-            if (chunk >= V_CHUNKS) {
+-                continue;
+-            }
+-            let dst_vec_index = (row_base + chunk * 4u) >> 2u;
+-            dst[dst_vec_index] = vec4<DST_TYPE>(out_regs[reg_idx] * inv_exp_sum);
+-        }
+-    }
++#include "flash_attn_tile_body.tmpl"
+ }
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile_body.tmpl
+@@ -0,0 +1,623 @@
++    if (subgroup_size == 0u || num_subgroups < Q_TILE) {
++        return;
++    }
++
++    let wg_per_head = (params.seq_len_q + Q_TILE - 1u) / Q_TILE;
++    let wg_per_batch = wg_per_head * params.n_heads;
++
++    let dst2_stride = HEAD_DIM_V * params.n_heads;
++    let dst3_stride = dst2_stride * params.seq_len_q;
++
++    let batch_idx = wg_id.x / wg_per_batch;
++    let q_batch_offset = params.offset_q + batch_idx * params.stride_q3;
++    let k_batch_offset = params.offset_k + batch_idx * params.stride_k3;
++    let v_batch_offset = params.offset_v + batch_idx * params.stride_v3;
++    let dst_batch_offset = params.offset_dst + batch_idx * dst3_stride;
++    let wg_in_batch = wg_id.x % wg_per_batch;
++
++    let head_idx = wg_in_batch / wg_per_head;
++    let q_head_offset = q_batch_offset + head_idx * params.stride_q2;
++    let k_head_idx = head_idx / params.q_per_kv;
++    let v_head_offset = v_batch_offset + k_head_idx * params.stride_v2;
++    let k_head_offset = k_batch_offset + k_head_idx * params.stride_k2;
++
++    let wg_in_head = wg_in_batch % wg_per_head;
++    let q_row_start = wg_in_head * Q_TILE;
++    let global_q_row = q_row_start + subgroup_id;
++    let row_active = subgroup_id < Q_TILE && global_q_row < params.seq_len_q;
++
++#if defined(MASK) && !defined(BICORE_INDEXED_HALF_BIAS)
++    let mask_global_offset = params.offset_mask + (batch_idx % params.mask_ne3) * params.stride_mask3 + (head_idx % params.mask_ne2) * params.stride_mask2 + q_row_start * params.seq_len_kv;
++#endif
++
++    let dst_global_offset = dst_batch_offset + q_row_start * dst2_stride + head_idx * HEAD_DIM_V;
++
++    let head = f32(head_idx);
++    let slope = select(1.0,
++        select(pow(params.m1, 2.0 * (head - params.n_head_log2) + 1.0),
++                pow(params.m0, head + 1.0),
++                head < params.n_head_log2),
++        params.max_bias > 0.0);
++
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++    // Extra full subgroups can stage data even when they do not own a query.
++    let qsa_sparse = subgroup_size == MIN_SUBGROUP_SIZE && num_subgroups == WG_SIZE / MIN_SUBGROUP_SIZE;
++    var risky_q = false;
++#endif
++    for (var elem_idx = local_id.x; elem_idx < Q_TILE * HEAD_DIM_QK; elem_idx += WG_SIZE) {
++        let q_tile_row = elem_idx / HEAD_DIM_QK;
++        let q_col = elem_idx % HEAD_DIM_QK;
++        let head_q_row = q_row_start + q_tile_row;
++        let global_q_row_offset = q_head_offset + head_q_row * params.stride_q1;
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++        let staged_q = select(
++#else
++        q_shmem[elem_idx] = select(
++#endif
++            0.0,
++            Q_TYPE(Q[global_q_row_offset + q_col]) * params.scale,
++            head_q_row < params.seq_len_q);
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++        q_shmem[elem_idx] = staged_q;
++        if (qsa_sparse) {
++            // Finite |Q| <= 2^100 leaves a 4-bit exponent margin for D256 QK with F16 K.
++            risky_q = risky_q || (bitcast<u32>(f32(staged_q)) & 0x7fffffffu) > 0x71800000u;
++        }
++#endif
++    }
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++    if (risky_q) {
++        atomicOr(&qsa_risky, 1u);
++    }
++#endif
++
++#ifdef SKIP_MASKED_TILES
++    // A partial subgroup may not have an active lane 0. Default its vote to
++    // visible before the existing Q staging barrier.
++#ifdef BICORE_INDEXED_HALF_BIAS
++    let consider_prefix = params.max_bias == 0.0 && params.seq_len_kv / 2u > params.relative_buckets && params.seq_len_kv > KV_TILE;
++    if (local_id.x < Q_TILE) {
++        mask_tile_rows[local_id.x] = select(1u, 0u, consider_prefix);
++    }
++#else
++    if (local_id.x < Q_TILE) {
++        mask_tile_rows[local_id.x] = 1u;
++    }
++#endif
++#endif
++    workgroupBarrier();
++
++    var row_max = FLOAT_MIN;
++    var exp_sum = 0.0;
++    var out_regs: array<vec4<f32>, OUT_REGS_PER_LANE>;
++    for (var reg_idx = 0u; reg_idx < OUT_REGS_PER_LANE; reg_idx += 1u) {
++        out_regs[reg_idx] = vec4<f32>(0.0);
++    }
++
++    let q_base = subgroup_id * HEAD_DIM_QK;
++    let subgroup_p_offset = subgroup_id * KV_TILE;
++
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++    let lanes = subgroupAdd(1u);
++    let full_subgroup = lanes == subgroup_size;
++    var lane = sg_inv_id;
++    // Fewer active invocations need dense ranks even when lane IDs have gaps.
++    if (!full_subgroup) {
++        lane = subgroupExclusiveAdd(1u);
++    }
++    var prior_tile = false;
++    let row_base = dst_global_offset + subgroup_id * dst2_stride;
++    let value_slots = (V_CHUNKS + lanes - 1u) / lanes;
++    let out_slots = min(OUT_REGS_PER_LANE, value_slots);
++#else
++#ifdef SKIP_MASKED_TILES
++    let full_subgroup = subgroupAdd(1u) == subgroup_size;
++#endif
++#endif
++#if defined(BICORE_INDEXED_HALF_BIAS) && defined(SKIP_MASKED_TILES)
++    var start = 0u;
++    if (consider_prefix) {
++        let flat_query = batch_idx * params.seq_len_q + global_q_row;
++        let mask_base = params.offset_mask + flat_query * params.seq_len_kv;
++        let bias_base = params.bias_offset + (flat_query * params.n_heads + head_idx) * params.relative_buckets;
++        var sample_masked = false;
++        if (row_active && sg_inv_id == 0u) {
++            sample_masked = negative_inf(mask[mask_base]) && negative_inf(mask[mask_base + (KV_TILE - 1u)]);
++        }
++        let sampled = subgroupAny(sample_masked);
++        var exceptional = false;
++        if (sampled && full_subgroup) {
++            for (var bucket = sg_inv_id; bucket < params.relative_buckets; bucket += subgroup_size) {
++                let bits = bitcast<u32>(bias_table[bias_base + bucket]);
++                exceptional = exceptional || (bits == 0x7f800000u || (bits & 0x7fffffffu) > 0x7f800000u);
++            }
++        }
++        let row_has_exception = subgroupAny(exceptional);
++        // An inactive but partial subgroup also votes visible in the ordinary tile loop.
++        var first_visible = select(0u, params.seq_len_kv, !row_active && full_subgroup);
++        if (sampled && full_subgroup && !row_has_exception) {
++            first_visible = params.seq_len_kv;
++            for (var key = sg_inv_id; key < params.seq_len_kv; key += subgroup_size) {
++                if (!negative_inf(mask[mask_base + key])) {
++                    first_visible = key;
++                    break;
++                }
++            }
++        }
++        let first_in_row = subgroupMin(first_visible);
++        if (sg_inv_id == 0u && subgroup_id < Q_TILE) {
++            mask_tile_rows[subgroup_id] = first_in_row;
++        }
++        workgroupBarrier();
++        if (local_id.x == 0u) {
++            var first_in_wg = params.seq_len_kv;
++            for (var row = 0u; row < Q_TILE; row += 1u) {
++                first_in_wg = min(first_in_wg, mask_tile_rows[row]);
++            }
++            mask_tile_any = first_in_wg;
++        }
++        let bound = workgroupUniformLoad(&mask_tile_any);
++        start = select((bound / KV_TILE) * KV_TILE, params.seq_len_kv, bound == params.seq_len_kv);
++        // A partial subgroup may lack an executing lane zero. Keep its
++        // vote visible on later tiles, as in the ordinary shader.
++        if (local_id.x < Q_TILE) {
++            mask_tile_rows[local_id.x] = 1u;
++        }
++        workgroupBarrier();
++    }
++    for (var kv_tile = start; kv_tile < params.seq_len_kv; kv_tile += KV_TILE) {
++#else
++    for (var kv_tile = 0u; kv_tile < params.seq_len_kv; kv_tile += KV_TILE) {
++#endif
++        let kv_count = min(KV_TILE, params.seq_len_kv - kv_tile);
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++        let all_score_slots = (kv_count + lanes - 1u) / lanes;
++        let score_slots = min(SCORE_REGS_PER_LANE, all_score_slots);
++#else
++        let score_slots = min(SCORE_REGS_PER_LANE, (kv_count + subgroup_size - 1u) / subgroup_size);
++        let out_slots = min(OUT_REGS_PER_LANE, (V_CHUNKS + subgroup_size - 1u) / subgroup_size);
++#endif
++#ifdef BICORE_INDEXED_HALF_BIAS
++        var mask_values: array<f16, SCORE_REGS_PER_LANE>;
++        if (row_active) {
++            for (var slot = 0u; slot < score_slots; slot += 1u) {
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++                let kv_local = lane + slot * lanes;
++#else
++                let kv_local = sg_inv_id + slot * subgroup_size;
++#endif
++                if (kv_local < kv_count) {
++                    mask_values[slot] = combined_mask(batch_idx, head_idx, global_q_row, kv_tile + kv_local);
++                }
++            }
++        }
++#endif
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++        var qsa_live = vec2<u32>(0xffffffffu);
++        var qsa_union = vec2<u32>(0xffffffffu);
++        var qsa_values: array<f16, SCORE_REGS_PER_LANE>;
++        if (qsa_sparse) {
++            let row_mask = mask_global_offset + subgroup_id * params.seq_len_kv + kv_tile;
++            qsa_live = vec2<u32>(0u);
++            var risky_mask = false;
++            for (var slot = 0u; slot < SCORE_REGS_PER_LANE; slot += 1u) {
++                let block = slot * MIN_SUBGROUP_SIZE;
++                let row = block + sg_inv_id;
++                var live = false;
++                if (row_active && row < kv_count) {
++                    let value = mask[row_mask + row];
++                    qsa_values[slot] = value;
++                    let raw = bitcast<u32>(vec2<f16>(value, 0.0h)) & 0xffffu;
++                    live = raw != 0xfc00u;
++                    risky_mask = risky_mask || (live && (raw & 0x7fffu) != 0u);
++                }
++                let bit = select(0u, 1u << (row % 32u), live);
++                qsa_live[block / 32u] |= bit;
++            }
++            if (risky_mask) {
++                atomicOr(&qsa_risky, 1u);
++            }
++            qsa_live = subgroupOr(qsa_live);
++            if (sg_inv_id == 0u && subgroup_id < Q_TILE) {
++                qsa_live_rows[subgroup_id] = qsa_live;
++            }
++            workgroupBarrier();
++            if (local_id.x == 0u) {
++                qsa_live_union = qsa_live_rows[0] | qsa_live_rows[1] | qsa_live_rows[2] | qsa_live_rows[3];
++            }
++            qsa_union = workgroupUniformLoad(&qsa_live_union);
++            if (all(qsa_union == vec2<u32>(0u))) {
++                continue;
++            }
++        }
++#endif
++#ifdef SKIP_MASKED_TILES
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++        if (!qsa_sparse && params.max_bias == 0.0 && params.seq_len_kv > KV_TILE) {
++#else
++        if (params.max_bias == 0.0 && params.seq_len_kv > KV_TILE) {
++#endif
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++            // Dense ranks let partial subgroups vote on every mask slot.
++            var visible = false;
++            if (row_active) {
++                for (var slot = 0u; slot < all_score_slots; slot += 1u) {
++                    let kv_local = lane + slot * lanes;
++#else
++            // Partial subgroups cannot vote on every score slot. Keep their tile.
++            var visible = !full_subgroup;
++            if (row_active && !visible) {
++                for (var slot = 0u; slot < score_slots; slot += 1u) {
++                    let kv_local = sg_inv_id + slot * subgroup_size;
++#endif
++                    if (kv_local < kv_count) {
++#ifdef BICORE_INDEXED_HALF_BIAS
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++                        var value: f16;
++                        if (slot < score_slots) {
++                            value = mask_values[slot];
++                        } else {
++                            value = combined_mask(batch_idx, head_idx, global_q_row, kv_tile + kv_local);
++                        }
++                        let raw = bitcast<u32>(vec2<f16>(value, 0.0h));
++#else
++                        let raw = bitcast<u32>(vec2<f16>(mask_values[slot], 0.0h));
++#endif
++#else
++                        let index = mask_global_offset + subgroup_id * params.seq_len_kv + kv_tile + kv_local;
++                        let raw = bitcast<u32>(vec2<f16>(mask[index], 0.0h));
++#endif
++                        visible = visible || (raw & 0xffffu) != 0xfc00u;
++                    }
++                }
++            }
++            let row_visible = subgroupAny(visible);
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++            if (lane == 0u && subgroup_id < Q_TILE) {
++#else
++            if (sg_inv_id == 0u && subgroup_id < Q_TILE) {
++#endif
++                mask_tile_rows[subgroup_id] = select(0u, 1u, row_visible);
++            }
++            workgroupBarrier();
++            if (local_id.x == 0u) {
++                mask_tile_any = 0u;
++                for (var row = 0u; row < Q_TILE; row += 1u) {
++                    mask_tile_any |= mask_tile_rows[row];
++                }
++            }
++            if (workgroupUniformLoad(&mask_tile_any) == 0u) {
++                continue;
++            }
++        }
++#endif
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++        let full = qsa_full_bits(kv_count);
++        let mixed_query = qsa_sparse && any(qsa_live != full);
++#endif
++        var local_scores: array<f32, SCORE_REGS_PER_LANE>;
++        for (var slot = 0u; slot < SCORE_REGS_PER_LANE; slot += 1u) {
++            local_scores[slot] = FLOAT_MIN;
++        }
++
++        // The tile path stages K/V in shared memory so each tile can be reused across
++        // Q_TILE query rows. It therefore does not use the direct path.
++#ifndef K_DIRECT
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++        if (qsa_sparse && atomicLoad(&qsa_risky) == 0u) {
++            qsa_stage_checked(local_id.x, kv_count, kv_tile, k_head_offset, true);
++        } else {
++            load_k_tile_block(local_id.x, kv_count, kv_tile, k_head_offset);
++        }
++#else
++        load_k_tile_block(local_id.x, kv_count, kv_tile, k_head_offset);
++#endif
++#endif
++
++        workgroupBarrier();
++
++#ifdef BICORE_FLASH_ATTN_REUSE_Q
++        let reuse_q = kv_count == 64u && subgroup_size == 16u && score_slots == 4u && full_subgroup;
++#endif
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++        let skip_hidden_qk = mixed_query && atomicLoad(&qsa_risky) == 0u;
++#endif
++        var local_max = FLOAT_MIN;
++        if (row_active) {
++#ifdef BICORE_FLASH_ATTN_REUSE_Q
++            var dots = vec4<f32>(0.0);
++            if (reuse_q) {
++                for (var chunk = 0u; chunk < Q_CHUNKS; chunk += 1u) {
++                    let q_off = q_base + chunk * 4u;
++                    let qv = vec4<Q_TYPE>(
++                        q_shmem[q_off + 0u],
++                        q_shmem[q_off + 1u],
++                        q_shmem[q_off + 2u],
++                        q_shmem[q_off + 3u]);
++                    let offset_0 = (sg_inv_id + 0u) * K_ROW_STRIDE + chunk * 4u;
++                    let k0 = vec4<f16>(kv_shmem[offset_0 + 0u], kv_shmem[offset_0 + 1u],
++                                             kv_shmem[offset_0 + 2u], kv_shmem[offset_0 + 3u]);
++                    dots.x += dot(vec4<f32>(qv), vec4<f32>(k0));
++                    let offset_1 = (sg_inv_id + 16u) * K_ROW_STRIDE + chunk * 4u;
++                    let k1 = vec4<f16>(kv_shmem[offset_1 + 0u], kv_shmem[offset_1 + 1u],
++                                             kv_shmem[offset_1 + 2u], kv_shmem[offset_1 + 3u]);
++                    dots.y += dot(vec4<f32>(qv), vec4<f32>(k1));
++                    let offset_2 = (sg_inv_id + 32u) * K_ROW_STRIDE + chunk * 4u;
++                    let k2 = vec4<f16>(kv_shmem[offset_2 + 0u], kv_shmem[offset_2 + 1u],
++                                             kv_shmem[offset_2 + 2u], kv_shmem[offset_2 + 3u]);
++                    dots.z += dot(vec4<f32>(qv), vec4<f32>(k2));
++                    let offset_3 = (sg_inv_id + 48u) * K_ROW_STRIDE + chunk * 4u;
++                    let k3 = vec4<f16>(kv_shmem[offset_3 + 0u], kv_shmem[offset_3 + 1u],
++                                             kv_shmem[offset_3 + 2u], kv_shmem[offset_3 + 3u]);
++                    dots.w += dot(vec4<f32>(qv), vec4<f32>(k3));
++                }
++            }
++#endif
++            for (var slot = 0u; slot < score_slots; slot += 1u) {
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++                let kv_local = lane + slot * lanes;
++#else
++                let kv_local = sg_inv_id + slot * subgroup_size;
++#endif
++                if (kv_local >= kv_count) {
++                    continue;
++                }
++
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++                if (skip_hidden_qk && !qsa_row_live(qsa_live, kv_local)) {
++                    local_scores[slot] = f32(qsa_values[slot]);
++                    continue;
++                }
++#endif
++                let global_k_row = kv_tile + kv_local;
++                var dot_val = 0.0;
++#ifdef BICORE_FLASH_ATTN_REUSE_Q
++                if (reuse_q) {
++                    dot_val = dots[slot];
++                } else {
++#endif
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++                    dot_val = staged_key_dot(q_base, kv_local);
++#else
++                    for (var chunk = 0u; chunk < Q_CHUNKS; chunk += 1u) {
++                        let q_off = q_base + chunk * 4u;
++                        let qv = vec4<Q_TYPE>(
++                            q_shmem[q_off + 0u],
++                            q_shmem[q_off + 1u],
++                            q_shmem[q_off + 2u],
++                            q_shmem[q_off + 3u]);
++                        let kv_off = kv_local * K_ROW_STRIDE + chunk * 4u;
++                        let kv = vec4<f16>(
++                            kv_shmem[kv_off + 0u],
++                            kv_shmem[kv_off + 1u],
++                            kv_shmem[kv_off + 2u],
++                            kv_shmem[kv_off + 3u]);
++                        dot_val += dot(vec4<f32>(qv), vec4<f32>(kv));
++                    }
++#endif
++#ifdef BICORE_FLASH_ATTN_REUSE_Q
++                }
++#endif
++#ifdef LOGIT_SOFTCAP
++                dot_val = params.logit_softcap * tanh(dot_val);
++#endif
++#ifdef MASK
++#ifdef BICORE_INDEXED_HALF_BIAS
++                dot_val += slope * f32(mask_values[slot]);
++#else
++                let mask_idx = mask_global_offset + subgroup_id * params.seq_len_kv + global_k_row;
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++                if (qsa_sparse) {
++                    dot_val += slope * f32(qsa_values[slot]);
++                } else {
++                    dot_val += slope * f32(mask[mask_idx]);
++                }
++#else
++                dot_val += slope * f32(mask[mask_idx]);
++#endif
++#endif
++#endif
++                local_scores[slot] = dot_val;
++                local_max = max(local_max, dot_val);
++            }
++        }
++
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++        if (row_active) {
++            for (var slot = score_slots; slot < all_score_slots; slot += 1u) {
++                let kv_local = lane + slot * lanes;
++                if (kv_local < kv_count) {
++                    let score = overflow_score(q_base, kv_local, batch_idx, head_idx, global_q_row,
++                                               kv_tile + kv_local, slope);
++                    local_max = max(local_max, score);
++                }
++            }
++        }
++
++#endif
++        let tile_max = subgroupMax(local_max);
++        let new_max = max(row_max, tile_max);
++        let cur_exp = exp(row_max - new_max);
++        exp_sum *= cur_exp;
++        for (var reg_idx = 0u; reg_idx < OUT_REGS_PER_LANE; reg_idx += 1u) {
++            out_regs[reg_idx] *= cur_exp;
++        }
++
++        var local_sum = 0.0;
++        for (var slot = 0u; slot < score_slots; slot += 1u) {
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++            let kv_local = lane + slot * lanes;
++#else
++            let kv_local = sg_inv_id + slot * subgroup_size;
++#endif
++            if (row_active && kv_local < kv_count) {
++                let p = exp(local_scores[slot] - new_max);
++                p_shmem[subgroup_p_offset + kv_local] = f16(p);
++                local_sum += p;
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++            }
++        }
++
++        if (row_active) {
++            for (var slot = score_slots; slot < all_score_slots; slot += 1u) {
++                let kv_local = lane + slot * lanes;
++                if (kv_local < kv_count) {
++                    let score = overflow_score(q_base, kv_local, batch_idx, head_idx, global_q_row,
++                                               kv_tile + kv_local, slope);
++                    let p = exp(score - new_max);
++                    p_shmem[subgroup_p_offset + kv_local] = f16(p);
++                    local_sum += p;
++                }
++#endif
++            }
++        }
++
++        workgroupBarrier();
++
++        // The tile path stages K/V in shared memory so each tile can be reused across
++        // Q_TILE query rows. It therefore does not use the direct path.
++#ifndef V_DIRECT
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++        if (qsa_sparse && atomicLoad(&qsa_risky) == 0u) {
++            qsa_stage_checked(local_id.x, kv_count, kv_tile, v_head_offset, false);
++        } else {
++            load_v_tile_block(local_id.x, kv_count, kv_tile, v_head_offset);
++        }
++#else
++        load_v_tile_block(local_id.x, kv_count, kv_tile, v_head_offset);
++#endif
++#endif
++
++        workgroupBarrier();
++
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++        let skip_hidden_pv = mixed_query && atomicLoad(&qsa_risky) == 0u;
++#endif
++        let tile_sum = subgroupAdd(local_sum);
++        exp_sum += tile_sum;
++        row_max = new_max;
++
++        if (row_active) {
++            for (var reg_idx = 0u; reg_idx < out_slots; reg_idx += 1u) {
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++                let chunk = lane + reg_idx * lanes;
++#else
++                let chunk = sg_inv_id + reg_idx * subgroup_size;
++#endif
++                if (chunk >= V_CHUNKS) {
++                    continue;
++                }
++
++                var acc = out_regs[reg_idx];
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++                // Rescaling can make a negative zero or a subnormal. Even adding
++                // a zero product can then change the stock accumulator bits.
++                let acc_bits = bitcast<vec4<u32>>(acc);
++                let magnitude = acc_bits & vec4<u32>(0x7fffffffu);
++                let restore_zero_products = any(acc_bits == vec4<u32>(0x80000000u)) ||
++                    any(magnitude - vec4<u32>(1u) < vec4<u32>(0x007fffffu));
++#endif
++                for (var kv_local = 0u; kv_local < kv_count; kv_local += 1u) {
++#ifdef BICORE_FLASH_ATTN_SPARSE_MASK
++                    if (skip_hidden_pv && !restore_zero_products && !qsa_row_live(qsa_live, kv_local)) {
++                        continue;
++                    }
++#endif
++                    let p = f32(p_shmem[subgroup_p_offset + kv_local]);
++                    let kv_off = kv_local * HEAD_DIM_V + chunk * 4u;
++                    let v4 = vec4<f16>(
++                        kv_shmem[kv_off + 0u],
++                        kv_shmem[kv_off + 1u],
++                        kv_shmem[kv_off + 2u],
++                        kv_shmem[kv_off + 3u]);
++                    acc += p * vec4<f32>(v4);
++                }
++                out_regs[reg_idx] = acc;
++            }
++        }
++
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++        if (row_active) {
++            // The same invocation owns this query/output chunk for every
++            // tile. F32 dst holds only the spill from insufficient lanes.
++            for (var slot = out_slots; slot < value_slots; slot += 1u) {
++                let chunk = lane + slot * lanes;
++                if (chunk >= V_CHUNKS) {
++                    continue;
++                }
++                let output = (row_base + chunk * 4u) >> 2u;
++                var acc = vec4<f32>(0.0);
++                if (prior_tile) {
++                    acc = vec4<f32>(dst[output]);
++                }
++                acc *= cur_exp;
++                for (var kv_local = 0u; kv_local < kv_count; kv_local += 1u) {
++                    let p = f32(p_shmem[subgroup_p_offset + kv_local]);
++                    let vo = kv_local * HEAD_DIM_V + chunk * 4u;
++                    let v4 = vec4<f16>(kv_shmem[vo], kv_shmem[vo + 1u], kv_shmem[vo + 2u], kv_shmem[vo + 3u]);
++                    acc += p * vec4<f32>(v4);
++                }
++                dst[output] = vec4<DST_TYPE>(acc);
++            }
++        }
++        prior_tile = true;
++
++#endif
++        workgroupBarrier();
++    }
++
++#ifdef SINKS
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++    var spill_sink_scale = 1.0;
++#endif
++    if (row_active) {
++        let sink_score = sinks[params.offset_sinks + head_idx];
++        let sink_max = max(row_max, sink_score);
++        let sink_scale = exp(row_max - sink_max);
++        for (var reg_idx = 0u; reg_idx < OUT_REGS_PER_LANE; reg_idx += 1u) {
++            out_regs[reg_idx] *= sink_scale;
++        }
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++        spill_sink_scale = sink_scale;
++#endif
++        exp_sum = exp_sum * sink_scale + exp(sink_score - sink_max);
++        row_max = sink_max;
++    }
++#endif
++
++    if (row_active) {
++        let inv_exp_sum = select(0.0, 1.0 / exp_sum, exp_sum != 0.0);
++#ifndef BICORE_FLASH_ATTN_PARTIAL_LANES
++        let row_base = dst_global_offset + subgroup_id * dst2_stride;
++        let out_slots = min(OUT_REGS_PER_LANE, (V_CHUNKS + subgroup_size - 1u) / subgroup_size);
++#endif
++        for (var reg_idx = 0u; reg_idx < out_slots; reg_idx += 1u) {
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++            let chunk = lane + reg_idx * lanes;
++#else
++            let chunk = sg_inv_id + reg_idx * subgroup_size;
++#endif
++            if (chunk >= V_CHUNKS) {
++                continue;
++            }
++            let dst_vec_index = (row_base + chunk * 4u) >> 2u;
++            dst[dst_vec_index] = vec4<DST_TYPE>(out_regs[reg_idx] * inv_exp_sum);
++        }
++#ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
++        for (var slot = out_slots; slot < value_slots; slot += 1u) {
++            let chunk = lane + slot * lanes;
++            if (chunk >= V_CHUNKS) {
++                continue;
++            }
++            let output = (row_base + chunk * 4u) >> 2u;
++            var acc = vec4<f32>(0.0);
++            if (prior_tile) {
++                acc = vec4<f32>(dst[output]);
++            }
++#ifdef SINKS
++            acc *= spill_sink_scale;
++#endif
++            dst[output] = vec4<DST_TYPE>(acc * inv_exp_sum);
++        }
++#endif
++    }

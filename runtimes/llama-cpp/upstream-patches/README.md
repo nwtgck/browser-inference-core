@@ -2291,6 +2291,29 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Removal condition:** upstream supports equivalent sparse scalar attention
   on the covered devices and passes the numerical and performance comparisons.
 
+## Scalar attention on partial WebGPU subgroups
+
+- **Patch:** `ggml-webgpu-flash-attn-tile-partial-subgroup.patch`.
+- **Scope:** Scalar Flash Attention for the existing F32 destination contract,
+  including the sparse-mask specialization, on the pinned llama.cpp provider.
+  Retain the original tile body when every subgroup is guaranteed to have
+  its advertised maximum population. Otherwise use actual active lane counts
+  and dense invocation ranks to cover the complete score and output ranges.
+- **Storage:** Keep the original per-invocation register bounds and binding
+  layout. If a lane has extra score slots, recompute their score before forming
+  the probability. If it has extra output chunks, retain their accumulators in
+  the F32 destination. The graph creates a separate output from its live
+  inputs, and one invocation owns each chunk from initialization to final store.
+  This adds no buffer allocation, host synchronization, or dispatch.
+- **Validation:** Replays of the emitted shaders against CPU references cover
+  partial subgroups, fully populated subgroups, empty queries, and accumulation
+  across successive tiles. The workgroup-uniform guard kept the original
+  arithmetic on full subgroups. In an isolated software GPU comparison, the
+  full-width dispatch took about 5% longer, and one initial pipeline creation
+  took about twice as long. These measurements do not cover physical GPUs.
+- **Removal:** Remove when upstream derives complete scalar score and output
+  coverage from actual executing subgroup lanes.
+
 ## Paired Q4_K loads for indexed prefill
 
 - **Patch:** `ggml-webgpu-indexed-q4-k-paired.patch`.
