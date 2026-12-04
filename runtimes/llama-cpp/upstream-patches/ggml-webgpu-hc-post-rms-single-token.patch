@@ -1,0 +1,391 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -52,9 +52,17 @@
+     bool has_other_elementwise_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
+         return has_other_consumer(elementwise_consumers_, source, allowed, [](const ggml_tensor * tensor) {
+             const auto * input = tensor->src[0];
+-            return tensor->op == GGML_OP_PAD ||
+-                   (tensor->op == GGML_OP_ADD && input && input->op == GGML_OP_UNARY &&
+-                    ggml_get_unary_op(input) == GGML_UNARY_OP_SIGMOID);
++            if (tensor->op == GGML_OP_PAD || (tensor->op == GGML_OP_ADD && input && input->op == GGML_OP_UNARY &&
++                    ggml_get_unary_op(input) == GGML_UNARY_OP_SIGMOID)) {
++                return true;
++            }
++            const bool hc_scatter = tensor->op == GGML_OP_SCALE ||
++                (tensor->op == GGML_OP_UNARY && ggml_get_unary_op(tensor) == GGML_UNARY_OP_SIGMOID);
++            if (!hc_scatter && tensor->op != GGML_OP_RMS_NORM) {
++                return false;
++            }
++            return tensor->type == GGML_TYPE_F32 && tensor->ne[2] == 1 && tensor->ne[3] == 1 &&
++                (hc_scatter ? tensor->ne[0] == 4 && tensor->ne[1] == 1 : tensor->ne[0] == 2048 && tensor->ne[1] == 4);
+         });
+     }
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-hc-post-rms.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-hc-post-rms.hpp
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-hc-post-rms.hpp
+@@ -0,0 +1,208 @@
++#pragma once
++
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++
++#include <array>
++#include <bit>
++#include <cmath>
++#include <cstdint>
++
++namespace webgpu_hc_post_rms {
++
++using namespace webgpu_checked_tensor_binding;
++
++constexpr uint32_t width = 2048;
++constexpr uint32_t streams = 4;
++constexpr uint32_t workgroup = 1024;
++constexpr uint32_t workgroup_bytes = (workgroup + 1) * streams * sizeof(float);
++constexpr int operations = 5;
++
++struct plan {
++    ggml_tensor * block;
++    ggml_tensor * residual;
++    ggml_tensor * inject;
++    ggml_tensor * gamma;
++    ggml_tensor * raw;
++    ggml_tensor * normalized;
++    ggml_tensor * sigmoid;
++    ggml_tensor * scale;
++    ggml_tensor * rms;
++    float epsilon;
++    float scatter_scale;
++    float scatter_bias;
++};
++
++static bool dense(const ggml_tensor * tensor, uint32_t n0, uint32_t n1, uint32_t n2) {
++    return tensor && tensor->type == GGML_TYPE_F32 && tensor->ne[0] == n0 && tensor->ne[1] == n1 &&
++        tensor->ne[2] == n2 && tensor->ne[3] == 1 && ggml_is_contiguous(tensor);
++}
++
++static std::optional<plan> match(const ggml_cgraph & graph, int index, webgpu_fusion_view_sources & views) {
++    if (index < 0 || index > graph.n_nodes - operations) {
++        return std::nullopt;
++    }
++    const auto * nodes = graph.nodes + index;
++    auto * sigmoid = nodes[0];
++    auto * scale = nodes[1];
++    auto * post = nodes[2];
++    auto * rms = nodes[3];
++    auto * normalized = nodes[4];
++    const int which[] = { index, index + 1, index + 2, index + 3, index + 4 };
++    const int outputs[] = { index + 2, index + 4 };
++    const ggml_op ops[] = { GGML_OP_UNARY, GGML_OP_SCALE, GGML_OP_DSV4_HC_POST, GGML_OP_RMS_NORM, GGML_OP_MUL };
++    if (sigmoid->op != GGML_OP_UNARY || !dense(sigmoid, streams, 1, 1) ||
++        ggml_get_unary_op(sigmoid) != GGML_UNARY_OP_SIGMOID ||
++        scale->src[0] != sigmoid || post->src[2] != scale || rms->src[0] != post || normalized->src[0] != rms ||
++        !ggml_can_fuse_subgraph_ext(&graph, which, operations, ops, outputs, 2)) {
++        return std::nullopt;
++    }
++    const int source_counts[] = { 1, 1, 3, 1, 2 };
++    for (int i = 0; i < operations; ++i) {
++        if (nodes[i]->view_src || nodes[i]->view_offs) {
++            return std::nullopt;
++        }
++        for (int s = source_counts[i]; s < GGML_MAX_SRC; ++s) {
++            if (nodes[i]->src[s]) {
++                return std::nullopt;
++            }
++        }
++    }
++    if (views.contains(sigmoid) || views.contains(scale) || views.contains(rms)) {
++        return std::nullopt;
++    }
++    auto * block = post->src[0];
++    auto * residual = post->src[1];
++    auto * inject = sigmoid->src[0];
++    auto * gamma = normalized->src[1];
++    if (!dense(block, width, 1, 1) || !dense(residual, width, streams, 1) ||
++        !dense(post, width, streams, 1) || !dense(rms, width, streams, 1) ||
++        !dense(normalized, width, streams, 1) || !dense(gamma, width, streams, 1) ||
++        !dense(scale, streams, 1, 1) ||
++        !inject || inject->type != GGML_TYPE_F32 || inject->ne[0] != streams || inject->ne[1] != 1 ||
++        inject->ne[2] != 1 || inject->ne[3] != 1 || inject->nb[0] != 4 ||
++        (inject->nb[1] != streams * 4 && inject->nb[1] != 260 * 4)) {
++        return std::nullopt;
++    }
++    for (const auto * input : {block, residual, inject, gamma}) {
++        const auto * root = input->view_src ? input->view_src : input;
++        if (std::find(nodes, nodes + operations, root) != nodes + operations) {
++            return std::nullopt;
++        }
++    }
++    const float eps = ggml_get_op_params_f32(rms, 0);
++    const float scatter_scale = ggml_get_op_params_f32(scale, 0);
++    const float scatter_bias = ggml_get_op_params_f32(scale, 1);
++    if (!std::isfinite(eps) || eps <= 0 || scatter_scale != 2.0f || std::bit_cast<uint32_t>(scatter_bias) != 0) {
++        return std::nullopt;
++    }
++    return plan{ block, residual, inject, gamma, post, normalized, sigmoid, scale, rms, eps, scatter_scale, scatter_bias };
++}
++
++struct dispatch_plan {
++    binding arena;
++    binding gamma;
++    std::array<uint32_t, 9> params;
++};
++
++static std::optional<dispatch_plan> prepare(webgpu_context & ctx, const ggml_cgraph & graph,
++                                           int index, webgpu_fusion_view_sources & views) {
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    // Use the same F32 RMS tree as the stock short-row path.
++    if (limits.maxComputeInvocationsPerWorkgroup != workgroup || limits.maxComputeWorkgroupSizeX < workgroup ||
++        limits.maxComputeWorkgroupStorageSize < workgroup_bytes || limits.maxComputeWorkgroupsPerDimension == 0 ||
++        limits.maxStorageBuffersPerShaderStage < 2 || limits.maxUniformBuffersPerShaderStage < 1 ||
++        limits.maxBindingsPerBindGroup < 3 || limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES ||
++        ctx->param_arena.slot_size < WEBGPU_PARAMS_BUF_SIZE_BYTES) {
++        return std::nullopt;
++    }
++    const auto chain = match(graph, index, views);
++    if (!chain || views.has_other_elementwise_consumer(chain->sigmoid, chain->scale) ||
++        views.has_other_elementwise_consumer(chain->scale, chain->raw) ||
++        views.has_other_elementwise_consumer(chain->rms, chain->normalized)) {
++        return std::nullopt;
++    }
++    std::array<buffer_facts, 9> facts{};
++    binding block, residual, inject, gamma, raw, normalized, sigmoid, scale, rms;
++    if (!get_binding(ctx, chain->block, facts, block) || !get_binding(ctx, chain->residual, facts, residual) ||
++        !get_binding_for_span(ctx, chain->inject, streams * sizeof(float), facts, inject) ||
++        !get_binding(ctx, chain->gamma, facts, gamma) || !get_binding(ctx, chain->raw, facts, raw) ||
++        !get_binding(ctx, chain->normalized, facts, normalized) || !get_binding(ctx, chain->sigmoid, facts, sigmoid) ||
++        !get_binding(ctx, chain->scale, facts, scale) || !get_binding(ctx, chain->rms, facts, rms)) {
++        return std::nullopt;
++    }
++    if (gamma.buffer.Get() == block.buffer.Get() || bindings_overlap(rms, gamma) || bindings_overlap(rms, raw)) {
++        return std::nullopt;
++    }
++    const std::array live{ block, residual, inject, gamma, raw, normalized };
++    uint64_t begin = block.offset;
++    uint64_t end = block.offset + block.size;
++    for (size_t k = 0; k < live.size(); ++k) {
++        if (k != 3) {
++            if (live[k].buffer.Get() != block.buffer.Get()) {
++                return std::nullopt;
++            }
++            begin = std::min(begin, live[k].offset);
++            end = std::max(end, live[k].offset + live[k].size);
++        }
++        for (size_t j = 0; j < k; ++j) {
++            // Input gather is complete before either output. Residual
++            // reads finish before normalized writes in this one workgroup.
++            const bool synchronized_alias = (k == 4 && j == 2) || (k == 5 && (j == 1 || j == 2));
++            if (!synchronized_alias && bindings_overlap(live[k], live[j])) {
++                return std::nullopt;
++            }
++        }
++    }
++    // The omitted sigmoid/scale writes previously ran before any POST reads.
++    for (const auto & intermediate : {sigmoid, scale}) {
++        for (size_t input = 0; input < 4; ++input) {
++            if (bindings_overlap(intermediate, live[input])) {
++                return std::nullopt;
++            }
++        }
++    }
++    const uint64_t size = end - begin;
++    if (size > limits.maxStorageBufferBindingSize || size > UINT32_MAX) {
++        return std::nullopt;
++    }
++    const auto arena_offset = [begin](const binding & tensor) {
++        return uint32_t((tensor.offset - begin) / sizeof(float)) + tensor.element_offset;
++    };
++    return dispatch_plan{ {block.buffer, begin, size, 0}, gamma, {
++        arena_offset(block), arena_offset(residual), arena_offset(inject), gamma.element_offset,
++        arena_offset(raw), arena_offset(normalized),
++        ggml_webgpu_u32_from_f32(chain->epsilon), ggml_webgpu_u32_from_f32(chain->scatter_scale),
++        ggml_webgpu_u32_from_f32(chain->scatter_bias),
++    } };
++}
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                               webgpu_fusion_view_sources & views, int & consumed, bool & created) {
++    auto dispatch = prepare(ctx, graph, index, views);
++    if (!dispatch) {
++        return std::nullopt;
++    }
++    auto pipeline = ctx->shader_lib->get_hc_post_rms_pipeline(created);
++    if (created) {
++        views.invalidate();
++    }
++    if (!pipeline.pipeline) {
++        return std::nullopt;
++    }
++    if (created) {
++        dispatch = prepare(ctx, graph, index, views);
++        if (!dispatch) {
++            return std::nullopt;
++        }
++    }
++    const auto & arena = dispatch->arena;
++    const auto & gamma = dispatch->gamma;
++    const std::array entries = {
++        ggml_webgpu_make_bind_group_entry(0, arena.buffer, arena.offset, arena.size),
++        ggml_webgpu_make_bind_group_entry(1, gamma.buffer, gamma.offset, gamma.size),
++    };
++    consumed = operations;
++    return ggml_backend_webgpu_build(ctx, pipeline, dispatch->params, entries, 1);
++}
++
++} // namespace webgpu_hc_post_rms
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2561,6 +2561,8 @@
+         rms_norm_mul_pipelines;
+     using rms_mul_add_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint64_t, std::hash<uint64_t>>;
+     std::unique_ptr<rms_mul_add_cache_type> optional_rms_mul_add;
++    using hc_post_rms_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, bool, std::hash<bool>>;
++    std::unique_ptr<hc_post_rms_cache_type> optional_hc_post_rms;
+     std::unordered_map<ggml_webgpu_upscale_pipeline_key, webgpu_pipeline, ggml_webgpu_upscale_pipeline_key_hash>
+         upscale_pipelines;
+ 
+@@ -3668,6 +3670,24 @@
+         auto pipeline = ggml_webgpu_create_pipeline(device, code, label);
+         moe_sum_pipelines[key] = pipeline;
+         return pipeline;
++    }
++
++    webgpu_pipeline get_hc_post_rms_pipeline(bool & created) {
++        created = false;
++        require_healthy_device();
++        if (!optional_hc_post_rms) {
++            optional_hc_post_rms = std::make_unique<hc_post_rms_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_hc_post_rms->select(true, true, [&] {
++                created = true;
++                const auto code = preprocessor.preprocess(wgsl_hc_post_rms_single_token, {"WG_SIZE=1024u"});
++                return create_scoped_pipeline(code, "hc_post_rms_single_token");
++            }, [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional HC POST RMS pipeline is terminal: %s", error.what());
++        }
+     }
+ 
+     webgpu_pipeline get_hc_pipeline(bool pre) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -6533,6 +6533,13 @@
+     if (!ggml_is_contiguous_rows(mul->src[0]) || !ggml_is_contiguous_rows(mul->src[1])) {
+         return false;
+     }
++    // The HC POST/RMS fusion can fall back after a pipeline wait reveals
++    // a new reader. The ordinary RMS/MUL epilogue must keep that RMS output.
++    if (rms_norm->src[0]->op == GGML_OP_DSV4_HC_POST &&
++        rms_norm->ne[0] == 2048 && rms_norm->ne[1] == 4 && rms_norm->ne[2] == 1 && rms_norm->ne[3] == 1 &&
++        views.has_other_elementwise_consumer(rms_norm, mul)) {
++        return false;
++    }
+ 
+     // An in-place final MUL writes the same storage the raw view will read.
+     if (mul->view_src == rms_norm && mul->view_offs == 0 && ggml_are_same_layout(mul, rms_norm) &&
+@@ -6666,6 +6673,7 @@
+ #include "ggml-webgpu-q4-prefill-geglu.hpp"
+ #include "ggml-webgpu-q8-sigmoid-mul.hpp"
+ #include "ggml-webgpu-rms-mul-add.hpp"
++#include "ggml-webgpu-hc-post-rms.hpp"
+ 
+ static std::optional<webgpu_encoded_op> ggml_webgpu_fwht_1024(webgpu_context & ctx,
+                                                              const ggml_tensor * rotation,
+@@ -6747,6 +6755,11 @@
+         if (auto fused = webgpu_router_sort::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
+             return fused;
+         }
++        bool hc_created = false;
++        if (auto fused = webgpu_hc_post_rms::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, hc_created)) {
++            return fused;
++        }
++        created |= hc_created;
+     }
+     const auto refresh_after_pipeline = [&]() {
+         if (node_idx >= cgraph->n_nodes) { return false; }
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/hc_post_rms_single_token.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/hc_post_rms_single_token.wgsl
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/hc_post_rms_single_token.wgsl
+@@ -0,0 +1,75 @@
++struct Params {
++    block_offset: u32, residual_offset: u32, injection_offset: u32, gamma_offset: u32,
++    raw_offset: u32, normalized_offset: u32,
++    epsilon: f32, scatter_scale: f32, scatter_bias: f32,
++};
++
++@group(0) @binding(0) var<storage, read_write> arena: array<f32>;
++@group(0) @binding(1) var<storage, read> gamma: array<f32>;
++@group(0) @binding(2) var<uniform> params: Params;
++
++const width = 2048u;
++const lanes = WG_SIZE;
++const elements_per_lane = width / lanes;
++var<workgroup> scatter: vec4<f32>;
++var<workgroup> sums: array<vec4<f32>, lanes>;
++
++fn load_streams(base: u32, column: u32) -> vec4<f32> {
++    return vec4<f32>(
++        arena[base + column], arena[base + width + column],
++        arena[base + 2u * width + column], arena[base + 3u * width + column]);
++}
++
++fn load_gamma(column: u32) -> vec4<f32> {
++    let base = params.gamma_offset + column;
++    return vec4<f32>(gamma[base], gamma[base + width], gamma[base + 2u * width], gamma[base + 3u * width]);
++}
++
++fn store_streams(base: u32, column: u32, value: vec4<f32>) {
++    arena[base + column] = value.x;
++    arena[base + width + column] = value.y;
++    arena[base + 2u * width + column] = value.z;
++    arena[base + 3u * width + column] = value.w;
++}
++
++@compute @workgroup_size(lanes)
++fn main(@builtin(local_invocation_index) lane: u32) {
++    if (lane == 0u) {
++        let base = params.injection_offset;
++        let logits = vec4<f32>(arena[base], arena[base + 1u], arena[base + 2u], arena[base + 3u]);
++        let probability = vec4<f32>(1.0) / (vec4<f32>(1.0) + exp(-logits));
++        scatter = probability * params.scatter_scale + vec4<f32>(params.scatter_bias);
++    }
++    // All input scatter values are now local even if a later store overlaps
++    // the old injection view in the same native arena.
++    storageBarrier();
++    workgroupBarrier();
++    let scatter_weights = scatter;
++    var values: array<vec4<f32>, elements_per_lane>;
++    var sum = vec4<f32>(0.0);
++    for (var element = 0u; element < elements_per_lane; element += 1u) {
++        let column = lane + element * lanes;
++        let product = arena[params.block_offset + column] * scatter_weights;
++        let value = load_streams(params.residual_offset, column) + product;
++        store_streams(params.raw_offset, column, value);
++        values[element] = value;
++        sum += value * value;
++    }
++    sums[lane] = sum;
++    workgroupBarrier();
++
++    var stride = lanes / 2u;
++    while (stride > 0u) {
++        if (lane < stride) { sums[lane] += sums[lane + stride]; }
++        stride /= 2u;
++        workgroupBarrier();
++    }
++    let rms_scale = vec4<f32>(1.0) / sqrt(sums[0] / f32(width) + vec4<f32>(params.epsilon));
++    // A normalized output can partly overlap the old residual and land in
++    // addresses read by other lanes. No residual reads remain after this.
++    storageBarrier();
++    for (var element = 0u; element < elements_per_lane; element += 1u) {
++        let column = lane + element * lanes;
++        store_streams(params.normalized_offset, column, rms_scale * values[element] * load_gamma(column));
++    }
++}

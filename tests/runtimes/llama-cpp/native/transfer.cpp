@@ -29,6 +29,7 @@
 #include "cases/router-sigmoid-bias-sort.hpp"
 #include "cases/rms-scale-mul.hpp"
 #include "cases/rms-mul-add.hpp"
+#include "cases/hc-post-rms.hpp"
 #include "cases/q8-sigmoid-mul.hpp"
 #include "cases/fwht-1024.hpp"
 #include "cases/add-cast-f16.hpp"
@@ -63,6 +64,7 @@ int main() {
     router_sigmoid_bias_sort_cases::all();
     rms_scale_mul_cases::all();
     rms_mul_add_cases::all({});
+    hc_post_rms_cases::all();
     q8_sigmoid_mul_cases::all();
     fwht_1024_cases::all();
     add_cast_f16_cases::all();

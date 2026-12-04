@@ -77,7 +77,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
       ],
     }),
     'ggml-webgpu-add-cast-f16-shaders.hpp': edited({ names: ['add_cast_f16.wgsl'] }),
-    'ggml-webgpu-hc-shaders.hpp': edited({ names: ['hc_pre.wgsl', 'hc_post.wgsl'] }),
+    'ggml-webgpu-hc-shaders.hpp': edited({ names: ['hc_pre.wgsl', 'hc_post.wgsl', 'hc_post_rms_single_token.wgsl'] }),
     'ggml-webgpu-qsa-ranked-shaders.hpp': edited({
       names: [
         'lightning_indexer_qsa.wgsl', 'lightning_indexer_qsa_subgroup8.wgsl', 'qsa_radix_topk.wgsl',

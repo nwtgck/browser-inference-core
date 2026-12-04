@@ -729,6 +729,24 @@ removal, continuous software-GPU validation and remaining physical-GPU/model
 measurements. Local preparation, host tests and standalone numerical checks do
 not establish target-device speed.
 
+## Single-token HC POST and grouped RMS normalization
+
+`ggml-webgpu-hc-post-rms-single-token.patch` combines sigmoid, scatter scale,
+identity HC POST, and grouped F32 RMS normalization with its learned weight.
+It matches four 2,048-element streams for one token and preserves the raw
+residual and normalized tensors as separate graph outputs. It uses a single
+workgroup with 1,024 lanes and 16,400 bytes of workgroup storage. The activation
+ranges must share one checked storage binding and the normalization weight
+must have a separate binding. Storage barriers protect reuse of the injection
+and residual ranges. Device limits, unrecognized layouts or graph boundaries,
+and recoverable pipeline rejection retain the existing four-dispatch path.
+
+Native dispatch tests exercise exact and shifted residual aliases, binding
+ranges, pipeline rejection, and replanning when new consumers appear during
+pipeline creation. Local software WebGPU compares both outputs against the
+four stock dispatches. Remove the patch and shader embedding when upstream
+supports an equivalent fusion.
+
 ## Q8_0 short-input matvec workgroups
 
 - **Patch:** `ggml-webgpu-q8-short-workgroup.patch`.
