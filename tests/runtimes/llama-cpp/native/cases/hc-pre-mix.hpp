@@ -2,12 +2,20 @@
 
 static void hc_pre_mix(const std::filesystem::path & output) {
     using namespace webgpu_hc_pre_mix;
-    constexpr std::array cases{
-        std::pair{GGML_TYPE_BF16, 16u}, std::pair{GGML_TYPE_BF16, 32u},
-        std::pair{GGML_TYPE_Q8_0, 16u}, std::pair{GGML_TYPE_Q8_0, 32u},
+    struct Case {
+        ggml_type type;
+        uint32_t width;
+        uint32_t cols;
     };
-    for (const auto [type, width] : cases) {
+    constexpr Case cases[]{
+        {GGML_TYPE_BF16, 16, 1}, {GGML_TYPE_BF16, 32, 1}, {GGML_TYPE_Q8_0, 16, 1}, {GGML_TYPE_Q8_0, 32, 1},
+        {GGML_TYPE_BF16, 32, 2}, {GGML_TYPE_BF16, 32, 3}, {GGML_TYPE_BF16, 32, 4}, {GGML_TYPE_BF16, 16, 2},
+        {GGML_TYPE_BF16, 32, 5}, {GGML_TYPE_Q8_0, 32, 2},
+    };
+    for (const auto [type, width, cols] : cases) {
         const bool bf16 = type == GGML_TYPE_BF16;
+        const bool fused_columns = bf16 && width == 32 && cols <= 4;
+        const bool fuse = cols == 1 || fused_columns;
         const uint32_t wg_size = bf16 ? 64 : 128;
         transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
         auto & ctx = gpu.context;
@@ -22,17 +30,17 @@ static void hc_pre_mix(const std::filesystem::path & output) {
 
         transfer_cases::Memory mem(ggml_init({64 * 1024, nullptr, true}), ggml_free);
         auto * weight = ggml_new_tensor_2d(mem.get(), type, input_width, gate_rows);
-        auto * act = ggml_new_tensor_1d(mem.get(), GGML_TYPE_F32, input_width);
-        auto * normalized = ggml_new_tensor_2d(mem.get(), GGML_TYPE_F32, stream_width, stream_count);
+        auto * act = ggml_new_tensor_2d(mem.get(), GGML_TYPE_F32, input_width, cols);
+        auto * normalized = ggml_new_tensor_3d(mem.get(), GGML_TYPE_F32, stream_width, stream_count, cols);
         auto * gate = ggml_mul_mat(mem.get(), weight, act);
-        auto * reshaped = ggml_reshape_3d(mem.get(), gate, stream_width, stream_count, 1);
+        auto * reshaped = ggml_reshape_3d(mem.get(), gate, stream_width, stream_count, cols);
         auto * mix = ggml_dsv4_hc_pre_gated(mem.get(), normalized, reshaped, 0.25f);
         auto * graph = ggml_new_graph_custom(mem.get(), 32, false);
         ggml_set_output(mix);
         ggml_build_forward_expand(graph, mix);
         BICORE_CHECK(graph->n_nodes == operations && graph->nodes[0] == gate && graph->nodes[2] == mix);
 
-        auto * spare = ggml_new_tensor_2d(mem.get(), GGML_TYPE_F32, stream_width, stream_count);
+        auto * spare = ggml_new_tensor_3d(mem.get(), GGML_TYPE_F32, stream_width, stream_count, cols);
         auto * outside = ggml_dup(mem.get(), spare);
         ggml_build_forward_expand(graph, outside);
         auto slice = ggml_graph_view(graph, 0, operations);
@@ -40,16 +48,20 @@ static void hc_pre_mix(const std::filesystem::path & output) {
         const uint32_t prefix = bf16 ? 0 : 2 * ggml_type_size(type);
         transfer_cases::Buffer weights(ggml_backend_buft_alloc_buffer(&gpu.type, ggml_nbytes(weight) + 256 + prefix),
                                        ggml_backend_buffer_free);
-        transfer_cases::Buffer arena(ggml_backend_buft_alloc_buffer(&gpu.type, 128 * 1024), ggml_backend_buffer_free);
+        const uint64_t normalized_offset = 8192;
+        const uint64_t gate_offset = normalized_offset + ggml_nbytes(normalized) + 8192;
+        const uint64_t mix_offset = gate_offset + ggml_nbytes(gate) + 8192;
+        transfer_cases::Buffer arena(ggml_backend_buft_alloc_buffer(&gpu.type, mix_offset + ggml_nbytes(mix) + 256),
+                                     ggml_backend_buffer_free);
         const auto allocate = [](ggml_backend_buffer_t buffer, ggml_tensor * tensor, size_t offset) {
             auto * address = static_cast<char *>(ggml_backend_buffer_get_base(buffer)) + offset;
             BICORE_CHECK(ggml_backend_tensor_alloc(buffer, tensor, address) == GGML_STATUS_SUCCESS);
         };
         allocate(weights.get(), weight, 256 + prefix);
         allocate(arena.get(), act, 256 + 16);
-        allocate(arena.get(), normalized, 8192 + 48);
-        allocate(arena.get(), gate, 49152 + 64);
-        allocate(arena.get(), mix, 98304 + 96);
+        allocate(arena.get(), normalized, normalized_offset + 48);
+        allocate(arena.get(), gate, gate_offset + 64);
+        allocate(arena.get(), mix, mix_offset + 96);
         BICORE_CHECK(ggml_backend_view_init(reshaped) == GGML_STATUS_SUCCESS);
 
         ctx->param_arena.cleanup();
@@ -63,10 +75,15 @@ static void hc_pre_mix(const std::filesystem::path & output) {
 
         webgpu_fusion_view_sources views(slice);
         const auto planned = prepare(ctx, slice, 0, views);
+        if (!fuse) {
+            run(2);
+            continue;
+        }
         BICORE_CHECK(planned && planned->params[0] == prefix / ggml_type_size(type) &&
                      planned->params[6] == input_width / ggml_blck_size(type) && planned->params[1] == 4 &&
-                     planned->params[2] == 24 && planned->params[16] == 12);
-        if (bf16 && width == 16) {
+                     planned->params[2] == 24 && planned->params[4] == cols && planned->params[7] == input_width &&
+                     planned->params[9] == input_width * cols && planned->params[16] == 12);
+        if (bf16 && (width == 16 || cols == 3)) {
             resources.before_compute_pipeline_create = [&](const std::string & name) {
                 if (name.find("_hc_pre_mix") != std::string::npos) {
                     on_wait_once = [&] { outside->src[0] = reshaped; };
@@ -108,8 +125,11 @@ static void hc_pre_mix(const std::filesystem::path & output) {
         const auto fused = ctx->shader_lib->get_hc_pre_mix_pipeline(mat, created);
         BICORE_CHECK(fused.pipeline && !created);
         const std::string label = bf16 ? "hc-pre-mix-" : "hc-pre-mix-q8-";
-        std::ofstream shader(output / (label + std::to_string(width) + ".wgsl"));
-        BICORE_CHECK(bool(shader << fused.pipeline.Get()->code));
+        const auto suffix = cols == 1 ? "" : "-t" + std::to_string(cols);
+        if (!output.empty()) {
+            std::ofstream shader(output / (label + std::to_string(width) + suffix + ".wgsl"));
+            BICORE_CHECK(bool(shader << fused.pipeline.Get()->code));
+        }
 
         ggml_set_output(reshaped);
         run(2);

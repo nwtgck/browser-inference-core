@@ -4288,6 +4288,23 @@ when the upstream kernel provides an equivalent column layout.
   output indices and probability values with the ordinary sequence in
   software WebGPU. Remove when upstream provides equivalent fusion.
 
+## Fused BF16 HC gates and stream mixing for short batches
+
+- **Patch** `ggml-webgpu-hc-pre-mix-short-batch.patch` against llama.cpp
+  `78ab1ed222`. Apply after the single-token HC gate and stream mix.
+- **Scope** Admit two to four columns of the contiguous BF16 K256/M8192
+  projection, reshape and stream mix on fixed logical subgroup width 32.
+- **Contract** Reuse each packed weight load across columns. Keep the
+  paired single-column F32 reductions and mix order with independent
+  per-column outputs. Require disjoint bindings and recheck both weight
+  format and column count after optional pipeline creation. The graph
+  retains the same allocation and placement. Reject other shapes and
+  layouts through the existing optional fusion checks.
+- **Validation and removal** Check per-column addressing, both WebGPU modes,
+  and selected dispatches in the real model graph. Compare the emitted
+  shader against the single-token fused path and the existing batched
+  projection and mix. Remove with the upstream-equivalent HC optimization.
+
 ## Fused softmax and expert sort for decode
 
 - **Patch** `ggml-webgpu-router-softmax-sort.patch` against llama.cpp `78ab1ed222`.
