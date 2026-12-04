@@ -2684,6 +2684,18 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-indexed-q4-swiglu-short-batch.patch',
+    target: 'llama-webgpu',
+    reason: 'Use one F32 indexed SwiGLU dispatch for two to four tokens with checked expert ID strides.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

@@ -1,0 +1,436 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp
+@@ -22,10 +22,10 @@
+     return true;
+ }
+ 
+-static bool shape(const ggml_tensor * tensor, ggml_type type, int64_t width, int64_t rows) {
++static bool shape(const ggml_tensor * tensor, ggml_type type, int64_t width, int64_t rows, int64_t planes = 1) {
+     uint64_t bytes;
+     return tensor && tensor->type == type && tensor->ne[0] == width && tensor->ne[1] == rows &&
+-        tensor->ne[2] == 1 && tensor->ne[3] == 1 && packed_bytes(tensor, bytes);
++        tensor->ne[2] == planes && tensor->ne[3] == 1 && packed_bytes(tensor, bytes);
+ }
+ 
+ struct binding {
+@@ -42,8 +42,8 @@
+ };
+ 
+ template<size_t N>
+-static bool get_binding_for_span(webgpu_context & ctx, const ggml_tensor * tensor, uint64_t bytes,
+-                                 std::array<buffer_facts, N> & facts, binding & result) {
++static bool get_backing_range(webgpu_context & ctx, const ggml_tensor * tensor, uint64_t bytes, uint64_t range_limit,
++                              std::array<buffer_facts, N> & facts, binding & result) {
+     if (!bytes || bytes > UINT32_MAX) {
+         return false;
+     }
+@@ -92,7 +92,7 @@
+         return false;
+     }
+     const uint64_t size = prefix + bytes;
+-    if (size % 4 || size > limits.maxStorageBufferBindingSize || offset > buffer->size || size > buffer->size - offset) {
++    if (size % 4 || size > range_limit || offset > buffer->size || size > buffer->size - offset) {
+         return false;
+     }
+ 
+@@ -115,6 +115,13 @@
+ }
+ 
+ template<size_t N>
++static bool get_binding_for_span(webgpu_context & ctx, const ggml_tensor * tensor, uint64_t bytes,
++                                 std::array<buffer_facts, N> & facts, binding & result) {
++    return get_backing_range(ctx, tensor, bytes, ctx->global_ctx->capabilities.limits.maxStorageBufferBindingSize,
++                             facts, result);
++}
++
++template<size_t N>
+ static bool get_binding(webgpu_context & ctx, const ggml_tensor * tensor,
+                         std::array<buffer_facts, N> & facts, binding & result) {
+     uint64_t bytes;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp
+@@ -13,16 +13,18 @@
+ constexpr uint32_t routes = 8;
+ constexpr uint32_t subgroup = 32;
+ constexpr uint32_t workgroup_size = 128;
++constexpr uint32_t max_batch_tokens = 4;
+ constexpr int operations = 3;
++using pipeline_kind = ggml_webgpu_indexed_q4_swiglu_kind;
+ 
+ static bool default_params(const ggml_tensor * tensor, size_t skip) {
+     return std::all_of(std::begin(tensor->op_params) + skip, std::end(tensor->op_params),
+         [](int32_t value) { return value == 0; });
+ }
+ 
+-static bool projection(const ggml_tensor * node) {
++static bool projection(const ggml_tensor * node, int64_t tokens) {
+     return node && node->op == GGML_OP_MUL_MAT_ID && (node->flags & GGML_TENSOR_FLAG_COMPUTE) &&
+-        !node->view_src && !node->view_offs && shape(node, GGML_TYPE_F32, output_width, routes) &&
++        !node->view_src && !node->view_offs && shape(node, GGML_TYPE_F32, output_width, routes, tokens) &&
+         default_params(node, 0) &&
+         std::all_of(node->src + 3, node->src + GGML_MAX_SRC, [](auto * source) { return source == nullptr; });
+ }
+@@ -45,10 +47,11 @@
+     auto * first = graph.nodes[index];
+     auto * second = graph.nodes[index + 1];
+     auto * output = graph.nodes[index + 2];
+-    if (!first || !weight(first->src[0]) || first == second || !projection(first) || !projection(second) ||
+-        !output || output->op != GGML_OP_GLU ||
++    const int64_t tokens = output ? output->ne[2] : 0;
++    if (tokens < 1 || tokens > max_batch_tokens || !first || !weight(first->src[0]) || first == second ||
++        !projection(first, tokens) || !projection(second, tokens) || output->op != GGML_OP_GLU ||
+         ggml_get_glu_op(output) != GGML_GLU_OP_SWIGLU || !default_params(output, 1) ||
+-        output->view_src || output->view_offs || !shape(output, GGML_TYPE_F32, output_width, routes) ||
++        output->view_src || output->view_offs || !shape(output, GGML_TYPE_F32, output_width, routes, tokens) ||
+         std::any_of(output->src + 2, output->src + GGML_MAX_SRC, [](auto * source) { return source != nullptr; })) {
+         return std::nullopt;
+     }
+@@ -56,12 +59,12 @@
+     auto * up = output->src[1];
+     if (!((gate == first && up == second) || (gate == second && up == first)) ||
+         !weight(gate->src[0]) || !weight(up->src[0]) || gate->src[1] != up->src[1] ||
+-        !shape(gate->src[1], GGML_TYPE_F32, input_width, 1) || gate->src[2] != up->src[2]) {
++        !shape(gate->src[1], GGML_TYPE_F32, input_width, 1, tokens) || gate->src[2] != up->src[2]) {
+         return std::nullopt;
+     }
+     const auto * ids = gate->src[2];
+-    // Argsort's top-k view retains the full expert-bank stride on singleton axes.
+-    if (!ids || ids->type != GGML_TYPE_I32 || ids->ne[0] != routes || ids->ne[1] != 1 ||
++    // Argsort's top-k view retains the full expert-bank stride between tokens.
++    if (!ids || ids->type != GGML_TYPE_I32 || ids->ne[0] != routes || ids->ne[1] != tokens ||
+         ids->ne[2] != 1 || ids->ne[3] != 1 || ids->nb[0] != sizeof(int32_t)) {
+         return std::nullopt;
+     }
+@@ -75,10 +78,16 @@
+ }
+ 
+ struct dispatch_plan {
+-    std::array<binding, 5> bindings;
+-    std::array<uint32_t, 12> params;
++    std::array<binding, 7> bindings;
++    std::array<uint32_t, 15> params;
++    pipeline_kind kind;
+     uint32_t workgroups_x;
+     uint32_t workgroups_y;
++
++    size_t storage_bindings() const { return kind == pipeline_kind::split_short_batch ? 7 : 5; }
++    size_t uniforms() const {
++        return kind == pipeline_kind::single_token ? 12 : kind == pipeline_kind::short_batch ? 14 : 15;
++    }
+ };
+ 
+ static bool ordinary_admits(const webgpu_capabilities & caps, const dispatch_plan & result,
+@@ -114,12 +123,14 @@
+         limits.maxComputeWorkgroupSizeX < workgroup_size || limits.maxComputeInvocationsPerWorkgroup < workgroup_size ||
+         limits.maxStorageBuffersPerShaderStage < 5 ||
+         limits.maxBindingsPerBindGroup < 6 || limits.maxUniformBuffersPerShaderStage < 1 ||
+-        ctx->param_arena.slot_size < sizeof(dispatch_plan::params) ||
++        limits.maxComputeWorkgroupsPerDimension == 0 ||
+         ctx->param_arena.slot_size > limits.maxUniformBufferBindingSize) {
+         return std::nullopt;
+     }
+     const auto matched = match(graph, index);
+-    if (!matched || views.contains(matched->gate) || views.contains(matched->up)) {
++    if (!matched || views.contains(matched->gate) || views.contains(matched->up) ||
++        views.has_other_matmul_consumer(matched->gate, matched->output) ||
++        views.has_other_matmul_consumer(matched->up, matched->output)) {
+         return std::nullopt;
+     }
+ 
+@@ -127,15 +138,51 @@
+     dispatch_plan result{};
+     const std::array<ggml_tensor *, 5> tensors{matched->gate->src[0], matched->gate->src[1],
+         matched->up->src[0], matched->output, matched->gate->src[2]};
++    const uint32_t tokens = uint32_t(matched->output->ne[2]);
++    const uint64_t id_stride = tensors[4]->nb[1];
++    constexpr uint64_t id_row_bytes = routes * sizeof(int32_t);
++    if (tokens > 1 && (id_stride < id_row_bytes || id_stride % sizeof(int32_t) ||
++        id_stride > (UINT32_MAX - id_row_bytes) / (tokens - 1))) {
++        return std::nullopt;
++    }
++    const uint64_t id_span = id_row_bytes + (tokens > 1 ? (tokens - 1) * id_stride : 0);
++
++    const uint64_t bank_bytes = uint64_t(experts) * output_width * ggml_row_size(GGML_TYPE_Q4_K, input_width);
++    std::optional<webgpu_indexed_weight_windows> windows;
++    if (tokens > 1 && bank_bytes > limits.maxStorageBufferBindingSize) {
++        // The two banks have identical packed shapes and share one split point.
++        uint64_t gate_bytes, up_bytes;
++        if (!packed_bytes(tensors[0], gate_bytes) || !packed_bytes(tensors[2], up_bytes) ||
++            gate_bytes != bank_bytes || up_bytes != bank_bytes) {
++            return std::nullopt;
++        }
++        windows = ggml_webgpu_indexed_weight_windows(tensors[0], limits);
++        if (!windows || windows->extra_bindings() != 1 || tensors[2]->view_src ||
++            limits.maxStorageBuffersPerShaderStage < 7 || limits.maxBindingsPerBindGroup < 8) {
++            return std::nullopt;
++        }
++    }
++    result.kind = windows ? pipeline_kind::split_short_batch :
++                  tokens == 1 ? pipeline_kind::single_token : pipeline_kind::short_batch;
++    if (ctx->param_arena.slot_size < result.uniforms() * sizeof(uint32_t)) {
++        return std::nullopt;
++    }
+     std::array<buffer_facts, 5> facts{};
+     for (size_t i = 0; i < tensors.size(); ++i) {
+         const auto * root = tensors[i]->view_src;
+         if (root && (root == matched->gate || root == matched->up || root == matched->output)) {
+             return std::nullopt;
+         }
+-        const bool bound = i == 4 ?
+-            get_binding_for_span(ctx, tensors[i], routes * sizeof(int32_t), facts, result.bindings[i]) :
+-            get_binding(ctx, tensors[i], facts, result.bindings[i]);
++        auto & range = result.bindings[i];
++        bool bound;
++        if (windows && (i == 0 || i == 2)) {
++            bound = get_backing_range(ctx, tensors[i], bank_bytes, limits.maxBufferSize, facts, range) &&
++                range.element_offset == 0;
++        } else if (i == 4) {
++            bound = get_binding_for_span(ctx, tensors[i], id_span, facts, range);
++        } else {
++            bound = get_binding(ctx, tensors[i], facts, range);
++        }
+         if (!bound) {
+             return std::nullopt;
+         }
+@@ -145,19 +192,34 @@
+             }
+         }
+     }
+-    if (!ordinary_admits(caps, result, *matched, 0) || !ordinary_admits(caps, result, *matched, 2)) {
+-        return std::nullopt;
++    if (tokens == 1 && (!ordinary_admits(caps, result, *matched, 0) || !ordinary_admits(caps, result, *matched, 2))) {
++        return std::nullopt;
++    }
++    if (windows) {
++        // The full bank ranges were checked for aliasing before creating subranges.
++        for (const size_t index : {size_t(0), size_t(2)}) {
++            auto & low = result.bindings[index];
++            auto & high = result.bindings[index == 0 ? 5 : 6];
++            high = {low.buffer, low.offset + windows->first, windows->second, 0};
++            low.size = windows->first;
++        }
+     }
+ 
+     const auto & bound = result.bindings;
+     const uint32_t row_blocks = input_width / ggml_blck_size(GGML_TYPE_Q4_K);
+     result.params = {bound[0].element_offset, bound[1].element_offset, bound[3].element_offset,
+         output_width, routes, input_width, row_blocks, input_width, row_blocks * output_width,
+-        bound[2].element_offset, bound[4].element_offset, experts};
++        bound[2].element_offset, bound[4].element_offset, experts, tokens,
++        tokens > 1 ? uint32_t(id_stride / sizeof(int32_t)) : 0,
++        windows ? uint32_t(windows->first / sizeof(uint32_t)) : 0};
+     constexpr uint32_t rows_per_workgroup = 4 * (workgroup_size / subgroup);
+     constexpr uint32_t groups = (output_width / rows_per_workgroup) * routes;
+     static_assert(output_width % rows_per_workgroup == 0);
+-    compute_2d_workgroups(groups, limits.maxComputeWorkgroupsPerDimension, result.workgroups_x, result.workgroups_y);
++    const uint32_t maximum = limits.maxComputeWorkgroupsPerDimension;
++    if (uint64_t(maximum) * maximum < groups * tokens || maximum > UINT32_MAX - groups * tokens) {
++        return std::nullopt;
++    }
++    compute_2d_workgroups(groups * tokens, maximum, result.workgroups_x, result.workgroups_y);
+     return result;
+ }
+ 
+@@ -168,7 +230,8 @@
+     if (!dispatch) {
+         return std::nullopt;
+     }
+-    const auto pipeline = ctx->shader_lib->get_indexed_q4_swiglu_pipeline(created);
++    const auto kind = dispatch->kind;
++    const auto pipeline = ctx->shader_lib->get_indexed_q4_swiglu_pipeline(kind, created);
+     if (created) {
+         // A rejected cold attempt can yield too; later fusions need fresh views.
+         views.invalidate();
+@@ -178,17 +241,18 @@
+     }
+     if (created) {
+         dispatch = plan(ctx, graph, index, views);
+-        if (!dispatch) {
+-            return std::nullopt;
+-        }
+-    }
+-    std::array<wgpu::BindGroupEntry, 5> entries;
+-    for (size_t i = 0; i < entries.size(); ++i) {
++        if (!dispatch || dispatch->kind != kind) {
++            return std::nullopt;
++        }
++    }
++    std::array<wgpu::BindGroupEntry, 7> entries;
++    const size_t storage_bindings = dispatch->storage_bindings();
++    for (size_t i = 0; i < storage_bindings; ++i) {
+         const auto & bound = dispatch->bindings[i];
+         entries[i] = ggml_webgpu_make_bind_group_entry(uint32_t(i), bound.buffer, bound.offset, bound.size);
+     }
+-    auto encoded = ggml_backend_webgpu_build(ctx, pipeline, dispatch->params, entries,
+-                                             dispatch->workgroups_x, dispatch->workgroups_y);
++    auto encoded = ggml_backend_webgpu_build(ctx, pipeline, std::span(dispatch->params).first(dispatch->uniforms()),
++        std::span(entries).first(storage_bindings), dispatch->workgroups_x, dispatch->workgroups_y);
+     GGML_ASSERT(encoded.num_kernels == 1);
+     consumed = operations;
+     return encoded;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2492,6 +2492,8 @@
+ static constexpr uint32_t ggml_webgpu_qsa_ranked_max_indirect_stages = 16;
+ static constexpr size_t ggml_webgpu_qsa_ranked_args_bytes =
+     ggml_webgpu_qsa_ranked_max_indirect_stages * 3 * sizeof(uint32_t);
++
++enum class ggml_webgpu_indexed_q4_swiglu_kind : uint32_t { single_token, short_batch, split_short_batch };
+ 
+ class ggml_webgpu_shader_lib {
+     std::unordered_map<ggml_webgpu_group_norm_pipeline_key, webgpu_pipeline, ggml_webgpu_group_norm_pipeline_key_hash>
+@@ -3581,7 +3583,7 @@
+         }
+     }
+ 
+-    webgpu_pipeline get_indexed_q4_swiglu_pipeline(bool & created) {
++    webgpu_pipeline get_indexed_q4_swiglu_pipeline(ggml_webgpu_indexed_q4_swiglu_kind kind, bool & created) {
+         created = false;
+         require_healthy_device();
+         if (!optional_indexed_q4_swiglu) {
+@@ -3589,12 +3591,23 @@
+                 optional_device->control, optional_device->generation);
+         }
+         try {
+-            return optional_indexed_q4_swiglu->select(32u, true,
++            return optional_indexed_q4_swiglu->select(static_cast<uint32_t>(kind), true,
+                 [&] {
+                     created = true;
+-                    const auto source = preprocessor.preprocess(wgsl_dense_q4_swiglu,
+-                        {"LOGICAL_SUBGROUP_WIDTH=32", "INDEXED_Q4_SWIGLU"});
+-                    return create_scoped_pipeline(source, "indexed_q4_swiglu_r4_sg32_wg128");
++                    using pipeline_kind = ggml_webgpu_indexed_q4_swiglu_kind;
++                    const bool short_batch = kind != pipeline_kind::single_token;
++                    const bool split = kind == pipeline_kind::split_short_batch;
++                    std::vector<std::string> defines{"LOGICAL_SUBGROUP_WIDTH=32", "INDEXED_Q4_SWIGLU"};
++                    std::string name = "indexed_q4_swiglu_r4_sg32_wg128";
++                    if (short_batch) {
++                        defines.emplace_back("INDEXED_Q4_SWIGLU_SHORT_BATCH");
++                        name += "_short_batch";
++                    }
++                    if (split) {
++                        defines.emplace_back("INDEXED_Q4_SWIGLU_SPLIT_WEIGHTS");
++                        name += "_split_weights";
++                    }
++                    return create_scoped_pipeline(preprocessor.preprocess(wgsl_dense_q4_swiglu, defines), name);
+                 },
+                 [] { return webgpu_pipeline{}; }).pipeline;
+         } catch (const std::exception & error) {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+@@ -22,8 +22,17 @@
+ }
+ 
+ 
++fn src0_word(index: u32) -> u32 {
++#ifdef INDEXED_Q4_SWIGLU_SPLIT_WEIGHTS
++    if (index >= params.split_word) {
++        return src0_high[index - params.split_word];
++    }
++#endif
++    return src0[index];
++}
++
+ fn load_u16_at_src0(byte_offset: u32) -> u32 {
+-    let word = src0[byte_offset / 4u];
++    let word = src0_word(byte_offset / 4u);
+     let shift = (byte_offset & 0x2u) * 8u;
+     return (word >> shift) & 0xFFFFu;
+ }
+@@ -32,7 +41,7 @@
+ // Caller extracts the 16-bit half it needs via & 0xFFFFu or >> 16u.
+ // this is used in k-quants for better performance
+ fn load_u32_at_src0_aligned(byte_offset: u32) -> u32 {
+-    return src0[(byte_offset & ~3u) / 4u];
++    return src0_word((byte_offset & ~3u) / 4u);
+ }
+ 
+ fn load_u32_at_src0(byte_offset: u32) -> u32 {
+@@ -108,14 +117,23 @@
+ 
+ 
+ 
++fn src2_word(index: u32) -> u32 {
++#ifdef INDEXED_Q4_SWIGLU_SPLIT_WEIGHTS
++    if (index >= params.split_word) {
++        return src2_high[index - params.split_word];
++    }
++#endif
++    return src2[index];
++}
++
+ fn load_u16_at_src2(byte_offset: u32) -> u32 {
+-    let word = src2[byte_offset / 4u];
++    let word = src2_word(byte_offset / 4u);
+     let shift = (byte_offset & 0x2u) * 8u;
+     return (word >> shift) & 0xFFFFu;
+ }
+ 
+ fn load_u32_at_src2_aligned(byte_offset: u32) -> u32 {
+-    return src2[(byte_offset & ~3u) / 4u];
++    return src2_word((byte_offset & ~3u) / 4u);
+ }
+ 
+ fn load_u32_at_src2(byte_offset: u32) -> u32 {
+@@ -385,6 +403,13 @@
+     offset_src2: u32,
+     offset_ids: u32,
+     n_expert: u32,
++#ifdef INDEXED_Q4_SWIGLU_SHORT_BATCH
++    n_tokens: u32,
++    ids_token_stride: u32,
++#endif
++#ifdef INDEXED_Q4_SWIGLU_SPLIT_WEIGHTS
++    split_word: u32,
++#endif
+ };
+ #else
+ struct MulMatParams {
+@@ -417,7 +442,13 @@
+ @group(0) @binding(3) var<storage, read_write> dst: array<f32>;
+ #ifdef INDEXED_Q4_SWIGLU
+ @group(0) @binding(4) var<storage, read_write> ids: array<u32>;
++#ifdef INDEXED_Q4_SWIGLU_SPLIT_WEIGHTS
++@group(0) @binding(5) var<storage, read_write> src0_high: array<u32>;
++@group(0) @binding(6) var<storage, read_write> src2_high: array<u32>;
++@group(0) @binding(7) var<uniform> params: MulMatParams;
++#else
+ @group(0) @binding(5) var<uniform> params: MulMatParams;
++#endif
+ #else
+ @group(0) @binding(4) var<uniform> params: MulMatParams;
+ #endif
+@@ -489,17 +520,27 @@
+     let wg_linear = wg_id.y * num_wg.x + wg_id.x;
+ #ifdef INDEXED_Q4_SWIGLU
+     let slot = wg_linear / output_groups;
++#ifdef INDEXED_Q4_SWIGLU_SHORT_BATCH
++    let token = slot / params.n_expert_used;
++    if (token >= params.n_tokens) {
++        return;
++    }
++    let expert_offset = token * params.ids_token_stride + slot % params.n_expert_used;
++    let src1_idx_base = params.offset_src1 + token * params.stride_11;
++#else
+     if (slot >= params.n_expert_used) {
+         return;
+     }
++    let expert_offset = slot;
++    let src1_idx_base = params.offset_src1;
++#endif
+     let row_base = (wg_linear % output_groups) * rows_per_wg + subgroup_id * 4u;
+-    let own_expert = ids[params.offset_ids + slot];
++    let own_expert = ids[params.offset_ids + expert_offset];
+     // Match both independent projections: a skipped slot writes SwiGLU(0, 0).
+     let skipped = i32(own_expert) == -1;
+     let expert = select(own_expert, 0u, skipped);
+     let src0_batch_offset = params.offset_src0 + expert * params.stride_02;
+     let src2_batch_offset = params.offset_src2 + expert * params.stride_02;
+-    let src1_idx_base = params.offset_src1;
+     let dst_idx_base = params.offset_dst + slot * params.m + row_base;
+ #else
+     let batch_idx = wg_linear / output_groups;

@@ -3553,6 +3553,28 @@ transpose with equivalent precision and dispatch behavior.
 - **Removal:** use the separate indexed matvecs and split SwiGLU when the
   optimization is removed or upstream supplies equivalent checked fusion.
 
+### Indexed Q4_K SwiGLU for short batches
+
+- **Patch:** `ggml-webgpu-indexed-q4-swiglu-short-batch.patch` against llama.cpp
+  `78ab1ed`, extending the indexed Q4_K gate/up overlay above.
+- **Scope:** admit two to four input tokens for the same closed graph and fixed
+  SG32 geometry. Group each token and routed slot into one dispatch. Use the
+  existing WebGPU bank split when the full bank exceeds the device binding
+  limit and both banks fit in two aligned windows. This also applies to ordinary
+  short prefills with the admitted shape.
+- **Contract:** compute each output with the T1 F32 reduction and SwiGLU order.
+  The ordinary short-batch matrix path rounds intermediates to F16. The two
+  paths can differ numerically. Bound the strided top-k ID region and check
+  both complete bank ranges for aliasing before using any windows. Recheck the
+  graph, bindings and shader variant after a cold pipeline attempt yields.
+- **Validation:** exercise both bank layouts, padded IDs, partial banks, cold
+  fallback and dispatch shape in the native WebGPU transfer test. Compare the
+  emitted shader with the T1 output on real Q4_K weight slices. A recorded
+  allocation of the Qwen4 Q4_K_M graph confirms selection at T2–T4. Physical
+  device throughput and end-to-end token parity remain to be measured.
+- **Removal:** use the separate indexed matrix operations and SwiGLU for short
+  batches when equivalent upstream fusion is available.
+
 ### Aligned headers for wide Q4_K SwiGLU
 
 - **Patch** `ggml-webgpu-dense-q4-swiglu-aligned-headers.patch` against

@@ -19,11 +19,13 @@ enum class Guard {
     rejection,
     cold_input,
     cold_raw_view,
+    cold_reader,
     cold_rebase,
     cold_subgroup,
+    cold_split,
 };
 
-static void run(Guard guard, const std::filesystem::path & output) {
+static void run(Guard guard, const std::filesystem::path & output, uint32_t tokens = 1) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     auto & caps = gpu.context->global_ctx->capabilities;
     auto & limits = caps.limits;
@@ -36,11 +38,11 @@ static void run(Guard guard, const std::filesystem::path & output) {
     auto * ctx = memory.get();
     auto * gate_weight = ggml_new_tensor_3d(ctx, GGML_TYPE_Q4_K, 2048, 512, 256);
     auto * up_weight = ggml_new_tensor_3d(ctx, GGML_TYPE_Q4_K, 2048, 512, 256);
-    auto * input = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 2048, 1, 1);
-    auto * other_input = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 2048, 1, 1);
-    auto * router = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 256, 1);
+    auto * input = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 2048, 1, tokens);
+    auto * other_input = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 2048, 1, tokens);
+    auto * router = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 256, tokens);
     auto * ids = ggml_argsort_top_k(ctx, router, 8);
-    auto * other_ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, 8, 1);
+    auto * other_ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, 8, tokens);
     auto * gate = ggml_mul_mat_id(ctx, gate_weight, input, ids);
     auto * up = ggml_mul_mat_id(ctx, up_weight, guard == Guard::different_input ? other_input : input,
                                 guard == Guard::different_ids ? other_ids : ids);
@@ -49,7 +51,8 @@ static void run(Guard guard, const std::filesystem::path & output) {
     if (guard == Guard::observed_gate) {
         ggml_set_output(gate);
     }
-    BICORE_CHECK(ids->view_src && ids->nb[1] == 256 * sizeof(int32_t) && ggml_nbytes(ids) == 32);
+    const uint64_t id_bytes = (tokens - 1) * 256 * sizeof(int32_t) + 8 * sizeof(int32_t);
+    BICORE_CHECK(ids->view_src && ids->nb[1] == 256 * sizeof(int32_t) && ggml_nbytes(ids) == id_bytes);
 
     const std::array roots{gate_weight, up_weight, input, ids->view_src, gate, up, dst, other_input, other_ids};
     const std::array<size_t, roots.size()> prefixes{144, 288, 20, 12, 28, 52, 84, 68, 36};
@@ -92,6 +95,12 @@ static void run(Guard guard, const std::filesystem::path & output) {
     if (guard == Guard::raw_view || guard == Guard::final_view) {
         append_reader(guard == Guard::raw_view ? gate : dst);
     }
+    ggml_tensor * outside_reader = nullptr;
+    if (guard == Guard::cold_reader) {
+        outside_reader = ggml_dup(ctx, dst);
+        ggml_build_forward_expand(layout, outside_reader);
+        BICORE_CHECK(ggml_graph_n_nodes(layout) > stop);
+    }
     if (guard == Guard::input_alias) {
         storage[6].buffer = storage[2].buffer;
     }
@@ -109,16 +118,19 @@ static void run(Guard guard, const std::filesystem::path & output) {
         BICORE_CHECK(gate_weight->buffer != up_weight->buffer &&
                      ggml_webgpu_tensor_buf(gate_weight).Get() == ggml_webgpu_tensor_buf(up_weight).Get());
     }
-    if (guard == Guard::split_weights) {
+    const auto split_weights = [&] {
         limits.maxStorageBufferBindingSize = 128u * 1024 * 1024;
-        gate_weight->data = webgpu_ptr_base;
-        up_weight->data = webgpu_ptr_base;
+        gate_weight->data = address(tokens == 1 ? 0 : 256);
+        up_weight->data = address(tokens == 1 ? 0 : 512);
+    };
+    if (guard == Guard::split_weights) {
+        split_weights();
     }
     if (guard == Guard::subgroup_range) {
         caps.min_subgroup_size = 8;
     }
 
-    if (guard == Guard::ordinary) {
+    if (guard == Guard::ordinary && tokens == 1) {
         using webgpu_indexed_q4_swiglu::match;
         BICORE_CHECK(match(slice, 0));
         for (const auto * node : {gate, up}) {
@@ -183,6 +195,44 @@ static void run(Guard guard, const std::filesystem::path & output) {
         up_weight->nb[1] = stride;
         BICORE_CHECK(check_plan());
     }
+    if (guard == Guard::ordinary && tokens > 1) {
+        webgpu_fusion_view_sources views(slice);
+        const auto check_plan = [&] { return webgpu_indexed_q4_swiglu::plan(gpu.context, slice, 0, views); };
+        BICORE_CHECK(check_plan());
+        for (const uint64_t invalid_stride : {uint64_t(28), uint64_t(33), uint64_t(UINT32_MAX - 3)}) {
+            const auto saved_stride = ids->nb[1];
+            ids->nb[1] = size_t(invalid_stride);
+            BICORE_CHECK(!check_plan());
+            ids->nb[1] = saved_stride;
+        }
+        const auto saved_size = storage[3].buffer.Get()->logical_size;
+        storage[3].buffer.Get()->logical_size = prefixes[3] + id_bytes - 4;
+        BICORE_CHECK(!check_plan());
+        storage[3].buffer.Get()->logical_size = saved_size;
+        BICORE_CHECK(check_plan());
+    }
+    if (guard == Guard::split_weights && tokens > 1) {
+        webgpu_fusion_view_sources views(slice);
+        const auto check_plan = [&] { return webgpu_indexed_q4_swiglu::plan(gpu.context, slice, 0, views); };
+        BICORE_CHECK(check_plan());
+        const auto saved_limit = limits.maxStorageBuffersPerShaderStage;
+        limits.maxStorageBuffersPerShaderStage = 6;
+        BICORE_CHECK(!check_plan());
+        limits.maxStorageBuffersPerShaderStage = saved_limit;
+        const auto saved_data = up_weight->data;
+        up_weight->data = address(512 + 144);
+        BICORE_CHECK(!check_plan());
+        up_weight->data = saved_data;
+        const auto saved_bank = storage[1].buffer;
+        storage[1].buffer = storage[0].buffer;
+        BICORE_CHECK(!check_plan());
+        storage[1].buffer = saved_bank;
+        const auto saved_size = saved_bank.Get()->logical_size;
+        saved_bank.Get()->logical_size = 512 + ggml_nbytes(up_weight) - 4;
+        BICORE_CHECK(!check_plan());
+        saved_bank.Get()->logical_size = saved_size;
+        BICORE_CHECK(check_plan());
+    }
 
     const auto before = pushes;
     if (guard == Guard::rejection) {
@@ -194,23 +244,31 @@ static void run(Guard guard, const std::filesystem::path & output) {
     if (guard == Guard::cold_raw_view) {
         on_wait_once = [&] { append_reader(gate); };
     }
+    if (guard == Guard::cold_reader) {
+        on_wait_once = [&] { outside_reader->src[0] = up; };
+    }
     if (guard == Guard::cold_rebase) {
         on_wait_once = [&] { up_weight->data = address(432); };
     }
     if (guard == Guard::cold_subgroup) {
         on_wait_once = [&] { caps.min_subgroup_size = 8; };
     }
-    const bool fused = guard == Guard::ordinary || guard == Guard::reverse || guard == Guard::final_view ||
-                       guard == Guard::cold_rebase || guard == Guard::disjoint_weights;
+    if (guard == Guard::cold_split) {
+        on_wait_once = split_weights;
+    }
+    const bool ready = guard == Guard::ordinary || guard == Guard::reverse || guard == Guard::final_view ||
+                       guard == Guard::cold_rebase || guard == Guard::disjoint_weights ||
+                       (guard == Guard::split_weights && tokens > 1);
     unsigned fused_pipeline = 0;
     for (unsigned iteration = 0; iteration < 2; ++iteration) {
         if (iteration) {
             limits.maxComputeWorkgroupsPerDimension = 97;
         }
         commands = {};
+        const bool fused = ready || (guard == Guard::cold_split && iteration > 0);
         BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, &slice) == GGML_STATUS_SUCCESS);
         ggml_backend_synchronize(&gpu.backend);
-        const size_t expected = fused ? 1 : guard == Guard::truncated ? 2 : 3;
+        const size_t expected = fused ? 1 : tokens > 1 ? 5 : guard == Guard::truncated ? 2 : 3;
         BICORE_CHECK(commands.dispatches.size() == expected && commands.executed == expected);
         BICORE_CHECK(!on_wait_once && futures.empty());
 #ifdef GGML_WEBGPU_GPU_PROFILE
@@ -230,8 +288,10 @@ static void run(Guard guard, const std::filesystem::path & output) {
             }
             if (!fused) {
                 const auto & name = slot->pipeline.Get()->name;
-                if (i == 2) {
+                if (i == expected - 1 && guard != Guard::truncated) {
                     BICORE_CHECK(name == "glu_swiglu_f32_split");
+                } else if (tokens > 1) {
+                    BICORE_CHECK(name.starts_with(i % 2 == 0 ? "mul_mat_id_gather" : "mul_mat_id_q4_K_f32"));
                 } else if (guard == Guard::split_weights) {
                     BICORE_CHECK(name == "mul_mat_id_vec_q4_K_f32_independent_sg32_wg128_split_weights");
                 } else {
@@ -239,33 +299,52 @@ static void run(Guard guard, const std::filesystem::path & output) {
                 }
                 continue;
             }
-            BICORE_CHECK(slot->pipeline.Get()->name == "indexed_q4_swiglu_r4_sg32_wg128");
-            BICORE_CHECK(slot->bindings.size() == 6);
+            const bool split = guard == Guard::split_weights || guard == Guard::cold_split;
+            std::string name = "indexed_q4_swiglu_r4_sg32_wg128";
+            if (tokens > 1) {
+                name += "_short_batch";
+            }
+            if (split) {
+                name += "_split_weights";
+            }
+            BICORE_CHECK(slot->pipeline.Get()->name == name);
+            const size_t storage_bindings = split ? 7 : 5;
+            BICORE_CHECK(slot->bindings.size() == storage_bindings + 1);
             uint32_t gx, gy;
-            compute_2d_workgroups(256, limits.maxComputeWorkgroupsPerDimension, gx, gy);
+            compute_2d_workgroups(256 * tokens, limits.maxComputeWorkgroupsPerDimension, gx, gy);
             BICORE_CHECK(command.x == gx && command.y == gy && command.z == 1);
-            if (iteration) {
+            if (iteration && ready) {
                 BICORE_CHECK(slot->pipeline.Get()->id == fused_pipeline);
             }
             fused_pipeline = slot->pipeline.Get()->id;
             const std::array bound{gate_weight, input, up_weight, dst, ids};
+            const size_t split_bytes = ggml_nbytes(gate_weight) / 2;
             for (size_t j = 0; j < bound.size(); ++j) {
                 const auto & entry = slot->bindings[j];
                 BICORE_CHECK(entry.binding_index == j && entry.buffer.Get() == ggml_webgpu_tensor_buf(bound[j]).Get());
                 BICORE_CHECK(entry.offset == ggml_webgpu_tensor_align_offset(gpu.context, bound[j]));
-                BICORE_CHECK(entry.size == ggml_webgpu_tensor_binding_size(gpu.context, bound[j]));
+                const bool split_bank = split && (j == 0 || j == 2);
+                BICORE_CHECK(entry.size == (split_bank ? split_bytes : ggml_webgpu_tensor_binding_size(gpu.context, bound[j])));
+                if (split_bank) {
+                    const size_t high_index = j == 0 ? 5 : 6;
+                    const auto & high = slot->bindings[high_index];
+                    BICORE_CHECK(high.binding_index == high_index && high.buffer.Get() == entry.buffer.Get());
+                    BICORE_CHECK(high.offset == entry.offset + split_bytes && high.size == split_bytes);
+                }
             }
             const uint32_t up_offset = guard == Guard::cold_rebase ? 3u : 2u;
-            const std::array<uint32_t, 12> expected_params{1, 5, 21, 512, 8, 2048, 8, 2048, 4096, up_offset, 3, 256};
+            const std::array<uint32_t, 15> expected_params{split ? 0u : 1u, 5, 21, 512, 8, 2048, 8, 2048, 4096,
+                split ? 0u : up_offset, 3, 256, tokens, 256, uint32_t(split_bytes / 4)};
             const auto & uniform = slot->bindings.back();
-            BICORE_CHECK(uniform.binding_index == 5);
+            BICORE_CHECK(uniform.binding_index == storage_bindings);
+            const size_t uniform_words = split ? 15 : tokens > 1 ? 14 : 12;
             BICORE_CHECK(std::memcmp(uniform.buffer.Get()->bytes.data() + uniform.offset, expected_params.data(),
-                                     sizeof(expected_params)) == 0);
+                                     uniform_words * sizeof(uint32_t)) == 0);
         }
     }
-    const bool attempted = fused || guard == Guard::rejection || guard == Guard::cold_input ||
-                           guard == Guard::cold_raw_view || guard == Guard::cold_subgroup;
-    BICORE_CHECK(pushes == before + (attempted ? 3 : 0));
+    const bool attempted = ready || guard == Guard::rejection || guard == Guard::cold_input ||
+                           guard == Guard::cold_raw_view || guard == Guard::cold_reader || guard == Guard::cold_subgroup;
+    BICORE_CHECK(pushes == before + (guard == Guard::cold_split ? 6 : attempted ? 3 : 0));
 }
 
 static void all(const std::filesystem::path & output = {}) {
@@ -278,6 +357,13 @@ static void all(const std::filesystem::path & output = {}) {
           Guard::split_weights, Guard::subgroup_range, Guard::truncated, Guard::rejection, Guard::cold_input,
           Guard::cold_raw_view, Guard::cold_rebase, Guard::cold_subgroup}) {
         run(guard, output);
+    }
+    for (const uint32_t tokens : {2u, 3u, 4u}) {
+        run(Guard::ordinary, output, tokens);
+        run(Guard::split_weights, output, tokens);
+    }
+    for (const auto guard : {Guard::different_ids, Guard::rejection, Guard::cold_split, Guard::cold_reader}) {
+        run(guard, output, 4);
     }
     std::cout << "indexed Q4 SwiGLU closure, binding, cache, cold-yield and dispatch contracts passed\n";
 }
