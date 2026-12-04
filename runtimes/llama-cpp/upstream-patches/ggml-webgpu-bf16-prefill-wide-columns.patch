@@ -62,13 +62,17 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
          const char * shader_src = key.use_subgroup_matrix ? wgsl_mul_mat_subgroup_matrix : wgsl_mul_mat_reg_tile;
          if (key.shared_mode != shared_mode::scalar) {
              shader_src = wgsl_mul_mat_reg_tile_half_pairs;
-@@ -4956,12 +4973,12 @@
+@@ -4956,12 +4973,16 @@
          if (key.use_subgroup_matrix) {
              tile_k = is_quant ? WEBGPU_MUL_MAT_SUBGROUP_TILE_K_QUANT : WEBGPU_MUL_MAT_SUBGROUP_TILE_K_FLOAT;
          } else if (key.packed_half) {
 -            tile_k = packed_tile_k;
 +            tile_k = key.packed_wide_columns ? wide_packed_tile_k : packed_tile_k;
              defines.push_back("PACKED_F32_REG_TILE");
++            if (key.packed_wide_columns) {
++                // The selected K=8192 is a multiple of the 128-element tile.
++                defines.push_back("PACKED_F32_FULL_K_TILES");
++            }
              if (key.packed_short_columns_per_lane || key.packed_guarded_edges) {
                  defines.push_back("PACKED_F32_GUARD_INPUT_COLUMNS");
              }
@@ -78,7 +82,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 -                variant += "_guarded_edges";
 +                variant += key.packed_guarded_edges ? "_guarded_edges" : "_guarded_rows";
              }
-@@ -5018,7 +5035,7 @@
+@@ -5018,7 +5039,7 @@
              defines.push_back("PACKED_F32_DIRECT_COLUMN");
              variant += "_packed_direct";
          } else if (key.packed_half) {
@@ -98,3 +102,47 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      shader_lib_ctx.supports_subgroups       = ctx->global_ctx->capabilities.supports_subgroups;
      shader_lib_ctx.subgroup_size_control_enabled = ctx->global_ctx->capabilities.subgroup_size_control_enabled;
      shader_lib_ctx.supports_subgroup_matrix = ctx->global_ctx->capabilities.supports_subgroup_matrix;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+@@ -72,7 +72,11 @@
+         let packed = SRC0[src0_idx / 4u];
+         let wide = bitcast<vec4<f32>>(vec4<u32>(
+             packed.x << 16u, packed.x & 0xffff0000u, packed.y << 16u, packed.y & 0xffff0000u));
+-        let src0_val = select(vec4<f32>(0.0), wide, global_m < params.m && global_k < params.k);
++        let src0_val = select(vec4<f32>(0.0), wide, global_m < params.m
++#ifndef PACKED_F32_FULL_K_TILES
++            && global_k < params.k
++#endif
++        );
+ #else
+         let src0_val = select( // taking a slight performance hit to avoid oob
+ #if defined(TYPE_F16) || defined(TYPE_F32)
+@@ -108,7 +112,11 @@
+         let src1_val = select(
+             SRC1_TYPE(0.0),
+             SRC1[src1_idx/VEC_SIZE],
+-            global_n < params.n && global_k < params.k);
++            global_n < params.n
++#ifndef PACKED_F32_FULL_K_TILES
++            && global_k < params.k
++#endif
++        );
+         store_shmem(SHMEM_TYPE(src1_val), TILE_SRC0_SHMEM + elem_idx);
+     }
+ }
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
+@@ -194,7 +194,11 @@
+ 
+         workgroupBarrier();
+ 
++#ifdef PACKED_F32_FULL_K_TILES
++        const k_end = TILE_K;
++#else
+         let k_end = min(TILE_K, params.k - k_outer);
++#endif
+ 
+ #ifdef PACKED_F32_REG_TILE
+         // Each load retrieves four consecutive K elements. Update each accumulator in K order.

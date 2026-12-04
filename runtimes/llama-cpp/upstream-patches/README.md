@@ -3483,6 +3483,8 @@ transpose with equivalent precision and dispatch behavior.
 - **Scope** The existing packed BF16 K8192/M260 projection with F32 inputs
   and output, at 61 or 128 columns. Require 128 invocations on the X axis and
   24 KiB of workgroup storage. Other devices and shapes use their existing tile.
+  The wide path covers exactly 64 complete K tiles, so it uses the full tile
+  bound while retaining the existing checks on partial rows and columns.
 - **Contract** Stage 128 K elements for 32 output rows and 64 columns in the
   existing packed register shader. Share the weights between both groups of
   columns. Retain BF16 storage, F16 staging, ascending K accumulation in F32,
