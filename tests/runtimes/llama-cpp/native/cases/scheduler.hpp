@@ -274,6 +274,163 @@ static void first_required_input_anchor(bool active_first, bool provider_offered
     BICORE_CHECK(gpu_reads == iterations && gpu_queue->pending.empty());
 }
 
+enum class EmptyViewCase { anchored, leading, only, async_cpu, foreign_source, foreign_destination, nonempty };
+
+struct EmptyViewTrace {
+    std::vector<std::pair<uint64_t, std::vector<uint8_t>>> writes;
+    std::vector<char> order;
+    unsigned submissions, maps;
+    bool operator==(const EmptyViewTrace &) const = default;
+};
+
+static EmptyViewTrace empty_cpu_view(EmptyViewCase shape, bool offered, unsigned waits_per_input_phase) {
+    constexpr unsigned iterations = 64;
+    const bool regular = shape != EmptyViewCase::only;
+    const bool leading = shape == EmptyViewCase::leading;
+    const bool nonempty = shape == EmptyViewCase::nonempty;
+    const bool retry = shape == EmptyViewCase::anchored;
+    Backend gpu(BackendKind::webgpu), cpu(BackendKind::host), foreign(BackendKind::webgpu);
+    Backend & producer = shape == EmptyViewCase::foreign_source ? foreign : cpu;
+    if (shape != EmptyViewCase::async_cpu) {
+        cpu.backend.iface.synchronize = nullptr;
+    }
+    gpu.offer_snapshot = offered;
+
+    const Memory memory(ggml_init({1024 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(memory);
+    auto * input = ggml_new_tensor_1d(memory.get(), GGML_TYPE_F32, 16);
+    auto * table = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, 16, 4);
+    auto * parent = ggml_new_tensor_1d(memory.get(), GGML_TYPE_I32, 4);
+    auto * index = ggml_view_1d(memory.get(), parent, nonempty ? 1 : 0, sizeof(int32_t));
+    // Even when the view is the only copied input, exercise a real allocation
+    // and a submission by scaling an already resident tensor.
+    auto * scale = ggml_scale(memory.get(), regular ? input : table, 2);
+    auto * rows = ggml_get_rows(memory.get(), table, index);
+    BICORE_CHECK(ggml_is_empty(index) == !nonempty && ggml_is_empty(rows) == !nonempty);
+    ggml_set_input(input);
+    auto * graph = ggml_new_graph_custom(memory.get(), 64, false);
+    ggml_build_forward_expand(graph, leading ? rows : scale);
+    ggml_build_forward_expand(graph, leading ? scale : rows);
+
+    const auto allocate = [](Backend & backend, ggml_tensor * tensor) {
+        auto buffer = Buffer(ggml_backend_buft_alloc_buffer(&backend.type, 256), ggml_backend_buffer_free);
+        BICORE_CHECK(buffer &&
+                     ggml_backend_tensor_alloc(buffer.get(), tensor, ggml_backend_buffer_get_base(buffer.get())) ==
+                         GGML_STATUS_SUCCESS);
+        return buffer;
+    };
+    const auto input_buffer = allocate(cpu, input);
+    const auto table_buffer = allocate(gpu, table);
+    const auto parent_buffer = allocate(producer, parent);
+    BICORE_CHECK(ggml_backend_view_init(index) == GGML_STATUS_SUCCESS);
+    const auto foreign_buffer =
+        shape == EmptyViewCase::foreign_destination
+            ? Buffer(ggml_backend_buft_alloc_buffer(&foreign.type, 256), ggml_backend_buffer_free)
+            : Buffer(nullptr, ggml_backend_buffer_free);
+    auto sched = scheduler(gpu, cpu);
+    if (&producer == &foreign) {
+        ggml_backend_t backends[]{&gpu.backend, &foreign.backend, &cpu.backend};
+        ggml_backend_buffer_type_t types[]{&gpu.type, &foreign.type, &cpu.type};
+        sched.reset(ggml_backend_sched_new(backends, types, 3, 64, false, false));
+    }
+    for (auto * tensor : {table, scale, rows}) {
+        ggml_backend_sched_set_tensor_backend(sched.get(), tensor, &gpu.backend);
+    }
+    for (auto * tensor : {parent, index}) {
+        ggml_backend_sched_set_tensor_backend(sched.get(), tensor, &producer.backend);
+    }
+    ggml_backend_sched_set_tensor_backend(sched.get(), input, &cpu.backend);
+    BICORE_CHECK(ggml_backend_sched_alloc_graph(sched.get(), graph));
+    BICORE_CHECK(sched->n_splits == 1 && sched->n_copies == 1);
+    const auto & split = sched->splits[0];
+    BICORE_CHECK(split.backend_id == 0 && split.n_inputs == 1 + unsigned(regular));
+    BICORE_CHECK(split.inputs[0] == (leading || !regular ? index : input));
+    BICORE_CHECK(!regular || split.inputs[1] == (leading ? input : index));
+    BICORE_CHECK(sched->hv_tensor_requires_copy[hash_id(index)]);
+    if (foreign_buffer) {
+        // Preserve a real WebGPU buffer interface while changing its queue ownership.
+        // The empty GET_ROWS never encodes a binding for this allocation.
+        auto * copy = tensor_copy(index, 0, 0);
+        copy->buffer = foreign_buffer.get();
+        copy->data = ggml_backend_buffer_get_base(foreign_buffer.get());
+    }
+    if (!nonempty) {
+        BICORE_CHECK(
+            !ggml_backend_webgpu_cpy_tensor_async(&producer.backend, &gpu.backend, index, tensor_copy(index, 0, 0)));
+    }
+
+    unsigned observed = 0;
+    unsigned seed = 0;
+    auto * queue = gpu.context->global_ctx->queue.Get();
+    gpu.before_graph = [&](ggml_cgraph * current) {
+        if (retry && seed == 0) {
+            throw std::runtime_error("fail after empty view copy phase");
+        }
+        BICORE_CHECK(current->n_nodes == 3); // view, get_rows, scale
+        if (regular) {
+            const auto buffer = ggml_webgpu_tensor_buf(scale->src[0]);
+            const auto offset = ggml_webgpu_tensor_offset(scale->src[0]);
+            queue->pending.push_back([&, buffer, offset, expected = seed] {
+                BICORE_CHECK(std::all_of(buffer.Get()->bytes.begin() + offset,
+                                         buffer.Get()->bytes.begin() + offset + ggml_nbytes(input),
+                                         [=](uint8_t byte) { return byte == expected; }));
+                ++observed;
+            });
+        }
+    };
+    commands = {};
+    readback = {};
+    const auto cpu_syncs = cpu.synchronizations;
+    if (retry) {
+        std::memset(input->data, 0, ggml_nbytes(input));
+        try {
+            ggml_backend_sched_graph_compute_async(sched.get(), graph);
+            BICORE_CHECK(false);
+        } catch (const std::runtime_error & error) {
+            BICORE_CHECK(std::string(error.what()) == "fail after empty view copy phase");
+        }
+    }
+    for (seed = 1; seed <= iterations; ++seed) {
+        std::memset(input->data, seed, ggml_nbytes(input));
+        if (&producer == &cpu) {
+            std::memset(parent->data, nonempty ? 0 : seed, ggml_nbytes(parent));
+        }
+        BICORE_CHECK(ggml_backend_sched_graph_compute_async(sched.get(), graph) == GGML_STATUS_SUCCESS);
+        std::memset(input->data, 255, ggml_nbytes(input));
+        BICORE_CHECK(queue->pending.size() <= 8);
+    }
+    BICORE_CHECK(commands.queue_waits == (iterations + unsigned(retry)) * waits_per_input_phase);
+    BICORE_CHECK(cpu.synchronizations - cpu_syncs == (shape == EmptyViewCase::async_cpu ? iterations : 0));
+    BICORE_CHECK(commands.dispatches.size() == iterations * (1 + unsigned(nonempty)));
+    const auto input_uploads = std::count_if(commands.writes.begin(), commands.writes.end(), [&](const auto & write) {
+        return write.buffer != gpu.context->param_arena.buffer.Get();
+    });
+    BICORE_CHECK(input_uploads == iterations * (unsigned(regular) + unsigned(nonempty)) + unsigned(retry));
+    const auto submissions = commands.submissions;
+    const auto maps = commands.maps;
+    ggml_backend_sched_synchronize(sched.get());
+    BICORE_CHECK(queue->pending.empty() && observed == iterations * unsigned(regular));
+    BICORE_CHECK(commands.submissions == submissions && commands.maps == maps);
+    EmptyViewTrace trace{{}, commands.order, submissions, maps};
+    for (const auto & write : commands.writes) {
+        trace.writes.emplace_back(write.offset, write.bytes);
+    }
+    return trace;
+}
+
+static void empty_cpu_view_after_wait() {
+    // With one ordinary input before the view, removing the capability takes
+    // precisely the legacy route. Compare its traffic to the new acknowledgement.
+    const auto baseline = empty_cpu_view(EmptyViewCase::anchored, false, 3);
+    BICORE_CHECK(baseline == empty_cpu_view(EmptyViewCase::anchored, true, 1));
+    empty_cpu_view(EmptyViewCase::leading, true, 2);
+    empty_cpu_view(EmptyViewCase::only, true, 2);
+    empty_cpu_view(EmptyViewCase::async_cpu, true, 3);
+    empty_cpu_view(EmptyViewCase::foreign_source, true, 4);
+    empty_cpu_view(EmptyViewCase::foreign_destination, true, 3);
+    empty_cpu_view(EmptyViewCase::nonempty, true, 1);
+}
+
 static void event_prefix() {
     Backend gpu(BackendKind::webgpu);
     auto * queue = gpu.context->global_ctx->queue.Get();
@@ -428,6 +585,7 @@ static void empty_q2_output() {
 }
 
 static void all() {
+    empty_cpu_view_after_wait();
     first_required_input_anchor(false, true, false);
     first_required_input_anchor(false, true, true);
     first_required_input_anchor(true, true, false);

@@ -504,6 +504,25 @@ equivalent leaf check.
 - **Removal:** remove with the snapshot overlay when upstream handles equivalent
   input ordering and destination reuse.
 
+## Zero-byte CPU views after a destination wait
+
+- **Patch** `ggml-webgpu-anchored-empty-host-input.patch` against llama.cpp
+  b12973, after the active-input anchor, in both WebGPU modes.
+- **Scope** A single-copy split can acknowledge a required zero-byte view
+  from a synchronous CPU backend using the existing snapshot capability after
+  the destination backend has completed a full wait in this split execution.
+  The provider checks the source view and destination allocation, layout,
+  valid ranges, and destination device identity. The acknowledgement records
+  no transfer or queue operation. A leading empty view keeps its original waits.
+  User inputs, host weights, and foreign or asynchronous backends keep their
+  existing paths. Ordinary asynchronous copies retain their original contract.
+- **Alternative** Omit the patch and take the scheduler's existing wait and
+  copy fallback for empty inputs.
+- **Validation and removal** The native transfer fixture exercises the real
+  scheduler and provider with a recorded queue and compares completion waits,
+  writes, submissions and source reuse. Browser timing is separate. Remove when
+  the upstream scheduler provides equivalent handling of zero-byte inputs.
+
 ## Bounded WebGPU bind-group reuse
 
 - **Patch:** `ggml-webgpu-bind-group-cache.patch`.

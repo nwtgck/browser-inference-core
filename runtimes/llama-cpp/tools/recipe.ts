@@ -1996,6 +1996,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-anchored-empty-host-input.patch',
+    target: 'llama-webgpu',
+    reason: 'Skip redundant waits for a zero-byte CPU view after this split waited for the WebGPU destination.',
+    files: ['ggml/src/ggml-backend.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-weighted-moe-sum.patch',
     target: 'llama-webgpu',
     reason: 'Combine route multiplication and ordered expert addition while rounding products across invocations.',
