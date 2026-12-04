@@ -315,6 +315,11 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                                                                               suffix + (shared_k4 ? "_k4" : ""));
         const bool four_shared = pipeline.code.find("var<workgroup> shmem: array<vec4<f16>,") != std::string::npos;
         BICORE_CHECK(four_shared == shared_k4);
+        if (shared_k4 && n % columns_per_group) {
+            BICORE_CHECK(pipeline.code.find("var values = vec4<f16>(0.0h);") != std::string::npos);
+            BICORE_CHECK(pipeline.code.find("if (global_n < params.n)") != std::string::npos);
+            BICORE_CHECK(pipeline.code.find("if (global_col < params.n)") != std::string::npos);
+        }
         const uint32_t groups = CEIL_DIV(shape.m, paired ? shape.paired_rows : 32) * CEIL_DIV(n, columns_per_group);
         BICORE_CHECK(dispatch.x <= limits.maxComputeWorkgroupsPerDimension && dispatch.z == 1);
         BICORE_CHECK(limits.maxComputeWorkgroupsPerDimension < groups ? dispatch.y > 1
@@ -410,6 +415,38 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(gate, 128, 0, false, false, nullptr, Precision::accumulator) == scalar);
     BICORE_CHECK(run(gate, 128, 0, false, false, nullptr, Precision::input) == scalar);
     BICORE_CHECK(scalar != wide && run(gate, 128, 0, false, true, nullptr) == wide);
+
+    // Keep the N90 partial tile distinct from neighboring K2 and full-column K4 entries.
+    const auto partial_k4 =
+        run(gate, 90, 18, false, true, "q2-prefill-k4-gate90", Precision::automatic, 32, true, 16, 16);
+    BICORE_CHECK(partial_k4 != partial && partial_k4 != wide);
+    BICORE_CHECK(run(gate, 90, 0, false, true, nullptr, Precision::automatic, 32, true, 16, 16) == partial_k4);
+    BICORE_CHECK(run(gate, 90, 36, false, true, nullptr, Precision::automatic, 32, true, 16, 16) == partial_k4);
+    BICORE_CHECK(run(gate, 89, 18, false, true, "q2-prefill-k2-gate89") == partial);
+    BICORE_CHECK(run(gate, 91, 18, false, true, "q2-prefill-k2-gate91") == partial);
+    BICORE_CHECK(run(down, 90, 18, false, true, nullptr) == partial);
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr, Precision::accumulator) == scalar);
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr, Precision::input) == scalar);
+    BICORE_CHECK(run(gate, 90, 0, true, false, nullptr) != partial_k4);
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr, Precision::automatic, 32, false, 16, 16, false, 16) ==
+                 scalar);
+    BICORE_CHECK(run({5056, 17408}, 90, 0, false, false, nullptr) == scalar);
+    BICORE_CHECK(run({5184, 17408}, 90, 0, false, false, nullptr) == scalar);
+    BICORE_CHECK(run({5120, 17344}, 90, 0, false, false, nullptr) == scalar);
+    BICORE_CHECK(run({5120, 17472}, 90, 0, false, false, nullptr) == scalar);
+    --limits.maxComputeWorkgroupStorageSize;
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr) == scalar);
+    ++limits.maxComputeWorkgroupStorageSize;
+    --limits.maxComputeWorkgroupSizeX;
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr) == scalar);
+    ++limits.maxComputeWorkgroupSizeX;
+    --limits.maxComputeInvocationsPerWorkgroup;
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr) == scalar);
+    ++limits.maxComputeInvocationsPerWorkgroup;
+    limits.maxComputeWorkgroupsPerDimension = 1087;
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr) == scalar);
+    limits.maxComputeWorkgroupsPerDimension = 65535;
+    BICORE_CHECK(run(gate, 90, 18, false, true, nullptr, Precision::automatic, 32, true, 16, 16) == partial_k4);
 
     const auto check_shape = [&](const Shape & shape, const char * wide_capture, const char * scalar_capture) {
         BICORE_CHECK(run(shape, 128, 0, false, true, wide_capture) == wide);

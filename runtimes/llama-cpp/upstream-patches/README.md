@@ -2330,12 +2330,36 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Contract** Stage four F16 values per shared-memory element, preserving
   packed weights, F16 rounding, F32 accumulation in K order, the selected
   output tiles, shared allocation and 16-word uniform. Keep a distinct
-  pipeline key. Partial inputs and a fallback from 128-row to 64-row tiles
-  use their original staging.
+  pipeline key. Other partial inputs and a fallback from 128-row to 64-row
+  tiles use their original staging; the partial-column exception below is
+  independently selected.
 - **Validation and removal** Exercise the exact shape, adjacent shapes,
   offsets, capacity and cache reuse in both provider modes. Verify all
   output bits and independent decoded samples on the full replay. Remove
   the patch when upstream provides equivalent staging.
+
+## Four-value shared staging for a partial Q2_0 projection
+
+- **Patch** `ggml-webgpu-q2-prefill-partial-k4.patch` against llama.cpp `b12973`.
+  Apply after the existing Q2_0 K4 selectors and paired-half shader overlays.
+- **Scope** The ordinary Q2_0 K5120/M17408/N90 paired-half path with F32
+  activations and output. Keep the existing precision, layout, input-binding
+  overlap, singleton batch and device checks. Neighboring column counts retain K2.
+- **Contract** Reuse the existing four-value loader and ascending F32
+  accumulation. The loader checks the column before reading activation
+  storage and writes positive zero for inactive columns. Preserve all four
+  quantized codes, F16 rounding, the 64-row tile, 6,144 shared bytes, 816
+  workgroups, storage bindings and the sixteen-word uniform. Cache the
+  partial K4 variant separately from K2 and full-column K4.
+- **Validation** Compare normal and profiling provider selection, offsets,
+  limits, precision, cache reuse and neighboring shapes. Full-size software
+  WebGPU replay with sampled model rows checks all output bits, decoded F64
+  samples, inactive columns and unchanged inputs. Mirrored timing with a
+  warmed control improves this isolated kernel; physical-adapter and
+  model-wide first-token latency remain unmeasured.
+- **Alternative and removal** Retain the existing K2 partial-column shader.
+  Remove this overlay when upstream supplies equivalent bounded staging
+  and measured performance for the same layouts.
 
 ## Four-value shared staging for dense Q4_K prefill
 
