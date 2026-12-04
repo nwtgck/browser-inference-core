@@ -2204,6 +2204,15 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   Compare the production shader with independent single-column dispatches and
   the cooperative shader using real BF16 weights. Physical-device throughput
   requires measurement.
+- **Wider batches** `ggml-webgpu-bf16-wide-short-columns.patch` applies after
+  the BF16 and Q6_K column-sharing overlays. It admits five to eight columns
+  to the same paired kernel only when the aligned, disjoint bindings and
+  existing shape and precision checks pass. All other wider projections use
+  the existing matrix path. The kernel uses the same graph allocation and
+  performs each column's single-token F32 calculation with a shared load.
+  Check normal and profiling admission and compare the emitted shader to
+  single-column results at every added width. Review the column cap and
+  dispatch family selection when updating llama.cpp.
 
 ## Packed Q6_K vocabulary projection across a few columns
 

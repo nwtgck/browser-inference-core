@@ -1,5 +1,7 @@
 #pragma once
 
+#include <set>
+
 static void bf16_few_column_matvec(const std::filesystem::path & output) {
     auto backend = recording_context();
     std::unique_ptr<ggml_context, decltype(&ggml_free)> memory(ggml_init({64 * 1024, nullptr, true}), ggml_free);
@@ -28,6 +30,7 @@ static void bf16_few_column_matvec(const std::filesystem::path & output) {
         input.max_subgroup_size = test.subgroup;
         input.max_wg_size = 256;
         input.mat_max_workgroup_x = test.workgroup_x;
+        input.wg_mem_limit_bytes = 32 * 1024;
         if (test.explicit_accumulator) {
             BICORE_CHECK(ggml_prec_set_acc(input.dst, GGML_PREC_F32));
         }
@@ -60,30 +63,37 @@ static void bf16_few_column_matvec(const std::filesystem::path & output) {
     const std::string paired = "mul_mat_vec_bf16_f32_independent_sg32_wg32_compact_paired";
     BICORE_CHECK(single_name == paired + "_k8192_u4");
     store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(single, false, true), "bf16-few-columns-single");
-    for (const auto & test : {Case{.n = 1, .m = 256}, Case{.n = 1, .subgroup = 16}, Case{.n = 1, .variable_subgroup = true},
-                              Case{.n = 1, .weight_offset = 4}, Case{.n = 1, .activation_offset = 4}}) {
+    for (const auto & test :
+         {Case{.n = 1, .m = 256}, Case{.n = 1, .subgroup = 16}, Case{.n = 1, .variable_subgroup = true},
+          Case{.n = 1, .weight_offset = 4}, Case{.n = 1, .activation_offset = 4}}) {
         BICORE_CHECK(!run(test).second.ends_with("_k8192_u4"));
     }
-    std::array<unsigned, 3> pipeline_ids{};
-    for (int64_t n = 2; n <= 4; ++n) {
+    std::set<unsigned> pipeline_ids;
+    for (int64_t n = 2; n <= 8; ++n) {
         auto [input, name] = run({.n = n});
         BICORE_CHECK(name == paired + "_cols" + std::to_string(n));
-        const auto fallback = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
-        BICORE_CHECK(fallback.name == "mul_mat_vec_bf16_f32_sg_reduce");
+        if (n <= 4) {
+            const auto fallback = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
+            BICORE_CHECK(fallback.name == "mul_mat_vec_bf16_f32_sg_reduce");
+            store_shader(fallback, "bf16-few-columns-stock-" + std::to_string(n));
+        } else {
+            const auto fallback = backend->shader_lib->get_mul_mat_fast_pipeline(input, false, true);
+            BICORE_CHECK(fallback.name == "mul_mat_reg_tile_bf16_f32");
+            if (n == 8) {
+                store_shader(fallback, "bf16-wide-columns-stock");
+            }
+        }
         input.bf16_few_column_matvec = true;
         const auto selected = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
         const auto config = std::static_pointer_cast<ggml_webgpu_mul_mat_vec_shader_decisions>(selected.context);
         BICORE_CHECK(selected.name == name && config->wg_size == 32 && config->outputs_per_wg == 4);
         BICORE_CHECK(backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true).pipeline.Get() ==
                      selected.pipeline.Get());
-        pipeline_ids[n - 2] = selected.pipeline.Get()->id;
-        store_shader(fallback, "bf16-few-columns-stock-" + std::to_string(n));
+        BICORE_CHECK(pipeline_ids.insert(selected.pipeline.Get()->id).second);
         store_shader(selected, "bf16-few-columns-shared-" + std::to_string(n));
     }
-    BICORE_CHECK(pipeline_ids[0] != pipeline_ids[1] && pipeline_ids[0] != pipeline_ids[2] &&
-                 pipeline_ids[1] != pipeline_ids[2]);
     for (const auto & test : {
-             Case{.n = 5},
+             Case{.n = 9},
              Case{.m = 256},
              Case{.subgroup = 0},
              Case{.subgroup = 16},
@@ -97,5 +107,12 @@ static void bf16_few_column_matvec(const std::filesystem::path & output) {
          }) {
         const auto name = run(test).second;
         BICORE_CHECK(name.find("_compact_paired_cols") == std::string::npos);
+    }
+    for (const auto & test :
+         {Case{.n = 8, .m = 256}, Case{.n = 8, .subgroup = 16}, Case{.n = 8, .workgroup_x = 31},
+          Case{.n = 8, .weight_offset = 4}, Case{.n = 8, .activation_offset = 4}, Case{.n = 8, .activation_padding = 4},
+          Case{.n = 8, .source_overlap = true}, Case{.n = 8, .output_overlap = true},
+          Case{.n = 8, .explicit_accumulator = true}, Case{.n = 9}}) {
+        BICORE_CHECK(run(test).second.starts_with("mul_mat_reg_tile_bf16_f32"));
     }
 }
