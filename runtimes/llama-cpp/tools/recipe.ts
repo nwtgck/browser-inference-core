@@ -2485,6 +2485,19 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-fwht-sign-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Fold the private F32 input multiply into measured Hadamard prefill transforms.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-fwht-sign.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_fwht_1024.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

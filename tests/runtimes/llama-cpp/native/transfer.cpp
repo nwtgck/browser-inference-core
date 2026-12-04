@@ -34,13 +34,14 @@
 #include "cases/hc-post-rms.hpp"
 #include "cases/q8-sigmoid-mul.hpp"
 #include "cases/fwht-1024.hpp"
+#include "cases/fwht-sign.hpp"
 #include "cases/add-cast-f16.hpp"
 #include "cases/flash-mask-binding.hpp"
 #ifdef GGML_WEBGPU_GPU_PROFILE
 #include "cases/q8-diagnostic.hpp"
 #endif
 
-int main() {
+int main(int argc, char ** argv) {
     transfer_cases::all();
     split_batch_cases::all();
     fusion_cases::all();
@@ -71,6 +72,7 @@ int main() {
     hc_post_rms_cases::all();
     q8_sigmoid_mul_cases::all();
     fwht_1024_cases::all();
+    fwht_sign_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
     add_cast_f16_cases::all();
     flash_mask_binding_cases::all();
 #ifdef GGML_WEBGPU_GPU_PROFILE

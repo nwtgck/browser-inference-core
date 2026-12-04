@@ -3728,6 +3728,34 @@ transpose with equivalent precision and dispatch behavior.
   product. Remove them when upstream WebGPU accelerates the Hadamard hint with
   compatible layout and precision.
 
+## WebGPU input multiply and Hadamard prefill
+
+- **Patch** `ggml-webgpu-fwht-sign-prefill.patch` against llama.cpp `b12973`.
+  Apply after the FWHT private tail and shared graph consumer guards.
+- **Scope** A private packed F32 multiply, its zero-offset reshape and a
+  Hadamard-hinted product for 5,120 input values and 90 or 128 tokens. The
+  multiplier is a packed F32 vector repeated across tokens. Keep all other
+  shapes, decode, explicit precision and subgroup-matrix routes unchanged.
+- **Contract** Multiply in F32 before the existing F16 input rounding and
+  normalized butterfly stages. Keep 128 invocations, 4 KiB shared storage,
+  output order and graph allocation. Bind the original input, output and
+  existing multiplier without an additional GPU buffer. Require disjoint
+  aligned binding ranges. Preserve external readers and views of the dropped
+  multiply and reshape, and private-source lifetime when the multiply reused
+  its input storage. Recheck live graph edges and all bindings after optional
+  pipeline creation yields. A validation rejection retains ordinary multiply
+  and FWHT dispatches.
+- **Validation** Check normal and profiling selection, source replacement,
+  external readers, raw views, alias rejection, precision, capacity, warm
+  reuse and recoverable pipeline rejection. Software WebGPU compares all
+  output bits, NaN classifications, independent F64 samples, input and
+  multiplier storage, and guards before and after mirrored timing. The
+  measured prefill transform pair improves in both orders; physical adapters
+  and model-wide first-token latency remain unmeasured.
+- **Alternative and removal** Keep the separate multiply and existing FWHT.
+  Remove when upstream combines the same preparation and transform while
+  preserving precision, graph readers and fallback behavior.
+
 ## WebGPU packed F16 mask addition
 
 - **Patch** `ggml-webgpu-add-cast-f16.patch` against llama.cpp `c212d25ad`.
