@@ -145,11 +145,15 @@ static void indexed_q4_k_m64(const std::filesystem::path & output) {
             const auto pipeline = ctx->shader_lib->get_mul_mat_id_pipeline(selection, false);
             BICORE_CHECK(matrix.pipeline == pipeline.pipeline.Get()->id);
             BICORE_CHECK((pipeline.name == "mul_mat_id_q4_K_f32_tk64_m64_transposed") == arm.transposed);
+            const auto & code = pipeline.pipeline.Get()->code;
+            BICORE_CHECK((code.find("tiled_few_columns(thread, row_base, bank, columns)") != std::string::npos) ==
+                         arm.transposed);
             if (arm.transposed) {
                 BICORE_CHECK(!shared_pipeline || shared_pipeline == matrix.pipeline);
+                BICORE_CHECK(code.find("#ifdef") == std::string::npos && code.find("#include") == std::string::npos);
                 shared_pipeline = matrix.pipeline;
                 std::ofstream shader(output / (std::to_string(shape.k) + "-q4-k-m64.wgsl"));
-                shader << pipeline.pipeline.Get()->code;
+                shader << code;
                 BICORE_CHECK(bool(shader));
             }
             if (arm.tokens == 61) {

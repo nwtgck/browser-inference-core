@@ -1,0 +1,58 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -5537,7 +5537,8 @@
+         if (transposed && transposed_q5_q6_shape && key.src0_type == GGML_TYPE_Q5_K) {
+             defines.push_back("Q5_K");
+         }
+-        auto processed = transposed && transposed_q4_shape ? std::string(wgsl_mul_mat_id_q4_k_m64) :
++        auto processed = transposed && transposed_q4_shape ?
++            preprocessor.preprocess(wgsl_mul_mat_id_q4_k_m64, {"BICORE_INDEXED_K64_FEW_COLUMNS"}) :
+             preprocessor.preprocess(transposed ? wgsl_mul_mat_id_q5_q6_m64 : wgsl_mul_mat_id_group, defines);
+ 
+         auto decisions       = std::make_shared<ggml_webgpu_mul_mat_shader_decisions>();
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_k64_m64_loop.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_k64_m64_loop.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_k64_m64_loop.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_k64_m64_loop.tmpl
+@@ -7,6 +7,29 @@
+     sum += weight.w * vec4<f16>(x0.w, x1.w, x2.w, x3.w);
+     return sum;
+ }
++
++#ifdef BICORE_INDEXED_K64_FEW_COLUMNS
++// Give each lane a separate row when at most one four-column group is live.
++fn tiled_few_columns(thread: u32, row_base: u32, bank: u32, columns: u32) {
++    var sum = vec4<f16>(0.0h);
++    for (var k_base = 0u; k_base < params.k; k_base += PANEL) {
++        stage_tiles(thread, row_base, bank, columns, k_base);
++        workgroupBarrier();
++        for (var packet = 0u; packet < PANEL_PACKETS; packet++) {
++            let x0 = activations[packet];
++            let x1 = activations[PANEL_PACKETS + packet];
++            let x2 = activations[2u * PANEL_PACKETS + packet];
++            let x3 = activations[3u * PANEL_PACKETS + packet];
++            let weight = weights[packet * ROWS + thread];
++            sum = accumulate_columns(weight, x0, x1, x2, x3, sum);
++        }
++        workgroupBarrier();
++    }
++    for (var column = 0u; column < columns; column++) {
++        dst[output_offsets[column] + row_base + thread] = f32(sum[column]);
++    }
++}
++#endif
+ 
+ fn tiled(thread: u32, row_base: u32, bank: u32, columns: u32) {
+     let local_row = thread % 8u;
+@@ -63,5 +86,11 @@
+     }
+     workgroupBarrier();
+     let bank = params.offset_src0 + expert * params.stride_02;
++#ifdef BICORE_INDEXED_K64_FEW_COLUMNS
++    if (columns <= 4u) {
++        tiled_few_columns(thread, row_base, bank, columns);
++        return;
++    }
++#endif
+     tiled(thread, row_base, bank, columns);
+ }

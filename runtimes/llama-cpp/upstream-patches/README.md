@@ -772,8 +772,9 @@ equivalent leaf check.
 
 - **Patches:** `ggml-webgpu-indexed-256-expert-placement.patch`,
   `ggml-webgpu-indexed-256-expert-subgroups.patch`,
-  `ggml-webgpu-indexed-q4-k-m64-prefill.patch`, and
-  `ggml-webgpu-indexed-q5-q6-m64-prefill.patch`.
+  `ggml-webgpu-indexed-q4-k-m64-prefill.patch`,
+  `ggml-webgpu-indexed-q5-q6-m64-prefill.patch`, and
+  `ggml-webgpu-indexed-q4-k-few-columns.patch`.
 - **Placement:** allow the existing disjoint weight bindings for eligible
   K2048/M512 IQ4_XS, Q4_K and Q5_K and K512/M2048 Q4_K, Q5_K and Q6_K banks.
   A device with a 128 MiB storage binding limit can bind the original
@@ -789,7 +790,11 @@ equivalent leaf check.
   group 64 output rows with transposed half staging. The tile requires 12,560
   bytes of workgroup storage and aligned activations. It uses the existing
   route gather and adds no device buffers. The lower bound includes measured
-  short prefill batches. The 64-row tile also covers 128-token Q5_K and Q6_K
+  short prefill batches. Within the Q4_K tile, when the gather supplies one to
+  four live columns, each lane computes a separate output row in the original
+  K order. Larger groups use the existing rows-per-lane loop. Both paths use
+  the same bindings, shared storage, weights, and half-precision arithmetic.
+  The 64-row tile also covers 128-token Q5_K and Q6_K
   down projections with one or two ranges, using the original packed blocks
   and the same half-precision accumulation order. Other batches, explicit
   precision modes and split Q4_K retain their existing dispatch.

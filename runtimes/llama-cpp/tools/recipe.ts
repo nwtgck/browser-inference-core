@@ -2277,6 +2277,16 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-indexed-q4-k-few-columns.patch',
+    target: 'llama-webgpu',
+    reason: 'Use all 64 lanes to compute Q4_K expert tiles with at most four live columns.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_k64_m64_loop.tmpl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-q8-wide-projection-prefill.patch',
     target: 'llama-webgpu',
     reason: 'Reuse the 64-row paired-half prefill tile for a wide Q8 projection.',
