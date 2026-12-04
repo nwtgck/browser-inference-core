@@ -106,7 +106,10 @@ test('coherent source preparation preserves previous output and unchanged mtimes
   await cp(join(sourceRoot, upstreamPath, 'tools/mtmd'), join(upstream, 'tools/mtmd'), { recursive: true });
   await cp(join(sourceRoot, upstreamPath, 'common/chat.cpp'), join(upstream, 'common/chat.cpp'), { recursive: true });
   const cpuSource = 'ggml/src/ggml-cpu/ggml-cpu.c';
-  await cp(join(sourceRoot, upstreamPath, cpuSource), join(upstream, cpuSource));
+  const allocatorSource = 'ggml/src/ggml-alloc.c';
+  for (const source of [cpuSource, allocatorSource]) {
+    await cp(join(sourceRoot, upstreamPath, source), join(upstream, source));
+  }
   const changedHeader = join(upstream, 'tools/mtmd/mtmd-model.h');
   await writeFile(changedHeader, `${await readFile(changedHeader, 'utf8')}\n// harmless upstream comment\n`);
   const args = { inputs: { compileRoot: ownedSource, upstreamRoots: { llama: upstream } }, output: join(temporary, 'prepared'), options: { target: 'native' as const, webgpu: false, gpuProfile: false, fileRows: true, qsa: true, mtmdMode: 'cpu' as const }, python: 'python3' };
@@ -114,8 +117,11 @@ test('coherent source preparation preserves previous output and unchanged mtimes
   await verifyPreparedSources({ prepared: first });
   assert.ok(first.receipt.outputs[cpuSource]);
   assert.notEqual(first.receipt.outputs[cpuSource].sha256, first.receipt.inputs[cpuSource]?.sha256);
+  assert.ok(first.receipt.outputs[allocatorSource]);
+  assert.notEqual(first.receipt.outputs[allocatorSource].sha256, first.receipt.inputs[allocatorSource]?.sha256);
   assert.deepEqual(first.receipt.patches.filter(entry => entry.file.startsWith('qwen4exp-')).map(entry => entry.file), [
     'qwen4exp-file-backed-rows.patch', 'qwen4exp-all-pools-selection.patch', 'qwen4exp-host-all-pools-mask.patch',
+    'qwen4exp-ple-prefix-hash.patch',
   ]);
   const modelIdentity = first.receipt.outputs['src/models/qwen4exp.cpp'];
   assert.ok(modelIdentity);

@@ -2438,6 +2438,12 @@ export const modelPatches = {
     reason: 'Keep all model-definition consumers coherent while adding bounded file-backed rows.',
     files: ['src/llama-model.cpp', 'src/llama.cpp', 'src/models/models.h', 'src/models/qwen4exp.cpp'],
   },
+  plePrefixHash: {
+    file: 'qwen4exp-ple-prefix-hash.patch',
+    target: 'llama',
+    reason: 'Reuse the PLE XOR prefix when extending each n-gram.',
+    files: ['src/models/qwen4exp.cpp'],
+  },
   qsa: {
     file: 'qwen4exp-all-pools-selection.patch',
     target: 'llama',

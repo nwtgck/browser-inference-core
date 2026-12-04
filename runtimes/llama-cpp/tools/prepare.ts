@@ -330,6 +330,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         }
       }
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.chat }));
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.plePrefixHash }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.boundedOutputStorage }));
       if (webgpu) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuBoundedOutputStorage }));

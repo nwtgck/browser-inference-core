@@ -596,6 +596,27 @@ equivalent leaf check.
   before removing the overlay and retiring the versioned consumer handshake.
 
 
+## Qwen4Exp PLE n-gram hash prefix
+
+- **Patch:** `qwen4exp-ple-prefix-hash.patch`.
+- **Scope:** reuse each uint64 XOR prefix while computing the next n-gram's row
+  IDs in `llm_graph_input_qwen4exp_ple::set_input`. This removes one temporary
+  vector per token. Keep the existing token selection, KV history lookup, EOS
+  behavior, per-head modulo, offsets, and row order.
+- **Integration:** apply to the shared model source in the ordinary preparation
+  recipe. Both resident and file-backed PLE use this row-ID loop before their
+  storage paths diverge. No runtime option, ABI change, or new profile is needed.
+- **Alternatives:** retain the pinned upstream loop and defer until upstream
+  reuses prefixes. The public API cannot replace the model's row-ID computation.
+- **Coupling:** review the hash arithmetic, valid n-gram range, predecessor order,
+  and EOS policy when updating llama.cpp. Remove the exception when the upstream
+  loop does the same work or when its maintenance cost outweighs the host gain.
+- **Evidence and limits:** at b12973, independent CPU comparisons against the
+  original loop returned identical row IDs. The same check covered empty batches,
+  EOS, unsigned multiplication wrap, missing history and simulated replay. The
+  CPU microbenchmark measures the shared hash loop and its allocations. Runtime
+  latency depends on the remaining graph, file reads, and device execution.
+
 ## QSA all-pools selection
 
 - **Patches:** `qwen4exp-all-pools-selection.patch` and
