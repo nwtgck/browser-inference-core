@@ -158,6 +158,8 @@ int main(int argc, char ** argv) {
     sampling_pair backend(vocab, "root ::= \"b\"", true);
     auto scores = row(a, b);
     outputs.logits = scores.data();
+    sampler_owner raw(llama_sampler_init_greedy(), llama_sampler_free);
+    BICORE_CHECK(llama_sampler_sample(raw.get(), &context, -1) == a);
     outputs.sampled = b;
     BICORE_CHECK(llama_sampler_sample(backend.candidate.get(), &context, -1) == b);
     BICORE_CHECK(static_cast<llama_sampler_chain *>(backend.candidate->ctx)->cur.empty());

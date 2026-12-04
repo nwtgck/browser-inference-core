@@ -559,6 +559,14 @@ equivalent leaf check.
 - **No-patch alternative:** stage every logit and run full grammar filtering before selecting a token.
 - **Removal:** remove the patch and its recipe entry when upstream can skip equivalent candidate work while preserving grammar state and greedy selection.
 
+## Native sampling and logits timing in the GPU profile
+
+- **Patches:** `llama-webgpu-profile-sample-phases.patch`, after `llama-sampler-grammar-greedy.patch`, and `llama-webgpu-profile-logits-timing.patch`, after native or Wasm context selection.
+- **Scope:** the GPU profile emits one `webgpu_phase_v1 sample` record per successful native sample and `webgpu_phase_v1 logits` for an existing raw output retrieval in decode. Sample routes distinguish the backend-token, raw-greedy, grammar-greedy, and full candidate paths. Records omit token IDs, scores, and prompt data.
+- **Timing:** sample records use native microseconds for synchronization, preparation, application, and acceptance. Grammar time is included within those containing phases. Raw logits retrieval includes the time spent waiting inside the backend call when that call blocks.
+- **Integration:** the diagnostic-only prepared source uses synchronous stderr, matching the existing GPU profile observation path. Each record starts on a fresh line even when an upstream log omits a newline. It reuses the original synchronization, buffer retrieval, grammar, and accept calls. Ordinary and CPU build recipes do not include these patches.
+- **Removal:** remove the patch and its profile recipe entry when an equivalent upstream diagnostic supplies these timings.
+
 ## Bounded synchronous WebGPU model upload
 
 - **Patch:** `llama-model-loader-webgpu-chunked-upload.patch`.

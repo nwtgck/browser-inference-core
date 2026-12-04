@@ -284,6 +284,15 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'llama-webgpu-profile-sample-phases.patch',
+    target: 'llama-webgpu',
+    reason: 'report native sampling phases in the GPU profile',
+    files: [
+      'src/llama-sampler.cpp',
+    ],
+    modes: ['profile'],
+  },
+  {
     file: 'ggml-webgpu-matmul-vec4-layout.patch',
     target: 'llama-webgpu',
     reason: 'matmul vec4 layout',
@@ -2593,6 +2602,12 @@ export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
 }
 
 export const modelPatches = {
+  webgpuProfileLogitsTiming: {
+    file: 'llama-webgpu-profile-logits-timing.patch',
+    target: 'llama',
+    reason: 'Measure existing logits retrieval on the final context selected by the GPU profile.',
+    files: ['src/llama-context.cpp'],
+  },
   allocatorUnusedLeaves: {
     file: 'ggml-alloc-unused-leaf-reuse.patch',
     target: 'llama',
