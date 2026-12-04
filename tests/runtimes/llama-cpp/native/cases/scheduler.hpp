@@ -153,6 +153,127 @@ static void public_graph(bool offered, bool user_input, bool first_required = tr
     BICORE_CHECK(gpu.context->global_ctx->queue.Get()->pending.empty());
 }
 
+static void first_required_input_anchor(bool active_first, bool provider_offered, bool fail_after_upload) {
+    constexpr unsigned iterations = 64;
+    Backend gpu(BackendKind::webgpu), cpu(BackendKind::host);
+    gpu.offer_snapshot = provider_offered;
+    const Memory memory(ggml_init({1024 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(memory);
+    auto * inactive_input = ggml_new_tensor_1d(memory.get(), GGML_TYPE_F32, 4);
+    auto * first_required = ggml_new_tensor_1d(memory.get(), GGML_TYPE_F32, 4);
+    auto * later_required = ggml_new_tensor_1d(memory.get(), GGML_TYPE_F32, 4);
+    ggml_set_input(inactive_input);
+    ggml_set_input(first_required);
+    // The later input comes from a CPU producer with its own completion hook.
+    auto * inactive_branch = ggml_dup(memory.get(), inactive_input);
+    auto * active_branch = ggml_add(memory.get(), first_required, later_required);
+    auto * graph = ggml_new_graph_custom(memory.get(), 64, false);
+    ggml_tensor * branches[]{inactive_branch, active_branch};
+    ggml_build_forward_select(graph, branches, 2, 1);
+    if (active_first) {
+        ggml_build_forward_expand(graph, inactive_branch);
+    }
+
+    auto input = Buffer(ggml_backend_buft_alloc_buffer(&cpu.type, 768), ggml_backend_buffer_free);
+    BICORE_CHECK(input);
+    auto * base = static_cast<uint8_t *>(ggml_backend_buffer_get_base(input.get()));
+    auto sched = scheduler(gpu, cpu);
+    const std::array<ggml_tensor *, 3> sources{inactive_input, first_required, later_required};
+    for (size_t i = 0; i < sources.size(); ++i) {
+        BICORE_CHECK(ggml_backend_tensor_alloc(input.get(), sources[i], base + 256 * i) == GGML_STATUS_SUCCESS);
+        ggml_backend_sched_set_tensor_backend(sched.get(), sources[i], &cpu.backend);
+    }
+    for (auto * node : branches) {
+        ggml_backend_sched_set_tensor_backend(sched.get(), node, &gpu.backend);
+    }
+    BICORE_CHECK(ggml_backend_sched_alloc_graph(sched.get(), graph));
+    BICORE_CHECK(sched->n_splits == 1 && sched->n_copies == 1);
+    auto & split = sched->splits[0];
+    BICORE_CHECK(split.backend_id == 0 && split.n_inputs == 3 && split.graph.n_nodes == 2);
+    for (int i = 0; i < split.n_inputs; ++i) {
+        BICORE_CHECK(split.inputs[i] == sources[i]);
+        BICORE_CHECK(sched->hv_tensor_requires_copy[hash_id(sources[i])] == (i != 0 || active_first));
+    }
+
+    const std::array<size_t, 3> offsets{
+        ggml_webgpu_tensor_offset(tensor_copy(inactive_input, 0, 0)),
+        ggml_webgpu_tensor_offset(tensor_copy(first_required, 0, 0)),
+        ggml_webgpu_tensor_offset(tensor_copy(later_required, 0, 0)),
+    };
+    auto * gpu_queue = gpu.context->global_ctx->queue.Get();
+    drain_queue(gpu_queue);
+    commands = {};
+    readback = {};
+    unsigned gpu_reads = 0;
+    bool fail_this_graph = fail_after_upload;
+    unsigned current_seed = 0;
+    gpu.before_graph = [&](ggml_cgraph * current) {
+        BICORE_CHECK(current->nodes[0] == inactive_branch && current->nodes[1] == active_branch);
+        if (fail_this_graph) {
+            fail_this_graph = false;
+            throw std::runtime_error("fail after host copy phase");
+        }
+        const auto first = ggml_webgpu_tensor_buf(tensor_copy(first_required, 0, 0));
+        const auto later = ggml_webgpu_tensor_buf(tensor_copy(later_required, 0, 0));
+        gpu_queue->pending.push_back([&, first, later, seed = current_seed] {
+            BICORE_CHECK(first.Get()->bytes.at(offsets[1]) == seed);
+            BICORE_CHECK(later.Get()->bytes.at(offsets[2]) == seed + 64);
+            ++gpu_reads;
+        });
+    };
+
+    auto run = [&](unsigned seed) {
+        current_seed = seed;
+        std::memset(inactive_input->data, 254, ggml_nbytes(inactive_input));
+        std::memset(first_required->data, seed, ggml_nbytes(first_required));
+        std::memset(later_required->data, 252, ggml_nbytes(later_required));
+        cpu.complete = [&, seed] { std::memset(later_required->data, seed + 64, ggml_nbytes(later_required)); };
+        BICORE_CHECK(ggml_backend_sched_graph_compute_async(sched.get(), graph) == GGML_STATUS_SUCCESS);
+    };
+
+    if (fail_after_upload) {
+        try {
+            run(100);
+            BICORE_CHECK(false);
+        } catch (const std::runtime_error & error) {
+            BICORE_CHECK(std::string(error.what()) == "fail after host copy phase");
+        }
+    }
+
+    size_t peak_pending = 0;
+    for (unsigned i = 0; i < iterations; ++i) {
+        run(i + 1);
+        cpu.complete = {};
+        std::memset(base, 255, 768); // Caller consumes or overwrites all input storage after return.
+        peak_pending = std::max(peak_pending, gpu_queue->pending.size());
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        // Timestamp readback already completes the current graph in this profile.
+        BICORE_CHECK(gpu_reads == i + 1);
+#else
+        BICORE_CHECK(gpu_reads == i);
+#endif
+    }
+
+    const size_t completed_input_phases = iterations + unsigned(fail_after_upload);
+    const size_t active_copies = 2 + unsigned(active_first);
+    const size_t snapshots_per_input_phase = provider_offered ? active_copies - 1 : 0;
+    BICORE_CHECK(gpu.snapshots == completed_input_phases * snapshots_per_input_phase);
+    BICORE_CHECK(commands.queue_waits == completed_input_phases * (active_copies - snapshots_per_input_phase));
+    size_t uploads = 0;
+    for (const auto & write : commands.writes) {
+        if (write.buffer != gpu.context->param_arena.buffer.Get()) {
+            BICORE_CHECK(write.bytes.size() == 16);
+            ++uploads;
+        }
+    }
+    BICORE_CHECK(uploads == completed_input_phases * active_copies);
+    BICORE_CHECK(commands.dispatches.size() == iterations * (1 + unsigned(active_first)));
+    BICORE_CHECK(peak_pending <= 6);
+    input.reset();
+    ggml_backend_sched_synchronize(sched.get());
+    BICORE_CHECK(gpu_reads == iterations && gpu_queue->pending.empty());
+}
+
 static void event_prefix() {
     Backend gpu(BackendKind::webgpu);
     auto * queue = gpu.context->global_ctx->queue.Get();
@@ -307,6 +428,10 @@ static void empty_q2_output() {
 }
 
 static void all() {
+    first_required_input_anchor(false, true, false);
+    first_required_input_anchor(false, true, true);
+    first_required_input_anchor(true, true, false);
+    first_required_input_anchor(false, false, false);
     discovery();
     for (const bool offered : {false, true})
         for (const bool input : {false, true})

@@ -1989,6 +1989,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-scheduler-host-input-anchor.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse a completed destination wait when an inactive graph input occupies the first copy slot.',
+    files: ['ggml/src/ggml-backend.cpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-weighted-moe-sum.patch',
     target: 'llama-webgpu',
     reason: 'Combine route multiplication and ordered expert addition while rounding products across invocations.',

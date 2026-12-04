@@ -439,6 +439,26 @@ commit with different bytes or invent a future artifact identity.
 - **No-patch alternative:** retain the existing scheduler waits and narrow async-copy hook or wait for equivalent upstream support.
 - **Removal:** equivalent upstream support or withdrawal of the optimization; remove patch, preparation, target replacement, tests and provenance together.
 
+## Destination wait for active inputs
+
+- **Patch:** `ggml-scheduler-host-input-anchor.patch`, after the ordered
+  split readback overlays.
+- **Scope:** a tensor from an inactive graph branch can occupy the scheduler's
+  first allocated input slot. When an ordinary required copy has completed a
+  full destination wait, later eligible inputs can use the existing snapshot
+  contract in that execution of the split.
+- **Integration:** only the checked scheduler source used by WebGPU profiles
+  changes. Event waits and prefetched or asynchronous-host inputs cannot
+  establish this anchor. Host weights and ordered CPU readback retain their
+  existing paths. The wait state belongs to one split execution.
+- **Validation:** native scheduler tests cover inactive and active first slots,
+  callback availability, CPU producer completion, repeated submission with
+  input overwrite, and retry after a graph failure following the copy phase.
+  They verify the copied bytes, binding offsets and bounded queue growth
+  alongside wait counts.
+- **Removal:** remove with the snapshot overlay when upstream handles equivalent
+  input ordering and destination reuse.
+
 ## Bounded WebGPU bind-group reuse
 
 - **Patch:** `ggml-webgpu-bind-group-cache.patch`.
