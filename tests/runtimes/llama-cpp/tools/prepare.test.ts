@@ -22,6 +22,9 @@ test('concrete normal/profile recipes preserve order and isolate dedicated templ
     assert.ok(grammarGreedy < patches.findIndex(patch => patch.file.includes('matmul-vec4-layout')));
     const splitReadback = patches.findIndex(patch => patch.file === 'ggml-webgpu-split-batch-readback.patch');
     assert.ok(splitReadback >= 0 && splitReadback < patches.findIndex(patch => patch.file === 'ggml-webgpu-defer-split-readback.patch'));
+    const directIndexer = patches.findIndex(patch => patch.file === 'ggml-webgpu-qsa-direct-indexer.patch');
+    const compactPool = patches.findIndex(patch => patch.file === 'ggml-webgpu-qsa-compact-pool.patch');
+    assert.ok(directIndexer >= 0 && directIndexer < compactPool);
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-iq3s-row-split.patch')?.target, 'iq3s');
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-indexed-iq2-s-field-loads.patch')?.target, 'iq3s');
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-indexed-iq3-xxs-selected-code.patch')?.target, 'iq3s');
@@ -133,7 +136,7 @@ test('coherent source preparation preserves previous output and unchanged mtimes
   assert.notEqual(first.receipt.outputs[allocatorSource].sha256, first.receipt.inputs[allocatorSource]?.sha256);
   assert.deepEqual(first.receipt.patches.filter(entry => entry.file.startsWith('qwen4exp-')).map(entry => entry.file), [
     'qwen4exp-file-backed-rows.patch', 'qwen4exp-all-pools-selection.patch', 'qwen4exp-host-all-pools-mask.patch',
-    'qwen4exp-ple-prefix-hash.patch',
+    'qwen4exp-ple-prefix-hash.patch', 'qwen4exp-compact-qsa-pool.patch',
   ]);
   const modelIdentity = first.receipt.outputs['src/models/qwen4exp.cpp'];
   assert.ok(modelIdentity);

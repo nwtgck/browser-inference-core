@@ -4,6 +4,8 @@ namespace qsa_direct_indexer_cases {
 
 enum class Test {
     direct,
+    missing_layout_marker,
+    wrong_layout_marker,
     below_threshold,
     prefill,
     interposed_fill,
@@ -16,10 +18,14 @@ enum class Test {
     rejected
 };
 
-static void run(Test test) {
+static void run(Test test, bool compact) {
     constexpr std::string_view direct_label = "qsa_ranked_indexer_subgroup8_direct_f16";
-    constexpr int64_t width = 128, rows = 8192;
-    const int64_t pools = test == Test::below_threshold ? 4032 : 4096;
+    constexpr int64_t width = 128;
+    const int64_t rows = compact ? 8226 : 8192;
+    const int64_t pitch = compact ? width : 2 * width;
+    const size_t pooled_offset = compact ? 0 : width * sizeof(ggml_fp16_t);
+    // Padded candidates carry row IDs, so the candidate count can exceed the table height.
+    const int64_t pools = test == Test::below_threshold ? 4032 : (compact ? 8256 : 4096);
     const int64_t tokens = test == Test::prefill ? 2 : 1;
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     auto & caps = gpu.context->global_ctx->capabilities;
@@ -32,7 +38,7 @@ static void run(Test test) {
     transfer_cases::Memory persistent(ggml_init({64 * 1024, nullptr, true}), ggml_free);
     transfer_cases::Memory scratch(ggml_init({64 * 1024, nullptr, true}), ggml_free);
     BICORE_CHECK(persistent && scratch);
-    auto * cache = ggml_new_tensor_2d(persistent.get(), GGML_TYPE_F16, 2 * width, rows);
+    auto * cache = ggml_new_tensor_2d(persistent.get(), GGML_TYPE_F16, pitch, rows);
     auto * cells = ggml_new_tensor_1d(persistent.get(), GGML_TYPE_I32, pools);
     auto * query = ggml_new_tensor_3d(persistent.get(), GGML_TYPE_F32, width, 4, tokens);
     auto * visibility = ggml_new_tensor_2d(persistent.get(), GGML_TYPE_F16, pools, tokens);
@@ -50,7 +56,7 @@ static void run(Test test) {
         // Production Qwen4 long single-token placement expands this dependency first.
         ggml_build_forward_expand(graph, weights);
     }
-    auto * pooled = ggml_view_2d(mem, cache, width, rows, cache->nb[1], width * sizeof(ggml_fp16_t));
+    auto * pooled = ggml_view_2d(mem, cache, width, rows, cache->nb[1], pooled_offset);
     auto * gather = ggml_get_rows(mem, pooled, cells);
     if (test == Test::exposed_gather) {
         ggml_set_output(gather);
@@ -58,6 +64,9 @@ static void run(Test test) {
     auto * gathered = ggml_reshape_3d(mem, gather, width, 1, pools);
     auto * score = ggml_lightning_indexer(mem, query, gathered, weights, visibility);
     score->op_params[0] = 1;
+    if ((compact && test != Test::missing_layout_marker) || test == Test::wrong_layout_marker) {
+        score->op_params[1] = 0x51534150;
+    }
     ggml_set_output(score);
     ggml_build_forward_expand(graph, score);
     const int end = graph->n_nodes;
@@ -113,8 +122,16 @@ static void run(Test test) {
         BICORE_CHECK(group.bindings[5].binding == 5 && group.bindings[5].size == ggml_nbytes(cells));
         const auto & uniform = group.bindings[6];
         BICORE_CHECK(uniform.binding == 6);
-        const std::array<uint32_t, 10> expected{
-            0, uint32_t(width), 0, 0, 0, uint32_t(pools), 1, 0, uint32_t(2 * width), uint32_t(rows)};
+        const std::array<uint32_t, 10> expected{0,
+                                                uint32_t(pooled_offset / sizeof(ggml_fp16_t)),
+                                                0,
+                                                0,
+                                                0,
+                                                uint32_t(pools),
+                                                1,
+                                                0,
+                                                uint32_t(pitch),
+                                                uint32_t(rows)};
         BICORE_CHECK(std::memcmp(uniform.buffer->bytes.data() + uniform.offset, expected.data(), sizeof(expected)) ==
                      0);
         ++direct_dispatches;
@@ -139,8 +156,11 @@ static void all() {
     for (const auto test : {Test::direct, Test::below_threshold, Test::prefill, Test::interposed_fill,
                             Test::exposed_gather, Test::external_view, Test::cold_reader, Test::binding_alias,
                             Test::insufficient_bindings, Test::unsupported_subgroups, Test::rejected}) {
-        run(test);
+        run(test, false);
+        run(test, true);
     }
+    run(Test::missing_layout_marker, true);
+    run(Test::wrong_layout_marker, false);
 }
 
 } // namespace qsa_direct_indexer_cases

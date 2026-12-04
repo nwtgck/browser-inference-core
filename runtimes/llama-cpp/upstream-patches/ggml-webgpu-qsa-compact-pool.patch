@@ -1,0 +1,43 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
+@@ -137,14 +137,19 @@
+     const auto * key_view = gather->src[0];
+     const auto * cells = gather->src[1];
+     constexpr uint32_t key_width = 128;
+-    constexpr uint32_t pooled_offset = key_width * sizeof(ggml_fp16_t);
+-    constexpr uint32_t row_stride = 2 * pooled_offset;
++    constexpr uint32_t key_bytes = key_width * sizeof(ggml_fp16_t);
++    const bool compact = ggml_get_op_params_i32(score, 1) == 0x51534150;
++    const uint32_t pooled_offset = compact ? 0 : key_bytes;
++    const uint32_t row_elements = compact ? key_width : 2 * key_width;
++    const uint32_t row_stride = row_elements * sizeof(ggml_fp16_t);
+     const auto pools = score->ne[0];
+     using namespace webgpu_checked_tensor_binding;
+     if (!key_view || key_view->op != GGML_OP_VIEW || !key_view->view_src || key_view->type != GGML_TYPE_F16 ||
+         key_view->ne[0] != key_width || key_view->ne[1] <= 0 || key_view->ne[1] > UINT32_MAX / row_stride ||
+         key_view->ne[2] != 1 || key_view->ne[3] != 1 || key_view->nb[0] != sizeof(ggml_fp16_t) ||
+         key_view->nb[1] != row_stride || key_view->view_offs != pooled_offset ||
++        (compact && (!ggml_are_same_shape(key_view, key_view->view_src) ||
++                     key_view->view_src->view_src || !ggml_is_contiguous(key_view->view_src))) ||
+         !shape(cells, GGML_TYPE_I32, pools, 1) || !shape(gather, GGML_TYPE_F32, key_width, pools) ||
+         !supports(ctx->global_ctx, score)) {
+         return std::nullopt;
+@@ -163,7 +168,7 @@
+     };
+     std::array<buffer_facts, tensors.size()> facts{};
+     std::array<binding, tensors.size()> bounds{};
+-    const uint64_t key_span = uint64_t(key_view->ne[1] - 1) * row_stride + pooled_offset;
++    const uint64_t key_span = uint64_t(key_view->ne[1] - 1) * row_stride + key_bytes;
+     if (!get_binding_for_span(ctx, key_view, key_span, facts, bounds[1])) {
+         return std::nullopt;
+     }
+@@ -182,7 +187,7 @@
+     }
+     plan.params = {bounds[0].element_offset, bounds[1].element_offset, bounds[2].element_offset,
+                    bounds[3].element_offset, bounds[4].element_offset, uint32_t(pools), 1,
+-                   bounds[5].element_offset, row_stride / sizeof(ggml_fp16_t), uint32_t(key_view->ne[1])};
++                   bounds[5].element_offset, row_elements, uint32_t(key_view->ne[1])};
+     plan.groups = workgroups(caps.limits, CEIL_DIV(uint32_t(pools), subgroup_pools_per_group));
+     return plan;
+ }

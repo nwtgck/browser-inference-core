@@ -779,6 +779,44 @@ equivalent leaf check.
 - **Removal condition:** equivalent upstream WebGPU scoring and mask placement,
   or a change to the indexer contract that invalidates the current specialization.
 
+## Compact pooled keys for single-sequence QSA
+
+- `qwen4exp-compact-qsa-pool.patch` and
+  `ggml-webgpu-qsa-compact-pool.patch` target llama.cpp
+  `78ab1ed222410777bc1431254de47f2fae04428f`.
+- `llama_context_params.qsa_compact_pool` is a context-creation
+  opt-in and defaults to false. It applies to the default Qwen4Exp decoder
+  with a single sequence, a non-unified cache, an F16 indexer, and ordered groups of
+  four 128-element keys without SWA or a parent context. Callers should use
+  it for append-only token input. Embedded or mixed input, or a batch with
+  repeated or non-append positions, is rejected before scheduler reservation
+  or cache updates. Sequence copies and per-sequence state restores are
+  limited to sequence 0 in this layout.
+- Upstream stores a raw key and a pooled slot for
+  every cell even though one pooled key represents four cells. The existing
+  layout remains available for arbitrary positions, media, and other
+  contexts. The compact layout keeps every raw row, preserves pool and tail
+  selection, and stores derived keys at the pool ordinal. It preserves the
+  original host/file state row format and rebuilds the derived keys after
+  restore. On-device state remains specific to its context.
+- The compact layout preserves the direct long single-token WebGPU scorer's
+  checked bindings and scheduling for both layouts. The shader consumes
+  the existing row-stride argument. The source preparation records both
+  patches where applicable. Context-parameter layout is generated from the
+  prepared declaration by the usual ABI tool.
+- Compare native logits, supported cache edits
+  and state transfers, including with the original context layout. Verify
+  provider admission, buffer limits, and fallback for both layouts. At a
+  32,768-token capacity and a 128-token microbatch, Qwen4-35B-A3B uses
+  104,944,640 bytes for the ten indexer layers, down from 167,772,160 bytes.
+  Full host/file state copies use at most 1 MiB of temporary staging;
+  existing partial checkpoints do not transfer the indexer cache.
+  Command recording and native checks do not measure physical GPU timing.
+- Remove these patches when upstream offers an equivalent compact layout with
+  compatible state and direct scoring, or the indexer no longer uses this
+  grouping. Recheck cache invalidation, dummy inputs, on-device state and
+  the model graph after an upstream update.
+
 ## WebGPU distribution samples in GPU profiles
 
 `ggml-webgpu-profile-distributions.patch` applies to the GPU-profile recipe
