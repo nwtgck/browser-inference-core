@@ -219,7 +219,7 @@ static int run_q8_short_cases(int argc, char ** argv) {
                     "narrow projection profile label");
             require(get(2560, 2560).pipeline.Get() != narrow.pipeline.Get(),
                     "distinct narrow and wide subgroup pipelines");
-            for (const auto [k, m] : {std::pair{10240, 320}, {2560, 640}, {2560, 512}}) {
+            for (const auto [k, m] : {std::pair{10240, 320}, {8192, 256}, {8192, 260}, {2560, 640}, {2560, 512}}) {
                 require(get(k, m).pipeline.Get() == narrow.pipeline.Get(), "reuse narrow projection pipeline");
                 const std::array<uint32_t, 2> grid{static_cast<uint32_t>(m / 4), 1};
                 require(production_dispatch(c, 65535, false, true, 34) == grid, "narrow projection production grid");

@@ -1,10 +1,11 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -311,6 +311,11 @@
+@@ -311,6 +311,12 @@
  
 +inline bool ggml_webgpu_q8_narrow_matvec(const ggml_tensor & weight) {
 +    return (weight.ne[0] == 10240 && weight.ne[1] == 320) ||
++           (weight.ne[0] == 8192 && (weight.ne[1] == 256 || weight.ne[1] == 260)) ||
 +           (weight.ne[0] == 2560 && (weight.ne[1] == 512 || weight.ne[1] == 640));
 +}
 +
@@ -13,7 +14,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  inline uint32_t ggml_webgpu_q8_matvec_subgroup_size(const ggml_webgpu_shader_lib_context & context,
                                                    bool use_mmvq, bool src_overlap) {
      const auto * a = context.src0;
-@@ -322,9 +327,16 @@
+@@ -322,9 +328,16 @@
          sg != context.max_subgroup_size || sg < 4 || sg > 64 || (sg & (sg - 1)) != 0 ||
          a->type != GGML_TYPE_Q8_0 || x->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 ||
          a->ne[0] % 32 != 0 ||
@@ -31,7 +32,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
      }
      if (a->ne[0] < 2048 || a->ne[0] > 8192) {
          // In this short projection, independent subgroups cover more rows
-@@ -3602,7 +3614,10 @@
+@@ -3602,7 +3615,10 @@
              (key.subgroup_size || key.requested_subgroup_size) && context.src0->ne[0] <= 5120 &&
              context.src0->ne[1] >= 8192;
          if (key.subgroup_size || key.requested_subgroup_size) {
@@ -43,7 +44,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
          } else if (key.src0_type == GGML_TYPE_Q4_K || key.src0_type == GGML_TYPE_Q6_K) {
              key.workgroup_size = ggml_webgpu_q4_short_workgroup(context, false, key.use_mmvq, src_overlap);
          } else if (key.src0_type == GGML_TYPE_Q4_0) {
-@@ -3859,7 +3874,7 @@
+@@ -3859,7 +3875,7 @@
          defines.push_back(std::string("OUTPUTS_PER_WG=") + std::to_string(outputs_per_wg));
          if (logical_subgroup_size) {
              shader_src = wgsl_q8_subgroup_matvec;
@@ -52,7 +53,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
              if (key.q6_packed_vec4) {
                  defines.push_back("Q6_PACKED_VEC4");
                  variant += "_packed_vec4";
-@@ -3868,7 +3883,7 @@
+@@ -3868,7 +3884,7 @@
                  defines.push_back("REQUESTED_SUBGROUP_SIZE=" + std::to_string(key.requested_subgroup_size));
                  variant += "_requested" + std::to_string(key.requested_subgroup_size);
              }

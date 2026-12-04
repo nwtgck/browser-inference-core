@@ -1,6 +1,6 @@
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -309,19 +309,30 @@
+@@ -309,20 +309,31 @@
      return workgroup <= context.max_wg_size ? workgroup : fallback;
  }
  
@@ -16,6 +16,7 @@
 +
  inline bool ggml_webgpu_q8_narrow_matvec(const ggml_tensor & weight) {
      return (weight.ne[0] == 10240 && weight.ne[1] == 320) ||
+            (weight.ne[0] == 8192 && (weight.ne[1] == 256 || weight.ne[1] == 260)) ||
             (weight.ne[0] == 2560 && (weight.ne[1] == 512 || weight.ne[1] == 640));
  }
  
