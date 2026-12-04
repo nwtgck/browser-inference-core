@@ -24,6 +24,10 @@ enum class Guard {
     cold_subgroup,
     cold_split,
     width_fallback,
+    packed,
+    packed_missing_feature,
+    packed_rejected,
+    packed_cold_unaligned,
 };
 
 static void run(Guard guard, const std::filesystem::path & output, uint32_t tokens = 1) {
@@ -31,6 +35,7 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
     auto & caps = gpu.context->global_ctx->capabilities;
     auto & limits = caps.limits;
     caps.supports_subgroups = true;
+    caps.supports_dot_product = guard != Guard::packed_missing_feature;
     caps.min_subgroup_size = caps.max_subgroup_size = 32;
     limits.maxStorageBufferBindingSize = limits.maxBufferSize = 512u * 1024 * 1024;
 
@@ -56,7 +61,10 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
     BICORE_CHECK(ids->view_src && ids->nb[1] == 256 * sizeof(int32_t) && ggml_nbytes(ids) == id_bytes);
 
     const std::array roots{gate_weight, up_weight, input, ids->view_src, gate, up, dst, other_input, other_ids};
-    const std::array<size_t, roots.size()> prefixes{144, 288, 20, 12, 28, 52, 84, 68, 36};
+    const bool aligned_input = guard == Guard::packed || guard == Guard::packed_missing_feature ||
+                               guard == Guard::packed_rejected || guard == Guard::packed_cold_unaligned;
+    const size_t input_prefix = aligned_input ? 16 : 20;
+    const std::array<size_t, roots.size()> prefixes{144, 288, input_prefix, 12, 28, 52, 84, 68, 36};
     std::array<ggml_backend_buffer, roots.size()> buffers{};
     std::vector<ggml_backend_webgpu_buffer_context> storage;
     storage.reserve(roots.size());
@@ -236,8 +244,11 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
     }
 
     const auto before = pushes;
-    if (guard == Guard::rejection) {
+    if (guard == Guard::rejection || guard == Guard::packed_rejected) {
         inject = WGPUErrorType_Validation;
+    }
+    if (guard == Guard::packed_cold_unaligned) {
+        on_wait_once = [&] { input->data = address(20); };
     }
     if (guard == Guard::cold_input) {
         on_wait_once = [&] { gate->src[1] = other_input; };
@@ -258,7 +269,7 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
         on_wait_once = split_weights;
     }
     const bool ready = guard == Guard::ordinary || guard == Guard::reverse || guard == Guard::final_view ||
-                       guard == Guard::cold_rebase || guard == Guard::disjoint_weights ||
+                       guard == Guard::cold_rebase || guard == Guard::disjoint_weights || aligned_input ||
                        (guard == Guard::split_weights && tokens > 1);
     unsigned fused_pipeline = 0;
     for (unsigned iteration = 0; iteration < 2; ++iteration) {
@@ -301,7 +312,8 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
                 continue;
             }
             const bool split = guard == Guard::split_weights || guard == Guard::cold_split;
-            std::string name = "indexed_q4_swiglu_r4_sg32_wg128";
+            const bool packed = guard == Guard::packed;
+            std::string name = packed ? "indexed_q4_swiglu_r8_sg32_wg128_packed" : "indexed_q4_swiglu_r4_sg32_wg128";
             if (tokens > 1) {
                 name += "_short_batch";
             }
@@ -312,7 +324,7 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
             const size_t storage_bindings = split ? 7 : 5;
             BICORE_CHECK(slot->bindings.size() == storage_bindings + 1);
             uint32_t gx, gy;
-            compute_2d_workgroups(256 * tokens, limits.maxComputeWorkgroupsPerDimension, gx, gy);
+            compute_2d_workgroups((packed ? 128 : 256) * tokens, limits.maxComputeWorkgroupsPerDimension, gx, gy);
             BICORE_CHECK(command.x == gx && command.y == gy && command.z == 1);
             if (iteration && ready) {
                 BICORE_CHECK(slot->pipeline.Get()->id == fused_pipeline);
@@ -325,7 +337,8 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
                 BICORE_CHECK(entry.binding_index == j && entry.buffer.Get() == ggml_webgpu_tensor_buf(bound[j]).Get());
                 BICORE_CHECK(entry.offset == ggml_webgpu_tensor_align_offset(gpu.context, bound[j]));
                 const bool split_bank = split && (j == 0 || j == 2);
-                BICORE_CHECK(entry.size == (split_bank ? split_bytes : ggml_webgpu_tensor_binding_size(gpu.context, bound[j])));
+                BICORE_CHECK(entry.size ==
+                             (split_bank ? split_bytes : ggml_webgpu_tensor_binding_size(gpu.context, bound[j])));
                 if (split_bank) {
                     const size_t high_index = j == 0 ? 5 : 6;
                     const auto & high = slot->bindings[high_index];
@@ -334,8 +347,22 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
                 }
             }
             const uint32_t up_offset = guard == Guard::cold_rebase ? 3u : 2u;
-            const std::array<uint32_t, 15> expected_params{split ? 0u : 1u, 5, 21, 512, 8, 2048, 8, 2048, 4096,
-                split ? 0u : up_offset, 3, 256, tokens, 256, uint32_t(split_bytes / 4)};
+            const uint32_t input_offset = guard == Guard::packed_cold_unaligned ? 5 : uint32_t(input_prefix / 4);
+            const std::array<uint32_t, 15> expected_params{split ? 0u : 1u,
+                                                           input_offset,
+                                                           21,
+                                                           512,
+                                                           8,
+                                                           2048,
+                                                           8,
+                                                           2048,
+                                                           4096,
+                                                           split ? 0u : up_offset,
+                                                           3,
+                                                           256,
+                                                           tokens,
+                                                           256,
+                                                           uint32_t(split_bytes / 4)};
             const auto & uniform = slot->bindings.back();
             BICORE_CHECK(uniform.binding_index == storage_bindings);
             const size_t uniform_words = split ? 15 : tokens > 1 ? 14 : 12;
@@ -344,8 +371,11 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
         }
     }
     const bool attempted = ready || guard == Guard::rejection || guard == Guard::cold_input ||
-                           guard == Guard::cold_raw_view || guard == Guard::cold_reader || guard == Guard::cold_subgroup;
-    BICORE_CHECK(pushes == before + (guard == Guard::cold_split ? 6 : attempted ? 3 : 0));
+                           guard == Guard::cold_raw_view || guard == Guard::cold_reader ||
+                           guard == Guard::cold_subgroup;
+    const bool two_attempts =
+        guard == Guard::cold_split || guard == Guard::packed_rejected || guard == Guard::packed_cold_unaligned;
+    BICORE_CHECK(pushes == before + (two_attempts ? 6 : attempted ? 3 : 0));
 }
 
 static void all(const std::filesystem::path & output = {}) {
@@ -369,6 +399,10 @@ static void all(const std::filesystem::path & output = {}) {
     }
     run(Guard::rejection, output, 8);
     run(Guard::cold_split, output, 8);
+    run(Guard::packed, output);
+    run(Guard::packed_missing_feature, output);
+    run(Guard::packed_rejected, output);
+    run(Guard::packed_cold_unaligned, output);
     std::cout << "indexed Q4 SwiGLU closure, binding, cache, cold-yield and dispatch contracts passed\n";
 }
 

@@ -2837,6 +2837,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-indexed-q4-swiglu-packed-r8.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse vector activation loads across eight single-token Q4_K expert gate and up rows.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

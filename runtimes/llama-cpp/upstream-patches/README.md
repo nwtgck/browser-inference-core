@@ -3647,6 +3647,25 @@ transpose with equivalent precision and dispatch behavior.
 - **Removal:** use the separate indexed matrix operations and SwiGLU for short
   batches when equivalent upstream fusion is available.
 
+### Packed single-token indexed Q4_K SwiGLU
+
+- **Patch:** `ggml-webgpu-indexed-q4-swiglu-packed-r8.patch` against llama.cpp
+  `78ab1ed`, using the existing indexed gate/up closure and single-bank checks.
+- **Scope:** each logical subgroup shares aligned F32 activation loads across
+  eight gate/up rows from two original tiles in the single-token path. The
+  shader keeps each row's subgroup slot, the packed Q4_K weights and the
+  accumulation order at the same effective subgroup geometry.
+- **Fallback:** check the physical binding, uniform input offset and device
+  support for unpacking packed 8-bit integers. If the pipeline is unavailable or the
+  current binding no longer qualifies after a cold yield, try the original
+  four-row fusion with the current graph and binding information. A graph that
+  no longer meets the fusion conditions follows the separate operations.
+- **Verification:** exercise aligned and unaligned bindings, the fallback
+  on pipeline rejection and binding changes during a cold attempt. Replay the
+  emitted shader with real Q4_K expert weights. Physical device throughput is
+  measured separately from the shader replay.
+- **Removal:** remove the variant when upstream supplies its equivalent.
+
 ### Independent indexed expert down projection for short batches
 
 - **Patch:** `ggml-webgpu-indexed-down-short-batch.patch` against llama.cpp
