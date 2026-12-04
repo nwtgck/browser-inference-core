@@ -176,6 +176,31 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   canonical['unary.wgsl'] = join(source, shaderBase, 'unary.wgsl');
   canonical['rms_norm_mul.wgsl'] = join(source, shaderBase, 'rms_norm_mul.wgsl');
   headers['ggml-webgpu-aligned-word-load-shaders.hpp'] = canonical;
+
+  // The same shader can have original, canonical and dedicated copies.
+  // Require each final patched input to be selected from the tree that received it.
+  const selectedInputs = new Set(Object.values(headers).flatMap(files => Object.values(files)));
+  const modifiedInputs = new Map<string, { patch: string, path: string }>();
+  for (const patch of patches) {
+    const patchSource = patch.target === 'word-template' ? words : patch.target === 'iq3s' ? iq3s : source;
+    for (const file of patch.files) {
+      if (!file.path.startsWith(`${shaderBase}/`) || !/\.(?:wgsl|tmpl)$/u.test(file.path)) {
+        continue;
+      }
+      const input = join(patchSource, file.path);
+      if (file.afterSha256 === undefined) {
+        modifiedInputs.delete(input);
+      } else {
+        modifiedInputs.set(input, { patch: patch.file, path: file.path });
+      }
+    }
+  }
+  for (const [input, { patch, path }] of modifiedInputs) {
+    if (!selectedInputs.has(input)) {
+      throw new Error(`Patched WebGPU shader is not selected for embedding: ${path} (${patch})`);
+    }
+  }
+
   const shaders: Record<string, Record<string, FileIdentity>> = {};
   const generator = join(original, shaderBase, 'embed_wgsl.py');
   // Each dedicated header is emitted once by the unmodified upstream generator.
