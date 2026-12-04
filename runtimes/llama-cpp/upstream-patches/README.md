@@ -949,10 +949,19 @@ must have a separate binding. Storage barriers protect reuse of the injection
 and residual ranges. Device limits, unrecognized layouts or graph boundaries,
 and recoverable pipeline rejection retain the existing four-dispatch path.
 
+`ggml-webgpu-hc-post-rms-batched-prefill.patch` extends the fusion to batches
+of 16–128 tokens on the pinned b12973 source. One workgroup per token uses the
+stock prefill RMS reduction order with 128 lanes and 2,064 bytes of workgroup
+storage. Each output interval can overlap only inputs whose reads finish in
+the same workgroup, and the raw and normalized outputs remain separate. The
+prefill pipeline has its own cache entry. Neither the model graph nor the GPU
+allocation is changed. The existing dispatch sequence remains the fallback
+when the graph, buffers, or capabilities cannot support the fusion.
+
 Native dispatch tests exercise exact and shifted residual aliases, binding
 ranges, pipeline rejection, and replanning when new consumers appear during
 pipeline creation. Local software WebGPU compares both outputs against the
-four stock dispatches. Remove the patch and shader embedding when upstream
+four stock dispatches. Remove the patches and shader embedding when upstream
 supports an equivalent fusion.
 
 ## Q8_0 short-input matvec workgroups

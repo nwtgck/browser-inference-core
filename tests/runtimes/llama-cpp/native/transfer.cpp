@@ -69,7 +69,7 @@ int main(int argc, char ** argv) {
     router_sigmoid_bias_sort_cases::all();
     rms_scale_mul_cases::all();
     rms_mul_add_cases::all({});
-    hc_post_rms_cases::all();
+    hc_post_rms_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
     q8_sigmoid_mul_cases::all();
     fwht_1024_cases::all();
     fwht_sign_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
