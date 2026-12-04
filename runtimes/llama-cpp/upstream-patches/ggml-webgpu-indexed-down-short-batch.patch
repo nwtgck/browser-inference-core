@@ -89,7 +89,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  }
  
 +inline bool ggml_webgpu_id_short_down(const ggml_tensor * weight, const ggml_tensor * dst) {
-+    return dst->ne[2] >= 2 && dst->ne[2] <= 4 && ggml_webgpu_indexed_256_expert_input_rows(weight) == 8 &&
++    return dst->ne[2] >= 2 && dst->ne[2] <= 8 && ggml_webgpu_indexed_256_expert_input_rows(weight) == 8 &&
 +        std::all_of(std::begin(dst->op_params), std::end(dst->op_params), [](int32_t word) { return word == 0; }) &&
 +        std::all_of(dst->src + 3, dst->src + GGML_MAX_SRC, [](const auto * tensor) { return tensor == nullptr; });
 +}

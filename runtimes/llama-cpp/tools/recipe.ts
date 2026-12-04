@@ -2713,7 +2713,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-indexed-q4-swiglu-short-batch.patch',
     target: 'llama-webgpu',
-    reason: 'Use one F32 indexed SwiGLU dispatch for two to four tokens with checked expert ID strides.',
+    reason: 'Use one F32 indexed SwiGLU dispatch for two to eight tokens with checked expert ID strides.',
     files: [
       'ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp',
@@ -2735,7 +2735,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-indexed-down-short-batch.patch',
     target: 'llama-webgpu',
-    reason: 'Keep the independent F32 indexed down projection for two to four tokens.',
+    reason: 'Keep the independent F32 indexed down projection for two to eight tokens.',
     files: [
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',

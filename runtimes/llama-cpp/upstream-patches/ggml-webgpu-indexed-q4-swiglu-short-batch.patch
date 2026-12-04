@@ -55,7 +55,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp b/ggml/src/g
  constexpr uint32_t routes = 8;
  constexpr uint32_t subgroup = 32;
  constexpr uint32_t workgroup_size = 128;
-+constexpr uint32_t max_batch_tokens = 4;
++constexpr uint32_t max_batch_tokens = 8;
  constexpr int operations = 3;
 +using pipeline_kind = ggml_webgpu_indexed_q4_swiglu_kind;
  

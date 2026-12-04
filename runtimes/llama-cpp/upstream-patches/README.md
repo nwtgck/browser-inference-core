@@ -3604,7 +3604,7 @@ transpose with equivalent precision and dispatch behavior.
 
 - **Patch:** `ggml-webgpu-indexed-q4-swiglu-short-batch.patch` against llama.cpp
   `78ab1ed`, extending the indexed Q4_K gate/up overlay above.
-- **Scope:** admit two to four input tokens for the same closed graph and fixed
+- **Scope:** admit two to eight input tokens for the same closed graph and fixed
   SG32 geometry. Group each token and routed slot into one dispatch. Use the
   existing WebGPU bank split when the full bank exceeds the device binding
   limit and both banks fit in two aligned windows. This also applies to ordinary
@@ -3617,7 +3617,7 @@ transpose with equivalent precision and dispatch behavior.
 - **Validation:** exercise both bank layouts, padded IDs, partial banks, cold
   fallback and dispatch shape in the native WebGPU transfer test. Compare the
   emitted shader with the T1 output on real Q4_K weight slices. A recorded
-  allocation of the Qwen4 Q4_K_M graph confirms selection at T2–T4. Physical
+  allocation of the Qwen4 Q4_K_M graph confirms selection at T2–T8. Physical
   device throughput and end-to-end token parity remain to be measured.
 - **Removal:** use the separate indexed matrix operations and SwiGLU for short
   batches when equivalent upstream fusion is available.
@@ -3625,7 +3625,7 @@ transpose with equivalent precision and dispatch behavior.
 ### Independent indexed expert down projection for short batches
 
 - **Patch:** `ggml-webgpu-indexed-down-short-batch.patch` against llama.cpp
-  `78ab1ed`. Use the existing independent indexed matvec for two to four tokens
+  `78ab1ed`. Use the existing independent indexed matvec for two to eight tokens
   on K512/M2048 Q4_K, Q5_K and Q6_K banks with 256 experts and eight routes.
 - **Contract:** each workgroup computes rows for one token and one routed
   slot using the existing single-token F32 reduction. Bound the full input,

@@ -23,6 +23,7 @@ enum class Guard {
     cold_rebase,
     cold_subgroup,
     cold_split,
+    width_fallback,
 };
 
 static void run(Guard guard, const std::filesystem::path & output, uint32_t tokens = 1) {
@@ -358,13 +359,16 @@ static void all(const std::filesystem::path & output = {}) {
           Guard::cold_raw_view, Guard::cold_rebase, Guard::cold_subgroup}) {
         run(guard, output);
     }
-    for (const uint32_t tokens : {2u, 3u, 4u}) {
+    for (const uint32_t tokens : {2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
         run(Guard::ordinary, output, tokens);
         run(Guard::split_weights, output, tokens);
     }
+    run(Guard::width_fallback, output, 9);
     for (const auto guard : {Guard::different_ids, Guard::rejection, Guard::cold_split, Guard::cold_reader}) {
         run(guard, output, 4);
     }
+    run(Guard::rejection, output, 8);
+    run(Guard::cold_split, output, 8);
     std::cout << "indexed Q4 SwiGLU closure, binding, cache, cold-yield and dispatch contracts passed\n";
 }
 

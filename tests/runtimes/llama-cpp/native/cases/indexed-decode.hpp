@@ -339,11 +339,18 @@ static void all() {
         check_provider(GGML_TYPE_Q4_K, k, input_rows, 8, 64, false, rows, 8, 256);
     }
     check_provider(GGML_TYPE_Q4_K, 512, 1, 32, 32, false, 2048, 8, 256);
-    for (const auto [quant, tokens] : {std::pair{GGML_TYPE_Q4_K, 2u}, {GGML_TYPE_Q5_K, 3u}, {GGML_TYPE_Q6_K, 4u}}) {
+    for (const auto [quant, tokens] : {std::pair{GGML_TYPE_Q4_K, 2u},
+                                       {GGML_TYPE_Q5_K, 3u},
+                                       {GGML_TYPE_Q6_K, 4u},
+                                       {GGML_TYPE_Q5_K, 5u},
+                                       {GGML_TYPE_Q6_K, 6u},
+                                       {GGML_TYPE_Q4_K, 7u},
+                                       {GGML_TYPE_Q4_K, 8u}}) {
         check_provider(quant, 512, 8, 32, 32, true, 2048, 8, 256, 4, 0, tokens);
     }
-    check_provider(GGML_TYPE_Q4_K, 512, 8, 32, 32, false, 2048, 8, 256, 4, 0, 5);
+    check_provider(GGML_TYPE_Q4_K, 512, 8, 32, 32, false, 2048, 8, 256, 4, 0, 9);
     check_provider(GGML_TYPE_Q4_K, 512, 8, 16, 32, false, 2048, 8, 256, 4, 0, 4);
     check_provider(GGML_TYPE_Q6_K, 512, 8, 32, 32, true, 2048, 8, 256, 8, 16, 4, true);
+    check_provider(GGML_TYPE_Q6_K, 512, 8, 32, 32, true, 2048, 8, 256, 8, 16, 8, true);
 }
 } // namespace indexed_decode_cases
