@@ -393,6 +393,7 @@ static void encoding_and_upload() {
 #include "cases/cache.hpp"
 #include "cases/expert.hpp"
 #include "cases/attention.hpp"
+#include "cases/profile-distributions.hpp"
 #include "cases/qsa-ranked.hpp"
 
 static void export_q4_geglu_shaders(const std::filesystem::path & output) {
@@ -440,6 +441,7 @@ int main(int argc, char ** argv) {
     cache_cases::all();
     expert_cases::all(argv[1]);
     attention_cases::all(argv[1]);
+    profile_distribution_cases::indexed_q4();
     qsa_ranked_cases::admission();
     qsa_ranked_cases::stock_ties_all();
     qsa_ranked_cases::export_shaders(argv[1]);

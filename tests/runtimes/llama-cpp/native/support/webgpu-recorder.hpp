@@ -137,6 +137,7 @@ struct CommandObserver {
     unsigned executed = 0;
     unsigned queue_waits = 0;
     unsigned maps = 0;
+    size_t last_map_size = 0;
     unsigned copies = 0, unmaps = 0, direct_reads = 0, pointer_reads = 0;
     unsigned buffers_created = 0, buffers_destroyed = 0;
 };
@@ -450,6 +451,7 @@ WGPUFuture wgpuBufferMapAsync(WGPUBuffer buffer, WGPUMapMode mode, size_t offset
     BICORE_CHECK(offset <= buffer->bytes.size() && size <= buffer->bytes.size() - offset);
     BICORE_CHECK((buffer->usage & WGPUBufferUsage_MapRead) != 0);
     ++commands.maps;
+    commands.last_map_size = size;
     const auto id = next_future++;
     const auto target = buffer->queue->completed + buffer->queue->pending.size();
     futures.emplace(id, Future{[=] {

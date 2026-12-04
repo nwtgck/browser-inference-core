@@ -762,6 +762,30 @@ equivalent leaf check.
 - **Removal condition:** equivalent upstream WebGPU scoring and mask placement,
   or a change to the indexer contract that invalidates the current specialization.
 
+## WebGPU distribution samples in GPU profiles
+
+`ggml-webgpu-profile-distributions.patch` applies to the GPU-profile recipe
+against b12973. It uses the map already required for timestamp results. Each
+sample copies the producer's current buffer slice before the allocator can reuse
+it. The provider scans those bytes locally and emits bounded
+`webgpu_distribution_v1` lines through stderr.
+
+An exact Q4_K K2048/M512/E256, top-eight prefill graph can sample up to four
+distinct routing tensors per graph, with up to 3,364 bytes per sample. The output
+contains the slot-count histogram with bins 0, 1, 2, 3, 4, 5–8, 9–16, 17–32,
+33–64 and 65 or more. Ranked D256 single-query vector attention can sample one
+broadcast F16 mask row at 16,384–32,768 keys per graph. It reports the visible
+key count and the numbers of fully masked, mixed and fully visible tiles. The
+provider rejects nonbinary masks and reports opportunities, copies, validated
+samples, duplicates, budget drops and unavailable copies. It emits neither mask
+values nor expert IDs. The host readback tail is at most 78,992 bytes.
+
+The native recorder uses the provider's ordinary gathers and verifies the
+copy-before-reuse order, one existing map for both sample kinds, and the
+ordinary build's dispatch and map counts. The samples describe only eligible
+WebGPU operations in the profiled graph. Remove the patch when equivalent
+distribution samples become available from upstream or are no longer needed.
+
 ## Q8_0 projection tiling
 
 - **Patches:** `ggml-webgpu-q8-long-k-narrow-prefill.patch`,

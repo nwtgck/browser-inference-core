@@ -2498,6 +2498,16 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-profile-distributions.patch',
+    target: 'llama-webgpu',
+    reason: 'Sample ranked masks and routed projection occupancy in the existing GPU timestamp readback.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp',
+    ],
+    modes: ['profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

@@ -403,6 +403,88 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
         save("-main", paired[1]);
         save("-reduce", paired[2]);
     }
+
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    if (subgroup == 32) {
+        // The model passes a single-stream reshape of the ranked producer.
+        auto * keep = ggml_new_tensor_1d(meta.get(), GGML_TYPE_F16, keys);
+        auto * top_k = ggml_new_tensor_1d(meta.get(), GGML_TYPE_I32, 1);
+        auto * ranked = ggml_top_k_mask(meta.get(), keep, top_k, nullptr, nullptr, nullptr);
+        ggml_set_op_params_i32(ranked, 0, 1);
+        constexpr size_t ranked_offset = 256;
+        const size_t ranked_bytes = ggml_nbytes(ranked);
+        wgpu::Buffer ranked_buffer;
+        ggml_webgpu_create_buffer(ctx->global_ctx->device, ranked_buffer, ranked_offset + ranked_bytes,
+                                  wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, "Ranked attention mask");
+        ggml_backend_webgpu_buffer_context ranked_backing(ranked_buffer, "Ranked mask", ctx->global_ctx);
+        ggml_backend_buffer ranked_allocation{};
+        ranked_allocation.context = &ranked_backing;
+        ranked_allocation.size = ranked_offset + ranked_bytes;
+        ranked->buffer = &ranked_allocation;
+        ranked->data = static_cast<uint8_t *>(webgpu_ptr_base) + ranked_offset;
+        auto * ranked_view = ggml_reshape_4d(meta.get(), ranked, keys, 1, 1, 1);
+        BICORE_CHECK(ggml_backend_view_init(ranked_view) == GGML_STATUS_SUCCESS);
+        auto & ranked_data = ranked_buffer.Get()->bytes;
+        std::fill_n(ranked_data.begin(), ranked_offset, 0xff);
+        constexpr uint16_t hidden = 0xfc00;
+        std::memcpy(ranked_data.data() + ranked_offset, &hidden, sizeof(hidden));
+
+        ggml_webgpu_create_buffer(ctx->global_ctx->device, ctx->profile_timestamp_dev_buf,
+                                  WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES,
+                                  wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc, "timestamp device");
+        ggml_webgpu_create_buffer(ctx->global_ctx->device, ctx->profile_timestamp_host_buf,
+                                  webgpu_profile_distributions::host_bytes,
+                                  wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst, "timestamp host");
+        const auto sample = [&](ggml_tensor * input, bool expected) {
+            ctx->profile_timestamp_query_count = 0;
+            ctx->profile_distributions = {};
+            ctx->active_command_encoder = ctx->global_ctx->device.CreateCommandEncoder();
+            commands = {};
+            dst->src[3] = input;
+            ctx->bind_group_cache.begin_graph(ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed));
+            const auto encoded = ggml_webgpu_flash_attn(ctx, q, k, v, input, nullptr, dst);
+            ctx->bind_group_cache.end_graph();
+            dst->src[3] = mask;
+            BICORE_CHECK(encoded.num_kernels == 3 && commands.copies == unsigned(expected) && commands.maps == 0);
+            ctx->param_arena.flush(ctx->global_ctx->queue);
+            const auto finished = ctx->active_command_encoder.Finish();
+            ctx->global_ctx->queue.Submit(1, &finished);
+            uint32_t in_flight = 0;
+            ggml_backend_webgpu_collect_profile_results(ctx, encoded.pipeline_names, in_flight);
+            BICORE_CHECK(commands.copies == 1 + unsigned(expected) && commands.maps == 1);
+            if (expected) {
+                const auto & host_data = ctx->profile_timestamp_host_buf.Get()->bytes;
+                BICORE_CHECK(commands.last_map_size == WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES + ranked_bytes);
+                BICORE_CHECK(std::memcmp(host_data.data() + WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES,
+                                         ranked_data.data() + ranked_offset, ranked_bytes) == 0);
+            } else {
+                BICORE_CHECK(commands.last_map_size == 2 * encoded.num_kernels * sizeof(uint64_t));
+            }
+            ctx->param_arena.reset();
+        };
+        sample(ranked_view, true);
+        auto unproven = *ranked_view;
+        unproven.op = GGML_OP_VIEW;
+        sample(&unproven, false);
+        unproven = *ranked_view;
+        unproven.src[0] = keep;
+        sample(&unproven, false);
+        auto * second_view = ggml_reshape_4d(meta.get(), ranked_view, keys, 1, 1, 1);
+        BICORE_CHECK(ggml_backend_view_init(second_view) == GGML_STATUS_SUCCESS);
+        sample(second_view, false);
+        unproven = *ranked_view;
+        unproven.view_offs = 4;
+        BICORE_CHECK(!webgpu_profile_distributions::is_ranked_mask(&unproven));
+        ++ranked->ne[1];
+        sample(ranked_view, false);
+        --ranked->ne[1];
+        ++ranked->nb[1];
+        sample(ranked_view, false);
+        --ranked->nb[1];
+        ggml_set_op_params_i32(ranked, 0, 0);
+        sample(ranked_view, false);
+    }
+#endif
 }
 
 static void gqa_paired_dispatch(const std::filesystem::path & output, uint32_t keys, uint32_t tile,
