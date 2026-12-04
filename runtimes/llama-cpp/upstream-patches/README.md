@@ -3314,8 +3314,9 @@ transpose with equivalent precision and dispatch behavior.
 
 ## Compact workgroups for a single argsort tile
 
-- **Patches** `ggml-webgpu-argsort-compact-workgroup.patch` and
-  `ggml-webgpu-argsort-score-cache.patch`.
+- **Patches** `ggml-webgpu-argsort-compact-workgroup.patch`,
+  `ggml-webgpu-argsort-score-cache.patch`, and
+  `ggml-webgpu-argsort-trim-padding.patch`.
 - **Scope** For 128, 256 or 512 source values that fit into a larger single tile,
   use one invocation per source value. Use the same rule for argsort and top-k.
   Bound the original network width by compute invocations, the X dimension and
@@ -3326,10 +3327,14 @@ transpose with equivalent precision and dispatch behavior.
   network width, the physical workgroup width, and the sort order. Preserve
   the existing global buffers, bindings, tile count, and multi-tile merge path.
 - **Score staging** Full descending F32 sorts of 256 items with one lane per
-  item can store each original score and its index in workgroup memory. The
-  selected network, comparisons and swaps are unchanged. This adds 1 KiB of
+  item can store each original score and its index in workgroup memory. This adds 1 KiB of
   workgroup storage and requires no global buffers. The pipeline key
   distinguishes this layout from ascending sorts and partial top-k.
+- **Padding stages** Full 256-item sorts with at least 128 rows can stop at the
+  256-item stage of the 512- or 1024-item network. Later descending merges
+  leave ordered rows and their tie order unchanged. Scan the raw input for
+  NaN and run the full network for any row that contains one. The two flags
+  account for another 32 bytes under WebGPU's workgroup storage limit.
 - **Validation and removal** Exercise production selection, uniform layout,
   cache reuse and multi-tile fallback in both providers. Compare the emitted
   kernels against the original GPU output and a CPU implementation of the

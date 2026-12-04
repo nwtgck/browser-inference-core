@@ -1,0 +1,113 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -981,6 +981,7 @@
+     uint32_t network_size;
+     int32_t  order;
+     bool     cache_scores;
++    bool     trim_padding;
+ 
+     bool operator==(const ggml_webgpu_argsort_pipeline_key &) const = default;
+ };
+@@ -992,6 +993,7 @@
+         ggml_webgpu_hash_combine(seed, key.network_size);
+         ggml_webgpu_hash_combine(seed, key.order);
+         ggml_webgpu_hash_combine(seed, key.cache_scores);
++        ggml_webgpu_hash_combine(seed, key.trim_padding);
+         return seed;
+     }
+ };
+@@ -2903,11 +2905,16 @@
+             context.src0->ne[0], context.max_wg_size, context.wg_mem_limit_bytes);
+         const bool compact = workgroup_size != network_size;
+         constexpr uint32_t cached_width = 256;
++        constexpr uint32_t cached_storage = cached_width * 2 * sizeof(uint32_t);
+         const bool cache_scores = context.dst->op == GGML_OP_ARGSORT && order == GGML_SORT_ORDER_DESC &&
+             context.src0->type == GGML_TYPE_F32 && context.dst->type == GGML_TYPE_I32 &&
+             context.src0->ne[0] == cached_width && context.dst->ne[0] == cached_width &&
+-            workgroup_size == cached_width && context.wg_mem_limit_bytes >= cached_width * 2 * sizeof(uint32_t);
+-        const ggml_webgpu_argsort_pipeline_key key{workgroup_size, network_size, order, cache_scores};
++            workgroup_size == cached_width && context.wg_mem_limit_bytes >= cached_storage;
++        // WebGPU rounds the two additional shared scalars up to 16 bytes each.
++        // Keep small batches on the original cache path to avoid the extra vote.
++        const bool trim_padding = cache_scores && (network_size == 512 || network_size == 1024) &&
++            ggml_nrows(context.src0) >= 128 && context.wg_mem_limit_bytes >= cached_storage + 32;
++        const ggml_webgpu_argsort_pipeline_key key{workgroup_size, network_size, order, cache_scores, trim_padding};
+         auto it = argsort_pipelines.find(key);
+         if (it != argsort_pipelines.end()) {
+             return it->second;
+@@ -2927,6 +2934,10 @@
+         if (cache_scores) {
+             defines.push_back("ARGSORT_CACHE_SCORES");
+             variant += "_score_cache";
++        }
++        if (trim_padding) {
++            defines.push_back("ARGSORT_TRIM_PADDING");
++            variant += "_trim_padding";
+         }
+         auto processed                   = preprocessor.preprocess(wgsl_argsort, defines);
+         auto decisions                   = std::make_shared<ggml_webgpu_generic_shader_decisions>();
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl
+@@ -1,5 +1,9 @@
+ @group(0) @binding(0)
++#ifdef ARGSORT_TRIM_PADDING
++var<storage, read_write> src: array<u32>;
++#else
+ var<storage, read_write> src: array<f32>;
++#endif
+ 
+ #ifdef BICORE_ROUTER_SORT
+ @group(0) @binding(1) var<storage, read_write> bias: array<f32>;
+@@ -60,6 +64,11 @@
+ var<workgroup> entries: array<vec2<u32>, WG_SIZE>;
+ #else
+ var<workgroup> shmem_idx: array<u32, WG_SIZE>;
++#endif
++
++#ifdef ARGSORT_TRIM_PADDING
++var<workgroup> has_nan: atomic<u32>;
++var<workgroup> network_end: u32;
+ #endif
+ 
+ #if ORDER == 0
+@@ -93,7 +102,14 @@
+ 
+     let tile_base = tile * WG_SIZE;
+     let idx = tile_base + lid.x;
+-#ifdef ARGSORT_CACHE_SCORES
++#if defined(ARGSORT_TRIM_PADDING)
++    let score_bits = src[row_base + idx];
++    entries[lid.x] = vec2<u32>(score_bits, idx);
++    // Classify the stored bits before interpreting them as a float.
++    if ((score_bits & 0x7fffffffu) > 0x7f800000u) {
++        atomicOr(&has_nan, 1u);
++    }
++#elif defined(ARGSORT_CACHE_SCORES)
+     entries[lid.x] = vec2<u32>(bitcast<u32>(src[row_base + idx]), idx);
+ #else
+     shmem_idx[lid.x] = select(params.src_ne0, idx, idx < params.src_ne0);
+@@ -111,9 +127,22 @@
+ #endif
+     workgroupBarrier();
+ 
++#ifdef ARGSORT_TRIM_PADDING
++    // With ordered scores, the full tile is already descending after WG_SIZE.
++    // The remaining ascending-index pairs can only swap a smaller score left
++    // of a larger score, so their comparisons leave scores and IDs unchanged.
++    if (lid.x == 0u) {
++        network_end = select(u32(WG_SIZE), u32(NETWORK_SIZE), atomicLoad(&has_nan) != 0u);
++    }
++    let last_stage = workgroupUniformLoad(&network_end);
++#endif
+     var k = 2u;
+ #ifdef NETWORK_SIZE
++#ifdef ARGSORT_TRIM_PADDING
++    while (k <= last_stage) {
++#else
+     while (k <= NETWORK_SIZE) {
++#endif
+         var j = min(k >> 1, WG_SIZE >> 1);
+ #else
+     while (k <= WG_SIZE) {
