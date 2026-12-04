@@ -3393,6 +3393,30 @@ transpose with equivalent precision and dispatch behavior.
   behavior. Review Q4_K packing, graph closure and the independent subgroup
   reduction when updating upstream.
 
+### Cooperative Q4_K SwiGLU for narrow output rows
+
+- **Patch:** `ggml-webgpu-dense-q4-swiglu-cooperative.patch` against llama.cpp
+  `78ab1ed`, after the dense SwiGLU and narrow matvec overlays.
+- **Scope:** fuse two K2048/M512 Q4_K projections and split SwiGLU that
+  share one F32 activation row. Both ordinary projections must select the
+  cooperative subgroup matvec with WG128. Require a fixed advertised
+  subgroup width of 16 or 32 and 4,096 B of workgroup storage.
+- **Contract:** keep each projection's lane-to-block mapping, scalar subgroup
+  sums and order of subgroup partials. Reuse the activation loads and
+  combine both results with the existing SwiGLU formula. Keep the
+  independent fusion in its own pipeline cache entry. Cold creation
+  revalidates the graph and bindings. When the cooperative path is
+  unavailable, dispatch the ordinary projections and SwiGLU.
+- **Validation:** normal and profiling provider tests cover dispatch and
+  profile labels, aliasing, observed outputs, the storage limit, cold
+  changes and cache isolation. The Qwen4-35B-A3B Q4_K_M metadata-only graph
+  selected the fusion in all 40 layers after scheduler allocation with
+  recorded WebGPU limits. Software WebGPU replay with real packed weights
+  matched the ordinary F32 outputs and sped up the isolated projection
+  group. Physical-device and full-model throughput are unmeasured.
+- **Removal:** use the ordinary projections when the optimization is
+  dropped. Remove the overlay when upstream supplies equivalent fusion.
+
 ### Aligned headers for wide Q4_K SwiGLU
 
 - **Patch** `ggml-webgpu-dense-q4-swiglu-aligned-headers.patch` against

@@ -1,0 +1,221 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
+@@ -10,6 +10,8 @@
+ 
+ constexpr uint32_t workgroup = 128;
+ constexpr uint32_t rows_per_subgroup = 4;
++constexpr uint32_t cooperative_rows_per_workgroup = 4;
++constexpr size_t cooperative_shared_bytes = 2 * cooperative_rows_per_workgroup * workgroup * sizeof(float);
+ constexpr int operations = 3;
+ 
+ static bool matches_projection_weight(const ggml_tensor * weight) {
+@@ -22,10 +24,9 @@
+     if (weight->type != GGML_TYPE_Q4_K) {
+         return false;
+     }
+-    // Keep admission to complete, independently reduced projection pairs.
+-    // At K2048, both admitted output widths share the ordinary pipeline.
++    // K2048/M512 uses the cooperative ordinary matvec instead of the independent one.
+     return (weight->ne[0] == 6656 && weight->ne[1] == 19968) ||
+-           (weight->ne[0] == 2048 && (weight->ne[1] == 10752 || weight->ne[1] == 7680));
++           (weight->ne[0] == 2048 && (weight->ne[1] == 10752 || weight->ne[1] == 7680 || weight->ne[1] == 512));
+ }
+ 
+ static bool default_params(const ggml_tensor * tensor, size_t skip) {
+@@ -90,6 +91,7 @@
+     uint32_t output_width;
+     ggml_type weight_type;
+     bool requested_subgroup;
++    bool cooperative;
+ 
+     bool use_aligned_weight_header() const {
+         return weight_type == GGML_TYPE_Q4_K && input_width == 6656 && output_width == 19968;
+@@ -102,7 +104,8 @@
+     if (!matched) {
+         return std::nullopt;
+     }
+-    const auto & limits = ctx->global_ctx->capabilities.limits;
++    const auto & capabilities = ctx->global_ctx->capabilities;
++    const auto & limits = capabilities.limits;
+     if (limits.maxStorageBuffersPerShaderStage < 4 || limits.maxBindingsPerBindGroup < 5 ||
+         limits.maxUniformBuffersPerShaderStage < 1 || limits.maxUniformBufferBindingSize < ctx->param_arena.slot_size ||
+         limits.maxComputeWorkgroupSizeX < workgroup || ctx->param_arena.slot_size < 20 * sizeof(uint32_t)) {
+@@ -114,15 +117,35 @@
+     result.weight_type = matched->gate->src[0]->type;
+     result.input_width = static_cast<uint32_t>(matched->gate->src[0]->ne[0]);
+     result.output_width = static_cast<uint32_t>(matched->gate->src[0]->ne[1]);
++    result.cooperative = result.weight_type == GGML_TYPE_Q4_K && result.input_width == 2048 &&
++                         result.output_width == 512;
++    if (result.cooperative) {
++        const uint32_t subgroup = capabilities.min_subgroup_size;
++        if (!capabilities.supports_subgroups || subgroup != capabilities.max_subgroup_size ||
++            (subgroup != 16 && subgroup != 32) || limits.maxComputeInvocationsPerWorkgroup < workgroup ||
++            limits.maxComputeWorkgroupStorageSize < cooperative_shared_bytes) {
++            return std::nullopt;
++        }
++        result.subgroup = subgroup;
++    }
+     for (auto * projection : {matched->gate, matched->up}) {
+         const auto ordinary = ggml_webgpu_mat_context(ctx, projection->src[0], projection->src[1], projection);
+         // Check the disjoint-binding key first. The physical check below
+         // establishes this assumption before entering the optional factory.
+         const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(ordinary, false, false);
++        if (key.use_mmvq || key.num_cols != 1 || key.workgroup_size != workgroup) {
++            return std::nullopt;
++        }
++        if (result.cooperative) {
++            using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
++            if (key.subgroup_size || key.requested_subgroup_size || key.subgroup_mode != mode::legacy) {
++                return std::nullopt;
++            }
++            continue;
++        }
+         const bool requested = key.requested_subgroup_size != 0;
+         const uint32_t subgroup = requested ? key.requested_subgroup_size : key.subgroup_size;
+-        if (key.use_mmvq || key.num_cols != 1 || key.workgroup_size != workgroup ||
+-            (requested ? result.weight_type != GGML_TYPE_Q4_K || subgroup != 16 || key.subgroup_size != 0 :
++        if ((requested ? result.weight_type != GGML_TYPE_Q4_K || subgroup != 16 || key.subgroup_size != 0 :
+                          (subgroup != 16 && subgroup != 32)) ||
+             (result.subgroup && (result.subgroup != subgroup || result.requested_subgroup != requested))) {
+             return std::nullopt;
+@@ -131,7 +154,8 @@
+         result.requested_subgroup = requested;
+     }
+     static_assert(WEBGPU_MUL_MAT_VEC_K_Q_OUTPUTS_PER_WG == rows_per_subgroup);
+-    const uint32_t output_tile = workgroup / result.subgroup * rows_per_subgroup;
++    const uint32_t output_tile = result.cooperative ? cooperative_rows_per_workgroup :
++                                                       workgroup / result.subgroup * rows_per_subgroup;
+     result.workgroups = (result.output_width + output_tile - 1) / output_tile;
+     if (result.workgroups > limits.maxComputeWorkgroupsPerDimension ||
+         views.contains(matched->gate) || views.contains(matched->up)) {
+@@ -170,9 +194,10 @@
+     const bool requested_subgroup = dispatch->requested_subgroup;
+     const auto weight_type = dispatch->weight_type;
+     const bool aligned_header = dispatch->use_aligned_weight_header();
++    const bool cooperative = dispatch->cooperative;
+     auto pipeline = weight_type == GGML_TYPE_Q2_0
+         ? ctx->shader_lib->get_dense_q2_swiglu_pipeline(subgroup, created)
+-        : ctx->shader_lib->get_dense_q4_swiglu_pipeline(subgroup, requested_subgroup, aligned_header, created);
++        : ctx->shader_lib->get_dense_q4_swiglu_pipeline(subgroup, requested_subgroup, aligned_header, created, cooperative);
+     if (created) {
+         // A cold optional attempt can yield even when it returns no pipeline.
+         // Refresh the shared view index before this or a later fusion uses it.
+@@ -184,7 +209,8 @@
+     if (created) {
+         dispatch = plan(ctx, graph, index, views);
+         if (!dispatch || dispatch->subgroup != subgroup || dispatch->requested_subgroup != requested_subgroup ||
+-            dispatch->weight_type != weight_type || dispatch->use_aligned_weight_header() != aligned_header) {
++            dispatch->weight_type != weight_type || dispatch->use_aligned_weight_header() != aligned_header ||
++            dispatch->cooperative != cooperative) {
+             return std::nullopt;
+         }
+     }
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -3460,10 +3460,11 @@
+     }
+ 
+     webgpu_pipeline get_dense_q4_swiglu_pipeline(uint32_t subgroup, bool requested_subgroup, bool aligned_header,
+-                                               bool & created) {
++                                               bool & created, bool cooperative = false) {
+         created = false;
+         require_healthy_device();
+         GGML_ASSERT(requested_subgroup ? subgroup == 16 : (subgroup == 16 || subgroup == 32));
++        GGML_ASSERT(!cooperative || (!requested_subgroup && !aligned_header));
+         if (!optional_dense_swiglu) {
+             optional_dense_swiglu = std::make_unique<dense_swiglu_cache_type>(
+                 optional_device->control, optional_device->generation);
+@@ -3471,13 +3472,19 @@
+         try {
+             constexpr uint32_t aligned_header_key_bit = 1u << 6;
+             constexpr uint32_t requested_subgroup_key_bit = 1u << 7;
+-            const uint32_t standard_key = subgroup | (requested_subgroup ? requested_subgroup_key_bit : 0u);
++            constexpr uint32_t cooperative_key_bit = 1u << 8;
++            const uint32_t standard_key = subgroup | (requested_subgroup ? requested_subgroup_key_bit : 0u) |
++                                          (cooperative ? cooperative_key_bit : 0u);
+             const auto select_pipeline = [&](uint32_t key) {
+                 return optional_dense_swiglu->select(key, true,
+                     [&] {
+                         created = true;
+                         std::vector<std::string> defines = {"LOGICAL_SUBGROUP_WIDTH=" + std::to_string(subgroup)};
+                         std::string variant = "dense_q4_swiglu_r4_sg" + std::to_string(subgroup);
++                        if (cooperative) {
++                            defines.push_back("DENSE_Q4_SWIGLU_COOPERATIVE");
++                            variant += "_cooperative";
++                        }
+                         if (requested_subgroup) {
+                             defines.push_back("REQUESTED_SUBGROUP_SIZE=" + std::to_string(subgroup));
+                             variant += "_requested" + std::to_string(subgroup);
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+@@ -189,7 +189,11 @@
+ 
+     let tid = thread_id % 16;
+     let block_group = thread_id / 16;
++#ifdef DENSE_Q4_SWIGLU_COOPERATIVE
++    let num_block_groups: u32 = 128 / 16;
++#else
+     let num_block_groups: u32 = LOGICAL_SUBGROUP_WIDTH / 16;
++#endif
+ 
+     let il = tid / 4u;
+     let ir = tid % 4u;
+@@ -400,6 +404,53 @@
+     return a / (1.0 + exp(-a)) * b;
+ }
+ 
++#ifdef DENSE_Q4_SWIGLU_COOPERATIVE
++var<workgroup> partial_gate: array<f32, 4 * 128>;
++var<workgroup> partial_up: array<f32, 4 * 128>;
++
++@compute @workgroup_size(128)
++fn main(
++    @builtin(local_invocation_id) local_id: vec3u,
++    @builtin(workgroup_id) wg_id: vec3u,
++    @builtin(num_workgroups) num_wg: vec3u,
++    @builtin(subgroup_id) subgroup_id: u32,
++    @builtin(subgroup_invocation_id) subgroup_invocation_id: u32,
++    @builtin(num_subgroups) num_subgroups: u32,
++    @builtin(subgroup_size) subgroup_size: u32,
++) {
++    let wg_linear = wg_id.y * num_wg.x + wg_id.x;
++    let output_groups = (params.m + 3u) / 4u;
++    if wg_linear >= output_groups {
++        return;
++    }
++    let row_base = wg_linear * 4u;
++    let acc = accumulate_gate_up(local_id.x, row_base, params.offset_src0, params.offset_src2, params.offset_src1);
++    for (var row = 0u; row < 4u; row++) {
++        let gate_sum = subgroupAdd(acc.gate[0u][row]);
++        let up_sum = subgroupAdd(acc.up[0u][row]);
++        if subgroup_invocation_id == 0u {
++            let index = row * 128u + subgroup_id;
++            partial_gate[index] = gate_sum;
++            partial_up[index] = up_sum;
++        }
++    }
++    workgroupBarrier();
++    for (var row = subgroup_id; row < 4u && row_base + row < params.m; row += num_subgroups) {
++        var gate = 0.0f;
++        var up = 0.0f;
++        for (var j = subgroup_invocation_id; j < num_subgroups; j += subgroup_size) {
++            let index = row * 128u + j;
++            gate += partial_gate[index];
++            up += partial_up[index];
++        }
++        let total_gate = subgroupAdd(gate);
++        let total_up = subgroupAdd(up);
++        if subgroup_invocation_id == 0u {
++            dst[params.offset_dst + row_base + row] = op(total_gate, total_up);
++        }
++    }
++}
++#else
+ @compute @workgroup_size(128)
+ #ifdef REQUESTED_SUBGROUP_SIZE
+ @subgroup_size(REQUESTED_SUBGROUP_SIZE)
+@@ -466,3 +517,4 @@
+         }
+     }
+ }
++#endif
