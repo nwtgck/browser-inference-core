@@ -979,6 +979,7 @@ interface WasmModule {
   _ggml_dsv4_hc_pre_gated(_0: number, _1: number, _2: number, _3: number): number;
   _ggml_dsv4_hc_post(_0: number, _1: number, _2: number, _3: number, _4: number): number;
   _ggml_sgn(_0: number, _1: number): number;
+  _ggml_backend_dev_supports_buft(_0: number, _1: number): number;
   _ggml_lightning_indexer(_0: number, _1: number, _2: number, _3: number, _4: number): number;
   _ggml_neg(_0: number, _1: number): number;
   _ggml_dsv4_hc_pre(_0: number, _1: number, _2: number): number;
@@ -1296,7 +1297,6 @@ interface WasmModule {
   _ggml_backend_graph_plan_compute(_0: number, _1: number): number;
   _ggml_backend_graph_compute(_0: number, _1: number): number;
   _ggml_backend_graph_compute_async(_0: number, _1: number): number;
-  _ggml_backend_dev_supports_buft(_0: number, _1: number): number;
   _ggml_backend_dev_offload_op(_0: number, _1: number): number;
   _ggml_backend_compare_graph_backend(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number, _6: number): number;
   _ggml_backend_meta_split_axis_name(_0: number): number;

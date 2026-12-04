@@ -825,8 +825,10 @@ interface WasmModule {
   _ggml_dsv4_hc_pre_gated(_0: bigint, _1: bigint, _2: bigint, _3: number): Promise<bigint>;
   _ggml_dsv4_hc_post(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<bigint>;
   _ggml_sgn(_0: bigint, _1: bigint): Promise<bigint>;
-  _ggml_lightning_indexer(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<bigint>;
+  _ggml_type_size(_0: number): Promise<bigint>;
+  _ggml_backend_reg_by_name(_0: bigint): Promise<bigint>;
   _ggml_backend_dev_supports_buft(_0: bigint, _1: bigint): Promise<number>;
+  _ggml_lightning_indexer(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<bigint>;
   _ggml_backend_sched_get_buffer_type(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_backend_dev_supports_op(_0: bigint, _1: bigint): number;
   _ggml_backend_buft_get_alloc_size(_0: bigint, _1: bigint): Promise<bigint>;
@@ -863,7 +865,6 @@ interface WasmModule {
   _llama_supports_gpu_offload(): Promise<number>;
   _ggml_backend_reg_count(): Promise<bigint>;
   _ggml_backend_load_all(): Promise<void>;
-  _ggml_backend_reg_by_name(_0: bigint): Promise<bigint>;
   _llama_supports_rpc(): Promise<number>;
   _llama_version(): Promise<bigint>;
   _llama_backend_init(): Promise<void>;
@@ -941,7 +942,6 @@ interface WasmModule {
   _llama_perf_context_print(_0: bigint): Promise<void>;
   _llama_opt_param_filter_all(_0: bigint, _1: bigint): Promise<number>;
   _llama_opt_epoch(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint): Promise<void>;
-  _ggml_type_size(_0: number): Promise<bigint>;
   _ggml_backend_view_init(_0: bigint): Promise<number>;
   _ggml_tallocr_alloc(_0: bigint, _1: bigint): Promise<number>;
   _ggml_backend_tensor_copy_n(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
