@@ -98,13 +98,14 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
             BICORE_CHECK(pipeline.name.ends_with("_packed_n64_k128") == input.packed_wide_columns);
             BICORE_CHECK(d.tile_m == 4 && d.tile_n == columns && d.tile_k == (input.packed_wide_columns ? 128u : 64u) &&
                          d.wg_size == wg_size);
-            if (input.packed_wide_columns) {
+            if (input.packed_wide_columns || input.packed_guarded_edges) {
                 const auto & wgsl = pipeline.pipeline.Get()->code;
                 const auto row_guard = wgsl.find("if (global_m >= params.m)");
                 const auto weight_load = wgsl.find("let packed = src0[");
                 BICORE_CHECK(weight_load != std::string::npos && row_guard < weight_load);
                 BICORE_CHECK((wgsl.find("if (global_n >= params.n)") != std::string::npos) ==
                              input.packed_guarded_edges);
+                BICORE_CHECK(wgsl.find("if (output_row_base < params.m)") != std::string::npos);
             }
             if (input.packed_short_columns_per_lane) {
                 const bool has_second_column =
@@ -1429,7 +1430,45 @@ static void all(const std::filesystem::path & output) {
     cases.push_back(bf16_half(2304, 384, 128, 8191, false));
     cases.push_back(bf16_half(2304, 384, 128, 8192, true));
     cases.push_back(bf16_half(2304, 384, 127, 8192, false));
-    cases.push_back(bf16_half(2304, 32, 128, 8192, false));
+    for (const auto rows : {24, 32}) {
+        auto narrow = bf16_half(2304, rows, 128, 8192, true);
+        narrow.packed_guarded_edges = rows == 24;
+        narrow.expected_grid_x = 4;
+        narrow.max_wg_size = narrow.max_workgroup_x = 64;
+        cases.push_back(narrow);
+        auto fallback = narrow;
+        fallback.packed_half = fallback.packed_guarded_edges = false;
+        fallback.shared_bytes = 8191;
+        cases.push_back(fallback);
+        fallback.shared_bytes = 8192;
+        for (const auto columns : {64, 127, 129}) {
+            fallback.n = columns;
+            fallback.expected_grid_x = CEIL_DIV(columns, 32);
+            cases.push_back(fallback);
+        }
+        fallback.n = 128;
+        fallback.expected_grid_x = 4;
+        for (const auto k : {2240, 2368}) {
+            fallback.k = k;
+            cases.push_back(fallback);
+        }
+        fallback.k = 2304;
+        fallback.source_byte_offset = 4;
+        cases.push_back(fallback);
+        fallback.source_byte_offset = 0;
+        fallback.overlap = true;
+        cases.push_back(fallback);
+        fallback.overlap = false;
+        fallback.batch2 = 2;
+        fallback.expected_grid_x = 8;
+        cases.push_back(fallback);
+        fallback.batch2 = 1;
+        fallback.expected_grid_x = 0;
+        fallback.subgroup = true;
+        cases.push_back(fallback);
+    }
+    for (const auto rows : {23, 28, 33})
+        cases.push_back(bf16_half(2304, rows, 128, 8192, false));
     const auto bf16_tail = [&](int64_t n, uint32_t shared, uint32_t columns_per_lane) {
         auto test = bf16_half(10240, 320, n, shared, columns_per_lane != 0);
         test.packed_short_columns_per_lane = columns_per_lane;

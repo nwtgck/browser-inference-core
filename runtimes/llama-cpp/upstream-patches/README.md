@@ -4314,6 +4314,32 @@ when the upstream kernel provides an equivalent column layout.
   tests. Compare outputs and timing against the scalar kernel with the emitted
   WGSL. Remove when upstream selects an equivalent tile for these shapes.
 
+## Packed K64 tiles for narrow BF16 projection batches
+
+- **Patch** `ggml-webgpu-bf16-small-row-prefill.patch` against llama.cpp
+  `07ba74babd`. Applies after the packed BF16 tile extensions, to normal and
+  profile WebGPU builds.
+- **Scope** Reuse the existing packed K64 tile for BF16 K2304/M24 or M32 with
+  exactly 128 F32 input columns and F32 output. The existing aligned,
+  single-batch, non-overlapping, non-matrix-subgroup admission remains shared.
+  It uses 64 invocations, four workgroups and 8 KiB of workgroup storage,
+  compared with the scalar tile's 1 KiB. No subgroup feature or extra buffer
+  is required. Other column counts retain their previous selection.
+- **Contract** Preserve packed weights, F16 staging and ascending K F32
+  accumulation. M24 uses the existing early input-row guard before reading
+  inactive rows; the output row guard excludes those rows from stores.
+  Bindings and the 16-word uniform remain unchanged, including aligned
+  offsets and padded input-row strides.
+- **Alternative and coupling** Keep the scalar tile if the additional shared
+  storage is unavailable. This changes only shape admission and the existing
+  guarded-edge key. Recheck tile geometry, loader guards and accumulation
+  order when updating upstream.
+- **Validation and removal** Provider tests cover shape, storage, alignment,
+  batch, overlap and subgroup-matrix fallbacks. Emitted A/B shaders with real
+  BF16 projection weights match all output bits, input bytes and canaries in
+  software Vulkan replay; physical GPU and model-wide latency are separate
+  measurements. Remove when upstream supplies equivalent checked tiling.
+
 ## Output-row vectors for IQ2 expert prefills
 
 - **Patch** `ggml-webgpu-iq2-prefill-row-vectors.patch` against llama.cpp

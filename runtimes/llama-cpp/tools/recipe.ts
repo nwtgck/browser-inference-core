@@ -2540,6 +2540,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['profile'],
   },
+  {
+    file: 'ggml-webgpu-bf16-small-row-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse guarded packed K64 tiles for full batches of narrow BF16 projections.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
