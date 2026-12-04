@@ -750,8 +750,9 @@ equivalent leaf check.
 - **Patches:** `ggml-webgpu-bf16-long-narrow-prefill.patch` and
   `ggml-webgpu-bf16-long-narrow-short-wide-decode.patch`.
 - **Scope:** use the existing packed K64 tile for aligned BF16 K8192/M260
-  with two or three 32-column tiles or exactly 128 input columns. Aligned
-  K2048/M64, K2048/M128, and K256/M8192 use the same tile for 33 to 128 columns.
+  with 16 to 128 input columns. The 64- and 128-column cases use the existing
+  full-tile path. Aligned K2048/M64, K2048/M128, and K256/M8192 use the same
+  tile for 33 to 128 columns.
   Use the paired independent shader on eligible single-token K8192/M260 and
   K256/M8192 projections with logical subgroup width 16 or 32.
 - **Behavior:** the long decode shape keeps one four-row group per logical

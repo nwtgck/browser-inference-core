@@ -1277,14 +1277,18 @@ static void all(const std::filesystem::path & output) {
         test.packed_guarded_edges = true;
         return test;
     };
-    cases.push_back(bf16_half(8192, 260, 32, 8192, false));
-    cases.push_back(bf16_guarded_edges(33));
+    cases.push_back(bf16_half(8192, 260, 15, 8192, false));
+    for (const auto columns : {16, 17, 32, 33}) {
+        cases.push_back(bf16_guarded_edges(columns));
+    }
     cases.push_back(bf16_half(8192, 260, 64, 8192, true));
-    cases.push_back(bf16_guarded_edges(84));
-    cases.push_back(bf16_guarded_edges(96));
-    cases.push_back(bf16_half(8192, 260, 97, 8192, false));
+    for (const auto columns : {84, 96, 97, 112, 127}) {
+        cases.push_back(bf16_guarded_edges(columns));
+    }
+    cases.push_back(bf16_half(8192, 260, 97, 8191, false));
     cases.push_back(bf16_half(8192, 260, 128, 8191, false));
     cases.push_back(bf16_half(8192, 260, 128, 8192, true));
+    cases.push_back(bf16_half(8192, 260, 129, 8192, false));
     for (const auto [k, m] : {std::pair{2048, 64}, {2048, 128}, {256, 8192}}) {
         cases.push_back(bf16_half(k, m, 32, 8192, false));
         auto partial = bf16_half(k, m, 61, 8192, true);
