@@ -2313,6 +2313,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-indexed-q8-m64-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Use full 64-row and 64-element K tiles for selected Q8_0 expert down prefill projections.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-q8-wide-projection-prefill.patch',
     target: 'llama-webgpu',
     reason: 'Reuse the 64-row paired-half prefill tile for a wide Q8 projection.',

@@ -886,6 +886,29 @@ distribution samples become available from upstream or are no longer needed.
 - **Removal condition:** upstream handles the same weight ranges and tiles with
   equivalent placement, numerical behavior, and performance.
 
+## WebGPU Q8_0 expert prefill tiling
+
+- **Patch:** `ggml-webgpu-indexed-q8-m64-prefill.patch` against llama.cpp b12973.
+- **Scope:** use the existing indexed matrix shader with 64 output rows and a
+  64-element K panel for K512/M2048 Q8_0 down projections. Require 256
+  experts, eight selected slots, 128 tokens, contiguous F32 activations and
+  results, an aligned single weight binding, default precision, WG64 and
+  12,544 bytes of workgroup storage. The down projection reads eight
+  activation columns per token.
+- **Alternative:** retain the existing M32/K32 tile. This remains the fallback
+  for gate/up, smaller batches, other layouts, explicit precision and lower
+  device limits. The wide tile uses the existing scalar decoder, ascending-K F16
+  arithmetic, gather and buffer bindings. It adds no weight copies or scratch
+  buffers. Upstream changes to the indexed geometry or accumulation order
+  require revalidating the admission and numerical comparisons.
+- **Validation:** native normal and GPU-profile recorders check down admission,
+  gate/up fallback and the unchanged dispatch parameters and bindings.
+  Software WebGPU checks numerical parity using Q8_0 blocks from a
+  Qwen4 projection in reduced single-binding fixtures. Physical-device
+  timing, the full expert bank and split bindings are outside that comparison.
+- **Removal condition:** upstream selects equivalent tiles for the same shape
+  with equivalent placement, numerical behavior and performance.
+
 ## Four-stream HC PRE/POST fusion
 
 The narrow overlay `ggml-webgpu-hc-pre-post.patch`

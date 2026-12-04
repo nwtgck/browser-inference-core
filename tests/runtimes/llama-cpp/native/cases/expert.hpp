@@ -2,6 +2,7 @@
 
 #include "indexed-q4-0-paired.hpp"
 #include "indexed-q4-k-m64.hpp"
+#include "indexed-q8-m64.hpp"
 #include "indexed-wide-m.hpp"
 
 namespace expert_cases {
@@ -230,6 +231,7 @@ static void all(const std::filesystem::path & output) {
     indexed_q4_0_paired(output);
     indexed_q4_k_m64(output);
     indexed_q4_k_m64(output, true);
+    indexed_q8_m64(output);
     auto ctx = recording_context();
     std::ofstream cases(output / "cases.json");
     cases << "[\n";

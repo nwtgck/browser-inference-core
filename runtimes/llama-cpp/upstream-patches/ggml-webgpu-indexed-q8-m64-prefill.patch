@@ -1,0 +1,33 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -5412,8 +5412,28 @@
+         const bool aligned_activations = context.indexed_src1_vec4_aligned && key.src1_type == GGML_TYPE_F32;
+         // Count the uniform column word as a 16-byte workgroup allocation.
+         static_assert(grouped_threads == 64 && wide_rows == 64 && cols == 32);
+-        constexpr uint32_t transposed_k_shared = sizeof(ggml_fp16_t) * wide_tile_k * (wide_rows + cols) +
+-                                                 2 * sizeof(uint32_t) * cols + 16u;
++        constexpr uint32_t wide_k_shared = sizeof(ggml_fp16_t) * wide_tile_k * (wide_rows + cols) +
++                                           2 * sizeof(uint32_t) * cols;
++        constexpr uint32_t transposed_k_shared = wide_k_shared + 16u;
++        // Keep the scalar Q8 decoder and gather for the full expert down projection.
++        if (key.src0_type == GGML_TYPE_Q8_0 && k == 512 && m == 2048 && tokens == 128 && key.n_experts == 256 &&
++            !key.extra_weight_bindings && !key.f32_accumulator && context.indexed_src0_aligned &&
++            !context.src0->view_src && !context.src0->view_offs &&
++            context.src0->ne[3] == 1 && ggml_is_contiguous(context.src0) && key.src1_type == GGML_TYPE_F32 &&
++            context.src1->ne[0] == k && context.src1->ne[1] == 8 &&
++            context.src1->ne[2] == tokens && context.src1->ne[3] == 1 && ggml_is_contiguous(context.src1) &&
++            ids && ids->type == GGML_TYPE_I32 && ids->ne[0] == 8 && ids->ne[1] == tokens &&
++            ids->ne[2] == 1 && ids->ne[3] == 1 && ids->nb[0] == sizeof(int32_t) &&
++            ids->nb[1] >= 8 * sizeof(int32_t) && ids->nb[1] % sizeof(int32_t) == 0 &&
++            context.dst->type == GGML_TYPE_F32 && context.dst->ne[0] == m && context.dst->ne[1] == 8 &&
++            context.dst->ne[3] == 1 && ggml_is_contiguous(context.dst) && !ggml_get_src_scale(context.dst, 1) &&
++            ggml_prec_get_acc(context.dst) == GGML_PREC_UNDEFINED &&
++            ggml_prec_get_src(context.dst, 0) == GGML_PREC_UNDEFINED &&
++            ggml_prec_get_src(context.dst, 1) == GGML_PREC_UNDEFINED &&
++            context.max_wg_size >= grouped_threads && context.wg_mem_limit_bytes >= wide_k_shared) {
++            key.tile_k = wide_tile_k;
++            key.tile_m = wide_tile_m;
++        }
+         const bool transposed_q4_shape = paired_q4_k_shape && key.n_experts == 256 && tokens >= 61 && tokens <= 128 &&
+                                          key.tile_k == wide_tile_k && key.extra_weight_bindings <= 1;
+         const bool transposed_q5_q6_shape = (key.src0_type == GGML_TYPE_Q5_K || key.src0_type == GGML_TYPE_Q6_K) &&
