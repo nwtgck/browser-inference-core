@@ -11,18 +11,22 @@ static void indexed_q4_k_m64(const std::filesystem::path & output) {
     };
     struct Arm {
         int64_t tokens;
+        uint32_t tiles;
         uint32_t workgroup_storage;
         uint32_t activation_prefix;
         uint32_t activation_padding;
         bool transposed;
     };
     constexpr Arm arms[] = {
-        {128, shared_bytes - 1, 16, 0, false},
-        {128, shared_bytes, 16, 0, true},
-        {128, shared_bytes, 4, 0, false},
-        {128, shared_bytes, 16, 4, false},
-        {127, shared_bytes, 16, 0, false},
-        {128, 32768, 0, 0, true},
+        {128, 280, shared_bytes - 1, 16, 0, false},
+        {128, 280, shared_bytes, 16, 0, true},
+        {128, 280, shared_bytes, 4, 0, false},
+        {128, 280, shared_bytes, 16, 4, false},
+        {60, 263, shared_bytes, 16, 0, false},
+        {61, 263, shared_bytes, 16, 0, true},
+        {80, 268, shared_bytes, 16, 0, true},
+        {128, 280, 32768, 0, 0, true},
+        {129, 280, 32768, 0, 0, false},
     };
     for (const auto shape : {Shape{2048, 512, 1}, Shape{512, 2048, 8}}) {
         auto ctx = recording_context();
@@ -68,7 +72,8 @@ static void indexed_q4_k_m64(const std::filesystem::path & output) {
             for (size_t j = 0; j < operands.size(); ++j) {
                 const uint32_t prefix = j == 1 ? arm.activation_prefix : 0;
                 auto * tensor = operands[j];
-                backing.emplace_back(wgpu::Buffer::Acquire(new WGPUBufferImpl), "metadata-only binding", ctx->global_ctx);
+                backing.emplace_back(wgpu::Buffer::Acquire(new WGPUBufferImpl), "metadata-only binding",
+                                     ctx->global_ctx);
                 buffers[j].context = &backing.back();
                 buffers[j].size = prefix + ggml_backend_webgpu_buffer_type_get_alloc_size(&buffer_type, tensor);
                 tensor->data = reinterpret_cast<void *>(uintptr_t(webgpu_ptr_base) + prefix);
@@ -76,7 +81,7 @@ static void indexed_q4_k_m64(const std::filesystem::path & output) {
             }
             BICORE_CHECK(ggml_backend_webgpu_device_supports_op(&device, dst));
             const uint32_t tiles = ggml_webgpu_mul_mat_id_max_tiles(dst);
-            BICORE_CHECK(tiles == (arm.tokens == 128 ? 280 : 279));
+            BICORE_CHECK(tiles == arm.tiles);
 
             commands = {};
             std::vector<std::vector<WGPUBindGroupEntry>> bindings;
@@ -98,8 +103,8 @@ static void indexed_q4_k_m64(const std::filesystem::path & output) {
             const auto & gather = commands.dispatches.front();
             const auto & matrix = commands.dispatches.back();
             BICORE_CHECK(gather.x == 1 && gather.y == 1 && gather.z == 1 && !gather.arguments);
-            BICORE_CHECK(matrix.x == tiles * shape.m / (arm.transposed ? 64 : 32) &&
-                         matrix.y == 1 && matrix.z == 1 && !matrix.arguments);
+            BICORE_CHECK(matrix.x == tiles * shape.m / (arm.transposed ? 64 : 32) && matrix.y == 1 && matrix.z == 1 &&
+                         !matrix.arguments);
             const auto & ubo = commands.writes.front().bytes;
             BICORE_CHECK(ubo.size() == 512);
             if (i == 0) {
@@ -146,6 +151,23 @@ static void indexed_q4_k_m64(const std::filesystem::path & output) {
                 std::ofstream shader(output / (std::to_string(shape.k) + "-q4-k-m64.wgsl"));
                 shader << pipeline.pipeline.Get()->code;
                 BICORE_CHECK(bool(shader));
+            }
+            if (arm.tokens == 61) {
+                const auto select = [&] { return ctx->shader_lib->get_mul_mat_id_pipeline(selection, false); };
+                BICORE_CHECK(ggml_prec_set_acc(dst, GGML_PREC_F32));
+                BICORE_CHECK(select().name == "mul_mat_id_q4_K_f32_tk64_paired");
+                BICORE_CHECK(ggml_prec_set_acc(dst, GGML_PREC_UNDEFINED));
+                BICORE_CHECK(ggml_prec_set_src(dst, GGML_PREC_F32, 1));
+                BICORE_CHECK(!ggml_backend_webgpu_device_supports_op(&device, dst));
+                BICORE_CHECK(ggml_prec_set_src(dst, GGML_PREC_UNDEFINED, 1));
+                auto * scale = ggml_new_tensor_1d(graph.get(), GGML_TYPE_F32, 1);
+                dst->src[3] = scale;
+                BICORE_CHECK(select().name == "mul_mat_id_q4_K_f32_acc_f32_tk64_paired");
+                dst->src[3] = nullptr;
+                dst->src[4] = scale;
+                BICORE_CHECK(select().name == "mul_mat_id_q4_K_f32_tk64_paired");
+                dst->src[4] = nullptr;
+                BICORE_CHECK(select().pipeline.Get() == pipeline.pipeline.Get());
             }
             commands.on_direct_dispatch = {};
         }

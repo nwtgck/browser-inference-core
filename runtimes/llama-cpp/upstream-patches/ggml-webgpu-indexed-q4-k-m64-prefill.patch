@@ -32,7 +32,7 @@
 +        static_assert(grouped_threads == 64 && wide_rows == 64 && cols == 32);
 +        constexpr uint32_t transposed_q4_k_shared = sizeof(ggml_fp16_t) * wide_tile_k * (wide_rows + cols) +
 +                                                   2 * sizeof(uint32_t) * cols + 16u;
-+        const bool transposed_q4_k = paired_q4_k_shape && key.n_experts == 256 && tokens == 128 &&
++        const bool transposed_q4_k = paired_q4_k_shape && key.n_experts == 256 && tokens >= 61 && tokens <= 128 &&
 +            key.tile_k == wide_tile_k && !key.f32_accumulator && !key.extra_weight_bindings && aligned_activations &&
 +            context.indexed_src0_aligned && !context.src0->view_src && !context.src0->view_offs &&
 +            context.src0->ne[3] == 1 && ggml_is_contiguous(context.src0) &&

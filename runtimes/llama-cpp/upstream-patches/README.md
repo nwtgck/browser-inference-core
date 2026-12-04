@@ -703,16 +703,18 @@ commit with different bytes or invent a future artifact identity.
 - **Decode:** for these shapes and eight selections, use the existing
   independent matvec on eligible logical SG32 devices. Both one and two
   weight ranges are supported.
-- **Prefill:** for single-range Q4_K at T128 and eight selections, group 64
-  output rows with transposed half staging. The tile requires 12,560 bytes of
-  workgroup storage and aligned activations. It uses the existing route gather
-  and adds no device buffers. Other batches and split weights keep their
-  supported existing matrix dispatch.
+- **Prefill:** for single-range Q4_K with 61 to 128 tokens and eight selections,
+  group 64 output rows with transposed half staging. The tile requires 12,560
+  bytes of workgroup storage and aligned activations. It uses the existing
+  route gather and adds no device buffers. The lower bound includes measured
+  short prefill batches. Smaller and larger batches and split weights keep
+  their existing dispatch.
 - **Validation:** both providers exercise checked loader admission, binding
   offsets, independent and cooperative dispatch, the Q4_K tile geometry and
   fallback. Software WebGPU compares all six expert bank layouts with
-  independent references. Tests of the 64-row tile cover full E256/T128
-  output parity and smaller single-range timing comparisons.
+  independent references. Tests of the 64-row tile cover both prefill bounds,
+  full E256/T128 output parity and single-range timing comparisons at 61, 80
+  and 128 tokens.
 - **Removal condition:** upstream handles the same weight ranges and tiles with
   equivalent placement, numerical behavior, and performance.
 
