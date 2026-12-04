@@ -1,0 +1,155 @@
+#pragma once
+
+namespace expert_cases {
+
+static void indexed_q4_k_m64(const std::filesystem::path & output) {
+    constexpr uint32_t shared_bytes = 12560;
+    struct Shape {
+        int64_t k;
+        int64_t m;
+        int64_t input_columns;
+    };
+    struct Arm {
+        int64_t tokens;
+        uint32_t workgroup_storage;
+        uint32_t activation_prefix;
+        uint32_t activation_padding;
+        bool transposed;
+    };
+    constexpr Arm arms[] = {
+        {128, shared_bytes - 1, 16, 0, false},
+        {128, shared_bytes, 16, 0, true},
+        {128, shared_bytes, 4, 0, false},
+        {128, shared_bytes, 16, 4, false},
+        {127, shared_bytes, 16, 0, false},
+        {128, 32768, 0, 0, true},
+    };
+    for (const auto shape : {Shape{2048, 512, 1}, Shape{512, 2048, 8}}) {
+        auto ctx = recording_context();
+        auto & caps = ctx->global_ctx->capabilities;
+        auto & limits = caps.limits;
+        limits.maxBufferSize = UINT64_C(4294967292);
+        limits.maxStorageBufferBindingSize = limits.maxBufferSize;
+        limits.minStorageBufferOffsetAlignment = 256;
+        limits.maxStorageBuffersPerShaderStage = 8;
+        limits.maxComputeWorkgroupSizeX = limits.maxComputeInvocationsPerWorkgroup = 256;
+        limits.maxComputeWorkgroupsPerDimension = 65535;
+        caps.supports_subgroups = true;
+        caps.min_subgroup_size = caps.max_subgroup_size = 32;
+        ctx->global_ctx->vendor = "apple";
+
+        ggml_backend_webgpu_device_context device_context{};
+        device_context.webgpu_global_ctx = ctx->global_ctx;
+        ggml_backend_device device{};
+        device.context = &device_context;
+        ggml_backend_buffer_type buffer_type{};
+        buffer_type.device = &device;
+        unsigned shared_pipeline = 0;
+        std::vector<uint8_t> first_params;
+        for (uint32_t i = 0; i < std::size(arms); ++i) {
+            const auto & arm = arms[i];
+            limits.maxComputeWorkgroupStorageSize = arm.workgroup_storage;
+            std::unique_ptr<ggml_context, decltype(&ggml_free)> graph(
+                ggml_init({ggml_tensor_overhead() * 5, nullptr, true}), &ggml_free);
+            auto * weights = ggml_new_tensor_3d(graph.get(), GGML_TYPE_Q4_K, shape.k, shape.m, 256);
+            auto * input = ggml_new_tensor_3d(graph.get(), GGML_TYPE_F32, shape.k, shape.input_columns, arm.tokens);
+            auto * ids = ggml_new_tensor_2d(graph.get(), GGML_TYPE_I32, 8, arm.tokens);
+            auto * dst = ggml_mul_mat_id(graph.get(), weights, input, ids);
+            input->nb[2] += arm.activation_padding;
+            input->nb[3] = input->nb[2] * arm.tokens;
+            // The router can supply a top-eight view of a full expert ranking.
+            ids->nb[1] = 256 * sizeof(int32_t);
+            ids->nb[2] = ids->nb[3] = ids->nb[1] * arm.tokens;
+
+            const std::array operands{weights, input, ids, dst};
+            std::array<ggml_backend_buffer, operands.size()> buffers{};
+            std::vector<ggml_backend_webgpu_buffer_context> backing;
+            backing.reserve(operands.size());
+            for (size_t j = 0; j < operands.size(); ++j) {
+                const uint32_t prefix = j == 1 ? arm.activation_prefix : 0;
+                auto * tensor = operands[j];
+                backing.emplace_back(wgpu::Buffer::Acquire(new WGPUBufferImpl), "metadata-only binding", ctx->global_ctx);
+                buffers[j].context = &backing.back();
+                buffers[j].size = prefix + ggml_backend_webgpu_buffer_type_get_alloc_size(&buffer_type, tensor);
+                tensor->data = reinterpret_cast<void *>(uintptr_t(webgpu_ptr_base) + prefix);
+                tensor->buffer = &buffers[j];
+            }
+            BICORE_CHECK(ggml_backend_webgpu_device_supports_op(&device, dst));
+            const uint32_t tiles = ggml_webgpu_mul_mat_id_max_tiles(dst);
+            BICORE_CHECK(tiles == (arm.tokens == 128 ? 280 : 279));
+
+            commands = {};
+            std::vector<std::vector<WGPUBindGroupEntry>> bindings;
+            commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) { bindings.push_back(group.bindings); };
+            ctx->active_command_encoder = ctx->global_ctx->device.CreateCommandEncoder();
+            ctx->bind_group_cache.begin_graph(i);
+#ifndef GGML_WEBGPU_GPU_PROFILE
+            ctx->batch_compute_passes = true;
+            ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
+#endif
+            const auto encoded = ggml_webgpu_mul_mat_id(ctx, weights, input, ids, dst);
+#ifndef GGML_WEBGPU_GPU_PROFILE
+            ctx->active_compute_pass.End();
+            ctx->active_compute_pass = nullptr;
+#endif
+            ctx->bind_group_cache.end_graph();
+            ctx->param_arena.flush(ctx->global_ctx->queue);
+            BICORE_CHECK(encoded.num_kernels == 2 && commands.dispatches.size() == 2 && commands.writes.size() == 1);
+            const auto & gather = commands.dispatches.front();
+            const auto & matrix = commands.dispatches.back();
+            BICORE_CHECK(gather.x == 1 && gather.y == 1 && gather.z == 1 && !gather.arguments);
+            BICORE_CHECK(matrix.x == tiles * shape.m / (arm.transposed ? 64 : 32) &&
+                         matrix.y == 1 && matrix.z == 1 && !matrix.arguments);
+            const auto & ubo = commands.writes.front().bytes;
+            BICORE_CHECK(ubo.size() == 512);
+            if (i == 0) {
+                first_params = ubo;
+            }
+            if (i == 1) {
+                BICORE_CHECK(ubo == first_params);
+            }
+            uint32_t input_offset = 0;
+            uint32_t ids_stride = 0;
+            std::memcpy(&input_offset, ubo.data() + 256 + sizeof(uint32_t), sizeof(input_offset));
+            std::memcpy(&ids_stride, ubo.data() + 5 * sizeof(uint32_t), sizeof(ids_stride));
+            BICORE_CHECK(input_offset == arm.activation_prefix / sizeof(float) && ids_stride == 256);
+#ifdef GGML_WEBGPU_GPU_PROFILE
+            BICORE_CHECK(commands.timestamp_pairs.size() == 2);
+#endif
+            const auto finished = ctx->active_command_encoder.Finish();
+            ctx->global_ctx->queue.Submit(1, &finished);
+            drain_queue(ctx->global_ctx->queue.Get());
+            BICORE_CHECK(commands.executed == 2 && commands.submissions == 1 && bindings.size() == 2);
+            BICORE_CHECK(bindings[0].size() == 5 && bindings[1].size() == 6);
+            BICORE_CHECK(bindings[1][0].offset == 0 && bindings[1][0].size == 144u * 1024u * 1024u);
+            BICORE_CHECK(bindings[0][1].buffer == bindings[1][3].buffer &&
+                         bindings[0][1].offset == bindings[1][3].offset && bindings[0][1].size == bindings[1][3].size);
+            BICORE_CHECK(bindings[0][2].buffer == bindings[1][4].buffer &&
+                         bindings[0][2].offset == bindings[1][4].offset && bindings[0][2].size == bindings[1][4].size);
+            ctx->param_arena.reset();
+
+            ggml_webgpu_shader_lib_context selection{};
+            selection.src0 = weights;
+            selection.src1 = input;
+            selection.src2 = ids;
+            selection.dst = dst;
+            selection.max_wg_size = limits.maxComputeWorkgroupSizeX;
+            selection.wg_mem_limit_bytes = arm.workgroup_storage;
+            selection.indexed_src0_aligned = true;
+            selection.indexed_src1_vec4_aligned = (arm.activation_prefix % 16 == 0 && arm.activation_padding % 16 == 0);
+            const auto pipeline = ctx->shader_lib->get_mul_mat_id_pipeline(selection, false);
+            BICORE_CHECK(matrix.pipeline == pipeline.pipeline.Get()->id);
+            BICORE_CHECK((pipeline.name == "mul_mat_id_q4_K_f32_tk64_m64_transposed") == arm.transposed);
+            if (arm.transposed) {
+                BICORE_CHECK(!shared_pipeline || shared_pipeline == matrix.pipeline);
+                shared_pipeline = matrix.pipeline;
+                std::ofstream shader(output / (std::to_string(shape.k) + "-q4-k-m64.wgsl"));
+                shader << pipeline.pipeline.Get()->code;
+                BICORE_CHECK(bool(shader));
+            }
+            commands.on_direct_dispatch = {};
+        }
+    }
+}
+
+} // namespace expert_cases

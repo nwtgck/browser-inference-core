@@ -2214,6 +2214,45 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-bf16-long-narrow-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Use the packed K64 tile for eligible long-K BF16 projections with a partial output row tile.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-bf16-long-narrow-short-wide-decode.patch',
+    target: 'llama-webgpu',
+    reason: 'Use independent BF16 row groups on eligible long-narrow and short-wide single-token projections.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-indexed-256-expert-placement.patch',
+    target: 'llama-webgpu',
+    reason: 'Keep checked expert banks on WebGPU using two disjoint bindings of the same allocation.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-indexed-256-expert-subgroups.patch',
+    target: 'llama-webgpu',
+    reason: 'Use independent subgroup decode for the checked expert projections with one or two bindings.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-indexed-q4-k-m64-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Stage indexed Q4_K prefill with a 64-row transposed tile and reuse the existing gather.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_q4_k_m64.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

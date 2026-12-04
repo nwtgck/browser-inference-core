@@ -507,6 +507,9 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     const auto long_k_paired = run_short(long_k_q8, 128, 32, "q8-dense-k8192-m260-n128");
     BICORE_CHECK(run_short(long_k_q8, 128, 32, "q8-dense-k8192-m260-n128-offset", 34) == long_k_paired);
     BICORE_CHECK(run_short({8192, 256, GGML_TYPE_Q8_0, 32}, 128, 32) == long_k_paired);
+    limits.maxComputeWorkgroupStorageSize = 8192;
+    BICORE_CHECK(run_short({8192, 256, GGML_TYPE_Q8_0, 32}, 128, 32) == long_k_paired);
+    limits.maxComputeWorkgroupStorageSize = 4096;
     BICORE_CHECK(run(long_k_q8, 84, 0, false, false, nullptr) != long_k_paired);
     BICORE_CHECK(run(long_k_q8, 127, 0, false, false, nullptr) != long_k_paired);
     BICORE_CHECK(run(long_k_q8, 129, 0, false, false, nullptr) != long_k_paired);
@@ -651,6 +654,12 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
         for (auto [m, aligned_wg] : {std::pair{24, 128u}, {32, 128u}, {384, 64u}, {23, 0u}, {388, 0u}}) {
             auto projection = make_fixture(2304, m, subgroup);
             check(projection, false, false, true, subgroup ? aligned_wg : 0);
+        }
+        for (const auto [k, m] : {std::pair{256, 8192}, {8192, 260}}) {
+            auto projection = make_fixture(k, m, subgroup);
+            const uint32_t workgroup = subgroup == 0 ? 0 : k == 256 ? 64 : subgroup;
+            check(projection, false, false, true, 0, workgroup);
+            check(projection, true, false, true);
         }
         if (subgroup) {
             auto projection = make_fixture(2304, 384, subgroup);
@@ -1205,6 +1214,10 @@ static void all(const std::filesystem::path & output) {
     cases.push_back(bf16_half(10240, 320, 128, 8191, false));
     cases.push_back(bf16_half(10240, 320, 128, 8192, true));
     cases.push_back(bf16_half(10240, 316, 128, 8192, false));
+    cases.push_back(bf16_half(8192, 260, 64, 8192, true));
+    cases.push_back(bf16_half(8192, 260, 84, 8192, false));
+    cases.push_back(bf16_half(8192, 260, 128, 8191, false));
+    cases.push_back(bf16_half(8192, 260, 128, 8192, true));
     cases.push_back(bf16_half(2560, 128, 64, 8192, true));
     cases.push_back(bf16_half(2560, 48, 64, 8192, true));
     cases.push_back(bf16_half(2560, 512, 128, 8192, true));

@@ -648,6 +648,54 @@ commit with different bytes or invent a future artifact identity.
 - **Removal condition:** upstream dispatch selection covers these shapes with
   equivalent performance and numerical behavior.
 
+## BF16 projection tiling
+
+- **Patches:** `ggml-webgpu-bf16-long-narrow-prefill.patch` and
+  `ggml-webgpu-bf16-long-narrow-short-wide-decode.patch`.
+- **Scope:** use the existing packed K64 tile for aligned BF16 K8192/M260
+  with 64 or 128 input columns. Use the paired independent shader on eligible
+  single-token K8192/M260 and K256/M8192 projections with logical subgroup
+  width 16 or 32.
+- **Behavior:** the long decode shape keeps one four-row group per logical
+  subgroup, including the final four rows. The short-K shape places multiple
+  independent subgroups in each workgroup. Existing alignment, layout and
+  resource checks apply. The packed tile keeps the established prefill input
+  staging format, and decode accumulates from BF16 weights in F32. These
+  routes reuse the original weight storage.
+- **Validation:** both providers check the dispatch and fallback, including
+  the partial M tile, nonzero input offsets, and resource or subgroup limits.
+  Software WebGPU compares the selected shaders with the previous shader and
+  independent numerical references.
+- **Removal condition:** upstream selection covers the tested shapes and layouts
+  with equivalent performance and numerical behavior.
+
+## WebGPU placement and tiling for 256-expert projections
+
+- **Patches:** `ggml-webgpu-indexed-256-expert-placement.patch`,
+  `ggml-webgpu-indexed-256-expert-subgroups.patch`, and
+  `ggml-webgpu-indexed-q4-k-m64-prefill.patch`.
+- **Placement:** allow the existing disjoint weight bindings for eligible
+  K2048/M512 IQ4_XS, Q4_K and Q5_K and K512/M2048 Q4_K, Q5_K and Q6_K banks.
+  A device with a 128 MiB storage binding limit can bind the original
+  allocation in two ranges. Indices and weights keep their original layout.
+  Models and devices continue to use the existing loader checks and allocation
+  fallback.
+- **Decode:** for these shapes and eight selections, use the existing
+  independent matvec on eligible logical SG32 devices. Both one and two
+  weight ranges are supported.
+- **Prefill:** for single-range Q4_K at T128 and eight selections, group 64
+  output rows with transposed half staging. The tile requires 12,560 bytes of
+  workgroup storage and aligned activations. It uses the existing route gather
+  and adds no device buffers. Other batches and split weights keep their
+  supported existing matrix dispatch.
+- **Validation:** both providers exercise checked loader admission, binding
+  offsets, independent and cooperative dispatch, the Q4_K tile geometry and
+  fallback. Software WebGPU compares all six expert bank layouts with
+  independent references. Tests of the 64-row tile cover full E256/T128
+  output parity and smaller single-range timing comparisons.
+- **Removal condition:** upstream handles the same weight ranges and tiles with
+  equivalent placement, numerical behavior, and performance.
+
 ## Four-stream HC PRE/POST fusion
 
 The narrow overlay `ggml-webgpu-hc-pre-post.patch`

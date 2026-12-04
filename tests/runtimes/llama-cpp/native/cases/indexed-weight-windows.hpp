@@ -12,6 +12,12 @@ struct Shape {
 
 constexpr Shape q4_gate{GGML_TYPE_Q4_0, 2816, 1408, 128, 8, 1, 43, 2};
 constexpr Shape q4_down{GGML_TYPE_Q4_0, 704, 2816, 128, 8, 8, 64, 1};
+constexpr Shape iq4_xs_gate{GGML_TYPE_IQ4_XS, 2048, 512, 256, 8, 1, 128, 1};
+constexpr Shape q4_k_gate{GGML_TYPE_Q4_K, 2048, 512, 256, 8, 1, 128, 1};
+constexpr Shape q5_k_gate{GGML_TYPE_Q5_K, 2048, 512, 256, 8, 1, 128, 1};
+constexpr Shape q4_k_down{GGML_TYPE_Q4_K, 512, 2048, 256, 8, 8, 128, 1};
+constexpr Shape q5_k_down{GGML_TYPE_Q5_K, 512, 2048, 256, 8, 8, 128, 1};
+constexpr Shape q6_k_down{GGML_TYPE_Q6_K, 512, 2048, 256, 8, 8, 128, 1};
 constexpr Shape mxfp4{GGML_TYPE_MXFP4, 2880, 2880, 32, 4, 4, 16, 1};
 constexpr Shape iq4_gate{GGML_TYPE_IQ4_NL, 2304, 2304, 128, 8, 1, 43, 2};
 constexpr Shape iq4_down{GGML_TYPE_IQ4_NL, 1152, 2304, 128, 8, 8, 64, 1};
@@ -102,6 +108,10 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
         limits.maxStorageBufferBindingSize = (plan->total() - 1) / 3;
         BICORE_CHECK(!storage_policy.supports(&gpu.device, load_op));
     }
+    if (shape.experts == 256) {
+        limits.maxStorageBufferBindingSize = plan->total() / 2 - 4;
+        BICORE_CHECK(!storage_policy.supports(&gpu.device, load_op));
+    }
     limits.maxStorageBufferBindingSize = plan->total();
     BICORE_CHECK(!storage_policy.supports(&gpu.device, load_op));
     limits.maxStorageBufferBindingSize = binding_cap;
@@ -124,13 +134,17 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
         BICORE_CHECK(ggml_backend_tensor_alloc(storage.back().get(), tensor, base + alignment) == GGML_STATUS_SUCCESS);
     }
     BICORE_CHECK(ggml_backend_dev_supports_op(&gpu.device, output));
-    if (shape.type == GGML_TYPE_IQ1_M) {
+    if (shape.type == GGML_TYPE_IQ1_M || shape.experts == 256) {
         BICORE_CHECK(!storage_policy.supports(&gpu.device, output));
         auto * weight_handle = ggml_webgpu_tensor_buf(weights).Get();
         const uint64_t physical_size = weight_handle->logical_size;
         weight_handle->logical_size = alignment + plan->total() - 1;
         BICORE_CHECK(!ggml_backend_dev_supports_op(&gpu.device, output));
         weight_handle->logical_size = physical_size;
+        auto * const aligned_data = weights->data;
+        weights->data = static_cast<uint8_t *>(aligned_data) - sizeof(uint32_t);
+        BICORE_CHECK(!ggml_backend_dev_supports_op(&gpu.device, output));
+        weights->data = aligned_data;
     }
     auto * graph = ggml_new_graph_custom(memory.get(), 16, false);
     ggml_build_forward_expand(graph, output);
@@ -202,7 +216,8 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     BICORE_CHECK((shader.name.find("_row_vectors") != std::string::npos) ==
                  (((iq2 || iq3) && tokens == 128) || short_iq2_rows));
     if (tokens == 1) {
-        const bool independent = subgroups && (shape.type != GGML_TYPE_IQ1_M || fixed_subgroup_width != 0);
+        const bool independent = subgroups && (shape.type != GGML_TYPE_IQ1_M || fixed_subgroup_width != 0) &&
+            (shape.experts != 256 || caps.max_subgroup_size == 32);
         const uint32_t independent_width = independent ? caps.max_subgroup_size : 0;
         if (independent_width) {
             BICORE_CHECK(shader.name.find("_independent_sg" + std::to_string(independent_width) + "_wg128") !=
@@ -212,9 +227,24 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
         }
         const uint32_t rows_per_group = independent_width ? 4 * (128 / independent_width) : 4;
         BICORE_CHECK(main_dispatch.x == CEIL_DIV(shape.m, rows_per_group) * shape.selected);
+        if (shape.experts == 256) {
+            const auto split_pipeline = main_dispatch.pipeline;
+            limits.maxStorageBufferBindingSize = plan->total();
+            BICORE_CHECK(ggml_backend_dev_supports_op(&gpu.device, output));
+            commands = {};
+            BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
+            ggml_backend_synchronize(&gpu.backend);
+            BICORE_CHECK(commands.dispatches.size() == 1 && commands.dispatches.front().pipeline != split_pipeline);
+            BICORE_CHECK(commands.dispatches.front().x == CEIL_DIV(shape.m, rows_per_group) * shape.selected);
+            const auto & unsplit = gpu.context->bind_group_cache.slots.front();
+            BICORE_CHECK(unsplit.bindings.size() == 5 && unsplit.bindings.front().size == plan->total());
+            BICORE_CHECK((unsplit.pipeline.Get()->name.find("_independent_sg32") != std::string::npos) == independent);
+        }
     } else if (shape.type == GGML_TYPE_Q4_0 && shape.k == 2816 && tokens == 128) {
         BICORE_CHECK(shader.name.find("_tk64_tm8") != std::string::npos);
         BICORE_CHECK(main_dispatch.x == 3432);
+    } else if (shape.type == GGML_TYPE_Q4_K && tokens == 128) {
+        BICORE_CHECK(shader.name.find("_tk64_paired_split_weights") != std::string::npos);
     } else if (shape.type == GGML_TYPE_IQ4_NL || shape.type == GGML_TYPE_NVFP4 || shape.type == GGML_TYPE_IQ1_M) {
         BICORE_CHECK(shader.name.find(workgroup_storage == 16384 ? "_tm10" : "_tm16") != std::string::npos);
         if (shape.type == GGML_TYPE_NVFP4) {
@@ -226,6 +256,13 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
 static void all() {
     for (const auto & shape : {q4_gate, q4_down, mxfp4, iq4_gate, iq4_down, nvfp4_gate, nvfp4_down}) {
         check_encoded(shape, 1);
+        check_encoded(shape, 128);
+    }
+    for (const auto & shape : {iq4_xs_gate, q4_k_gate, q5_k_gate, q4_k_down, q5_k_down, q6_k_down}) {
+        check_encoded(shape, 1);
+        check_encoded(shape, 1, true, false, 32768, storage_cap, 32);
+        check_encoded(shape, 1, true, false, 32768, storage_cap, 16);
+        check_encoded(shape, 1, false);
         check_encoded(shape, 128);
     }
     check_encoded(q4_gate, 1, false);

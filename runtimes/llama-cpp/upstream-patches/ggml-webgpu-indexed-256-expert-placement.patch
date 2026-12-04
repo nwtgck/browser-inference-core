@@ -1,0 +1,43 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -415,6 +415,21 @@
+     return 16;
+ }
+ 
++inline int64_t ggml_webgpu_indexed_256_expert_input_rows(const ggml_tensor * weight) {
++    if (weight->ne[2] != 256) {
++        return 0;
++    }
++    if (weight->ne[0] == 2048 && weight->ne[1] == 512 &&
++        (weight->type == GGML_TYPE_IQ4_XS || weight->type == GGML_TYPE_Q4_K || weight->type == GGML_TYPE_Q5_K)) {
++        return 1;
++    }
++    if (weight->ne[0] == 512 && weight->ne[1] == 2048 &&
++        (weight->type == GGML_TYPE_Q4_K || weight->type == GGML_TYPE_Q5_K || weight->type == GGML_TYPE_Q6_K)) {
++        return 8;
++    }
++    return 0;
++}
++
+ // Only shapes with checked matrix and vector kernels use weight windows.
+ inline bool ggml_webgpu_indexed_window_type(const ggml_tensor * weight) {
+     const auto k = weight->ne[0];
+@@ -425,6 +440,7 @@
+                                 weight->type == GGML_TYPE_IQ3_XXS || weight->type == GGML_TYPE_IQ3_S;
+     return (weight->type == GGML_TYPE_MXFP4 && k == 2880 && m == 2880) ||
+            (weight->type == GGML_TYPE_Q4_0 && ((k == 2816 && m == 1408) || (k == 704 && m == 2816))) ||
++           ggml_webgpu_indexed_256_expert_input_rows(weight) != 0 ||
+            (packed_iq4 && m == 2304 && (k == 1152 || k == 2304)) ||
+            (packed_low_bit && k == 2304 && m == 2304 && weight->ne[2] == 128);
+ }
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2673,7 +2673,7 @@
+         const uint64_t first = first_experts * bytes_per_expert;
+         return webgpu_indexed_weight_windows{ first, bytes - first };
+     }
+-    if (weight->type == GGML_TYPE_Q2_0) {
++    if (weight->type == GGML_TYPE_Q2_0 || ggml_webgpu_indexed_256_expert_input_rows(weight)) {
+         return {};
+     }
+ 
