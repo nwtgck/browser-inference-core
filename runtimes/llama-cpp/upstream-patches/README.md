@@ -2255,6 +2255,21 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   two-output epilogue and placement checks. Validate the encoder, the emitted
   shader against the three original kernels, and physical-device throughput.
 
+## Fused single-token HC gate and stream mix
+
+- **Patch** `ggml-webgpu-hc-pre-mix.patch` against llama.cpp b12986.
+  Apply after the single-token HC projection epilogue.
+- **Scope** Match a BF16 K256/M8192 projection, its private four-stream
+  reshape, and the F32 gated mix for a single token. Use the existing
+  paired BF16 matvec on fixed SG16 or SG32 and a 64-lane workgroup.
+- **Contract** Preserve the lane accumulation, subgroup reduction and
+  HC mix arithmetic. Read four gate rows for each output coordinate and
+  write the mixed result directly. Leave the graph's allocation order intact.
+  Check overlap and external readers, including after optional pipeline creation.
+- **Alternative and removal** Use the separate projection and mix. Validate
+  with real BF16 weights and the original emitted shaders. Remove the patch
+  when upstream provides an equivalent fused path.
+
 ## Packed F32 register tiles for long-K prefill
 
 - **Patch** `ggml-webgpu-f32-packed-prefill.patch` against llama.cpp

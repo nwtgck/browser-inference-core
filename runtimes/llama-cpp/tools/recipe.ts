@@ -2697,6 +2697,20 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-hc-pre-mix.patch',
+    target: 'llama-webgpu',
+    reason: 'Combine the four BF16 HC gate rows and their normalized streams without materializing the single-token gates.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-hc-pre-mix.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-indexed-q4-swiglu-short-batch.patch',
     target: 'llama-webgpu',
     reason: 'Use one F32 indexed SwiGLU dispatch for two to four tokens with checked expert ID strides.',

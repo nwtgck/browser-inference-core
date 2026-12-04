@@ -1,0 +1,99 @@
+#pragma once
+
+static void hc_pre_mix(const std::filesystem::path & output) {
+    using namespace webgpu_hc_pre_mix;
+    for (const auto width : {16u, 32u}) {
+        transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+        auto & ctx = gpu.context;
+        auto & caps = ctx->global_ctx->capabilities;
+        caps.supports_subgroups = true;
+        caps.min_subgroup_size = caps.max_subgroup_size = width;
+        caps.limits.maxComputeInvocationsPerWorkgroup = caps.limits.maxComputeWorkgroupSizeX = 256;
+        caps.limits.minStorageBufferOffsetAlignment = 256;
+        caps.limits.maxStorageBufferBindingSize = caps.limits.maxBufferSize = 8 * 1024 * 1024;
+        caps.limits.maxComputeWorkgroupsPerDimension = 96;
+        ctx->global_ctx->vendor = "apple";
+
+        transfer_cases::Memory mem(ggml_init({64 * 1024, nullptr, true}), ggml_free);
+        auto * weight = ggml_new_tensor_2d(mem.get(), GGML_TYPE_BF16, input_width, gate_rows);
+        auto * act = ggml_new_tensor_1d(mem.get(), GGML_TYPE_F32, input_width);
+        auto * normalized = ggml_new_tensor_2d(mem.get(), GGML_TYPE_F32, stream_width, stream_count);
+        auto * gate = ggml_mul_mat(mem.get(), weight, act);
+        auto * reshaped = ggml_reshape_3d(mem.get(), gate, stream_width, stream_count, 1);
+        auto * mix = ggml_dsv4_hc_pre_gated(mem.get(), normalized, reshaped, 0.25f);
+        auto * graph = ggml_new_graph_custom(mem.get(), 32, false);
+        ggml_set_output(mix);
+        ggml_build_forward_expand(graph, mix);
+        BICORE_CHECK(graph->n_nodes == operations && graph->nodes[0] == gate && graph->nodes[2] == mix);
+
+        auto * spare = ggml_new_tensor_2d(mem.get(), GGML_TYPE_F32, stream_width, stream_count);
+        auto * outside = ggml_dup(mem.get(), spare);
+        ggml_build_forward_expand(graph, outside);
+        auto slice = ggml_graph_view(graph, 0, operations);
+
+        transfer_cases::Buffer weights(ggml_backend_buft_alloc_buffer(&gpu.type, ggml_nbytes(weight) + 256),
+                                       ggml_backend_buffer_free);
+        transfer_cases::Buffer arena(ggml_backend_buft_alloc_buffer(&gpu.type, 128 * 1024), ggml_backend_buffer_free);
+        const auto allocate = [](ggml_backend_buffer_t buffer, ggml_tensor * tensor, size_t offset) {
+            auto * address = static_cast<char *>(ggml_backend_buffer_get_base(buffer)) + offset;
+            BICORE_CHECK(ggml_backend_tensor_alloc(buffer, tensor, address) == GGML_STATUS_SUCCESS);
+        };
+        allocate(weights.get(), weight, 256);
+        allocate(arena.get(), act, 256 + 16);
+        allocate(arena.get(), normalized, 8192 + 48);
+        allocate(arena.get(), gate, 49152 + 64);
+        allocate(arena.get(), mix, 98304 + 96);
+        BICORE_CHECK(ggml_backend_view_init(reshaped) == GGML_STATUS_SUCCESS);
+
+        ctx->param_arena.cleanup();
+        ctx->param_arena.init(ctx->global_ctx->device, WEBGPU_PARAMS_BUF_SIZE_BYTES, 74, 256);
+        const auto run = [&](unsigned expected_dispatches) {
+            commands = {};
+            BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, &slice) == GGML_STATUS_SUCCESS);
+            ggml_backend_synchronize(&gpu.backend);
+            BICORE_CHECK(commands.dispatches.size() == expected_dispatches && commands.executed == expected_dispatches);
+        };
+
+        webgpu_fusion_view_sources views(slice);
+        const auto planned = prepare(ctx, slice, 0, views);
+        BICORE_CHECK(planned && planned->params[0] == 0 && planned->params[1] == 4 &&
+                     planned->params[2] == 24 && planned->params[16] == 12);
+        if (width == 16) {
+            resources.before_compute_pipeline_create = [&](const std::string & name) {
+                if (name.find("_hc_pre_mix") != std::string::npos) {
+                    on_wait_once = [&] { outside->src[0] = reshaped; };
+                }
+            };
+            run(2);
+            resources.before_compute_pipeline_create = {};
+            BICORE_CHECK(!on_wait_once && outside->src[0] == reshaped);
+            run(2);
+            outside->src[0] = spare;
+        }
+        run(1);
+        const auto dispatch = commands.dispatches.front();
+        uint32_t gx, gy;
+        compute_2d_workgroups(stream_width / (64 / width), 96, gx, gy);
+        BICORE_CHECK(dispatch.x == gx && dispatch.y == gy);
+        run(1);
+        BICORE_CHECK(commands.dispatches.front().pipeline == dispatch.pipeline);
+
+        const auto mat = ggml_webgpu_mat_context(ctx, weight, act, gate);
+        bool created = false;
+        const auto fused = ctx->shader_lib->get_hc_pre_mix_pipeline(mat, created);
+        BICORE_CHECK(fused.pipeline && !created);
+        std::ofstream shader(output / ("hc-pre-mix-" + std::to_string(width) + ".wgsl"));
+        BICORE_CHECK(bool(shader << fused.pipeline.Get()->code));
+
+        ggml_set_output(reshaped);
+        run(2);
+        reshaped->flags &= ~GGML_TENSOR_FLAG_OUTPUT;
+        auto * old = mix->data;
+        mix->data = normalized->data;
+        BICORE_CHECK(!prepare(ctx, slice, 0, views));
+        mix->data = old;
+        mix->src[0] = reshaped;
+        BICORE_CHECK(!prepare(ctx, slice, 0, views));
+        mix->src[0] = normalized;
+    }
+}
