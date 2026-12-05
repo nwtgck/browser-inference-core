@@ -1,0 +1,253 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -4189,6 +4189,17 @@
+     split_entries.push_back(ggml_webgpu_make_bind_group_entry(split_binding_index++, ggml_webgpu_tensor_buf(dst),
+                                                               ggml_webgpu_tensor_align_offset(ctx, dst),
+                                                               ggml_webgpu_tensor_binding_size(ctx, dst)));
++#ifdef GGML_WEBGPU_GPU_PROFILE
++    if (decisions->profile_qsa_t1_topology) {
++        // Profile passes are independent. Clear only the aligned diagnostic tail;
++        // the timestamp query resolve still uses the original buffer prefix.
++        GGML_ASSERT(!ctx->active_compute_pass && !ctx->batch_compute_passes);
++        ctx->active_command_encoder.ClearBuffer(ctx->profile_timestamp_dev_buf,
++            webgpu_profile_distributions::topology_device_offset, webgpu_profile_distributions::topology_bytes);
++        split_entries.push_back(ggml_webgpu_make_bind_group_entry(split_binding_index++, ctx->profile_timestamp_dev_buf,
++            webgpu_profile_distributions::topology_device_offset, webgpu_profile_distributions::topology_bytes));
++    }
++#endif
+ 
+     webgpu_pipeline                   reduce_pipeline;
+     std::vector<uint32_t>             reduce_params;
+@@ -4266,6 +4277,14 @@
+ 
+     auto encoded = ggml_backend_webgpu_build_multi(ctx, dispatches);
+ #ifdef GGML_WEBGPU_GPU_PROFILE
++    if (decisions->profile_qsa_t1_topology) {
++        ctx->profile_distributions.capture_topology(ctx->active_command_encoder, ctx->profile_timestamp_host_buf,
++            ctx->profile_timestamp_dev_buf, uint32_t(K->ne[1]), uint32_t(Q->ne[2]), decisions->wg_size);
++    } else if (!indexed && mask && Q->ne[0] == 256 && Q->ne[1] == 1 && Q->ne[2] == 16 && Q->ne[3] == 1 &&
++               K->ne[1] >= 8192 && K->ne[1] <= UINT32_MAX &&
++               webgpu_profile_distributions::is_ranked_mask(mask)) {
++        ctx->profile_distributions.topology_unavailable();
++    }
+     if (!indexed && mask && Q->ne[0] == 256 && Q->ne[1] == 1 && Q->ne[2] == 16 && Q->ne[3] == 1 && K->ne[1] >= 16384 &&
+         K->ne[1] <= UINT32_MAX && mask->type == GGML_TYPE_F16 && ggml_is_contiguous(mask) &&
+         mask->ne[0] == K->ne[1] && mask->ne[1] == 1 && mask->ne[2] == 1 && mask->ne[3] == 1 &&
+@@ -4329,8 +4348,31 @@
+     if (!ggml_webgpu_flash_indexed_half_bias(dst)) {
+         auto op = ggml_webgpu_flash_attn_prepare(ctx, Q, K, V, mask, sinks, dst);
+         bool created = false;
+-        auto paired = ctx->shader_lib->get_flash_attn_vec_head_pair_pipeline(op.shader_lib_ctx, op.kv_overlap, created,
+-                                                                             /*prefer_masked_dot=*/true);
++        webgpu_pipeline paired;
++#ifdef GGML_WEBGPU_GPU_PROFILE
++        const auto & limits = ctx->global_ctx->capabilities.limits;
++        const bool topology_eligible = mask && Q->ne[1] == 1 && K->ne[1] >= 8192 && K->ne[1] <= UINT32_MAX &&
++            limits.maxStorageBuffersPerShaderStage >= 8 && limits.maxBindingsPerBindGroup >= 9 &&
++            !ctx->batch_compute_passes && !ctx->active_compute_pass &&
++            ctx->profile_timestamp_dev_buf &&
++            ctx->profile_timestamp_dev_buf.GetSize() >= webgpu_profile_distributions::topology_device_bytes &&
++            (ctx->profile_timestamp_dev_buf.GetUsage() & wgpu::BufferUsage::Storage) != wgpu::BufferUsage::None &&
++            webgpu_profile_distributions::is_ranked_mask(mask) &&
++            ctx->profile_distributions.can_capture_topology(ctx->profile_timestamp_host_buf);
++        if (topology_eligible) {
++            paired = ctx->shader_lib->get_flash_attn_vec_head_pair_pipeline(op.shader_lib_ctx, op.kv_overlap, created,
++                                                                          /*prefer_masked_dot=*/true,
++                                                                          /*profile_topology=*/true);
++        }
++        // Scoped creation may yield on rejection too. Re-read the graph before
++        // choosing the ordinary pipeline, then keep its original ABI on failure.
++        if (!created && !paired.pipeline) {
++#endif
++            paired = ctx->shader_lib->get_flash_attn_vec_head_pair_pipeline(op.shader_lib_ctx, op.kv_overlap, created,
++                                                                          /*prefer_masked_dot=*/true);
++#ifdef GGML_WEBGPU_GPU_PROFILE
++        }
++#endif
+         if (created) {
+             // Scoped creation can yield. The cache now contains the result or
+             // the rejection, so restart with the current tensors and offsets.
+@@ -9404,9 +9446,19 @@
+     // This bound also keeps the query lookahead arithmetic within uint32_t.
+     GGML_ASSERT(webgpu_ctx->param_arena.slot_count <= WEBGPU_MAX_PROFILE_QUERY_COUNT / 2);
+     webgpu_ctx->batch_compute_passes = false;
++    const auto & profile_limits = webgpu_ctx->global_ctx->capabilities.limits;
++    const bool topology_storage = profile_limits.maxStorageBuffersPerShaderStage >= 8 &&
++        profile_limits.maxBindingsPerBindGroup >= 9 &&
++        profile_limits.maxBufferSize >= webgpu_profile_distributions::topology_device_bytes &&
++        profile_limits.maxStorageBufferBindingSize >= webgpu_profile_distributions::topology_bytes &&
++        profile_limits.minStorageBufferOffsetAlignment != 0 &&
++        webgpu_profile_distributions::topology_device_offset % profile_limits.minStorageBufferOffsetAlignment == 0;
+     ggml_webgpu_create_buffer(
+-        webgpu_ctx->global_ctx->device, webgpu_ctx->profile_timestamp_dev_buf, WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES,
+-        wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc, "profile_timestamp_dev_buf");
++        webgpu_ctx->global_ctx->device, webgpu_ctx->profile_timestamp_dev_buf,
++        topology_storage ? webgpu_profile_distributions::topology_device_bytes : WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES,
++        wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc |
++            (topology_storage ? wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst : wgpu::BufferUsage::None),
++        "profile_timestamp_dev_buf");
+     const auto host_size = webgpu_profile_distributions::host_bytes <=
+             webgpu_ctx->global_ctx->capabilities.limits.maxBufferSize ? webgpu_profile_distributions::host_bytes :
+             WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1689,6 +1689,7 @@
+     uint32_t kv_tile = 0;
+     uint32_t wg_size = 0;
+     uint32_t heads_per_workgroup = 1;
++    bool profile_qsa_t1_topology = false;
+ };
+ 
+ struct ggml_webgpu_flash_attn_decisions {
+@@ -2629,6 +2630,7 @@
+     std::unique_ptr<flash_tile_cache_type> optional_flash_sparse;
+     std::unique_ptr<flash_tile_cache_type> optional_flash_vec_head_pair;
+     std::unique_ptr<flash_tile_cache_type> optional_flash_vec_masked_dot;
++    std::unique_ptr<flash_tile_cache_type> optional_flash_vec_topology;
+     using rms_scale_mul_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t,
+         std::hash<uint32_t>>;
+     std::unique_ptr<rms_scale_mul_cache_type> optional_rms_scale_mul;
+@@ -7227,7 +7229,8 @@
+     }
+ 
+     webgpu_pipeline get_flash_attn_vec_head_pair_pipeline(const ggml_webgpu_shader_lib_context & context,
+-                                                        bool kv_overlap, bool & created, bool prefer_masked_dot = false) {
++                                                        bool kv_overlap, bool & created, bool prefer_masked_dot = false,
++                                                        bool profile_topology = false) {
+         created = false;
+         const auto * q = context.src0;
+         const auto * k = context.src1;
+@@ -7265,7 +7268,11 @@
+         require_healthy_device();
+         try {
+             const auto select = [&](bool masked_dot, uint32_t heads) {
+-                auto & cache = masked_dot ? optional_flash_vec_masked_dot : optional_flash_vec_head_pair;
++                if (profile_topology && (!masked_dot || heads != 8u || subgroup != 32u)) {
++                    return webgpu_pipeline{};
++                }
++                auto & cache = profile_topology ? optional_flash_vec_topology :
++                              masked_dot ? optional_flash_vec_masked_dot : optional_flash_vec_head_pair;
+                 if (!cache) {
+                     cache = std::make_unique<flash_tile_cache_type>(optional_device->control, optional_device->generation);
+                 }
+@@ -7289,11 +7296,15 @@
+                             defines.push_back("BICORE_VEC_HEAD_COUNT=" + std::to_string(heads) + "u");
+                             variant += "_q" + std::to_string(heads);
+                         }
++                        if (profile_topology) {
++                            defines.push_back("BICORE_PROFILE_QSA_T1_TOPOLOGY");
++                            variant += "_profile_qsa_t1_topology";
++                        }
+                         const auto source = preprocessor.preprocess(wgsl_flash_attn_vec_split, defines);
+                         auto result = create_scoped_pipeline(source, variant);
+                         if (result.outcome == ggml_webgpu_optional::Outcome::ready) {
+                             result.pipeline.context = std::make_shared<ggml_webgpu_flash_attn_vec_decisions>(
+-                                ggml_webgpu_flash_attn_vec_decisions{32u, subgroup, heads});
++                                ggml_webgpu_flash_attn_vec_decisions{32u, subgroup, heads, profile_topology});
+                         }
+                         return result;
+                     },
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp
+@@ -8,6 +8,7 @@
+ #include <cstring>
+ 
+ #include "ggml-webgpu-ranked-prefill-layout.hpp"
++#include "ggml-webgpu-qsa-topology-profile.hpp"
+ 
+ // These copies use the tail of the timestamp MAP_READ buffer. The graph owns
+ // sample metadata until its last existing timestamp readback.
+@@ -18,7 +19,7 @@
+     static constexpr size_t timestamp_bytes = WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES;
+     static constexpr size_t q4_bytes = (1 + 3 * (experts + (128 * 8 - experts) / 32)) * sizeof(uint32_t);
+ 
+-    enum class kind { q4, qsa, qsa_prefill };
++    enum class kind { q4, qsa, qsa_prefill, qsa_topology };
+ 
+     struct sample {
+         kind type;
+@@ -39,13 +40,14 @@
+         uint32_t unavailable = 0;
+     };
+ 
+-    std::array<sample, max_q4_samples + 2> samples_{};
++    std::array<sample, max_q4_samples + 3> samples_{};
+     size_t sample_count_ = 0;
+     size_t consumed_ = 0;
+     size_t tail_end_ = timestamp_bytes;
+     coverage q4_{};
+     coverage qsa_{};
+     coverage qsa_prefill_{};
++    coverage qsa_topology_{};
+ 
+     template <typename T>
+     static T read(const uint8_t * data, size_t index) {
+@@ -162,7 +164,37 @@
+ 
+ public:
+     static constexpr size_t host_bytes = timestamp_bytes + max_q4_samples * q4_bytes + max_kv * sizeof(uint16_t) +
+-                                         webgpu_qsa_prefill::route_stats_bytes;
++                                         webgpu_qsa_prefill::route_stats_bytes + webgpu_qsa_topology_profile::bytes;
++
++    static constexpr size_t topology_device_offset = timestamp_bytes;
++    static constexpr size_t topology_device_bytes = timestamp_bytes + webgpu_qsa_topology_profile::bytes;
++    static constexpr size_t topology_bytes = webgpu_qsa_topology_profile::bytes;
++
++    bool can_capture_topology(const wgpu::Buffer & host) const {
++        if (qsa_topology_.copied || !host || sample_count_ >= samples_.size()) return false;
++        const auto size = host.GetSize();
++        return tail_end_ <= size && topology_bytes <= size - tail_end_;
++    }
++
++    void topology_unavailable() {
++        ++qsa_topology_.seen;
++        if (qsa_topology_.copied) ++qsa_topology_.budget;
++        else ++qsa_topology_.unavailable;
++    }
++
++    void capture_topology(const wgpu::CommandEncoder & encoder, const wgpu::Buffer & host,
++                          const wgpu::Buffer & source, uint32_t kv, uint32_t heads, uint32_t wg) {
++        ++qsa_topology_.seen;
++        if (qsa_topology_.copied) {
++            ++qsa_topology_.budget;
++        } else if (can_capture_topology(host) && kv >= 8192 && heads == 16 && wg == 32 &&
++                   copy(encoder, host, source, topology_device_offset, topology_bytes,
++                        {kind::qsa_topology, 0, 0, kv, wg, nullptr, heads})) {
++            ++qsa_topology_.copied;
++        } else {
++            ++qsa_topology_.unavailable;
++        }
++    }
+ 
+     static bool is_ranked_mask(const ggml_tensor * mask) {
+         if (mask->op == GGML_OP_RESHAPE) {
+@@ -237,8 +269,18 @@
+                 q4_.valid += report_q4(record, data);
+             } else if (record.type == kind::qsa) {
+                 qsa_.valid += report_qsa(record, data);
++            } else if (record.type == kind::qsa_prefill) {
++                qsa_prefill_.valid += report_qsa_prefill(record, data);
+             } else {
+-                qsa_prefill_.valid += report_qsa_prefill(record, data);
++                const auto topology = webgpu_qsa_topology_profile::parse(data, record.bytes, record.extent,
++                                                                         record.query_tokens, record.tile);
++                if (topology) {
++                    ++qsa_topology_.valid;
++                    std::fprintf(stderr, "webgpu_distribution_v1 qsa_t1_topology kv=%u heads=%u reported=%u "
++                                         "subgroups=%u active=%u first_lane=%u run=%u full=%u\n",
++                                 topology->kv, topology->heads, topology->reported, topology->subgroups,
++                                 topology->active, topology->first_lane, topology->run, topology->full);
++                }
+             }
+         }
+         tail_end_ = timestamp_bytes;
+@@ -248,5 +290,6 @@
+         report_coverage("q4k", q4_);
+         report_coverage("qsa_t1", qsa_);
+         report_coverage("qsa_prefill_route", qsa_prefill_);
++        report_coverage("qsa_t1_topology", qsa_topology_);
+     }
+ };

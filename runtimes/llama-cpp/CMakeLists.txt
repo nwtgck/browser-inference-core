@@ -136,6 +136,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-hc-storage.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-ranked-prefill-layout.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-ranked-prefill.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qsa-topology-profile.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_index.wgsl"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_select.wgsl"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_finite.wgsl")

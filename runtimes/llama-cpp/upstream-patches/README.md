@@ -4410,6 +4410,25 @@ transpose with equivalent precision and dispatch behavior.
   A physical full-subgroup run is needed to verify its output and timing.
   Remove when upstream handles these topologies with equivalent semantics.
 
+## GPU Profile subgroup observations for grouped Flash Attention
+
+- **Patches** `ggml-webgpu-qsa-t1-topology-template-profile.patch` and
+  `ggml-webgpu-qsa-t1-topology-profile.patch` against llama.cpp `78ab1ed222`.
+  The profile recipe applies the shader overlay before embedding and installs
+  the capture after the other distribution collectors.
+- **Scope** Sample one workgroup in one admitted eight-head, fixed SG32 QSA
+  operation per graph. Check the adapter's storage and binding limits, the
+  profile buffer alignment, and the capacity of the existing host readback.
+  A pipeline rejection uses the ordinary grouped attention pipeline.
+- **Contract** Copy aggregate subgroup data into the existing timestamp
+  readback. Timeline queries retain their original buffer prefix. The sample
+  describes the instrumented kernel's actual active lanes and entry branch.
+  Keep the regular shader and the public ABI out of the profile patch.
+- **Validation and removal** Check generated shaders, optional fallback,
+  command order, and collector bounds in the native provider. Remove when
+  the same GPU Profile information is available upstream or the observation
+  is retired.
+
 ## Shared key and value loads for grouped vector Flash Attention
 
 - **Patch** `ggml-webgpu-vector-attention-grouped-heads.patch` against llama.cpp

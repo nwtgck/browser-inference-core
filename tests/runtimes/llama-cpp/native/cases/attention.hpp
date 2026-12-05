@@ -218,8 +218,73 @@ static void vector_mask_dispatch(const std::filesystem::path & output) {
 
 enum class HeadPairRejection { none, masked_dot, both, grouped_four, grouped_eight };
 
+#ifdef GGML_WEBGPU_GPU_PROFILE
+static void check_topology_capture(webgpu_context & ctx, ggml_tensor * q, ggml_tensor * k, ggml_tensor * v,
+                                   ggml_tensor * mask, ggml_tensor * dst) {
+    using samples = webgpu_profile_distributions;
+    auto & global = *ctx->global_ctx;
+    auto & limits = global.capabilities.limits;
+    limits.maxBindingsPerBindGroup = 9;
+    ctx->batch_compute_passes = false;
+    ggml_webgpu_create_buffer(global.device, ctx->profile_timestamp_dev_buf, samples::topology_device_bytes,
+                              wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc |
+                                  wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::Storage,
+                              "topology test source");
+    ggml_webgpu_create_buffer(global.device, ctx->profile_timestamp_host_buf, samples::host_bytes,
+                              wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, "topology test readback");
+    mask->op = GGML_OP_TOP_K_MASK;
+    ggml_set_op_params_i32(mask, 0, 1);
+    ggml_set_op_params_i32(dst, 4, 2051);
+    for (uint32_t step = 0; step < 4; ++step) {
+        if (step > 1)
+            ctx->profile_distributions = {};
+        limits.maxStorageBuffersPerShaderStage = step == 2 ? 7u : 8u;
+        const bool expected = step == 0 || step == 3;
+        commands = {};
+        commands.validate_storage_usage = true;
+        bool sampled = false;
+        commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+            if (group.bindings.size() != 9)
+                return;
+            const auto & binding = group.bindings[7];
+            BICORE_CHECK(binding.buffer == ctx->profile_timestamp_dev_buf.Get());
+            BICORE_CHECK(binding.offset == samples::topology_device_offset && binding.size == samples::topology_bytes);
+            auto * bytes = binding.buffer->bytes.data() + binding.offset;
+            BICORE_CHECK(std::all_of(bytes, bytes + binding.size, [](uint8_t byte) { return byte == 0; }));
+            std::array<uint32_t, 64> payload{};
+            payload[0] = payload[7] = 32;
+            payload[1] = payload[8] = 2;
+            payload[2] = payload[4] = payload[5] = payload[9] = payload[10] = 16;
+            payload[41] = k->ne[1];
+            payload[42] = q->ne[2];
+            std::memcpy(bytes, payload.data(), sizeof(payload));
+            sampled = true;
+        };
+        ctx->active_command_encoder = global.device.CreateCommandEncoder();
+        ctx->profile_timestamp_query_count = 0;
+        ctx->bind_group_cache.begin_graph(global.buffer_generation.load());
+        const auto encoded = ggml_webgpu_flash_attn(ctx, q, k, v, mask, nullptr, dst);
+        ctx->bind_group_cache.end_graph();
+        BICORE_CHECK(encoded.num_kernels == 3 && commands.dispatches.size() == 3);
+        const auto & split = ctx->bind_group_cache.slots[1];
+        BICORE_CHECK(split.pipeline.Get()->name.ends_with("_profile_qsa_t1_topology") == expected);
+        BICORE_CHECK(split.bindings.size() == (expected ? 9 : 8));
+        ctx->param_arena.flush(global.queue);
+        const auto command = ctx->active_command_encoder.Finish();
+        global.queue.Submit(1, &command);
+        uint32_t inflight = 1;
+        ggml_backend_webgpu_collect_profile_results(ctx, encoded.pipeline_names, inflight);
+        BICORE_CHECK(commands.maps == 1 && commands.unmaps == 1 && commands.submissions == 2 && sampled == expected);
+        BICORE_CHECK(ctx->profile_distributions.can_capture_topology(ctx->profile_timestamp_host_buf) == (step == 2));
+        ctx->param_arena.reset();
+        commands.on_direct_dispatch = {};
+    }
+}
+#endif
+
 static void vector_head_pair_dispatch(const std::filesystem::path & output, uint32_t subgroup,
-                                      HeadPairRejection rejection = HeadPairRejection::none, uint32_t keys = 16384) {
+                                      HeadPairRejection rejection = HeadPairRejection::none, uint32_t keys = 16384,
+                                      bool topology = false) {
     constexpr int64_t dim = 256, heads = 16, kv_heads = 2;
     constexpr uint32_t shared_bytes = 5520;
     constexpr uint32_t four_head_bytes = 9872, eight_head_bytes = 18576;
@@ -266,6 +331,15 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     }
     BICORE_CHECK(ggml_backend_view_init(k) == GGML_STATUS_SUCCESS);
     BICORE_CHECK(ggml_backend_view_init(v) == GGML_STATUS_SUCCESS);
+
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    if (topology) {
+        check_topology_capture(ctx, q, k, v, mask, dst);
+        return;
+    }
+#else
+    GGML_UNUSED(topology);
+#endif
 
     using Region = std::pair<uint64_t, uint64_t>;
     struct Dispatch {
@@ -1233,6 +1307,9 @@ static void all(const std::filesystem::path & output) {
     }
     vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_four, 8192);
     vector_head_pair_dispatch(output, 32, HeadPairRejection::grouped_eight, 8448);
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 8448, true);
+#endif
     vector_qk_pair_factory(output);
     vector_qk_pair_dispatch(output, 1280, true);
     vector_qk_pair_dispatch(output, 1536, false);

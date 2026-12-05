@@ -479,7 +479,10 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       if (webgpu) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefill }));
         if (gpuProfile) {
+          const topology = 'ggml-webgpu-qsa-topology-profile.hpp';
+          await copyCompanion({ source: join(owned, 'native/webgpu', topology), destination: join(root, webgpuBase, topology) });
           patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefillProfile }));
+          patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQsaT1TopologyProfile }));
         }
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefillPostSubmit }));
       }

@@ -41,6 +41,10 @@ test('concrete normal/profile recipes preserve order and isolate dedicated templ
   assert.equal(normal.some(patch => patch.file === rankedSelectorProfile), false);
   assert.ok(profile.findIndex(patch => patch.file === rankedSelectorProfile)
     > profile.findIndex(patch => patch.file === 'ggml-webgpu-ranked-prefill-template.patch'));
+  const qsaTopologyTemplate = 'ggml-webgpu-qsa-t1-topology-template-profile.patch';
+  assert.equal(normal.some(patch => patch.file === qsaTopologyTemplate), false);
+  assert.ok(profile.findIndex(patch => patch.file === qsaTopologyTemplate)
+    > profile.findIndex(patch => patch.file === rankedSelectorProfile));
   assert.equal(normal.some(patch => patch.file === 'llama-webgpu-profile-sample-phases.patch'), false);
   assert.ok(profile.findIndex(patch => patch.file === 'llama-webgpu-profile-sample-phases.patch')
     > profile.findIndex(patch => patch.file === 'llama-sampler-grammar-greedy.patch'));

@@ -1,0 +1,59 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+@@ -1179,7 +1179,42 @@
+     @builtin(local_invocation_id) local_id: vec3<u32>,
+     @builtin(subgroup_size) reported_subgroup_size: u32,
+     @builtin(num_subgroups) num_subgroups: u32,
++#ifdef BICORE_PROFILE_QSA_T1_TOPOLOGY
++    @builtin(subgroup_id) physical_group: u32,
++#endif
+     @builtin(subgroup_invocation_id) physical_lane: u32) {
++#ifdef BICORE_PROFILE_QSA_T1_TOPOLOGY
++    // Sample one actual attention workgroup; no scores or model inputs leave the GPU.
++    let topology_mask = subgroupBallot(true);
++    let topology_population = countOneBits(topology_mask.x) + countOneBits(topology_mask.y) +
++                              countOneBits(topology_mask.z) + countOneBits(topology_mask.w);
++    let topology_query_group = subgroupAny(local_id.x == 0u);
++    let topology_leader = subgroupElect();
++    if (wg_id.x == 0u && wg_id.y == 0u && wg_id.z == 0u) {
++        atomicMax(&topology_output[0], reported_subgroup_size);
++        atomicMax(&topology_output[1], num_subgroups);
++        atomicAdd(&topology_output[7], 1u);
++        if (topology_leader) {
++            atomicAdd(&topology_output[8], 1u);
++            if (physical_group < 32u) {
++                atomicStore(&topology_output[9u + physical_group], topology_population);
++            }
++            if (topology_query_group) {
++                var word = 0u;
++                while (word < 3u && topology_mask[word] == 0u) { word += 1u; }
++                let start = firstTrailingBit(topology_mask[word]);
++                let run = min(32u - start, firstTrailingBit(~(topology_mask[word] >> start)));
++                atomicStore(&topology_output[2], topology_population);
++                atomicStore(&topology_output[3], word * 32u + start);
++                atomicStore(&topology_output[4], run);
++                atomicStore(&topology_output[5], 1u << firstLeadingBit(run));
++                atomicStore(&topology_output[6], u32(num_subgroups == 1u && reported_subgroup_size == WG_SIZE));
++                atomicStore(&topology_output[41], params.seq_len_kv);
++                atomicStore(&topology_output[42], params.n_heads);
++            }
++        }
++    }
++#endif
+     // Give the full subgroup constant lane geometry so the compiler
+     // can retain the original inner loops and specialize the reductions.
+     if (num_subgroups == 1u && reported_subgroup_size == WG_SIZE) {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl
+@@ -157,4 +157,9 @@
+ #undef PARAMS_BINDING
+ #define PARAMS_BINDING (DST_BINDING + 2)
+ #endif
++#ifdef BICORE_PROFILE_QSA_T1_TOPOLOGY
++@group(0) @binding(PARAMS_BINDING) var<storage, read_write> topology_output: array<atomic<u32>, 64>;
++@group(0) @binding(PARAMS_BINDING + 1) var<uniform> params: Params;
++#else
+ @group(0) @binding(PARAMS_BINDING) var<uniform> params: Params;
++#endif

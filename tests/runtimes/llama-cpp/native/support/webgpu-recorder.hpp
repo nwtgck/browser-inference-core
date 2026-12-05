@@ -468,6 +468,18 @@ void wgpuCommandEncoderCopyBufferToBuffer(WGPUCommandEncoder encoder, WGPUBuffer
         std::memcpy(dst.Get()->bytes.data() + destination_offset, src.Get()->bytes.data() + source_offset, size);
     });
 }
+void wgpuCommandEncoderClearBuffer(WGPUCommandEncoder encoder, WGPUBuffer buffer, uint64_t offset, uint64_t size) {
+    ExternalAllocation external;
+    BICORE_CHECK(buffer && !buffer->destroyed && offset % 4 == 0 && size % 4 == 0);
+    BICORE_CHECK(offset <= buffer->bytes.size() && size <= buffer->bytes.size() - offset);
+    BICORE_CHECK((buffer->usage & WGPUBufferUsage_CopyDst) != 0);
+    wgpuBufferAddRef(buffer);
+    const auto owner = wgpu::Buffer::Acquire(buffer);
+    encoder->operations->push_back([=] {
+        BICORE_CHECK(!owner.Get()->destroyed);
+        std::memset(owner.Get()->bytes.data() + offset, 0, size);
+    });
+}
 WGPUFuture wgpuBufferMapAsync(WGPUBuffer buffer, WGPUMapMode mode, size_t offset, size_t size,
                               WGPUBufferMapCallbackInfo info) {
     ExternalAllocation external;

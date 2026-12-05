@@ -3045,6 +3045,16 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_ranked_tile_select.wgsl'],
     modes: ['profile'],
   },
+  {
+    file: 'ggml-webgpu-qsa-t1-topology-template-profile.patch',
+    target: 'llama-webgpu',
+    reason: 'Record the physical subgroup used by the grouped QSA attention only in its profiled shader.',
+    files: [
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl',
+    ],
+    modes: ['profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
@@ -3136,6 +3146,16 @@ export const modelPatches = {
     target: 'llama-webgpu',
     reason: 'Read ranked prefill selection once per graph with an existing GPU profile map.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp', 'ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
+  webgpuQsaT1TopologyProfile: {
+    file: 'ggml-webgpu-qsa-t1-topology-profile.patch',
+    target: 'llama-webgpu',
+    reason: 'Observe the actual grouped attention subgroup with one sample in the existing timestamp readback.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp',
+    ],
   },
   webgpuRankedPrefill: {
     file: 'ggml-webgpu-ranked-prefill.patch',
