@@ -2,7 +2,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-rms-sigmoid-gate.hpp b/ggml/src/gg
 new file mode 100644
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-rms-sigmoid-gate.hpp
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,158 @@
 +#pragma once
 +
 +#include "ggml-webgpu-checked-tensor-binding.hpp"
@@ -104,10 +104,12 @@ new file mode 100644
 +    for (size_t i = 0; i < bindings.size(); ++i) {
 +        if (!get_binding_for_span(ctx, tensors[i], ggml_nbytes(tensors[i]), facts, bindings[i])) { return std::nullopt; }
 +    }
-+    // Read-only inputs may share storage. There must be no race with the result
-+    // and no elided write into data that the original expression could read.
-+    for (size_t i = 0; i < 3; ++i) {
-+        if (bindings_overlap(bindings[i], bindings[3])) { return std::nullopt; }
++    // All storage bindings use the same access mode because disjoint spans may
++    // occupy one GPUBuffer. Writable storage bindings must not overlap.
++    for (size_t i = 1; i < bindings.size(); ++i) {
++        for (size_t j = 0; j < i; ++j) {
++            if (bindings_overlap(bindings[i], bindings[j])) { return std::nullopt; }
++        }
 +    }
 +    for (const auto * node : intermediates) {
 +        binding discarded;
@@ -252,9 +254,9 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/rms_norm_mul.wgsl b/ggml/src/ggml
 +    eps: f32,
 +};
 +
-+@group(0) @binding(0) var<storage, read> scores: array<f32>;
-+@group(0) @binding(1) var<storage, read> gamma: array<f32>;
-+@group(0) @binding(2) var<storage, read> gate: array<f32>;
++@group(0) @binding(0) var<storage, read_write> scores: array<f32>;
++@group(0) @binding(1) var<storage, read_write> gamma: array<f32>;
++@group(0) @binding(2) var<storage, read_write> gate: array<f32>;
 +@group(0) @binding(3) var<storage, read_write> output: array<f32>;
 +@group(0) @binding(4) var<uniform> params: Params;
 +

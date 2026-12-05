@@ -8,6 +8,7 @@ enum class Path {
     exposed,
     outside_reader,
     gate_alias,
+    shared_input,
     inactive,
     truncated,
     cold_reader,
@@ -53,7 +54,7 @@ struct Graph {
                                  ? ggml_new_tensor_4d(persistent.get(), GGML_TYPE_F32, width, heads, 1, 1)
                                  : nullptr;
         const bool views = path == Path::with_views || path == Path::gate_alias;
-        auto * gate_input = view(persistent.get(), gate_root, 48);
+        auto * gate_input = path == Path::shared_input ? scores : view(persistent.get(), gate_root, 48);
         storage.reset(ggml_backend_alloc_ctx_tensors_from_buft(persistent.get(), &gpu.type));
         BICORE_CHECK(storage);
 
@@ -128,6 +129,7 @@ struct Graph {
 static void fused(Path path, const std::filesystem::path & shader_directory = {}) {
     Graph fixture(path);
     commands = {};
+    commands.validate_storage_usage = true;
     fixture.compute();
     BICORE_CHECK(commands.dispatches.size() == 1 && commands.executed == 1);
 #ifdef GGML_WEBGPU_GPU_PROFILE
@@ -223,8 +225,8 @@ static void terminal() {
 static void all(const std::filesystem::path & shader_directory) {
     fused(Path::direct, shader_directory);
     fused(Path::with_views);
-    for (const auto path : {Path::exposed, Path::outside_reader, Path::gate_alias, Path::inactive, Path::truncated,
-                            Path::cold_reader, Path::cold_rms_reader, Path::rejected}) {
+    for (const auto path : {Path::exposed, Path::outside_reader, Path::gate_alias, Path::shared_input, Path::inactive,
+                            Path::truncated, Path::cold_reader, Path::cold_rms_reader, Path::rejected}) {
         fallback(path);
     }
     terminal();

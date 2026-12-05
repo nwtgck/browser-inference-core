@@ -346,6 +346,7 @@ static void state_store_silu(JointGuard guard) {
     const auto joint = gpu.context->shader_lib->get_short_conv_state_silu_pipeline();
     const auto selected = [&](const auto & dispatch) { return dispatch.pipeline == joint.pipeline.Get()->id; };
     commands = {};
+    commands.validate_storage_usage = guard == JointGuard::ordinary;
     bool checked_bindings = false;
     commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
         if (guard != JointGuard::ordinary || checked_bindings) {
@@ -448,6 +449,7 @@ static void state_store_qk_norm(ConvQkGuard guard) {
     const auto scoped_before = pushes;
     for (int pass = 0; pass < 2; ++pass) {
         commands = {};
+        commands.validate_storage_usage = guard == ConvQkGuard::ordinary;
         bool checked = false;
         commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
             if (guard == ConvQkGuard::ordinary) {

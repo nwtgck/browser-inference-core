@@ -220,8 +220,8 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl b/ggml/s
  };
  
  @group(0) @binding(0) var<storage, read_write> state: array<u32>;
- @group(0) @binding(1) var<storage, read> current: array<u32>;
- @group(0) @binding(2) var<storage, read> weights: array<f32>;
+ @group(0) @binding(1) var<storage, read_write> current: array<u32>;
+ @group(0) @binding(2) var<storage, read_write> weights: array<f32>;
  @group(0) @binding(3) var<storage, read_write> output: array<f32>;
 +#ifdef QK_NORM
 +@group(0) @binding(4) var<storage, read_write> output_q: array<f32>;

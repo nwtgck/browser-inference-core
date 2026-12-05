@@ -1568,7 +1568,7 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Packed activations:** `ggml-webgpu-short-conv-activation-prefix.patch` admits a contiguous, zero-offset activation prefix of a wider F32 vector. The activation binding ends at the last convolution channel. Its actual buffer and address must match the view, and the same graph and overlap checks apply.
 - **Convolution, SiLU and state update:** `ggml-webgpu-short-conv-state-silu.patch` fuses a four-tap single-token convolution with its in-place state update and SiLU. It admits only metadata and empty operations between the state update and convolution, requires exclusive use of the eliminated intermediates, and verifies the persistent state alias and disjoint GPU bindings. The fusion avoids reading and writing a temporary convolution history within the existing graph allocation.
 - **Query and key normalization:** `ggml-webgpu-short-conv-qk-norm.patch` extends this fusion on b12986 in normal and GPU profile builds when both disjoint 16-by-128 F32 slices are immediately normalized and scaled. Each workgroup retains the convolution results for one head and applies the existing vec4 RMS reduction and scale without rereading the result. It also writes the full SiLU output for other readers. The encoder requires disjoint aligned input and output bindings and rechecks them after scoped pipeline creation. Other layouts and rejected pipelines keep the existing dispatches. Provider tests verify selection, aliases, and fallback. Software WebGPU replay verifies the raw output, both normalized slices, and recurrent state. Remove when upstream combines these operations with equivalent arithmetic and state handling.
-- **Integration:** compose in normal and profiling builds, emitting the WGSL sources through the upstream generator. The existing convolution/SiLU fusion remains available when the state-aware paths do not match.
+- **Integration:** compose in normal and profiling builds, emitting the WGSL sources through the upstream generator. The state-aware SiLU shaders declare their storage bindings as `read_write` throughout because the scheduler can place disjoint input and output ranges in the same GPUBuffer. The shaders still read the activation and filter without changing their contents. The existing convolution/SiLU fusion remains available when the state-aware paths do not match.
 - **No-patch alternative:** retain the staged convolution, residual math and recurrent copy.
 - **Validation and maintenance:** complete-provider cases cover both widths and allocation layouts, independent selection of the two fusions, observed intermediates and overlapping bindings. All 28 llvmpipe fixture pairs matched bit-for-bit for outputs and recurrent state. The fused source retains the F32 operation order, and adapter compilers can reassociate expressions across the former dispatch boundaries. These checks do not establish physical-device model throughput. Recheck the GGML copy destination view, the four-tap expression and the storage access modes when updating upstream.
 - **Removal:** remove this stage when upstream provides equivalent convolution and recurrent-state fusion, or the owner drops the optimization.
@@ -4625,8 +4625,9 @@ when the upstream kernel provides an equivalent column layout.
   width-128 F32 rows in a single short slice. This includes the recurrent
   attention output of Qwen4. One workgroup per row keeps the existing F32
   reduction order for the 128 populated lanes and drops the all-zero lanes.
-- **Contract** Require a private normalization and sigmoid chain with checked
-  spans and a disjoint final output from the live reads. Gate input views may
+- **Contract** Require a private normalization and sigmoid chain with disjoint
+  checked spans for all live bindings. Disjoint ranges of one GPUBuffer use
+  the same `read_write` storage mode throughout the dispatch. Gate input views may
   occur between the weighted normalization and sigmoid. Existing dispatches
   handle larger or strided layouts, observed intermediates, unsafe placements
   and recoverable pipeline creation failures. Recheck admission after a cold
