@@ -3047,6 +3047,12 @@ export const modelPatches = {
     reason: 'Select checked paired Q6_K WebGPU storage for the Qwen4 output and merged recurrent projections.',
     files: ['src/llama-model-loader.cpp', 'src/llama-model-loader.h', 'src/models/qwen4exp.cpp'],
   },
+  webgpuPairedQ6Uploads: {
+    file: 'llama-model-loader-webgpu-paired-q6-upload.patch',
+    target: 'llama',
+    reason: 'Keep paired Q6_K placements inside the loader upload and staging budgets.',
+    files: ['src/llama-model-loader.cpp'],
+  },
   qwen4T1Request: {
     file: 'qwen4exp-webgpu-t1-request.patch',
     target: 'llama',
@@ -3064,7 +3070,11 @@ export const modelPatches = {
     file: 'ggml-webgpu-qwen4-t1-plan.patch',
     target: 'llama-webgpu',
     reason: 'Prepare and execute a context-owned WebGPU command plan for single-token Qwen4 splits.',
-    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-hc-post-rms.hpp',
+    ],
   },
   webgpuQwen4SharedExpertHc: {
     file: 'ggml-webgpu-qwen4-shared-expert-hc.patch',

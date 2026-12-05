@@ -65,6 +65,8 @@ comparisons, when retained by tests, own their reference inputs separately.
   call. The plan releases those references on invalidation. Registration can
   fall back to native replay before any dispatch. An encode failure aborts
   the graph because earlier batches may already have modified model state.
+  On marked single-token splits, HC POST/RMS can reuse the block input range
+  for its normalized output after the workgroup has finished all block reads.
   The GPU profile retains its timestamped passes.
 - `ggml-webgpu-qwen4-shared-expert-hc.patch` merges the shared-expert tail and
   HC update on marked splits when their shared result has no other consumer.
@@ -178,6 +180,9 @@ multipliers adjacent. The buffer exposes standard Q6_K bytes to callers and
 translates uploads, readback, and copies in bounded bands. Its physical
 layout is part of the dense WebGPU pipeline keys. Supported dense paths
 share this allocation across token generation and multiple output rows.
+The loader recognizes this private type through the provider's placement
+selector. File reads and mapped sources upload complete block pairs in chunks
+and reserve space in the existing loader queue budget before submitting.
 
 The upstream provider assumes one physical layout per quantized tensor
 type. This overlay connects the opt-in loader selection, device buffers and

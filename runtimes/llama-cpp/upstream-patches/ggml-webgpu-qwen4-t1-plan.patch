@@ -169,3 +169,19 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
      }
  
      ggml_webgpu_optional::Attempt<webgpu_pipeline> create_scoped_pipeline(
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-hc-post-rms.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-hc-post-rms.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-hc-post-rms.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-hc-post-rms.hpp
+@@ -184,7 +184,11 @@
+         for (size_t j = 0; j < k; ++j) {
+             // Input gather is complete before either output. Residual
+             // reads finish before normalized writes within this token's workgroup.
+-            const bool synchronized_alias = (k == 4 && j == 2) || (k == 5 && (j == 1 || j == 2));
++            // In marked T1, the complete block is read in the only
++            // workgroup before normalized stores cross the storage barrier.
++            const bool t1_block_reuse = !prefill && graph.bicore_qwen4_t1_generation != 0 && j == 0;
++            const bool synchronized_alias =
++                (k == 4 && j == 2) || (k == 5 && (j == 1 || j == 2 || t1_block_reuse));
+             if (!bindings_overlap(live[k], live[j])) {
+                 continue;
+             }
