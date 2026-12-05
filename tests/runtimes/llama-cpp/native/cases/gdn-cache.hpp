@@ -6,7 +6,14 @@ namespace gdn_cache_cases {
 
 enum class Consumer { none, snapshot, whole_output, cpu_snapshot, cpu_whole_output, inactive_copy };
 
-static void verify(bool alias, Consumer consumer, int64_t width = 16, int64_t heads = 2) {
+struct CacheLayout {
+    size_t prefix = 28;
+    uint32_t alignment = 256;
+    bool vec4 = false;
+};
+
+static void verify(bool alias, Consumer consumer, int64_t width = 16, int64_t heads = 2, CacheLayout layout = {},
+                   const std::filesystem::path & shader_output = {}) {
     using namespace transfer_cases;
     const int64_t state_elements = width * width * heads;
     const size_t cell_bytes = state_elements * sizeof(float);
@@ -15,12 +22,13 @@ static void verify(bool alias, Consumer consumer, int64_t width = 16, int64_t he
     const bool inactive = consumer == Consumer::inactive_copy;
     const bool cpu_reader = consumer == Consumer::cpu_snapshot || consumer == Consumer::cpu_whole_output;
     const bool read_whole = consumer == Consumer::whole_output || consumer == Consumer::cpu_whole_output;
-    const size_t source_offset = cell_bytes + (alias && fuse ? 28 : 0);
+    const size_t source_offset = cell_bytes + (alias && fuse ? layout.prefix : 0);
     const size_t target_offset = alias ? source_offset : 2 * cell_bytes;
 
     Backend gpu(BackendKind::webgpu);
     Backend cpu(BackendKind::host);
     auto & limits = gpu.context->global_ctx->capabilities.limits;
+    limits.minStorageBufferOffsetAlignment = layout.alignment;
     limits.maxStorageBufferBindingSize =
         std::max<uint64_t>(limits.maxStorageBufferBindingSize, scores_bytes + cell_bytes + 256);
     limits.maxBufferSize = std::max<uint64_t>(limits.maxBufferSize, 3 * cell_bytes + 256);
@@ -105,24 +113,46 @@ static void verify(bool alias, Consumer consumer, int64_t width = 16, int64_t he
     const auto & slot = webgpu->bind_group_cache.slots.front();
     const auto & pipeline = *slot.pipeline.Get();
     const bool reload = fuse && alias && width == 128 && heads == 32;
-    const auto * expected = !fuse   ? "gated_delta_net_f32"
-                            : reload ? "gated_delta_net_f32_fused_cache_inplace_t1_reload"
-                            : alias ? "gated_delta_net_f32_fused_cache_inplace"
-                                    : "gated_delta_net_f32_fused_cache";
+    const auto * expected = !fuse         ? "gated_delta_net_f32"
+                            : layout.vec4 ? "gated_delta_net_f32_fused_cache_inplace_t1_reload_vec4"
+                            : reload      ? "gated_delta_net_f32_fused_cache_inplace_t1_reload"
+                            : alias       ? "gated_delta_net_f32_fused_cache_inplace"
+                                          : "gated_delta_net_f32_fused_cache";
     BICORE_CHECK(pipeline.name == expected);
     BICORE_CHECK(commands.dispatches[0].x == uint32_t(heads) && commands.dispatches[0].y == 1);
     if (fuse && alias) {
         BICORE_CHECK(slot.bindings.size() == 8 && slot.bindings[6].binding_index == 6 &&
                      slot.bindings[7].binding_index == 7);
-        BICORE_CHECK(slot.bindings[6].offset == cell_bytes && slot.bindings[6].size == cell_bytes + 28);
+        const size_t binding_offset = source_offset & ~size_t(layout.alignment - 1);
+        const size_t prefix = source_offset - binding_offset;
+        BICORE_CHECK(slot.bindings[6].offset == binding_offset && slot.bindings[6].size == cell_bytes + prefix);
         uint32_t state_offset;
         std::memcpy(&state_offset,
                     webgpu->param_arena.upload_data.data() + slot.bindings[7].offset + 18 * sizeof(uint32_t),
                     sizeof(state_offset));
-        BICORE_CHECK(state_offset == 7);
+        BICORE_CHECK(state_offset == prefix / sizeof(float));
         if (!reload) {
             BICORE_CHECK(pipeline.code.find("state[i] = dst_fuse[snap_off") != std::string::npos);
         }
+    }
+    if (reload && !shader_output.empty()) {
+        std::filesystem::create_directories(shader_output);
+        std::ofstream shader(shader_output / (std::string(expected) + ".wgsl"));
+        shader << pipeline.code;
+        BICORE_CHECK(shader.good());
+    }
+    if (layout.vec4) {
+        // Check that an unaligned caller can still select the scalar pipeline on the same device.
+        ggml_webgpu_shader_lib_context scalar = {};
+        scalar.src2 = v;
+        scalar.src3 = g;
+        scalar.dst = gdn;
+        scalar.dst_fuse = target;
+        scalar.gdn_inplace_cache = true;
+        scalar.max_storage_buffers = limits.maxStorageBuffersPerShaderStage;
+        const auto & fallback = webgpu->shader_lib->get_gated_delta_net_pipeline(scalar);
+        BICORE_CHECK(fallback.pipeline.Get() != &pipeline &&
+                     fallback.name == "gated_delta_net_f32_fused_cache_inplace_t1_reload");
     }
 #ifdef GGML_WEBGPU_GPU_PROFILE
     BICORE_CHECK(encoded->pipeline_names.size() == 1 && encoded->pipeline_names[0] == expected);
@@ -144,14 +174,17 @@ static void verify(bool alias, Consumer consumer, int64_t width = 16, int64_t he
 #endif
 }
 
-static void all() {
+static void all(const std::filesystem::path & shader_output) {
     for (const bool alias : {false, true}) {
         for (const auto consumer : {Consumer::none, Consumer::snapshot, Consumer::whole_output, Consumer::cpu_snapshot,
                                     Consumer::cpu_whole_output, Consumer::inactive_copy}) {
             verify(alias, consumer);
         }
     }
-    verify(true, Consumer::none, 128, 32);
+    verify(true, Consumer::none, 128, 32, {}, shader_output);
+    verify(true, Consumer::none, 128, 32, {.prefix = 0, .vec4 = true}, shader_output);
+    verify(true, Consumer::none, 128, 32, {.prefix = 16, .vec4 = true});
+    verify(true, Consumer::none, 128, 32, {.prefix = 4, .alignment = 4});
     verify(false, Consumer::none, 128, 32);
     verify(true, Consumer::snapshot, 128, 32);
 }

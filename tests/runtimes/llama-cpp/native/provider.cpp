@@ -439,7 +439,7 @@ int main(int argc, char ** argv) {
     encoding_and_upload();
     host_encoding_contracts();
     host_op_params::all();
-    gdn_cache_cases::all();
+    gdn_cache_cases::all(argv[1]);
     decay_gate_cases::all();
     rms_sigmoid_gate_cases::all(argv[1]);
     readback_cases::scalar();

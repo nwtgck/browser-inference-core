@@ -30,6 +30,9 @@ test('concrete normal/profile recipes preserve order and isolate dedicated templ
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-indexed-iq3-xxs-selected-code.patch')?.target, 'iq3s');
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-aligned-word-load.patch')?.target, 'word-template');
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-gdn-cache-inplace.patch')?.target, 'llama-webgpu');
+    const gdnReload = patches.findIndex(patch => patch.file === 'ggml-webgpu-gdn-t1-state-reload.patch');
+    const gdnVec4 = patches.findIndex(patch => patch.file === 'ggml-webgpu-gdn-t1-state-vec4.patch');
+    assert.ok(gdnReload >= 0 && gdnReload < gdnVec4);
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-qsa-stock-ties.patch')?.target, 'llama-webgpu');
   }
   assert.equal(normal.some(patch => patch.file.endsWith('-profile.patch')), false);
