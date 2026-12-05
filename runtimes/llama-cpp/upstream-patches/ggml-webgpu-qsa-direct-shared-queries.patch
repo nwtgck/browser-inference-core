@@ -1,0 +1,177 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp
+@@ -6,6 +6,7 @@
+ constexpr uint32_t mask_workgroup = 64;
+ constexpr uint32_t pools_per_group = 4;
+ constexpr uint32_t subgroup_pools_per_group = 8;
++constexpr uint32_t shared_query_pools_per_group = 4 * subgroup_pools_per_group;
+ constexpr int64_t direct_indexer_min_pools = 4096;
+ constexpr int64_t direct_indexer_short_tokens = 4;
+ constexpr int64_t direct_indexer_max_tokens = 8;
+@@ -118,7 +119,7 @@
+     ggml_tensor * fill = nullptr;
+     std::array<uint32_t, 10> params;
+     std::array<wgpu::BindGroupEntry, 6> entries;
+-    std::pair<uint32_t, uint32_t> groups;
++    uint32_t pools;
+ };
+ 
+ static std::optional<direct_indexer_plan> plan_direct_indexer(webgpu_context & ctx, const ggml_cgraph & graph,
+@@ -206,7 +207,7 @@
+     plan.params = {bounds[0].element_offset, bounds[1].element_offset, bounds[2].element_offset,
+                    bounds[3].element_offset, bounds[4].element_offset, uint32_t(pools), uint32_t(score->ne[1]),
+                    bounds[5].element_offset, row_elements, uint32_t(key_view->ne[1])};
+-    plan.groups = workgroups(caps.limits, CEIL_DIV(uint32_t(pools), subgroup_pools_per_group));
++    plan.pools = uint32_t(pools);
+     return plan;
+ }
+ 
+@@ -218,17 +219,36 @@
+         return std::nullopt;
+     }
+     const auto variant = plan->variant;
+-    const auto pipeline = ctx->shader_lib->get_qsa_ranked_subgroup_indexer_pipeline(variant, created);
+-    if (created) {
+-        views.invalidate();
+-        plan = pipeline.pipeline ? plan_direct_indexer(ctx, graph, first, views) : std::nullopt;
+-    }
+-    if (!pipeline.pipeline || !plan || plan->variant != variant) {
+-        return std::nullopt;
+-    }
++    using kind = webgpu_qsa_subgroup_indexer;
++    const auto & caps = ctx->global_ctx->capabilities;
++    const bool share_queries = variant == kind::direct && caps.min_subgroup_size == caps.max_subgroup_size &&
++                               (caps.min_subgroup_size == 16 || caps.min_subgroup_size == 32);
++    const auto select = [&](kind candidate) {
++        bool waited = false;
++        auto pipeline = ctx->shader_lib->get_qsa_ranked_subgroup_indexer_pipeline(candidate, waited);
++        if (waited) {
++            created = true;
++            views.invalidate();
++            plan = plan_direct_indexer(ctx, graph, first, views);
++        }
++        return pipeline;
++    };
++    auto pipeline = share_queries ? select(kind::direct_shared_queries) : webgpu_pipeline{};
++    if (!plan || plan->variant != variant) {
++        return std::nullopt;
++    }
++    const bool shared_queries = bool(pipeline.pipeline);
++    if (!shared_queries) {
++        pipeline = select(variant);
++        if (!pipeline.pipeline || !plan || plan->variant != variant) {
++            return std::nullopt;
++        }
++    }
++    const uint32_t pools_per_workgroup = shared_queries ? shared_query_pools_per_group : subgroup_pools_per_group;
++    const auto grid = workgroups(caps.limits, CEIL_DIV(plan->pools, pools_per_workgroup));
+     const auto encode_score = [&] {
+         return ggml_backend_webgpu_build(ctx, pipeline, plan->params, plan->entries,
+-                                         plan->groups.first, plan->groups.second);
++                                         grid.first, grid.second);
+     };
+     auto * fill = plan->fill;
+     if (!fill) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -77,6 +77,7 @@
+     direct,
+     direct_short_batch,
+     direct_wide_batch,
++    direct_shared_queries,
+ };
+ 
+ // Matrix multiplication parameters
+@@ -3989,6 +3990,11 @@
+                 created = true;
+                 using Kind = webgpu_qsa_subgroup_indexer;
+                 switch (variant) {
++                    case Kind::direct_shared_queries:
++                        return create_scoped_pipeline(
++                            preprocessor.preprocess(wgsl_lightning_indexer_qsa_subgroup8,
++                                                    {"QSA_DIRECT_F16", "QSA_DIRECT_SHARED_QUERIES"}),
++                            "qsa_ranked_indexer_subgroup8_direct_f16_shared_queries");
+                     case Kind::direct_wide_batch:
+                         return create_scoped_pipeline(
+                             preprocessor.preprocess(wgsl_lightning_indexer_qsa_subgroup8,
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/lightning_indexer_qsa_subgroup8.wgsl
+@@ -36,7 +36,74 @@
+ @group(0) @binding(5) var<uniform> params: Params;
+ #endif
+ 
+-#ifdef QSA_DIRECT_SHORT_BATCH
++#if defined(QSA_DIRECT_SHARED_QUERIES)
++const pools_per_stripe = 4u;
++
++@compute @workgroup_size(128)
++fn main(@builtin(workgroup_id) wg: vec3<u32>,
++        @builtin(num_workgroups) num_wg: vec3<u32>,
++        @builtin(subgroup_id) sg: u32,
++        @builtin(subgroup_invocation_id) lane: u32,
++        @builtin(num_subgroups) subgroup_count: u32) {
++    let tile = wg.y * num_wg.x + wg.x;
++    // Keep each pool in its original eight-pool tile's slot.
++    let tile_size = keys_per_tile * pools_per_stripe;
++    if (tile >= (params.pools + tile_size - 1u) / tile_size) { return; }
++    let width = subgroupAdd(1u);
++    let rounds = (keys_per_tile + subgroup_count - 1u) / subgroup_count;
++    for (var round = 0u; round < rounds; round++) {
++        let slot = round * subgroup_count + sg;
++        var mask_bits: array<u32, pools_per_stripe>;
++        var readable: array<bool, pools_per_stripe>;
++        var bases: array<u32, pools_per_stripe>;
++        var acc: array<vec4<f32>, pools_per_stripe>;
++        var any_readable = false;
++        for (var i = 0u; i < pools_per_stripe; i++) {
++            let pool = tile * tile_size + slot + i * keys_per_tile;
++            mask_bits[i] = 0xfc00u;
++            if (slot < keys_per_tile && pool < params.pools) {
++                let mi = params.offset_mask + pool;
++                mask_bits[i] = (mask[mi / 2u] >> (16u * (mi & 1u))) & 0xffffu;
++                if ((mask_bits[i] & 0x7c00u) != 0x7c00u) {
++                    let row = cells[params.cells_offset + pool];
++                    readable[i] = row >= 0 && u32(row) < params.k_rows;
++                    if (readable[i]) {
++                        bases[i] = params.offset_k + u32(row) * params.k_row_stride;
++                        any_readable = true;
++                    }
++                }
++            }
++        }
++        for (var j = lane; any_readable && j < 128u; j += width) {
++            let qj = params.offset_q + j;
++            let queries = vec4<f32>(q[qj], q[qj + 128u], q[qj + 256u], q[qj + 384u]);
++            for (var i = 0u; i < pools_per_stripe; i++) {
++                if (readable[i]) {
++                    acc[i] += queries * f32(k[bases[i] + j]);
++                }
++            }
++        }
++        for (var i = 0u; i < pools_per_stripe; i++) {
++            let total = subgroupAdd(acc[i]);
++            let pool = tile * tile_size + slot + i * keys_per_tile;
++            if (lane == 0u && slot < keys_per_tile && pool < params.pools) {
++                let bits = mask_bits[i];
++                if ((bits & 0x7c00u) == 0x7c00u) {
++                    let fraction = bits & 0x03ffu;
++                    dst[params.offset_dst + pool] =
++                        ((bits & 0x8000u) << 16u) | 0x7f800000u |
++                        (fraction << 13u) | select(0u, 0x00400000u, fraction != 0u);
++                } else {
++                    let wb = params.offset_w;
++                    let partial = max(total, vec4<f32>(0.0)) * vec4<f32>(w[wb], w[wb + 1u], w[wb + 2u], w[wb + 3u]);
++                    let score = ((partial.x + partial.y) + partial.z) + partial.w;
++                    dst[params.offset_dst + pool] = bitcast<u32>(score + unpack2x16float(bits).x);
++                }
++            }
++        }
++    }
++}
++#elif defined(QSA_DIRECT_SHORT_BATCH)
+ // Each active subgroup visits the same lanes and accumulates each column in
+ // the same order as the single-token scorer. Only the F16 key load is shared.
+ #ifdef QSA_DIRECT_WIDE_BATCH

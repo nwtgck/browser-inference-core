@@ -77,13 +77,21 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
       ],
     }),
     'ggml-webgpu-add-cast-f16-shaders.hpp': edited({ names: ['add_cast_f16.wgsl'] }),
-    'ggml-webgpu-hc-shaders.hpp': edited({ names: ['hc_pre.wgsl', 'hc_post.wgsl'] }),
+    'ggml-webgpu-hc-shaders.hpp': edited({ names: ['hc_pre.wgsl', 'hc_post.wgsl', 'hc_post_rms_single_token.wgsl'] }),
+    'ggml-webgpu-f32-shared-weight-row-shaders.hpp': edited({ names: ['mul_mat_f32_shared_weight_row.wgsl'] }),
+    'ggml-webgpu-qsa-ranked-shaders.hpp': edited({
+      names: [
+        'lightning_indexer_qsa.wgsl', 'lightning_indexer_qsa_subgroup8.wgsl', 'qsa_radix_topk.wgsl',
+        'top_k_mask_qsa_fill.wgsl', 'top_k_mask_qsa_scatter.wgsl', 'qsa_ranked_dispatch.wgsl',
+      ],
+    }),
     'ggml-webgpu-moe-sum-shaders.hpp': edited({ names: ['moe_expert_sum.wgsl'] }),
+    'ggml-webgpu-shared-expert-tail-shaders.hpp': edited({ names: ['shared_expert_tail.wgsl'] }),
     'ggml-webgpu-scale-unary-shaders.hpp': edited({ names: ['scale_unary.wgsl'] }),
     'ggml-webgpu-rms-scale-shaders.hpp': { 'rms_norm_scale.wgsl': join(patched, shaderBase, 'row_norm.wgsl') },
     'ggml-webgpu-ssm-conv-silu-shaders.hpp': edited({ names: ['ssm_conv_silu.wgsl'] }),
     'ggml-webgpu-ssm-conv-gate-shaders.hpp': edited({ names: ['ssm_conv_gate.wgsl'] }),
-    'ggml-webgpu-short-conv-residual-shaders.hpp': edited({ names: ['short_conv_residual.wgsl', 'short_conv_concat_state.wgsl'] }),
+    'ggml-webgpu-short-conv-residual-shaders.hpp': edited({ names: ['short_conv_residual.wgsl', 'short_conv_concat_state.wgsl', 'ssm_conv_state_silu.wgsl'] }),
     'ggml-webgpu-short-conv-dynamic-shaders.hpp': edited({ names: ['short_conv_dynamic.wgsl'] }),
     'ggml-webgpu-depth-mix-shaders.hpp': edited({ names: ['depth_normalize.wgsl', 'depth_scores.wgsl', 'depth_blend.wgsl', 'depth_blend_staged.wgsl', 'depth_blend_copy.wgsl'] }),
     'ggml-webgpu-l2-clip-shaders.hpp': edited({ names: ['l2_clip.wgsl'] }),
@@ -94,6 +102,9 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
     'ggml-webgpu-q4-geglu-shaders.hpp': edited({ names: ['q4_geglu.wgsl'] }),
     'ggml-webgpu-q4-prefill-geglu-shaders.hpp': edited({ names: ['q4_prefill_geglu.wgsl'] }),
     'ggml-webgpu-mul-mat-id-gather-logical32-shaders.hpp': edited({ names: ['mul_mat_id_gather_logical32.wgsl'] }),
+    'ggml-webgpu-indexed-q4-k-m64-shaders.hpp': edited({
+      names: ['mul_mat_id_q4_k_m64.wgsl', 'mul_mat_id_q5_q6_m64.wgsl', 'mul_mat_id_k64_m64_loop.tmpl'],
+    }),
     'ggml-webgpu-q8-subgroup-shaders.hpp': { ...common, ...edited({ names: ['mul_mat_vec_acc.tmpl', 'q8_subgroup_matvec.wgsl'] }) },
     'ggml-webgpu-iq3s-id-subgroup-shaders.hpp': { ...common, ...edited({ names: ['iq3s_id_subgroup.wgsl'] }), 'mul_mat_vec_acc.tmpl': join(iq3s, shaderBase, 'mul_mat_vec_acc.tmpl') },
     'ggml-webgpu-mul-mat-id-group-shaders.hpp': {
@@ -152,7 +163,10 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   canonical['common_decls.tmpl'] = join(words, shaderBase, 'common_decls.tmpl');
   canonical['flash_attn_decls.tmpl'] = join(source, shaderBase, 'flash_attn_decls.tmpl');
   canonical['flash_attn_tile.wgsl'] = join(source, shaderBase, 'flash_attn_tile.wgsl');
+  canonical['flash_attn_tile_body.tmpl'] = join(source, shaderBase, 'flash_attn_tile_body.tmpl');
   canonical['flash_attn_vec_split.wgsl'] = join(source, shaderBase, 'flash_attn_vec_split.wgsl');
+  canonical['flash_attn_vec_reduce.wgsl'] = join(source, shaderBase, 'flash_attn_vec_reduce.wgsl');
+  canonical['gated_delta_net.wgsl'] = join(source, shaderBase, 'gated_delta_net.wgsl');
   canonical['mul_mat_id_vec.wgsl'] = join(source, shaderBase, 'mul_mat_id_vec.wgsl');
   canonical['mul_mat_vec.wgsl'] = join(source, shaderBase, 'mul_mat_vec.wgsl');
   canonical['mul_mat_reg_tile.wgsl'] = join(source, shaderBase, 'mul_mat_reg_tile.wgsl');
@@ -162,8 +176,35 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   canonical['argsort.wgsl'] = join(source, shaderBase, 'argsort.wgsl');
   canonical['argsort_merge.wgsl'] = join(source, shaderBase, 'argsort_merge.wgsl');
   canonical['row_norm.wgsl'] = join(source, shaderBase, 'row_norm.wgsl');
+  canonical['unary.wgsl'] = join(source, shaderBase, 'unary.wgsl');
+  canonical['log1p_f32.tmpl'] = join(source, shaderBase, 'log1p_f32.tmpl');
   canonical['rms_norm_mul.wgsl'] = join(source, shaderBase, 'rms_norm_mul.wgsl');
   headers['ggml-webgpu-aligned-word-load-shaders.hpp'] = canonical;
+
+  // The same shader can have original, canonical and dedicated copies.
+  // Require each final patched input to be selected from the tree that received it.
+  const selectedInputs = new Set(Object.values(headers).flatMap(files => Object.values(files)));
+  const modifiedInputs = new Map<string, { patch: string, path: string }>();
+  for (const patch of patches) {
+    const patchSource = patch.target === 'word-template' ? words : patch.target === 'iq3s' ? iq3s : source;
+    for (const file of patch.files) {
+      if (!file.path.startsWith(`${shaderBase}/`) || !/\.(?:wgsl|tmpl)$/u.test(file.path)) {
+        continue;
+      }
+      const input = join(patchSource, file.path);
+      if (file.afterSha256 === undefined) {
+        modifiedInputs.delete(input);
+      } else {
+        modifiedInputs.set(input, { patch: patch.file, path: file.path });
+      }
+    }
+  }
+  for (const [input, { patch, path }] of modifiedInputs) {
+    if (!selectedInputs.has(input)) {
+      throw new Error(`Patched WebGPU shader is not selected for embedding: ${path} (${patch})`);
+    }
+  }
+
   const shaders: Record<string, Record<string, FileIdentity>> = {};
   const generator = join(original, shaderBase, 'embed_wgsl.py');
   // Each dedicated header is emitted once by the unmodified upstream generator.
@@ -238,6 +279,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       const patches: PatchReceipt[] = [];
       const selections: PreparationReceipt['selections'] = [];
       let shaders: Record<string, Record<string, FileIdentity>> = {};
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.allocatorUnusedLeaves }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.inklingLoopMix }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.inklingOutputRows }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.gemma4SingleOutputRow }));
@@ -311,15 +353,25 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuExpertStorageRetry }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuContextStorageRetry }));
       }
+      if (gpuProfile) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuProfileLogitsTiming }));
+      }
       if (qsa) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsa }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaHostSelection }));
+        if (webgpu) {
+          patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaRankedPlacement }));
+          patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaDirectIndexerOrder }));
+          patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaStockTiesMaskOnly }));
+        }
       }
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.chat }));
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.plePrefixHash }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.boundedOutputStorage }));
       if (webgpu) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuBoundedOutputStorage }));
       }
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaCompactPool }));
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));
       }

@@ -1,0 +1,378 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -3026,7 +3026,8 @@
+     const size_t src1_misalignment = ggml_webgpu_tensor_misalignment(ctx, src1);
+     const uint32_t offset_src1 = (uint32_t) (src1_misalignment / ggml_type_size(src1->type));
+     shader_lib_ctx.indexed_src1_vec4_aligned =
+-        (src0->type == GGML_TYPE_NVFP4 || src0->type == GGML_TYPE_IQ4_NL || src0->type == GGML_TYPE_Q4_K) &&
++        (src0->type == GGML_TYPE_NVFP4 || src0->type == GGML_TYPE_IQ4_NL ||
++         src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q5_K || src0->type == GGML_TYPE_Q6_K) &&
+         src1->type == GGML_TYPE_F32 &&
+         src1->nb[0] == sizeof(float) && src1_misalignment % (4 * sizeof(float)) == 0 &&
+         ggml_webgpu_mul_mat_vec4_aligned(src1, offset_src1);
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -5099,10 +5099,14 @@
+         const bool aligned_activations = context.indexed_src1_vec4_aligned && key.src1_type == GGML_TYPE_F32;
+         // Count the uniform column word as a 16-byte workgroup allocation.
+         static_assert(grouped_threads == 64 && wide_rows == 64 && cols == 32);
+-        constexpr uint32_t transposed_q4_k_shared = sizeof(ggml_fp16_t) * wide_tile_k * (wide_rows + cols) +
+-                                                   2 * sizeof(uint32_t) * cols + 16u;
+-        const bool transposed_q4_k = paired_q4_k_shape && key.n_experts == 256 && tokens >= 61 && tokens <= 128 &&
+-            key.tile_k == wide_tile_k && !key.f32_accumulator && !key.extra_weight_bindings && aligned_activations &&
++        constexpr uint32_t transposed_k_shared = sizeof(ggml_fp16_t) * wide_tile_k * (wide_rows + cols) +
++                                                 2 * sizeof(uint32_t) * cols + 16u;
++        const bool transposed_q4_shape = paired_q4_k_shape && key.n_experts == 256 && tokens >= 61 && tokens <= 128 &&
++                                         key.tile_k == wide_tile_k && !key.extra_weight_bindings;
++        const bool transposed_q5_q6_shape = (key.src0_type == GGML_TYPE_Q5_K || key.src0_type == GGML_TYPE_Q6_K) &&
++            k == 512 && m == 2048 && key.n_experts == 256 && tokens == 128 && key.extra_weight_bindings <= 1;
++        const bool transposed = (transposed_q4_shape || transposed_q5_q6_shape) &&
++            !key.f32_accumulator && aligned_activations &&
+             context.indexed_src0_aligned && !context.src0->view_src && !context.src0->view_offs &&
+             context.src0->ne[3] == 1 && ggml_is_contiguous(context.src0) &&
+             context.src1->ne[0] == k && context.src1->ne[1] == (k == 2048 ? 1 : 8) &&
+@@ -5113,11 +5117,12 @@
+             context.dst->type == GGML_TYPE_F32 && context.dst->ne[0] == m && context.dst->ne[1] == 8 &&
+             context.dst->ne[3] == 1 && ggml_is_contiguous(context.dst) && !ggml_get_src_scale(context.dst, 1) &&
+             ggml_prec_get_acc(context.dst) == GGML_PREC_UNDEFINED && ggml_prec_get_src(context.dst, 1) == GGML_PREC_UNDEFINED &&
+-            context.max_wg_size >= grouped_threads && context.wg_mem_limit_bytes >= transposed_q4_k_shared;
+-        if (transposed_q4_k) {
++            context.max_wg_size >= grouped_threads && context.wg_mem_limit_bytes >= transposed_k_shared;
++        if (transposed) {
++            key.tile_k = wide_tile_k;
+             key.tile_m = wide_tile_m;
+         }
+-        key.activation_vec4 = transposed_q4_k ||
++        key.activation_vec4 = transposed ||
+             (eligible_type && aligned_activations && !key.vectorized && key.tile_m == double_row_tile_m &&
+              key.tile_k % 4u == 0 && k % key.tile_k == 0 && m % output_rows == 0);
+ 
+@@ -5347,11 +5352,17 @@
+             defines.push_back("BICORE_INDEXED_Q4_0_PAIRED_K64");
+             variant += "_pairs";
+         }
+-        if (transposed_q4_k) {
+-            variant = "mul_mat_id_q4_K_f32_tk64_m64_transposed";
+-        }
+-        auto processed = transposed_q4_k ? std::string(wgsl_mul_mat_id_q4_k_m64)
+-                                         : preprocessor.preprocess(wgsl_mul_mat_id_group, defines);
++        if (transposed) {
++            variant = std::string("mul_mat_id_") + src0_name + "_f32_tk64_m64_transposed";
++            if (key.extra_weight_bindings) {
++                variant += "_split_weights";
++            }
++        }
++        if (transposed && transposed_q5_q6_shape && key.src0_type == GGML_TYPE_Q5_K) {
++            defines.push_back("Q5_K");
++        }
++        auto processed = transposed && transposed_q4_shape ? std::string(wgsl_mul_mat_id_q4_k_m64) :
++            preprocessor.preprocess(transposed ? wgsl_mul_mat_id_q5_q6_m64 : wgsl_mul_mat_id_group, defines);
+ 
+         auto decisions       = std::make_shared<ggml_webgpu_mul_mat_shader_decisions>();
+         decisions->tile_k    = tile_k;
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_q4_k_m64.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_q4_k_m64.wgsl
+@@ -93,70 +93,4 @@
+     }
+ }
+ 
+-fn accumulate_columns(weight: vec4<f16>, x0: vec4<f16>, x1: vec4<f16>, x2: vec4<f16>, x3: vec4<f16>,
+-                      prior: vec4<f16>) -> vec4<f16> {
+-    var sum = prior;
+-    sum += weight.x * vec4<f16>(x0.x, x1.x, x2.x, x3.x);
+-    sum += weight.y * vec4<f16>(x0.y, x1.y, x2.y, x3.y);
+-    sum += weight.z * vec4<f16>(x0.z, x1.z, x2.z, x3.z);
+-    sum += weight.w * vec4<f16>(x0.w, x1.w, x2.w, x3.w);
+-    return sum;
+-}
+-
+-fn tiled(thread: u32, row_base: u32, bank: u32, columns: u32) {
+-    let local_row = thread % 8u;
+-    let first_column = 4u * (thread / 8u);
+-    var sums: array<vec4<f16>, ROWS / 8u>;
+-    for (var k_base = 0u; k_base < params.k; k_base += PANEL) {
+-        stage_tiles(thread, row_base, bank, columns, k_base);
+-        workgroupBarrier();
+-        if (first_column < columns) {
+-            for (var packet = 0u; packet < PANEL_PACKETS; packet++) {
+-                let x0 = activations[first_column * PANEL_PACKETS + packet];
+-                let x1 = activations[(first_column + 1u) * PANEL_PACKETS + packet];
+-                let x2 = activations[(first_column + 2u) * PANEL_PACKETS + packet];
+-                let x3 = activations[(first_column + 3u) * PANEL_PACKETS + packet];
+-                for (var i = 0u; i < ROWS / 8u; i++) {
+-                    let weight = weights[packet * ROWS + i * 8u + local_row];
+-                    sums[i] = accumulate_columns(weight, x0, x1, x2, x3, sums[i]);
+-                }
+-            }
+-        }
+-        workgroupBarrier();
+-    }
+-    for (var column = 0u; column < min(4u, columns - min(columns, first_column)); column++) {
+-        let base = output_offsets[first_column + column] + row_base + local_row;
+-        for (var i = 0u; i < ROWS / 8u; i++) {
+-            dst[base + i * 8u] = f32(sums[i][column]);
+-        }
+-    }
+-}
+-
+-
+-@compute @workgroup_size(THREADS)
+-fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
+-        @builtin(local_invocation_index) thread: u32) {
+-    let row_groups = params.m / ROWS;
+-    let linear = group.y * groups.x + group.x;
+-    let tile = linear / row_groups;
+-    let row_base = (linear % row_groups) * ROWS;
+-    let live = tile < ids_tiles[0];
+-    if (thread == 0u) {
+-        column_count = select(0u, ids_tiles[3u + 3u * tile], live);
+-    }
+-    let columns = workgroupUniformLoad(&column_count);
+-    if (columns == 0u) {
+-        return;
+-    }
+-    let expert = ids_tiles[1u + 3u * tile];
+-    let first_slot = ids_tiles[2u + 3u * tile];
+-    if (thread < columns) {
+-        let slot = ids_slot_pos[first_slot + thread];
+-        input_offsets[thread] = params.offset_src1 + (slot / params.n_expert_used) * params.stride_12 +
+-            ((slot % params.n_expert_used) % params.b_ne1) * params.stride_11;
+-        output_offsets[thread] = params.offset_dst + slot * params.m;
+-    }
+-    workgroupBarrier();
+-    let bank = params.offset_src0 + expert * params.stride_02;
+-    tiled(thread, row_base, bank, columns);
+-}
++#include "mul_mat_id_k64_m64_loop.tmpl"
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_q5_q6_m64.wgsl
+@@ -0,0 +1,159 @@
++enable f16;
++struct MulMatIdParams {
++    offset_src0: u32,
++    offset_src1: u32,
++    offset_dst: u32,
++
++    k: u32,
++    m: u32,
++    n_expert: u32,
++    n_expert_used: u32,
++    n_tokens: u32,
++    b_ne1: u32,
++
++    stride_01: u32,
++    stride_11: u32,
++    stride_02: u32,
++    stride_12: u32,
++#ifdef BICORE_INDEXED_SPLIT_WEIGHTS
++    split_word: u32,
++#endif
++};
++
++@group(0) @binding(0) var<storage, read_write> src0: array<u32>; // [cols, rows, n_expert]
++@group(0) @binding(1) var<storage, read_write> src1: array<vec4<f32>>; // [cols / 4, b_ne1, n_tokens]
++@group(0) @binding(2) var<storage, read_write> dst: array<f32>;   // [rows, n_expert_used, n_tokens]
++
++@group(0) @binding(3) var<storage, read_write> ids_slot_pos: array<u32>; // [n_expert_used * n_tokens]
++@group(0) @binding(4) var<storage, read_write> ids_tiles: array<u32>; // [n_tiles, (expert, first slot, n slots) * n_tiles]
++
++#ifdef BICORE_INDEXED_SPLIT_WEIGHTS
++@group(0) @binding(5) var<storage, read_write> src0_high: array<u32>;
++@group(0) @binding(6) var<uniform> params: MulMatIdParams;
++#else
++@group(0) @binding(5) var<uniform> params: MulMatIdParams;
++#endif
++
++
++fn word_at(index: u32) -> u32 {
++#ifdef BICORE_INDEXED_SPLIT_WEIGHTS
++    if (index < params.split_word) {
++        return src0[index];
++    }
++    return src0_high[index - params.split_word];
++#else
++    return src0[index];
++#endif
++}
++// Reuse the M64 transposed indexed tile and its original half sum.
++const ROWS = 64u;
++const THREADS = 64u;
++const PANEL = 64u;
++const PANEL_PACKETS = PANEL / 4u;
++const K_BLOCK = 256u;
++
++var<workgroup> column_count: u32;
++var<workgroup> input_offsets: array<u32, 32u>;
++var<workgroup> output_offsets: array<u32, 32u>;
++var<workgroup> weights: array<vec4<f16>, ROWS * PANEL_PACKETS>;
++var<workgroup> activations: array<vec4<f16>, 32u * PANEL_PACKETS>;
++
++fn decode_scale_min(header: vec3<u32>, subblock: u32) -> vec2<f32> {
++    let shift = 8u * (subblock & 3u);
++    let low = header.xy >> vec2<u32>(shift);
++    var raw = low & vec2<u32>(63u);
++    if (subblock >= 4u) {
++        let upper = header.z >> shift;
++        raw = ((low >> vec2<u32>(6u)) & vec2<u32>(3u)) * 16u + vec2<u32>(upper & 15u, (upper >> 4u) & 15u);
++    }
++    return vec2<f32>(raw);
++}
++
++struct K64Packets {
++    first: vec4<f16>,
++    second: vec4<f16>,
++}
++
++const BYTE_SHIFTS = vec4<u32>(0u, 8u, 16u, 24u);
++
++fn fields(word: u32, shift: u32, mask: u32) -> vec4<u32> {
++    return (vec4<u32>(word >> shift) >> BYTE_SHIFTS) & vec4<u32>(mask);
++}
++
++#ifdef Q5_K
++fn q5_packet(low: u32, high: u32, phase: u32, scale_min: vec2<f32>) -> vec4<f16> {
++    let q = fields(low, 4u * (phase & 1u), 15u) | (fields(high, phase, 1u) << vec4<u32>(4u));
++    return vec4<f16>(vec4<f32>(q) * scale_min.x - vec4<f32>(scale_min.y));
++}
++
++fn load_k64_packets(block: u32, panel: u32, packet: u32) -> K64Packets {
++    let base = block * 44u;
++    let dm = unpack2x16float(word_at(base));
++    let header = vec3<u32>(word_at(base + 1u), word_at(base + 2u), word_at(base + 3u));
++    let low = word_at(base + 12u + 8u * panel + packet);
++    let high = word_at(base + 4u + packet);
++    let phase = 2u * panel;
++    return K64Packets(q5_packet(low, high, phase, dm * decode_scale_min(header, phase)),
++                      q5_packet(low, high, phase + 1u, dm * decode_scale_min(header, phase + 1u)));
++}
++#else
++fn load_q6_word(byte_offset: u32) -> u32 {
++    let index = byte_offset / 4u;
++    let low = word_at(index);
++    // All packet offsets are four-byte aligned within the 210-byte block.
++    if ((byte_offset & 2u) == 0u) {
++        return low;
++    }
++    return (low >> 16u) | (word_at(index + 1u) << 16u);
++}
++
++fn signed_scale(byte_offset: u32) -> f32 {
++    let word = word_at(byte_offset / 4u);
++    let byte = (word >> (8u * (byte_offset & 3u))) & 255u;
++    return f32(bitcast<i32>(byte << 24u) >> 24u);
++}
++
++fn q6_packet(low: u32, high: u32, phase: u32, d: f32, scale: f32) -> vec4<f16> {
++    let q = fields(low, (phase / 2u) * 4u, 15u) |
++            (fields(high, 2u * phase, 3u) << vec4<u32>(4u));
++    return vec4<f16>(d * (vec4<f32>(q) - vec4<f32>(32.0)) * scale);
++}
++
++fn load_k64_packets(block: u32, panel: u32, packet: u32) -> K64Packets {
++    let base = block * 210u;
++    let chunk = panel / 2u;
++    let phase = 2u * (panel & 1u);
++    let low_offset = base + 64u * chunk + 4u * packet;
++    let high = load_q6_word(base + 128u + 32u * chunk + 4u * packet);
++    let scale = base + 192u + 4u * panel + packet / 4u;
++    let d_pair = unpack2x16float(word_at((base + 208u) / 4u));
++    let d = select(d_pair.x, d_pair.y, (base & 2u) != 0u);
++    return K64Packets(q6_packet(load_q6_word(low_offset), high, phase, d, signed_scale(scale)),
++                      q6_packet(load_q6_word(low_offset + 32u), high, phase + 1u, d, signed_scale(scale + 2u)));
++}
++#endif
++
++fn stage_tiles(thread: u32, row_base: u32, bank: u32, columns: u32, k_base: u32) {
++    let block = k_base / K_BLOCK;
++    let pair = k_base % K_BLOCK / PANEL;
++    for (var i = thread; i < ROWS * 8u; i += THREADS) {
++        let row = i / 8u;
++        let packet = i % 8u;
++        let block_offset = bank + (row_base + row) * params.stride_01 + block;
++        let decoded = load_k64_packets(block_offset, pair, packet);
++        weights[packet * ROWS + row] = decoded.first;
++        weights[(packet + 8u) * ROWS + row] = decoded.second;
++    }
++    let rounded_columns = (columns + 3u) & ~3u;
++    for (var i = thread; i < rounded_columns * PANEL_PACKETS; i += THREADS) {
++        let column = i / PANEL_PACKETS;
++        let packet = i % PANEL_PACKETS;
++        var x = vec4<f16>(0.0h);
++        if (column < columns) {
++            x = vec4<f16>(src1[(input_offsets[column] + k_base) / 4u + packet]);
++        }
++        activations[column * PANEL_PACKETS + packet] = x;
++    }
++}
++
++#include "mul_mat_id_k64_m64_loop.tmpl"
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_k64_m64_loop.tmpl
+@@ -0,0 +1,67 @@
++fn accumulate_columns(weight: vec4<f16>, x0: vec4<f16>, x1: vec4<f16>, x2: vec4<f16>, x3: vec4<f16>,
++                      prior: vec4<f16>) -> vec4<f16> {
++    var sum = prior;
++    sum += weight.x * vec4<f16>(x0.x, x1.x, x2.x, x3.x);
++    sum += weight.y * vec4<f16>(x0.y, x1.y, x2.y, x3.y);
++    sum += weight.z * vec4<f16>(x0.z, x1.z, x2.z, x3.z);
++    sum += weight.w * vec4<f16>(x0.w, x1.w, x2.w, x3.w);
++    return sum;
++}
++
++fn tiled(thread: u32, row_base: u32, bank: u32, columns: u32) {
++    let local_row = thread % 8u;
++    let first_column = 4u * (thread / 8u);
++    var sums: array<vec4<f16>, ROWS / 8u>;
++    for (var k_base = 0u; k_base < params.k; k_base += PANEL) {
++        stage_tiles(thread, row_base, bank, columns, k_base);
++        workgroupBarrier();
++        if (first_column < columns) {
++            for (var packet = 0u; packet < PANEL_PACKETS; packet++) {
++                let x0 = activations[first_column * PANEL_PACKETS + packet];
++                let x1 = activations[(first_column + 1u) * PANEL_PACKETS + packet];
++                let x2 = activations[(first_column + 2u) * PANEL_PACKETS + packet];
++                let x3 = activations[(first_column + 3u) * PANEL_PACKETS + packet];
++                for (var i = 0u; i < ROWS / 8u; i++) {
++                    let weight = weights[packet * ROWS + i * 8u + local_row];
++                    sums[i] = accumulate_columns(weight, x0, x1, x2, x3, sums[i]);
++                }
++            }
++        }
++        workgroupBarrier();
++    }
++    for (var column = 0u; column < min(4u, columns - min(columns, first_column)); column++) {
++        let base = output_offsets[first_column + column] + row_base + local_row;
++        for (var i = 0u; i < ROWS / 8u; i++) {
++            dst[base + i * 8u] = f32(sums[i][column]);
++        }
++    }
++}
++
++
++@compute @workgroup_size(THREADS)
++fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
++        @builtin(local_invocation_index) thread: u32) {
++    let row_groups = params.m / ROWS;
++    let linear = group.y * groups.x + group.x;
++    let tile = linear / row_groups;
++    let row_base = (linear % row_groups) * ROWS;
++    let live = tile < ids_tiles[0];
++    if (thread == 0u) {
++        column_count = select(0u, ids_tiles[3u + 3u * tile], live);
++    }
++    let columns = workgroupUniformLoad(&column_count);
++    if (columns == 0u) {
++        return;
++    }
++    let expert = ids_tiles[1u + 3u * tile];
++    let first_slot = ids_tiles[2u + 3u * tile];
++    if (thread < columns) {
++        let slot = ids_slot_pos[first_slot + thread];
++        input_offsets[thread] = params.offset_src1 + (slot / params.n_expert_used) * params.stride_12 +
++            ((slot % params.n_expert_used) % params.b_ne1) * params.stride_11;
++        output_offsets[thread] = params.offset_dst + slot * params.m;
++    }
++    workgroupBarrier();
++    let bank = params.offset_src0 + expert * params.stride_02;
++    tiled(thread, row_base, bank, columns);
++}

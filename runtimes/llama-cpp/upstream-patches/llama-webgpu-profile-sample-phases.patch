@@ -1,0 +1,152 @@
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -12,6 +12,7 @@
+ #include <algorithm>
+ #include <cassert>
+ #include <cfloat>
++#include <cstdio>
+ #include <chrono>
+ #include <cmath>
+ #include <cstdlib>
+@@ -902,9 +903,60 @@
+ static llama_token llama_sampler_try_raw_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab);
+ static llama_token llama_sampler_try_grammar_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab);
+ 
++namespace {
++
++struct sample_phase_record {
++    int64_t sync_us = 0;
++    int64_t prepare_us = 0;
++    int64_t apply_us = 0;
++    int64_t accept_us = 0;
++    int64_t grammar_apply_us = 0;
++    int64_t grammar_accept_us = 0;
++    unsigned grammar_calls = 0;
++
++    void report(const char * route) const {
++        std::fprintf(stderr,
++            "\nwebgpu_phase_v1 sample route=%s sync_us=%lld prepare_us=%lld apply_us=%lld accept_us=%lld "
++            "grammar_apply_us=%lld grammar_accept_us=%lld grammar_calls=%u\n",
++            route, static_cast<long long>(sync_us), static_cast<long long>(prepare_us), static_cast<long long>(apply_us),
++            static_cast<long long>(accept_us), static_cast<long long>(grammar_apply_us),
++            static_cast<long long>(grammar_accept_us), grammar_calls);
++    }
++};
++
++// Measurements live within an ordinary sample call, including its nested
++// grammar and chain calls. Restore the previous observer on every exit.
++thread_local sample_phase_record * active_sample_phases = nullptr;
++
++struct sample_phase_scope {
++    sample_phase_record * const previous;
++    explicit sample_phase_scope(sample_phase_record & record) : previous(active_sample_phases) {
++        active_sample_phases = &record;
++    }
++    ~sample_phase_scope() {
++        active_sample_phases = previous;
++    }
++};
++
++} // namespace
++
+ llama_token llama_sampler_sample(struct llama_sampler * smpl, struct llama_context * ctx, int32_t idx) {
++    sample_phase_record phases;
++    sample_phase_scope scope(phases);
+     // Settle all backends and evaluation metrics once before reading host outputs.
+-    ctx->synchronize();
++    {
++        time_meas timing(phases.sync_us);
++        ctx->synchronize();
++    }
++    const int64_t prepare_started = ggml_time_us();
++    const auto accept_and_report = [&](llama_token token, const char * route) {
++        {
++            time_meas timing(phases.accept_us);
++            llama_sampler_accept(smpl, token);
++        }
++        phases.report(route);
++        return token;
++    };
+ 
+     const llama_token   sampled_token  = ctx->get_sampled_token_ith     (idx);
+     const float *       sampled_probs  = ctx->get_sampled_probs_ith     (idx);
+@@ -914,8 +966,8 @@
+     // If a backend sampler has already sampled a token, return it.
+     if (sampled_token != LLAMA_TOKEN_NULL) {
+         LLAMA_LOG_DEBUG("%s: Backend sampler selected token for idx %d. Skipping CPU samplers\n", __func__, idx);
+-        llama_sampler_accept(smpl, sampled_token);
+-        return sampled_token;
++        phases.prepare_us = ggml_time_us() - prepare_started;
++        return accept_and_report(sampled_token, "backend");
+     }
+ 
+     const llama_model * model = llama_get_model(ctx);
+@@ -951,13 +1003,15 @@
+     } else {
+         const auto * logits = ctx->get_logits_ith(idx);
+         GGML_ASSERT(logits != nullptr);
+-        llama_token greedy_token = llama_sampler_try_raw_greedy(smpl, logits, n_vocab);
+-        if (greedy_token == LLAMA_TOKEN_NULL) {
+-            greedy_token = llama_sampler_try_grammar_greedy(smpl, logits, n_vocab);
+-        }
++        const llama_token greedy_token = llama_sampler_try_raw_greedy(smpl, logits, n_vocab);
+         if (greedy_token != LLAMA_TOKEN_NULL) {
+-            llama_sampler_accept(smpl, greedy_token);
+-            return greedy_token;
++            phases.prepare_us = ggml_time_us() - prepare_started;
++            return accept_and_report(greedy_token, "raw");
++        }
++        const llama_token grammar_token = llama_sampler_try_grammar_greedy(smpl, logits, n_vocab);
++        if (grammar_token != LLAMA_TOKEN_NULL) {
++            phases.prepare_us = ggml_time_us() - prepare_started;
++            return accept_and_report(grammar_token, "grammar");
+         }
+         cur.resize(n_vocab);
+         for (llama_token token_id = 0; token_id < n_vocab; token_id++) {
+@@ -972,15 +1026,14 @@
+         /* .sorted     = */ false,
+     };
+ 
+-    llama_sampler_apply(smpl, &cur_p);
++    phases.prepare_us = ggml_time_us() - prepare_started;
++    {
++        time_meas timing(phases.apply_us);
++        llama_sampler_apply(smpl, &cur_p);
++    }
+ 
+     GGML_ASSERT(cur_p.selected >= 0 && cur_p.selected < (int32_t) cur_p.size);
+-
+-    auto token = cur_p.data[cur_p.selected].id;
+-
+-    llama_sampler_accept(smpl, token);
+-
+-    return token;
++    return accept_and_report(cur_p.data[cur_p.selected].id, "full");
+ }
+ 
+ 
+@@ -2762,6 +2815,11 @@
+ static void llama_sampler_grammar_accept_impl(struct llama_sampler * smpl, llama_token token) {
+     auto * ctx = (llama_sampler_grammar *) smpl->ctx;
+     if (ctx->grammar) {
++        if (auto * phases = active_sample_phases) {
++            time_meas timing(phases->grammar_accept_us);
++            llama_grammar_accept_impl(*ctx->grammar, token);
++            return;
++        }
+         llama_grammar_accept_impl(*ctx->grammar, token);
+     }
+ }
+@@ -2769,6 +2827,12 @@
+ static void llama_sampler_grammar_apply(struct llama_sampler * smpl, llama_token_data_array * cur_p) {
+     auto * ctx = (llama_sampler_grammar *) smpl->ctx;
+     if (ctx->grammar) {
++        if (auto * phases = active_sample_phases) {
++            ++phases->grammar_calls;
++            time_meas timing(phases->grammar_apply_us);
++            llama_grammar_apply_impl(*ctx->grammar, cur_p);
++            return;
++        }
+         llama_grammar_apply_impl(*ctx->grammar, cur_p);
+     }
+ }

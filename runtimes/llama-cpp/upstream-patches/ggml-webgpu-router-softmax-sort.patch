@@ -1,0 +1,253 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+index b917781..c6ad153 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -3057,17 +3057,22 @@
+         return pipeline;
+     }
+ 
+-    webgpu_pipeline get_router_sort_pipeline(uint32_t network_size, bool inplace, bool & created) {
++    webgpu_pipeline get_router_sort_pipeline(uint32_t network_size, bool inplace, bool & created, bool softmax = false) {
+         created = false;
+         require_healthy_device();
+         if (!optional_router_sort) {
+             optional_router_sort = std::make_unique<router_sort_cache_type>(
+                 optional_device->control, optional_device->generation);
+         }
+-        const uint32_t key = network_size * 2u + uint32_t(inplace);
++        const uint32_t key = network_size * 4u + 2u * uint32_t(inplace) + uint32_t(softmax);
+         try {
+             return optional_router_sort->select(key, true, [&] {
+                 created = true;
++                if (softmax) {
++                    const auto code = preprocessor.preprocess(wgsl_argsort,
++                        {"ORDER=1", "WG_SIZE=256", "NETWORK_SIZE=1024", "ARGSORT_CACHE_SCORES", "BICORE_ROUTER_SOFTMAX"});
++                    return create_scoped_pipeline(code, "router_softmax_sort_inplace");
++                }
+                 std::vector<std::string> defines{"ORDER=1", "WG_SIZE=128", "BICORE_ROUTER_SORT"};
+                 if (network_size != 128) {
+                     // Retain the live comparisons from the compact stock argsort.
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+index ed3c746..eef3db9 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7030,6 +7030,7 @@
+ }
+ } // namespace webgpu_score_blend
+ #include "ggml-webgpu-router-sort.hpp"
++#include "ggml-webgpu-router-softmax-sort.hpp"
+ 
+ #include "ggml-webgpu-qsa-radix-topk.hpp"
+ 
+@@ -7089,6 +7090,11 @@
+     } else if (node->op == GGML_OP_GET_ROWS) {
+         if (auto fused = webgpu_qsa_ranked::encode_direct_indexer(ctx, *cgraph, node_idx, fusion_views,
+                                                                num_encoded_ops, created)) {
++            return fused;
++        }
++    } else if (node->op == GGML_OP_SOFT_MAX && node->ne[0] == webgpu_router_softmax_sort::experts) {
++        if (auto fused = webgpu_router_softmax_sort::encode(ctx, *cgraph, node_idx, fusion_views,
++                                                            num_encoded_ops, created)) {
+             return fused;
+         }
+     } else if (node->op == GGML_OP_UNARY && ggml_get_unary_op(node) == GGML_UNARY_OP_SIGMOID) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-router-softmax-sort.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-router-softmax-sort.hpp
+new file mode 100644
+index 0000000..42230e7
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-router-softmax-sort.hpp
+@@ -0,0 +1,109 @@
++#pragma once
++
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++
++namespace webgpu_router_softmax_sort {
++
++using namespace webgpu_checked_tensor_binding;
++
++constexpr uint32_t experts = 256;
++constexpr uint32_t stock_width = 1024;
++
++struct dispatch_plan {
++    binding probability, sorted;
++    int nodes;
++};
++
++static std::optional<dispatch_plan> plan(webgpu_context & ctx, const ggml_cgraph & graph, int index) {
++    if (index < 0 || index >= graph.n_nodes || graph.n_nodes - index < 2) {
++        return {};
++    }
++    const auto * probability = graph.nodes[index];
++    const auto * logits = probability->src[0];
++    if (probability->op != GGML_OP_SOFT_MAX || (probability->flags & GGML_TENSOR_FLAG_COMPUTE) == 0 ||
++        probability->src[1] || probability->src[2] ||
++        ggml_get_op_params_f32(probability, 0) != 1.0f || ggml_get_op_params_f32(probability, 1) != 0.0f ||
++        !shape(logits, GGML_TYPE_F32, experts, 1) || !shape(probability, GGML_TYPE_F32, experts, 1) ||
++        !ggml_webgpu_tensor_equal(logits, probability)) {
++        return {};
++    }
++
++    int sort_index = index + 1;
++    const auto * next = graph.nodes[sort_index];
++    // The routing-weight branch can visit its [1, experts] view before argsort.
++    const auto * root = probability->view_src ? probability->view_src : probability;
++    if (next->op == GGML_OP_RESHAPE && next->src[0] == probability && next->view_src == root &&
++        next->view_offs == probability->view_offs && ggml_webgpu_tensor_equal(next, probability) &&
++        shape(next, GGML_TYPE_F32, 1, experts)) {
++        ++sort_index;
++    }
++    if (sort_index == graph.n_nodes) {
++        return {};
++    }
++    const auto * sorted = graph.nodes[sort_index];
++    if (sorted->op != GGML_OP_ARGSORT || sorted->src[0] != probability ||
++        ggml_get_op_params_i32(sorted, 0) != GGML_SORT_ORDER_DESC || sorted->view_src ||
++        !shape(sorted, GGML_TYPE_I32, experts, 1) || (sorted->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
++        return {};
++    }
++
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    const auto geometry = ggml_webgpu_argsort_workgroups(
++        experts, ggml_webgpu_argsort_max_workgroup_size(limits), limits.maxComputeWorkgroupStorageSize);
++    // A 1024-wide stock network already requires 4 KiB of shared memory.
++    if (limits.maxComputeInvocationsPerWorkgroup != stock_width || geometry.workgroup_size != experts ||
++        geometry.network_size != stock_width ||
++        limits.maxStorageBuffersPerShaderStage < 2 || limits.maxBindingsPerBindGroup < 3 ||
++        limits.maxUniformBuffersPerShaderStage < 1 || limits.maxComputeWorkgroupsPerDimension < 1 ||
++        ctx->param_arena.slot_size < 80 || ctx->param_arena.slot_size > limits.maxUniformBufferBindingSize) {
++        return {};
++    }
++
++    std::array<buffer_facts, 2> facts{};
++    dispatch_plan result{{}, {}, sort_index - index + 1};
++    binding input;
++    if (!get_binding(ctx, logits, facts, input) || !get_binding(ctx, probability, facts, result.probability) ||
++        !get_binding(ctx, sorted, facts, result.sorted) || input.buffer.Get() != result.probability.buffer.Get() ||
++        input.offset != result.probability.offset || input.size != result.probability.size ||
++        input.element_offset != result.probability.element_offset || bindings_overlap(input, result.sorted)) {
++        return {};
++    }
++    // No intermediate payload is elided: both live outputs keep their ranges.
++    return result;
++}
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                               webgpu_fusion_view_sources & views, int & consumed, bool & created) {
++    auto result = plan(ctx, graph, index);
++    if (!result) {
++        return {};
++    }
++    const auto pipeline = ctx->shader_lib->get_router_sort_pipeline(stock_width, true, created, /* softmax */ true);
++    if (created) {
++        views.invalidate();
++    }
++    if (!pipeline.pipeline) {
++        return {};
++    }
++    if (created) {
++        result = plan(ctx, graph, index);
++        if (!result) {
++            return {};
++        }
++    }
++
++    const auto & p = result->probability;
++    const auto & y = result->sorted;
++    const std::array<uint32_t, 17> params{
++        p.element_offset, y.element_offset, experts, experts, experts, experts, experts, experts,
++        experts, 1, 1, experts, experts, 1, 1, ggml_webgpu_u32_from_f32(1.0f), ggml_webgpu_u32_from_f32(0.0f),
++    };
++    const std::array entries{
++        ggml_webgpu_make_bind_group_entry(0, p.buffer, p.offset, p.size),
++        ggml_webgpu_make_bind_group_entry(1, y.buffer, y.offset, y.size),
++    };
++    consumed = result->nodes;
++    return ggml_backend_webgpu_build(ctx, pipeline, params, entries, 1);
++}
++
++} // namespace webgpu_router_softmax_sort
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl
+index 8e49703..83fe792 100644
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl
+@@ -44,6 +44,10 @@
+     , offset_bias: u32
+     , offset_probability: u32
+ #endif
++#ifdef BICORE_ROUTER_SOFTMAX
++    , softmax_scale: f32
++    , softmax_zero: f32
++#endif
+ };
+ 
+ #ifdef BICORE_ROUTER_SORT
+@@ -69,6 +73,40 @@
+ #ifdef ARGSORT_TRIM_PADDING
+ var<workgroup> has_nan: atomic<u32>;
+ var<workgroup> network_end: u32;
++#endif
++
++#ifdef BICORE_ROUTER_SOFTMAX
++var<workgroup> softmax_reduce: array<f32, WG_SIZE>;
++
++fn router_exp(value: f32, lane: u32) -> f32 {
++    // Stock SOFT_MAX uses 1024 lanes with 256 logits. Reproduce its first
++    // two tree stages against inactive lane values, then the live tree.
++    var lane_max = max(-1e30, value);
++    lane_max = max(lane_max, -1e30);
++    lane_max = max(lane_max, -1e30);
++    softmax_reduce[lane] = lane_max;
++    workgroupBarrier();
++    for (var offset = 128u; offset > 0u; offset >>= 1u) {
++        if (lane < offset) {
++            softmax_reduce[lane] = max(softmax_reduce[lane], softmax_reduce[lane + offset]);
++        }
++        workgroupBarrier();
++    }
++    let row_max = softmax_reduce[0];
++    workgroupBarrier();
++
++    let ex = exp(value - row_max);
++    let lane_sum = ((0.0 + ex) + 0.0) + 0.0;
++    softmax_reduce[lane] = lane_sum;
++    workgroupBarrier();
++    for (var offset = 128u; offset > 0u; offset >>= 1u) {
++        if (lane < offset) {
++            softmax_reduce[lane] += softmax_reduce[lane + offset];
++        }
++        workgroupBarrier();
++    }
++    return ex;
++}
+ #endif
+ 
+ #if ORDER == 0
+@@ -102,7 +140,18 @@
+ 
+     let tile_base = tile * WG_SIZE;
+     let idx = tile_base + lid.x;
+-#if defined(ARGSORT_TRIM_PADDING)
++#if defined(BICORE_ROUTER_SOFTMAX)
++    let value = src[row_base + idx] * params.softmax_scale + params.softmax_zero;
++    let ex = router_exp(value, lid.x);
++    let row_sum = workgroupUniformLoad(&softmax_reduce[0]);
++    let sum_bits = bitcast<u32>(row_sum);
++    // With a finite sum >= 1, all exponentials and normalized scores are
++    // finite. The descending tile needs no padded compare stages after 256.
++    let last_stage = select(u32(NETWORK_SIZE), u32(WG_SIZE), sum_bits >= 0x3f800000u && sum_bits <= 0x7f7fffffu);
++    let score = ex * (1.0 / row_sum);
++    src[row_base + idx] = score;
++    entries[lid.x] = vec2<u32>(bitcast<u32>(score), idx);
++#elif defined(ARGSORT_TRIM_PADDING)
+     let score_bits = src[row_base + idx];
+     entries[lid.x] = vec2<u32>(score_bits, idx);
+     // Classify the stored bits before interpreting them as a float.
+@@ -138,7 +187,7 @@
+ #endif
+     var k = 2u;
+ #ifdef NETWORK_SIZE
+-#ifdef ARGSORT_TRIM_PADDING
++#if defined(ARGSORT_TRIM_PADDING) || defined(BICORE_ROUTER_SOFTMAX)
+     while (k <= last_stage) {
+ #else
+     while (k <= NETWORK_SIZE) {

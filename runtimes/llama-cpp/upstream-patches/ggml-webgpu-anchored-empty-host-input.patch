@@ -1,0 +1,93 @@
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -2210,9 +2210,13 @@
+     const auto snapshot = sched->host_input_snapshot[split_backend_id];
+     const bool first_input_copied = input != split->inputs[0] &&
+         sched->hv_tensor_requires_copy[hash_id(split->inputs[0])];
+-    if ((first_input_copied || (destination_waited && *destination_waited)) && snapshot && sched->n_copies == 1 &&
+-        sched->events[split_backend_id][sched->cur_copy] == NULL &&
+-        !ggml_backend_sched_is_host_weight(input) && snapshot(input_backend, split_backend, input, input_cpy)) {
++    const bool destination_wait_completed = destination_waited && *destination_waited;
++    // A reserved first input can be copied later (host weights). Empty
++    // snapshots may only use a destination wait that already completed.
++    if ((first_input_copied || destination_wait_completed) && snapshot && sched->n_copies == 1 &&
++        sched->events[split_backend_id][sched->cur_copy] == NULL && !ggml_backend_sched_is_host_weight(input) &&
++        ((destination_wait_completed && split_backend->iface.synchronize != nullptr) || !ggml_is_empty(input)) &&
++        snapshot(input_backend, split_backend, input, input_cpy)) {
+         return false;
+     }
+ 
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7347,18 +7347,22 @@
+                                                  const ggml_tensor * src,
+                                                  ggml_tensor * dst);
+ 
+-static bool ggml_backend_webgpu_cpy_tensor_async(ggml_backend_t backend_src,
+-                                                 ggml_backend_t backend_dst,
+-                                                 const ggml_tensor * src,
+-                                                 ggml_tensor * dst) {
++static bool ggml_backend_webgpu_copy_ordered_tensor(ggml_backend_t backend_src,
++                                                    ggml_backend_t backend_dst,
++                                                    const ggml_tensor * src,
++                                                    ggml_tensor * dst,
++                                                    bool allow_empty_host_snapshot) {
+     if (!backend_src || !backend_dst || !src || !dst || !src->data || !dst->data ||
+         !ggml_are_same_layout(src, dst) || backend_dst->iface.get_name != ggml_backend_webgpu_name ||
+         !backend_dst->context) { return false; }
+     const size_t size = ggml_nbytes(src);
+-    if (size == 0) { return false; }
++    if (size == 0 && (!allow_empty_host_snapshot || !src->view_src || dst->view_src ||
++                      (src->flags & GGML_TENSOR_FLAG_INPUT) ||
++                      backend_src->iface.synchronize != nullptr)) { return false; }
+     ggml_backend_buffer_t src_buffer = src->view_src ? src->view_src->buffer : src->buffer;
+     ggml_backend_buffer_t dst_buffer = dst->view_src ? dst->view_src->buffer : dst->buffer;
+-    if (!src_buffer || !dst_buffer || dst_buffer->iface.get_base != ggml_backend_webgpu_buffer_get_base ||
++    if (!src_buffer || (size == 0 && src->buffer != src_buffer) || !dst_buffer ||
++        dst_buffer->iface.get_base != ggml_backend_webgpu_buffer_get_base ||
+         !dst_buffer->context) { return false; }
+     auto * dst_backend_ctx = (ggml_backend_webgpu_context *) backend_dst->context;
+     auto * dst_ctx = (ggml_backend_webgpu_buffer_context *) dst_buffer->context;
+@@ -7369,7 +7373,7 @@
+         dst_offset > dst_ctx->buffer.GetSize() || size > dst_ctx->buffer.GetSize() - dst_offset) { return false; }
+ 
+     if (src_buffer->iface.get_base == ggml_backend_webgpu_buffer_get_base) {
+-        if (backend_src->iface.get_name != ggml_backend_webgpu_name || !backend_src->context ||
++        if (size == 0 || backend_src->iface.get_name != ggml_backend_webgpu_name || !backend_src->context ||
+             !src_buffer->context) { return false; }
+         auto * src_backend_ctx = (ggml_backend_webgpu_context *) backend_src->context;
+         auto * src_ctx = (ggml_backend_webgpu_buffer_context *) src_buffer->context;
+@@ -7393,11 +7397,23 @@
+     if (!base || data < base || data - base > src_buffer->size || size > src_buffer->size - (data - base)) {
+         return false;
+     }
++    // An empty host snapshot has already checked the source producer and
++    // destination identity, as well as both zero-sized ranges.
++    if (size == 0) { return true; }
++
+     // A host buffer alone does not establish producer completion. Synchronize
+     // even custom asynchronous CPU backends before WriteBuffer snapshots bytes.
+     ggml_backend_synchronize(backend_src);
+     ggml_backend_tensor_set(dst, src->data, 0, size);
+     return true;
++}
++
++static bool ggml_backend_webgpu_cpy_tensor_async(ggml_backend_t backend_src,
++                                                 ggml_backend_t backend_dst,
++                                                 const ggml_tensor * src,
++                                                 ggml_tensor * dst) {
++    return ggml_backend_webgpu_copy_ordered_tensor(backend_src, backend_dst, src, dst,
++                                                   /*allow_empty_host_snapshot=*/false);
+ }
+ 
+ static bool ggml_backend_webgpu_copy_host_input_snapshot_v1(ggml_backend_t backend_src,
+@@ -7413,7 +7429,8 @@
+     // The checked CPU path synchronizes the producer before WriteBuffer consumes
+     // its host bytes. Destination identity, queue, layout and physical ranges
+     // are revalidated on every call; the GPU-to-GPU path is not exposed here.
+-    return ggml_backend_webgpu_cpy_tensor_async(backend_src, backend_dst, src, dst);
++    return ggml_backend_webgpu_copy_ordered_tensor(backend_src, backend_dst, src, dst,
++                                                   /*allow_empty_host_snapshot=*/true);
+ }
+ 
+ static void ggml_backend_webgpu_get_tensor_async(ggml_backend_t backend,

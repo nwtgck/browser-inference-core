@@ -14,6 +14,9 @@ enum class Guard {
     shape,
     rows_below,
     rows_above,
+    precision,
+    observer_prefix,
+    cooperative_storage_limit,
     storage_binding_limit,
     physical_buffer_limit,
     subgroup_range,
@@ -21,6 +24,7 @@ enum class Guard {
     cold_input_change,
     cold_width_request_change,
     cold_shape_change,
+    cold_cooperative_storage_limit,
     rejection,
     aligned_rejection
 };
@@ -51,12 +55,14 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
     const bool requested = !q2 && caps.subgroup_size_control_enabled;
     const uint32_t subgroup = requested ? 16 : caps.max_subgroup_size;
     const int64_t k = guard == Guard::shape ? input_width - 256 : input_width;
+    const bool narrow_fixture = !q2 && input_width == 2048 && m == 512;
     if (guard == Guard::rows_below) {
         --m;
     }
     if (guard == Guard::rows_above) {
         ++m;
     }
+    const bool cooperative = !q2 && k == 2048 && m == 512;
     const bool live_alias = guard == Guard::live_alias;
     const auto weights = transfer_cases::Memory(ggml_init({1024 * 1024, nullptr, true}), ggml_free);
     const auto memory = transfer_cases::Memory(ggml_init({1024 * 1024, nullptr, true}), ggml_free);
@@ -70,7 +76,7 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
     auto * gate_storage = ggml_new_tensor_2d(w, weight_type, k, m + 1);
     auto * gate_weight = ggml_view_2d(w, gate_storage, k, m, gate_storage->nb[1], prefix);
     auto * up_weight = ggml_new_tensor_2d(w, weight_type, k, m);
-    auto * input = ggml_new_tensor_1d(w, GGML_TYPE_F32, live_alias ? m : k);
+    auto * input = ggml_new_tensor_1d(w, GGML_TYPE_F32, live_alias && !narrow_fixture ? m : k);
     const auto persistent =
         transfer_cases::Buffer(ggml_backend_alloc_ctx_tensors_from_buft(w, &gpu.type), ggml_backend_buffer_free);
     BICORE_CHECK(persistent);
@@ -78,9 +84,16 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
         std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)>(ggml_gallocr_new(&gpu.type), ggml_gallocr_free);
 
     auto * producer = ggml_dup(ctx, input);
-    auto * x = live_alias ? ggml_view_1d(ctx, producer, k, 0) : producer;
+    auto * x = live_alias && !narrow_fixture ? ggml_view_1d(ctx, producer, k, 0) : producer;
+    if (narrow_fixture) {
+        // Keep a disjoint input allocation to exercise admission independently of allocator reuse.
+        ggml_set_output(x);
+    }
     auto * gate = ggml_mul_mat(ctx, gate_weight, x);
     auto * up = ggml_mul_mat(ctx, up_weight, guard == Guard::different_input ? input : x);
+    if (guard == Guard::precision) {
+        ggml_prec_set_acc(gate, GGML_PREC_F32);
+    }
     auto * y = ggml_swiglu_split(ctx, gate, up);
     auto * consumer = ggml_dup(ctx, y);
     ggml_set_output(consumer);
@@ -109,6 +122,11 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
 
     BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator.get(), layout));
     BICORE_CHECK(ggml_webgpu_tensor_buf(x).Get() == ggml_webgpu_tensor_buf(y).Get());
+    if (narrow_fixture && live_alias) {
+        // The smaller output fits in the activation allocation. Reuse that
+        // range explicitly to exercise refusal before encoding.
+        y->data = x->data;
+    }
     const size_t x_begin = ggml_webgpu_tensor_offset(x);
     const size_t y_begin = ggml_webgpu_tensor_offset(y);
     BICORE_CHECK((x_begin < y_begin + ggml_nbytes(y) && y_begin < x_begin + ggml_nbytes(x)) == live_alias);
@@ -121,7 +139,8 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
     auto slice = ggml_graph_view(layout, start, stop);
     BICORE_CHECK(slice.n_nodes == 4 && slice.nodes[0] == first_projection && slice.nodes[1] == second_projection &&
                  slice.nodes[2] == y);
-    if ((q2 || (weight_type == GGML_TYPE_Q4_K && input_width == 2048 && m == 7680)) && guard == Guard::ordinary) {
+    if ((q2 || cooperative || (weight_type == GGML_TYPE_Q4_K && input_width == 2048 && m == 7680)) &&
+        guard == Guard::ordinary) {
         using webgpu_dense_q4_swiglu::match;
         BICORE_CHECK(match(slice, 0));
         auto truncated = ggml_graph_view(layout, start, start + 2);
@@ -181,7 +200,7 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
             return *slot;
         };
         const auto & first = pipeline_at(0);
-        const uint32_t rows_per_workgroup = subgroup == 16 ? 32 : 16;
+        const uint32_t rows_per_workgroup = cooperative ? 4 : (subgroup == 16 ? 32 : 16);
         const uint32_t workgroups = uint32_t(m) / rows_per_workgroup;
         if (!fused) {
             const std::string prefix = q2 ? "mul_mat_vec_q2_0_f32_" : "mul_mat_vec_q4_K_f32_";
@@ -215,8 +234,8 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
         const auto & dispatch = commands.dispatches.front();
         const bool aligned_header = !q2 && input_width == 6656 && guard != Guard::aligned_rejection;
         const std::string prefix = q2 ? "dense_q2_swiglu_r4_sg" : "dense_q4_swiglu_r4_sg";
-        const auto name = prefix + std::to_string(subgroup) + (requested ? "_requested16" : "") +
-                          (aligned_header ? "_aligned_header" : "");
+        const auto name = prefix + std::to_string(subgroup) + (cooperative ? "_cooperative" : "") +
+                          (requested ? "_requested16" : "") + (aligned_header ? "_aligned_header" : "");
         const auto & code = first.pipeline.Get()->code;
         BICORE_CHECK((code.find("@subgroup_size(16)") != std::string::npos) == requested);
         BICORE_CHECK(first.pipeline.Get()->name == name && dispatch.x == workgroups && dispatch.y == 1 &&
@@ -267,7 +286,36 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
 
     const auto before = pushes;
     unsigned pipeline = 0;
-    if (guard == Guard::storage_binding_limit || guard == Guard::physical_buffer_limit) {
+    if (guard == Guard::observer_prefix) {
+        // The scheduler submits graph prefixes ending at an output requested by
+        // its evaluation callback. Both slices must keep their ordinary nodes.
+        auto observed = ggml_graph_view(layout, start, start + 1);
+        auto remainder = ggml_graph_view(layout, start + 1, stop);
+        for (auto * range : {&observed, &remainder}) {
+            commands = {};
+            BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, range) == GGML_STATUS_SUCCESS);
+            ggml_backend_synchronize(&gpu.backend);
+            BICORE_CHECK(commands.dispatches.size() == static_cast<size_t>(range->n_nodes));
+            BICORE_CHECK(commands.executed == commands.dispatches.size());
+        }
+        BICORE_CHECK(pushes == before);
+    } else if (guard == Guard::cooperative_storage_limit || guard == Guard::cold_cooperative_storage_limit) {
+        auto & limit = caps.limits.maxComputeWorkgroupStorageSize;
+        const auto saved = limit;
+        const auto too_small = [&] { limit = webgpu_dense_q4_swiglu::cooperative_shared_bytes - 1; };
+        if (guard == Guard::cold_cooperative_storage_limit) {
+            on_wait_once = too_small;
+        } else {
+            too_small();
+        }
+        run(false);
+        const auto expected = before + (guard == Guard::cold_cooperative_storage_limit ? 3 : 0);
+        BICORE_CHECK(!on_wait_once && pushes == expected);
+        limit = webgpu_dense_q4_swiglu::cooperative_shared_bytes;
+        pipeline = run(true);
+        BICORE_CHECK(pipeline && pushes == before + 3);
+        limit = saved;
+    } else if (guard == Guard::storage_binding_limit || guard == Guard::physical_buffer_limit) {
         // Test refusal before dispatch; restoring the real limit makes the
         // same graph eligible without disturbing the optional cache.
         auto & limits = gpu.context->global_ctx->capabilities.limits;
@@ -548,6 +596,22 @@ static void all() {
     requested_cache_isolation();
     requested_graphs();
     for (const uint32_t subgroup : {16u, 32u}) {
+        {
+            transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+            configure(gpu, subgroup);
+            const auto cooperative = graph(gpu, Guard::ordinary, 2048, 512);
+            const auto independent = graph(gpu, Guard::ordinary, 2048, 7680);
+            BICORE_CHECK(cooperative && independent && cooperative != independent);
+            graph(gpu, Guard::ordinary, 2048, 512, cooperative);
+            graph(gpu, Guard::ordinary, 2048, 7680, independent);
+        }
+        for (const auto guard :
+             {Guard::reversed, Guard::different_input, Guard::observed_projection, Guard::raw_view, Guard::live_alias,
+              Guard::shape, Guard::rows_below, Guard::rows_above, Guard::precision, Guard::observer_prefix,
+              Guard::subgroup_range, Guard::cooperative_storage_limit, Guard::cold_cooperative_storage_limit,
+              Guard::cold_raw_view, Guard::rejection}) {
+            graph(subgroup, guard, 2048, 512);
+        }
         cache_lifecycle(subgroup);
         cache_lifecycle(subgroup, true);
         q2_q4_cache_isolation(subgroup);

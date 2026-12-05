@@ -1,0 +1,118 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -1330,10 +1330,12 @@
+     bool inplace_cache;
+     bool replay;
+     bool replay_split;
++    bool t1_reload;
+ 
+     bool operator==(const ggml_webgpu_gated_delta_net_pipeline_key & other) const {
+         return type == other.type && s_v == other.s_v && kda == other.kda && fused_cache == other.fused_cache &&
+-               inplace_cache == other.inplace_cache && replay == other.replay && replay_split == other.replay_split;
++               inplace_cache == other.inplace_cache && replay == other.replay && replay_split == other.replay_split &&
++               t1_reload == other.t1_reload;
+     }
+ };
+ 
+@@ -1347,6 +1349,7 @@
+         ggml_webgpu_hash_combine(seed, key.inplace_cache);
+         ggml_webgpu_hash_combine(seed, key.replay);
+         ggml_webgpu_hash_combine(seed, key.replay_split);
++        ggml_webgpu_hash_combine(seed, key.t1_reload);
+         return seed;
+     }
+ };
+@@ -3945,6 +3948,9 @@
+         key.replay                                   = context.dst->src[6] != nullptr;
+         key.replay_split =
+             ggml_webgpu_gated_delta_net_split_replay(context.dst, key.fused_cache, context.max_storage_buffers);
++        const auto * values = context.src2;
++        key.t1_reload = key.inplace_cache && key.fused_cache && !key.kda && !key.replay && key.s_v == 128 &&
++            values->ne[1] == 32 && values->ne[2] == 1 && values->ne[3] == 1 && ggml_get_op_params_i32(context.dst, 0) == 1;
+ 
+         auto it = gated_delta_net_pipelines.find(key);
+         if (it != gated_delta_net_pipelines.end()) {
+@@ -3975,6 +3981,11 @@
+         if (key.inplace_cache) {
+             defines.push_back("INPLACE_CACHE");
+             variant += "_inplace";
++        }
++
++        if (key.t1_reload) {
++            defines.push_back("BICORE_GDN_T1_RELOAD");
++            variant += "_t1_reload";
+         }
+ 
+         if (key.replay_split) {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl
+@@ -127,6 +127,9 @@
+     let snap_off = params.s_off;
+ #endif
+ 
++#ifdef BICORE_GDN_T1_RELOAD
++    let cache_row = snap_off + state_out_base + col * S_V;
++#else
+     var state: array<f32, S_V>;
+     for (var i = 0u; i < S_V; i++) {
+ #if defined(REPLAY_SPLIT) || defined(INPLACE_CACHE)
+@@ -136,6 +139,7 @@
+         state[i] = src_state[state_in_base + col * S_V + i];
+ #endif
+     }
++#endif
+ 
+ #ifdef REPLAY
+     if (col == 0u) {
+@@ -199,7 +203,11 @@
+ 
+     var attn_off = (seq_id * params.n_tokens * params.h + head_id) * S_V;
+ 
++#ifdef BICORE_GDN_T1_RELOAD
++    let t = 0u;
++#else
+     for (var t = 0u; t < params.n_tokens; t++) {
++#endif
+         let q_off = iq3 * params.sq3 + t * params.sq2 + iq1 * params.sq1;
+         let k_off = q_off;
+         let v_off = seq_id * params.sv3 + t * params.sv2 + head_id * params.sv1;
+@@ -236,6 +244,20 @@
+ #else
+         let g_val = exp(src_g[gb_off]);
+ 
++#ifdef BICORE_GDN_T1_RELOAD
++        // The row belongs to this invocation alone. Read it again rather than
++        // holding 128 values across the two reductions in private memory.
++        for (var i = 0u; i < S_V; i++) {
++            kv_col += DST_SNAP[cache_row + i] * sh_k[i];
++        }
++
++        delta_col = (v_val - g_val * kv_col) * beta_val;
++        for (var i = 0u; i < S_V; i++) {
++            let updated = g_val * DST_SNAP[cache_row + i] + sh_k[i] * delta_col;
++            attn_col += updated * sh_q[i];
++            DST_SNAP[cache_row + i] = updated;
++        }
++#else
+         for (var i = 0u; i < S_V; i++) {
+             kv_col += state[i] * sh_k[i];
+         }
+@@ -247,8 +269,10 @@
+             attn_col += state[i] * sh_q[i];
+         }
+ #endif
++#endif
+ 
+         dst[attn_off + col] = attn_col * params.scale;
++#ifndef BICORE_GDN_T1_RELOAD
+         attn_off += S_V * params.h;
+ 
+         if (params.K > 1u) {
+@@ -277,4 +301,5 @@
+             DST_SNAP[snap_off + state_out_base + col * S_V + i] = state[i];
+         }
+     }
++#endif
+ }

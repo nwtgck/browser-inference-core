@@ -108,7 +108,7 @@ static void graph(int64_t channels, int64_t width, bool natural, Guard guard) {
         const auto old_copy = copy->data;
         state->data = reinterpret_cast<void *>(uintptr_t(history->data) - copy->view_offs);
         copy->data = history->data;
-        const auto overlap = ggml_webgpu_short_conv_state(gpu.context, graph, index(history), consumed);
+        const auto overlap = ggml_webgpu_short_conv_state(gpu.context, graph, index(history), views, consumed);
         copy->data = old_copy;
         state->data = old_state;
         BICORE_CHECK(!overlap && consumed == 1 && commands.dispatches.empty());
@@ -157,6 +157,9 @@ enum class StateAlias {
     different_root,
     current_overlap,
     current_prefix,
+    packed_activation,
+    packed_activation_shifted,
+    packed_activation_wrong_address,
     observed_tail,
     storage_limit,
 };
@@ -171,14 +174,20 @@ static void state_store_alias(uint32_t width, StateAlias alias) {
     auto * ctx = memory.get();
     auto * state = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, row, 4);
     auto * source = alias == StateAlias::different_root ? ggml_dup_tensor(ctx, state) : state;
-    auto * current = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, channels);
+    const bool packed = alias == StateAlias::packed_activation || alias == StateAlias::packed_activation_shifted ||
+                        alias == StateAlias::packed_activation_wrong_address;
+    auto * current = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, packed ? channels + 53 : channels);
     const auto head = alias == StateAlias::disjoint ? 0 : 2;
     auto * cache_view = ggml_view_2d(ctx, source, row, 1, source->nb[1], head * source->nb[1]);
     auto * cache_history = ggml_reshape_3d(ctx, cache_view, past_width, channels + slice, 1);
     auto * past = width != 4 ? cache_history
                              : ggml_view_3d(ctx, cache_history, past_width, channels, 1, cache_history->nb[1],
                                             cache_history->nb[2], slice * cache_history->nb[1]);
-    auto * activation = ggml_transpose(ctx, ggml_reshape_3d(ctx, current, channels, 1, 1));
+    auto * current_rows = packed
+        ? ggml_view_3d(ctx, current, channels, 1, 1, current->nb[1], current->nb[2],
+                       alias == StateAlias::packed_activation_shifted ? sizeof(float) : 0)
+        : ggml_reshape_3d(ctx, current, channels, 1, 1);
+    auto * activation = ggml_transpose(ctx, current_rows);
     auto * history = ggml_concat(ctx, past, activation, 0);
     auto * recent = ggml_view_3d(ctx, history, past_width, channels, 1, history->nb[1], history->nb[2], sizeof(float));
     const auto cell_offset =
@@ -191,9 +200,18 @@ static void state_store_alias(uint32_t width, StateAlias alias) {
     }
     auto * graph = ggml_new_graph_custom(ctx, 64, false);
     ggml_build_forward_expand(graph, copy);
+    if (alias == StateAlias::packed_activation) {
+        auto * gate = ggml_view_1d(ctx, current, current->ne[0] - channels, channels * sizeof(float));
+        auto * gate_result = ggml_scale(ctx, gate, 1.75f);
+        ggml_set_output(gate_result);
+        ggml_build_forward_expand(graph, gate_result);
+    }
     const auto storage =
         transfer_cases::Buffer(ggml_backend_alloc_ctx_tensors_from_buft(ctx, &gpu.type), ggml_backend_buffer_free);
     BICORE_CHECK(storage);
+    if (alias == StateAlias::packed_activation_wrong_address) {
+        activation->data = static_cast<char *>(activation->data) + sizeof(float);
+    }
     if (alias == StateAlias::different_root) {
         source->data = state->data;
         for (auto * tensor : {cache_view, cache_history, past}) {
@@ -225,12 +243,17 @@ static void state_store_alias(uint32_t width, StateAlias alias) {
     BICORE_CHECK(found < graph->nodes + graph->n_nodes);
     const auto index = int(found - graph->nodes);
     short_conv_state_plan plan{};
-    BICORE_CHECK(plan_short_conv_state(graph, index, plan) == (alias != StateAlias::observed_tail));
+    const bool shape_admitted = alias != StateAlias::observed_tail && alias != StateAlias::packed_activation_shifted;
+    BICORE_CHECK(plan_short_conv_state(graph, index, plan) == shape_admitted);
+    if (shape_admitted) {
+        BICORE_CHECK(plan.current == activation && ggml_nbytes(plan.current) == channels * sizeof(float));
+    }
     commands = {};
-    const bool inplace = alias == StateAlias::exact;
+    const bool inplace = alias == StateAlias::exact || alias == StateAlias::packed_activation;
     if (!inplace && alias != StateAlias::disjoint) {
         int consumed = 1;
-        BICORE_CHECK(!ggml_webgpu_short_conv_state(gpu.context, graph, index, consumed));
+        webgpu_fusion_view_sources views(*graph);
+        BICORE_CHECK(!ggml_webgpu_short_conv_state(gpu.context, graph, index, views, consumed));
         BICORE_CHECK(consumed == 1 && commands.dispatches.empty());
         return;
     }
@@ -241,7 +264,15 @@ static void state_store_alias(uint32_t width, StateAlias alias) {
     BICORE_CHECK(counterpart.pipeline.Get() != pipeline.pipeline.Get());
     unsigned binds = 0;
     commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+        if (binds != 0) {
+            return;
+        }
         binds = group.bindings.size();
+        if (packed) {
+            const auto & live_activation = group.bindings.at(1);
+            BICORE_CHECK(live_activation.offset + live_activation.size ==
+                         ggml_webgpu_tensor_offset(current) + channels * sizeof(float));
+        }
         for (unsigned a = 0; a < binds - 1; ++a) {
             for (unsigned b = 0; b < a; ++b) {
                 const auto & left = group.bindings[a];
@@ -254,10 +285,204 @@ static void state_store_alias(uint32_t width, StateAlias alias) {
     BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
     ggml_backend_synchronize(&gpu.backend);
     commands.on_direct_dispatch = {};
-    BICORE_CHECK(binds == (inplace ? 4 : 5) && commands.dispatches.size() == 1);
+    const auto expected_dispatches = alias == StateAlias::packed_activation ? 2u : 1u;
+    BICORE_CHECK(binds == (inplace ? 4u : 5u) && commands.dispatches.size() == expected_dispatches);
     const auto & dispatch = commands.dispatches.front();
     BICORE_CHECK(dispatch.pipeline == pipeline.pipeline.Get()->id && dispatch.x == 2 && dispatch.y == 1 &&
                  dispatch.z == 1);
+}
+
+enum class JointGuard { ordinary, history_output, raw_history, raw_conv, wide_output, live_gap, disjoint_state, binding_limit };
+
+static void state_store_silu(JointGuard guard) {
+    constexpr int64_t channels = 137;
+    constexpr int64_t row = 3 * channels;
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    const auto memory = transfer_cases::Memory(ggml_init({128 * 1024, nullptr, true}), ggml_free);
+    auto * ctx = memory.get();
+    auto * state = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, row, 3);
+    auto * projection = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, channels + 53);
+    auto * weights = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, guard == JointGuard::wide_output ? 2 : 4, channels);
+    auto * past = ggml_view_3d(ctx, state, 3, channels, 1, 3 * sizeof(float), row * sizeof(float), state->nb[1]);
+    auto * activation = ggml_transpose(ctx, ggml_view_3d(ctx, projection, channels, 1, 1,
+                                                         projection->nb[1], projection->nb[2], 0));
+    auto * history = ggml_concat(ctx, past, activation, 0);
+    auto * recent = ggml_view_3d(ctx, history, 3, channels, 1, history->nb[1], history->nb[2], sizeof(float));
+    const auto cell_offset = guard == JointGuard::disjoint_state ? 2 * state->nb[1] : state->nb[1];
+    auto * cell = ggml_view_2d(ctx, state, row, 1, state->nb[1], cell_offset);
+    auto * graph = ggml_new_graph_custom(ctx, 64, false);
+    ggml_build_forward_expand(graph, ggml_cpy(ctx, recent, cell));
+
+    auto * metadata = ggml_reshape_2d(ctx, projection, projection->ne[0], 1);
+    ggml_build_forward_expand(graph, metadata);
+    auto * gap = ggml_view_1d(ctx, metadata, guard == JointGuard::live_gap ? 1 : 0, 0);
+    ggml_build_forward_expand(graph, ggml_scale(ctx, gap, 0.5f));
+
+    if (guard == JointGuard::history_output) {
+        ggml_set_output(history);
+    }
+    auto * conv = ggml_ssm_conv(ctx, history, weights);
+    auto * output = ggml_silu(ctx, conv);
+    ggml_set_output(output);
+    ggml_build_forward_expand(graph, output);
+    const int output_end = graph->n_nodes;
+    if (guard == JointGuard::raw_history || guard == JointGuard::raw_conv) {
+        auto * raw = ggml_view_tensor(ctx, guard == JointGuard::raw_history ? history : conv);
+        auto * reader = ggml_dup(ctx, raw);
+        ggml_set_output(reader);
+        ggml_build_forward_expand(graph, reader);
+    }
+    auto * gate = ggml_view_1d(ctx, projection, projection->ne[0] - channels, channels * sizeof(float));
+    auto * gate_result = ggml_scale(ctx, gate, 1.75f);
+    ggml_set_output(gate_result);
+    ggml_build_forward_expand(graph, gate_result);
+    const auto storage =
+        transfer_cases::Buffer(ggml_backend_alloc_ctx_tensors_from_buft(ctx, &gpu.type), ggml_backend_buffer_free);
+    BICORE_CHECK(storage);
+    if (guard == JointGuard::binding_limit) {
+        gpu.context->global_ctx->capabilities.limits.maxStorageBuffersPerShaderStage = 3;
+    }
+
+    const auto joint = gpu.context->shader_lib->get_short_conv_state_silu_pipeline();
+    const auto selected = [&](const auto & dispatch) { return dispatch.pipeline == joint.pipeline.Get()->id; };
+    commands = {};
+    commands.validate_storage_usage = guard == JointGuard::ordinary;
+    bool checked_bindings = false;
+    commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+        if (guard != JointGuard::ordinary || checked_bindings) {
+            return;
+        }
+        checked_bindings = true;
+        BICORE_CHECK(group.bindings.size() == 5);
+        const auto & state_binding = group.bindings.at(0);
+        const auto & live_activation = group.bindings.at(1);
+        BICORE_CHECK(state_binding.offset + state_binding.size == ggml_webgpu_tensor_offset(cell) + row * sizeof(float));
+        BICORE_CHECK(live_activation.offset + live_activation.size == ggml_webgpu_tensor_offset(gate));
+    };
+    BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
+    ggml_backend_synchronize(&gpu.backend);
+    commands.on_direct_dispatch = {};
+    if (guard == JointGuard::ordinary) {
+        BICORE_CHECK(checked_bindings && commands.dispatches.size() == 2);
+        const auto & dispatch = commands.dispatches.front();
+        BICORE_CHECK(selected(dispatch) && dispatch.x == 2 && dispatch.y == 1 && dispatch.z == 1);
+    } else {
+        BICORE_CHECK(commands.dispatches.size() >= 3);
+        BICORE_CHECK(std::none_of(commands.dispatches.begin(), commands.dispatches.end(), selected));
+    }
+    if (guard == JointGuard::raw_history || guard == JointGuard::raw_conv) {
+        auto slice = ggml_graph_view(graph, 0, output_end);
+        commands = {};
+        BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, &slice) == GGML_STATUS_SUCCESS);
+        ggml_backend_synchronize(&gpu.backend);
+        BICORE_CHECK(std::none_of(commands.dispatches.begin(), commands.dispatches.end(), selected));
+    }
+}
+
+enum class ConvQkGuard {
+    ordinary, query_reader, bad_view, overlap, binding_limit, rejection,
+    cold_overlap, cold_query_reader, cold_conv_reader, cold_history_reader
+};
+
+static void state_store_qk_norm(ConvQkGuard guard) {
+    constexpr int64_t channels = 8192, width = 128, heads = 16, state_row = channels * 3;
+    constexpr size_t head_bytes = width * sizeof(float), half_bytes = heads * head_bytes;
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    const auto memory = transfer_cases::Memory(ggml_init({128 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(memory);
+    auto * ctx = memory.get();
+    auto * state = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, state_row, 3);
+    auto * projection = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 12288);
+    auto * weights = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 4, channels);
+    auto * past = ggml_view_3d(ctx, state, 3, channels, 1, 3 * sizeof(float), state->nb[1], state->nb[1]);
+    auto * activation = ggml_transpose(ctx, ggml_view_3d(ctx, projection, channels, 1, 1,
+                                                         projection->nb[1], projection->nb[2], 0));
+    auto * history = ggml_concat(ctx, past, activation, 0);
+    auto * recent = ggml_view_3d(ctx, history, 3, channels, 1, history->nb[1], history->nb[2], sizeof(float));
+    auto * cell = ggml_view_2d(ctx, state, state_row, 1, state->nb[1], state->nb[1]);
+    auto * graph = ggml_new_graph_custom(ctx, 64, false);
+    ggml_build_forward_expand(graph, ggml_cpy(ctx, recent, cell));
+    auto * conv = ggml_ssm_conv(ctx, history, weights);
+    auto * silu = ggml_silu(ctx, conv);
+    ggml_set_output(silu);
+    auto * q_view = ggml_view_4d(ctx, silu, width, heads, 1, 1, head_bytes, silu->nb[1], silu->nb[1], 0);
+    auto * k_view = ggml_view_4d(ctx, silu, width, heads, 1, 1, head_bytes, silu->nb[1], silu->nb[1],
+                                 half_bytes + (guard == ConvQkGuard::bad_view ? 16u : 0u));
+    auto * q_norm = ggml_rms_norm(ctx, q_view, 1e-6f);
+    auto * k_norm = ggml_rms_norm(ctx, k_view, 2e-6f);
+    auto * q = ggml_scale(ctx, q_norm, 0.125f);
+    auto * k = ggml_scale(ctx, k_norm, 0.25f);
+    if (guard == ConvQkGuard::query_reader) {
+        ggml_set_output(q_norm);
+    }
+    ggml_set_output(q);
+    ggml_set_output(k);
+    ggml_build_forward_expand(graph, q);
+    ggml_build_forward_expand(graph, k);
+    const bool cold_query_reader = guard == ConvQkGuard::cold_query_reader;
+    const bool cold_conv_reader = guard == ConvQkGuard::cold_conv_reader;
+    const bool cold_history_reader = guard == ConvQkGuard::cold_history_reader;
+    const bool cold_reader = cold_query_reader || cold_conv_reader || cold_history_reader;
+    if (cold_reader) {
+        auto * reader = ggml_dup(ctx, cold_query_reader ? q : cold_conv_reader ? silu : past);
+        auto * changed_input = cold_query_reader ? q_norm : cold_conv_reader ? conv : recent;
+        ggml_set_output(reader);
+        ggml_build_forward_expand(graph, reader);
+        on_wait_once = [reader, changed_input] { reader->src[0] = changed_input; };
+    }
+    const auto storage =
+        transfer_cases::Buffer(ggml_backend_alloc_ctx_tensors_from_buft(ctx, &gpu.type), ggml_backend_buffer_free);
+    BICORE_CHECK(storage);
+
+    if (guard == ConvQkGuard::binding_limit) {
+        gpu.context->global_ctx->capabilities.limits.maxStorageBuffersPerShaderStage = 5;
+    }
+    if (guard == ConvQkGuard::overlap) {
+        k->data = projection->data;
+    }
+    if (guard == ConvQkGuard::cold_overlap) {
+        on_wait_once = [&] { k->data = projection->data; };
+    }
+    if (guard == ConvQkGuard::rejection) {
+        inject = WGPUErrorType_Validation;
+    }
+    const auto scoped_before = pushes;
+    for (int pass = 0; pass < 2; ++pass) {
+        commands = {};
+        commands.validate_storage_usage = guard == ConvQkGuard::ordinary;
+        bool checked = false;
+        commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+            if (guard == ConvQkGuard::ordinary) {
+                BICORE_CHECK(!checked && group.bindings.size() == 7);
+                BICORE_CHECK(group.bindings.at(3).size == channels * sizeof(float));
+                BICORE_CHECK(group.bindings.at(4).size == half_bytes && group.bindings.at(5).size == half_bytes);
+                checked = true;
+            }
+        };
+        BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
+        ggml_backend_synchronize(&gpu.backend);
+        commands.on_direct_dispatch = {};
+        if (guard == ConvQkGuard::ordinary) {
+            BICORE_CHECK(checked && commands.dispatches.size() == 1);
+            BICORE_CHECK(commands.dispatches.front().x == 64 && commands.dispatches.front().y == 1);
+        } else {
+            unsigned expected = 3;
+            if (guard == ConvQkGuard::query_reader || cold_reader) {
+                ++expected;
+            }
+            if (cold_reader) {
+                ++expected;
+            }
+            if (cold_conv_reader) {
+                ++expected;
+            }
+            BICORE_CHECK(commands.dispatches.size() == expected);
+        }
+        const bool attempted = cold_reader || guard == ConvQkGuard::ordinary || guard == ConvQkGuard::rejection ||
+                               guard == ConvQkGuard::cold_overlap;
+        BICORE_CHECK(pushes == scoped_before + (attempted ? 3 : 0));
+        BICORE_CHECK(!on_wait_once && inject == WGPUErrorType_NoError);
+    }
 }
 
 static void all() {
@@ -267,6 +492,19 @@ static void all() {
                                  StateAlias::observed_tail, StateAlias::storage_limit}) {
             state_store_alias(width, alias);
         }
+    }
+    for (auto alias : {StateAlias::packed_activation, StateAlias::packed_activation_shifted,
+                       StateAlias::packed_activation_wrong_address}) {
+        state_store_alias(4, alias);
+    }
+    for (auto guard : {JointGuard::ordinary, JointGuard::history_output, JointGuard::raw_history, JointGuard::raw_conv,
+                       JointGuard::wide_output, JointGuard::live_gap, JointGuard::disjoint_state, JointGuard::binding_limit}) {
+        state_store_silu(guard);
+    }
+    for (auto guard : {ConvQkGuard::ordinary, ConvQkGuard::query_reader, ConvQkGuard::bad_view, ConvQkGuard::overlap,
+                       ConvQkGuard::binding_limit, ConvQkGuard::rejection, ConvQkGuard::cold_overlap,
+                       ConvQkGuard::cold_query_reader, ConvQkGuard::cold_conv_reader, ConvQkGuard::cold_history_reader}) {
+        state_store_qk_norm(guard);
     }
     for (int64_t channels : {1024, 2304})
         for (bool natural : {false, true})

@@ -1,0 +1,508 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -6901,18 +6901,20 @@
+         const auto * v = context.src2;
+         const auto * mask = context.src3;
+         const uint32_t subgroup = context.min_subgroup_size;
++        const bool medium_context = k->ne[1] == 8192 || k->ne[1] == 8448;
+-        // Two complete Q/O rows and two score rows. Count the declared
+-        // direct-path scale cache even for F16 and round the bitset to 16 B.
+-        constexpr size_t paired_shared_bytes =
+-            (2 * 256 + 2 * 256 + 2 * 32 + 32 + 32 * 256 / 32) * sizeof(float) + 16;
++        // Each head has its own Q, O and score rows. Count the shared mask and
++        // direct-path scale cache even for F16, and round the bitset to 16 B.
++        constexpr auto shared_bytes = [](uint32_t heads) {
++            return (heads * (256 + 256 + 32) + 32 + 32 * 256 / 32) * sizeof(float) + 16;
++        };
+         const auto common = ggml_webgpu_flash_attn_make_common_pipeline_key(
+             context, GGML_WEBGPU_FLASH_ATTN_TILE_KV_VEC_WIDTH, kv_overlap);
+         if (!context.supports_subgroups || (subgroup != 16u && subgroup != 32u) ||
+             subgroup != context.max_subgroup_size || subgroup > context.max_wg_size ||
+-            subgroup > context.flash_vec_max_workgroup_x || context.wg_mem_limit_bytes < paired_shared_bytes ||
++            subgroup > context.flash_vec_max_workgroup_x || context.wg_mem_limit_bytes < shared_bytes(2u) ||
+             common.head_dim_qk != 256u || common.head_dim_v != 256u || k->ne[0] != 256 ||
+             q->ne[1] != 1 || q->ne[2] != 16 || q->ne[3] != 1 ||
+-            k->ne[1] < 16384 || k->ne[2] != 2 || k->ne[3] != 1 ||
++            (k->ne[1] < 16384 && !(medium_context && prefer_masked_dot)) || k->ne[2] != 2 || k->ne[3] != 1 ||
+             v->ne[1] != k->ne[1] || v->ne[2] != 2 || v->ne[3] != 1 ||
+             common.q_type != GGML_TYPE_F32 || common.dst_type != GGML_TYPE_F32 ||
+             common.k_type != GGML_TYPE_F16 || common.v_type != GGML_TYPE_F16 ||
+@@ -6929,12 +6931,15 @@
+ 
+         require_healthy_device();
+         try {
+-            const auto select = [&](bool masked_dot) {
++            const auto select = [&](bool masked_dot, uint32_t heads) {
+                 auto & cache = masked_dot ? optional_flash_vec_masked_dot : optional_flash_vec_head_pair;
+                 if (!cache) {
+                     cache = std::make_unique<flash_tile_cache_type>(optional_device->control, optional_device->generation);
+                 }
+-                return cache->select(subgroup, true,
++                // Keep the existing two-head keys and distinguish both grouped
++                // widths even on the same fixed-subgroup device.
++                const uint32_t key = heads == 2u ? subgroup : subgroup + 64u * heads;
++                return cache->select(key, true,
+                     [&] {
+                         created = true;
+                         std::string variant = "flash_attn_vec";
+@@ -6946,23 +6951,46 @@
+                             defines.push_back(partial ? "BICORE_VEC_PARTIAL_MASKED_DOT" : "BICORE_VEC_MASKED_DOT");
+                             variant += partial ? "_partial_masked_dot" : "_masked_dot";
+                         }
++                        if (heads > 2u) {
++                            defines.push_back("BICORE_VEC_GROUPED_HEADS=" + std::to_string(heads));
++                            defines.push_back("BICORE_VEC_HEAD_COUNT=" + std::to_string(heads) + "u");
++                            variant += "_q" + std::to_string(heads);
++                        }
+                         const auto source = preprocessor.preprocess(wgsl_flash_attn_vec_split, defines);
+                         auto result = create_scoped_pipeline(source, variant);
+                         if (result.outcome == ggml_webgpu_optional::Outcome::ready) {
+                             result.pipeline.context = std::make_shared<ggml_webgpu_flash_attn_vec_decisions>(
+-                                ggml_webgpu_flash_attn_vec_decisions{32u, subgroup, 2u});
++                                ggml_webgpu_flash_attn_vec_decisions{32u, subgroup, heads});
+                         }
+                         return result;
+                     },
+                     [] { return webgpu_pipeline{}; }).pipeline;
+             };
+             if (prefer_masked_dot) {
+-                auto masked = select(true);
++                const int32_t visible = ggml_get_op_params_i32(context.dst, 4);
++                // The hint affects dispatch choice only; every score and mask
++                // still uses the ordinary vector split and reducer layout.
++                const int64_t visible_limit = medium_context ? 2051 : k->ne[1] / 8 + 3;
++                if (visible > 0 && visible <= visible_limit) {
++                    for (const uint32_t heads : {8u, 4u}) {
++                        if (context.wg_mem_limit_bytes < shared_bytes(heads)) {
++                            continue;
++                        }
++                        auto grouped = select(true, heads);
++                        if (created || grouped.pipeline) {
++                            return grouped;
++                        }
++                    }
++                }
++                if (medium_context) {
++                    return {};
++                }
++                auto masked = select(true, 2u);
+                 if (created || masked.pipeline) {
+                     return masked;
+                 }
+             }
+-            return select(false);
++            return select(false, 2u);
+         } catch (const std::exception & error) {
+             GGML_ABORT("ggml_webgpu: optional paired-head Flash Attention pipeline is terminal: %s", error.what());
+         }
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+@@ -38,10 +38,17 @@
+ #endif
+ 
+ #ifdef BICORE_VEC_HEAD_PAIR
+-var<workgroup> q_shmem: array<f32, 2u * HEAD_DIM_QK>;
+-var<workgroup> o_shmem: array<f32, 2u * HEAD_DIM_V>;
++#ifndef BICORE_VEC_HEAD_COUNT
++#define BICORE_VEC_HEAD_COUNT 2u
++#endif
++var<workgroup> q_shmem: array<f32, BICORE_VEC_HEAD_COUNT * HEAD_DIM_QK>;
++var<workgroup> o_shmem: array<f32, BICORE_VEC_HEAD_COUNT * HEAD_DIM_V>;
++#ifdef BICORE_VEC_GROUPED_HEADS
++// Each QK row is reused by its matching PV pass.
++#else
+ // Two independent QK rows, each reused by the matching PV pass.
+-var<workgroup> inter_shmem: array<f32, 2u * KV_TILE>;
++#endif
++var<workgroup> inter_shmem: array<f32, BICORE_VEC_HEAD_COUNT * KV_TILE>;
+ #else
+ var<workgroup> q_shmem: array<f32, HEAD_DIM_QK>;
+ var<workgroup> o_shmem: array<f32, HEAD_DIM_V>;
+@@ -212,19 +219,45 @@
+ #ifdef BICORE_VEC_HEAD_PAIR
+     var second_max = FLOAT_MIN;
+     var second_sum = 0.0;
++#ifdef BICORE_VEC_GROUPED_HEADS
++    var max_2 = FLOAT_MIN;
++    var sum_2 = 0.0;
++    var max_3 = FLOAT_MIN;
++    var sum_3 = 0.0;
++#if BICORE_VEC_GROUPED_HEADS == 8
++    var max_4 = FLOAT_MIN;
++    var sum_4 = 0.0;
++    var max_5 = FLOAT_MIN;
++    var sum_5 = 0.0;
++    var max_6 = FLOAT_MIN;
++    var sum_6 = 0.0;
++    var max_7 = FLOAT_MIN;
++    var sum_7 = 0.0;
++#endif
++#endif
+ #endif
+ 
+     for (var i = local_id.x; i < HEAD_DIM_V; i += WG_SIZE) {
+         o_shmem[i] = 0.0;
+ #ifdef BICORE_VEC_HEAD_PAIR
+         o_shmem[HEAD_DIM_V + i] = 0.0;
++#ifdef BICORE_VEC_GROUPED_HEADS
++        o_shmem[512 + i] = 0.0;
++        o_shmem[768 + i] = 0.0;
++#if BICORE_VEC_GROUPED_HEADS == 8
++        o_shmem[1024 + i] = 0.0;
++        o_shmem[1280 + i] = 0.0;
++        o_shmem[1536 + i] = 0.0;
++        o_shmem[1792 + i] = 0.0;
++#endif
++#endif
+ #endif
+     }
+ 
+     // workgroups per head/batch
+     let wg_per_head = params.seq_len_q;
+ #ifdef BICORE_VEC_HEAD_PAIR
+-    let wg_per_batch = wg_per_head * (params.n_heads / 2u);
++    let wg_per_batch = wg_per_head * (params.n_heads / BICORE_VEC_HEAD_COUNT);
+ #else
+     let wg_per_batch = wg_per_head * params.n_heads;
+ #endif
+@@ -244,8 +277,12 @@
+ 
+     // head index
+ #ifdef BICORE_VEC_HEAD_PAIR
++#ifdef BICORE_VEC_GROUPED_HEADS
++    // Every Q head in this group shares the same KV head and mask.
++#else
+     // Each even Q head and its neighbour address the same KV head and mask.
+-    let head_idx = 2u * (wg_in_batch / wg_per_head);
++#endif
++    let head_idx = BICORE_VEC_HEAD_COUNT * (wg_in_batch / wg_per_head);
+ #else
+     let head_idx = wg_in_batch / wg_per_head;
+ #endif
+@@ -288,6 +325,34 @@
+             0.0,
+             f32(Q[global_q_row_offset + params.stride_q2 + elem_idx]),
+             q_row_start < params.seq_len_q);
++#ifdef BICORE_VEC_GROUPED_HEADS
++        q_shmem[512 + elem_idx] = select(
++            0.0,
++            f32(Q[global_q_row_offset + 2u * params.stride_q2 + elem_idx]),
++            q_row_start < params.seq_len_q);
++        q_shmem[768 + elem_idx] = select(
++            0.0,
++            f32(Q[global_q_row_offset + 3u * params.stride_q2 + elem_idx]),
++            q_row_start < params.seq_len_q);
++#if BICORE_VEC_GROUPED_HEADS == 8
++        q_shmem[1024 + elem_idx] = select(
++            0.0,
++            f32(Q[global_q_row_offset + 4u * params.stride_q2 + elem_idx]),
++            q_row_start < params.seq_len_q);
++        q_shmem[1280 + elem_idx] = select(
++            0.0,
++            f32(Q[global_q_row_offset + 5u * params.stride_q2 + elem_idx]),
++            q_row_start < params.seq_len_q);
++        q_shmem[1536 + elem_idx] = select(
++            0.0,
++            f32(Q[global_q_row_offset + 6u * params.stride_q2 + elem_idx]),
++            q_row_start < params.seq_len_q);
++        q_shmem[1792 + elem_idx] = select(
++            0.0,
++            f32(Q[global_q_row_offset + 7u * params.stride_q2 + elem_idx]),
++            q_row_start < params.seq_len_q);
++#endif
++#endif
+ #endif
+     }
+ 
+@@ -315,11 +380,25 @@
+ #ifdef BICORE_VEC_MASKED_DOT
+         let many_mixed_tiles = countOneBits(states.x & states.y) >= 4u;
+         if (many_mixed_tiles && full_masked_dot_subgroup && !q_checked) {
++#ifdef BICORE_VEC_GROUPED_HEADS
++            // Check the Q rows once when the first dense mixed chunk is reached.
++#else
+             // Only the first dense mixed chunk needs to check the two Q rows.
++#endif
+             var q_abs_bits = 0u;
+             for (var i = local_id.x; i < HEAD_DIM_QK; i += WG_SIZE) {
+                 q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[i]) & 0x7fffffffu);
+                 q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[HEAD_DIM_QK + i]) & 0x7fffffffu);
++#ifdef BICORE_VEC_GROUPED_HEADS
++                q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[512 + i]) & 0x7fffffffu);
++                q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[768 + i]) & 0x7fffffffu);
++#if BICORE_VEC_GROUPED_HEADS == 8
++                q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[1024 + i]) & 0x7fffffffu);
++                q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[1280 + i]) & 0x7fffffffu);
++                q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[1536 + i]) & 0x7fffffffu);
++                q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[1792 + i]) & 0x7fffffffu);
++#endif
++#endif
+             }
+             // With |Q| <= 2^100 and finite F16 K, 256 terms stay below 2^124.
+             q_can_skip = subgroupAll(q_abs_bits <= 0x71800000u) &&
+@@ -336,6 +415,16 @@
+                 for (var i = sg_inv_id; i < 256u; i += subgroup_size) {
+                     q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[i]) & 0x7fffffffu);
+                     q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[256u + i]) & 0x7fffffffu);
++#ifdef BICORE_VEC_GROUPED_HEADS
++                    q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[512u + i]) & 0x7fffffffu);
++                    q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[768u + i]) & 0x7fffffffu);
++#if BICORE_VEC_GROUPED_HEADS == 8
++                    q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[1024u + i]) & 0x7fffffffu);
++                    q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[1280u + i]) & 0x7fffffffu);
++                    q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[1536u + i]) & 0x7fffffffu);
++                    q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[1792u + i]) & 0x7fffffffu);
++#endif
++#endif
+                 }
+             }
+             q_can_skip = subgroupAll(q_abs_bits <= 0x71800000u) &&
+@@ -371,6 +460,16 @@
+             inter_shmem[elem_idx] = 0.0;
+ #ifdef BICORE_VEC_HEAD_PAIR
+             inter_shmem[KV_TILE + elem_idx] = 0.0;
++#ifdef BICORE_VEC_GROUPED_HEADS
++            inter_shmem[64 + elem_idx] = 0.0;
++            inter_shmem[96 + elem_idx] = 0.0;
++#if BICORE_VEC_GROUPED_HEADS == 8
++            inter_shmem[128 + elem_idx] = 0.0;
++            inter_shmem[160 + elem_idx] = 0.0;
++            inter_shmem[192 + elem_idx] = 0.0;
++            inter_shmem[224 + elem_idx] = 0.0;
++#endif
++#endif
+ #endif
+         }
+ 
+@@ -469,6 +568,16 @@
+                   var partial_sum: f32 = 0.0;
+ #ifdef BICORE_VEC_HEAD_PAIR
+                   var second_partial: f32 = 0.0;
++#ifdef BICORE_VEC_GROUPED_HEADS
++                  var partial_2: f32 = 0.0;
++                  var partial_3: f32 = 0.0;
++#if BICORE_VEC_GROUPED_HEADS == 8
++                  var partial_4: f32 = 0.0;
++                  var partial_5: f32 = 0.0;
++                  var partial_6: f32 = 0.0;
++                  var partial_7: f32 = 0.0;
++#endif
++#endif
+ #endif
+                   let kv_valid = selected_lane && kv_idx < KV_TILE && (kv_tile + kv_idx) < params.seq_len_kv;
+ #ifdef BICORE_VEC_MASKED_DOT
+@@ -584,6 +693,40 @@
+                             q_shmem[linked + 2u],
+                             q_shmem[linked + 3u]);
+                         second_partial += dot(second_q, kv);
++#ifdef BICORE_VEC_GROUPED_HEADS
++                        let q_offset_2 = 512 + q_off;
++                        let q_2 = vec4<f32>(
++                            q_shmem[q_offset_2], q_shmem[q_offset_2 + 1u],
++                            q_shmem[q_offset_2 + 2u], q_shmem[q_offset_2 + 3u]);
++                        partial_2 += dot(q_2, kv);
++                        let q_offset_3 = 768 + q_off;
++                        let q_3 = vec4<f32>(
++                            q_shmem[q_offset_3], q_shmem[q_offset_3 + 1u],
++                            q_shmem[q_offset_3 + 2u], q_shmem[q_offset_3 + 3u]);
++                        partial_3 += dot(q_3, kv);
++#if BICORE_VEC_GROUPED_HEADS == 8
++                        let q_offset_4 = 1024 + q_off;
++                        let q_4 = vec4<f32>(
++                            q_shmem[q_offset_4], q_shmem[q_offset_4 + 1u],
++                            q_shmem[q_offset_4 + 2u], q_shmem[q_offset_4 + 3u]);
++                        partial_4 += dot(q_4, kv);
++                        let q_offset_5 = 1280 + q_off;
++                        let q_5 = vec4<f32>(
++                            q_shmem[q_offset_5], q_shmem[q_offset_5 + 1u],
++                            q_shmem[q_offset_5 + 2u], q_shmem[q_offset_5 + 3u]);
++                        partial_5 += dot(q_5, kv);
++                        let q_offset_6 = 1536 + q_off;
++                        let q_6 = vec4<f32>(
++                            q_shmem[q_offset_6], q_shmem[q_offset_6 + 1u],
++                            q_shmem[q_offset_6 + 2u], q_shmem[q_offset_6 + 3u]);
++                        partial_6 += dot(q_6, kv);
++                        let q_offset_7 = 1792 + q_off;
++                        let q_7 = vec4<f32>(
++                            q_shmem[q_offset_7], q_shmem[q_offset_7 + 1u],
++                            q_shmem[q_offset_7 + 2u], q_shmem[q_offset_7 + 3u]);
++                        partial_7 += dot(q_7, kv);
++#endif
++#endif
+ #endif
+                     }
+                   }
+@@ -597,11 +740,31 @@
+                       let sh = subgroupShuffleDown(sum, tx_delta);
+ #ifdef BICORE_VEC_HEAD_PAIR
+                       let second_peer = subgroupShuffleDown(second_partial, tx_delta);
++#ifdef BICORE_VEC_GROUPED_HEADS
++                      let peer_2 = subgroupShuffleDown(partial_2, tx_delta);
++                      let peer_3 = subgroupShuffleDown(partial_3, tx_delta);
++#if BICORE_VEC_GROUPED_HEADS == 8
++                      let peer_4 = subgroupShuffleDown(partial_4, tx_delta);
++                      let peer_5 = subgroupShuffleDown(partial_5, tx_delta);
++                      let peer_6 = subgroupShuffleDown(partial_6, tx_delta);
++                      let peer_7 = subgroupShuffleDown(partial_7, tx_delta);
++#endif
++#endif
+ #endif
+                       if (tx < tx_delta) {
+                           sum += sh;
+ #ifdef BICORE_VEC_HEAD_PAIR
+                           second_partial += second_peer;
++#ifdef BICORE_VEC_GROUPED_HEADS
++                          partial_2 += peer_2;
++                          partial_3 += peer_3;
++#if BICORE_VEC_GROUPED_HEADS == 8
++                          partial_4 += peer_4;
++                          partial_5 += peer_5;
++                          partial_6 += peer_6;
++                          partial_7 += peer_7;
++#endif
++#endif
+ #endif
+                       }
+                       tx_delta >>= 1u;
+@@ -610,11 +773,31 @@
+                   let sum_bcast = subgroupShuffle(sum, first_lane + num_of_threads * ty);
+ #ifdef BICORE_VEC_HEAD_PAIR
+                   let second_bcast = subgroupShuffle(second_partial, first_lane + num_of_threads * ty);
++#ifdef BICORE_VEC_GROUPED_HEADS
++                  let broadcast_2 = subgroupShuffle(partial_2, first_lane + num_of_threads * ty);
++                  let broadcast_3 = subgroupShuffle(partial_3, first_lane + num_of_threads * ty);
++#if BICORE_VEC_GROUPED_HEADS == 8
++                  let broadcast_4 = subgroupShuffle(partial_4, first_lane + num_of_threads * ty);
++                  let broadcast_5 = subgroupShuffle(partial_5, first_lane + num_of_threads * ty);
++                  let broadcast_6 = subgroupShuffle(partial_6, first_lane + num_of_threads * ty);
++                  let broadcast_7 = subgroupShuffle(partial_7, first_lane + num_of_threads * ty);
++#endif
++#endif
+ #endif
+                   if (tx == 0u && kv_valid) {
+                       inter_shmem[kv_idx] = sum_bcast;
+ #ifdef BICORE_VEC_HEAD_PAIR
+                       inter_shmem[KV_TILE + kv_idx] = second_bcast;
++#ifdef BICORE_VEC_GROUPED_HEADS
++                      inter_shmem[64 + kv_idx] = broadcast_2;
++                      inter_shmem[96 + kv_idx] = broadcast_3;
++#if BICORE_VEC_GROUPED_HEADS == 8
++                      inter_shmem[128 + kv_idx] = broadcast_4;
++                      inter_shmem[160 + kv_idx] = broadcast_5;
++                      inter_shmem[192 + kv_idx] = broadcast_6;
++                      inter_shmem[224 + kv_idx] = broadcast_7;
++#endif
++#endif
+ #endif
+                   }
+               }
+@@ -658,6 +841,34 @@
+           exp_sum = first.y;
+           second_max = second.x;
+           second_sum = second.y;
++#ifdef BICORE_VEC_GROUPED_HEADS
++          let stats_2 = paired_tile_softmax(64, 512, kv_tile, subgroup_size, sg_inv_id,
++                                             selected_lane, slope, has_bias, apply_mask, max_2, sum_2);
++          max_2 = stats_2.x;
++          sum_2 = stats_2.y;
++          let stats_3 = paired_tile_softmax(96, 768, kv_tile, subgroup_size, sg_inv_id,
++                                             selected_lane, slope, has_bias, apply_mask, max_3, sum_3);
++          max_3 = stats_3.x;
++          sum_3 = stats_3.y;
++#if BICORE_VEC_GROUPED_HEADS == 8
++          let stats_4 = paired_tile_softmax(128, 1024, kv_tile, subgroup_size, sg_inv_id,
++                                             selected_lane, slope, has_bias, apply_mask, max_4, sum_4);
++          max_4 = stats_4.x;
++          sum_4 = stats_4.y;
++          let stats_5 = paired_tile_softmax(160, 1280, kv_tile, subgroup_size, sg_inv_id,
++                                             selected_lane, slope, has_bias, apply_mask, max_5, sum_5);
++          max_5 = stats_5.x;
++          sum_5 = stats_5.y;
++          let stats_6 = paired_tile_softmax(192, 1536, kv_tile, subgroup_size, sg_inv_id,
++                                             selected_lane, slope, has_bias, apply_mask, max_6, sum_6);
++          max_6 = stats_6.x;
++          sum_6 = stats_6.y;
++          let stats_7 = paired_tile_softmax(224, 1792, kv_tile, subgroup_size, sg_inv_id,
++                                             selected_lane, slope, has_bias, apply_mask, max_7, sum_7);
++          max_7 = stats_7.x;
++          sum_7 = stats_7.y;
++#endif
++#endif
+       }
+ #else
+       // online softmax
+@@ -739,6 +950,16 @@
+                   var lo = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+ #ifdef BICORE_VEC_HEAD_PAIR
+                   var second_lo = vec4<f32>(0.0);
++#ifdef BICORE_VEC_GROUPED_HEADS
++                  var lo_2 = vec4<f32>(0.0);
++                  var lo_3 = vec4<f32>(0.0);
++#if BICORE_VEC_GROUPED_HEADS == 8
++                  var lo_4 = vec4<f32>(0.0);
++                  var lo_5 = vec4<f32>(0.0);
++                  var lo_6 = vec4<f32>(0.0);
++                  var lo_7 = vec4<f32>(0.0);
++#endif
++#endif
+ #endif
+                   for (var cc = 0u; cc * ne_threads < KV_TILE; cc += 1u) {
+                       let kv_idx = cc * ne_threads + ty_pv;
+@@ -794,12 +1015,32 @@
+                       lo += p * v4;
+ #ifdef BICORE_VEC_HEAD_PAIR
+                       second_lo += inter_shmem[KV_TILE + kv_idx] * v4;
++#ifdef BICORE_VEC_GROUPED_HEADS
++                      lo_2 += inter_shmem[64 + kv_idx] * v4;
++                      lo_3 += inter_shmem[96 + kv_idx] * v4;
++#if BICORE_VEC_GROUPED_HEADS == 8
++                      lo_4 += inter_shmem[128 + kv_idx] * v4;
++                      lo_5 += inter_shmem[160 + kv_idx] * v4;
++                      lo_6 += inter_shmem[192 + kv_idx] * v4;
++                      lo_7 += inter_shmem[224 + kv_idx] * v4;
++#endif
++#endif
+ #endif
+                   }
+ 
+ #ifdef BICORE_VEC_HEAD_PAIR
+                   paired_accumulate_output(lo, 0u, vec_col, ty_pv, ne_threads, nl_threads, selected_lane);
+                   paired_accumulate_output(second_lo, HEAD_DIM_V, vec_col, ty_pv, ne_threads, nl_threads, selected_lane);
++#ifdef BICORE_VEC_GROUPED_HEADS
++                  paired_accumulate_output(lo_2, 512, vec_col, ty_pv, ne_threads, nl_threads, selected_lane);
++                  paired_accumulate_output(lo_3, 768, vec_col, ty_pv, ne_threads, nl_threads, selected_lane);
++#if BICORE_VEC_GROUPED_HEADS == 8
++                  paired_accumulate_output(lo_4, 1024, vec_col, ty_pv, ne_threads, nl_threads, selected_lane);
++                  paired_accumulate_output(lo_5, 1280, vec_col, ty_pv, ne_threads, nl_threads, selected_lane);
++                  paired_accumulate_output(lo_6, 1536, vec_col, ty_pv, ne_threads, nl_threads, selected_lane);
++                  paired_accumulate_output(lo_7, 1792, vec_col, ty_pv, ne_threads, nl_threads, selected_lane);
++#endif
++#endif
+ #else
+                   var lo_x = lo.x;
+                   var lo_y = lo.y;
+@@ -872,6 +1113,22 @@
+                           dst2_stride, dst3_stride, iwg, subgroup_size, sg_inv_id);
+         store_paired_head(HEAD_DIM_V, head_idx + 1u, second_max, second_sum, batch_idx, q_row_start,
+                           dst2_stride, dst3_stride, iwg, subgroup_size, sg_inv_id);
++#ifdef BICORE_VEC_GROUPED_HEADS
++        store_paired_head(512, head_idx + 2u, max_2, sum_2, batch_idx, q_row_start,
++                          dst2_stride, dst3_stride, iwg, subgroup_size, sg_inv_id);
++        store_paired_head(768, head_idx + 3u, max_3, sum_3, batch_idx, q_row_start,
++                          dst2_stride, dst3_stride, iwg, subgroup_size, sg_inv_id);
++#if BICORE_VEC_GROUPED_HEADS == 8
++        store_paired_head(1024, head_idx + 4u, max_4, sum_4, batch_idx, q_row_start,
++                          dst2_stride, dst3_stride, iwg, subgroup_size, sg_inv_id);
++        store_paired_head(1280, head_idx + 5u, max_5, sum_5, batch_idx, q_row_start,
++                          dst2_stride, dst3_stride, iwg, subgroup_size, sg_inv_id);
++        store_paired_head(1536, head_idx + 6u, max_6, sum_6, batch_idx, q_row_start,
++                          dst2_stride, dst3_stride, iwg, subgroup_size, sg_inv_id);
++        store_paired_head(1792, head_idx + 7u, max_7, sum_7, batch_idx, q_row_start,
++                          dst2_stride, dst3_stride, iwg, subgroup_size, sg_inv_id);
++#endif
++#endif
+     }
+ #else
+     let rows_per_batch = params.n_heads * params.seq_len_q;

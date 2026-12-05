@@ -1,0 +1,243 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-hc-post-rms.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-hc-post-rms.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-hc-post-rms.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-hc-post-rms.hpp
+@@ -254,4 +254,116 @@
+                                     entries, dispatch->tokens);
+ }
+ 
++struct injection_plan {
++    binding arena;
++    std::array<uint32_t, 4> params;
++    bool single_group;
++};
++
++static std::optional<injection_plan> prepare_injection(webgpu_context & ctx, const ggml_cgraph & graph,
++                                                        int index, webgpu_fusion_view_sources & views) {
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    if (index < 0 || index > graph.n_nodes - 3 ||
++        limits.maxComputeWorkgroupSizeX < 64 || limits.maxComputeInvocationsPerWorkgroup < 64 ||
++        limits.maxComputeWorkgroupStorageSize < 16 || !limits.maxStorageBuffersPerShaderStage ||
++        !limits.maxUniformBuffersPerShaderStage || limits.maxBindingsPerBindGroup < 2 ||
++        limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES ||
++        ctx->param_arena.slot_size < WEBGPU_PARAMS_BUF_SIZE_BYTES) {
++        return std::nullopt;
++    }
++    const auto * sigmoid = graph.nodes[index];
++    const auto * scale = graph.nodes[index + 1];
++    const auto * post = graph.nodes[index + 2];
++    const auto * logits = sigmoid->src[0];
++    const auto * block = post->src[0];
++    const auto * residual = post->src[1];
++    constexpr ggml_op ops[] = {GGML_OP_UNARY, GGML_OP_SCALE, GGML_OP_DSV4_HC_POST};
++    const int output[] = {index + 2};
++    if (sigmoid->op != GGML_OP_UNARY || ggml_get_unary_op(sigmoid) != GGML_UNARY_OP_SIGMOID ||
++        !dense(sigmoid, streams, 1, 1) || !dense(scale, streams, 1, 1) ||
++        !logits || logits->type != GGML_TYPE_F32 || logits->ne[0] != streams ||
++        logits->ne[1] != 1 || logits->ne[2] != 1 || logits->ne[3] != 1 || logits->nb[0] != sizeof(float) ||
++        !dense(block, width, 1, 1) ||
++        !dense(residual, width, streams, 1) || !dense(post, width, streams, 1) ||
++        scale->src[0] != sigmoid || post->src[2] != scale || post->src[3] ||
++        ggml_get_op_params_f32(scale, 0) != 2.0f || std::bit_cast<uint32_t>(ggml_get_op_params_f32(scale, 1)) != 0 ||
++        !ggml_can_fuse_subgraph(&graph, index, 3, ops, output, 1) ||
++        views.contains(sigmoid) || views.contains(scale) ||
++        views.has_other_elementwise_consumer(sigmoid, scale) ||
++        views.has_other_elementwise_consumer(scale, post)) {
++        return std::nullopt;
++    }
++    for (int input = 1; input < GGML_MAX_SRC; ++input) {
++        if (sigmoid->src[input] || scale->src[input] || (input >= 3 && post->src[input])) {
++            return std::nullopt;
++        }
++    }
++
++    std::array<buffer_facts, 6> facts{};
++    binding input, old, inject, result, sigmoid_storage, scale_storage;
++    if (!get_binding(ctx, block, facts, input) || !get_binding(ctx, residual, facts, old) ||
++        !get_binding_for_span(ctx, logits, streams * sizeof(float), facts, inject) || !get_binding(ctx, post, facts, result) ||
++        !get_binding(ctx, sigmoid, facts, sigmoid_storage) || !get_binding(ctx, scale, facts, scale_storage)) {
++        return std::nullopt;
++    }
++    const std::array live{input, old, inject, result};
++    auto begin = input.offset;
++    auto end = input.offset + input.size;
++    for (const auto & item : live) {
++        if (item.buffer.Get() != input.buffer.Get()) {
++            return std::nullopt;
++        }
++        begin = std::min(begin, item.offset);
++        end = std::max(end, item.offset + item.size);
++    }
++    if (end - begin > limits.maxStorageBufferBindingSize || end - begin > UINT32_MAX) {
++        return std::nullopt;
++    }
++    for (const auto & discarded : {sigmoid_storage, scale_storage}) {
++        for (const auto & source : {input, old, inject}) {
++            if (bindings_overlap(discarded, source)) {
++                return std::nullopt;
++            }
++        }
++    }
++    if (bindings_overlap(result, input) || bindings_overlap(result, old)) {
++        return std::nullopt;
++    }
++    const bool single_group = bindings_overlap(result, inject);
++    if (single_group ? (limits.maxComputeInvocationsPerWorkgroup < 256 || limits.maxComputeWorkgroupSizeX < 256)
++                     : limits.maxComputeWorkgroupsPerDimension < width * streams / 64) {
++        return std::nullopt;
++    }
++    const auto local_offset = [begin](const binding & item) {
++        return uint32_t((item.offset - begin) / sizeof(float)) + item.element_offset;
++    };
++    return injection_plan{{input.buffer, begin, end - begin, 0},
++                          {local_offset(input), local_offset(old), local_offset(inject), local_offset(result)},
++                          single_group};
++}
++
++static std::optional<webgpu_encoded_op> encode_injection(webgpu_context & ctx, const ggml_cgraph & graph,
++                                                         int index, webgpu_fusion_view_sources & views,
++                                                         int & consumed, bool & created) {
++    auto dispatch = prepare_injection(ctx, graph, index, views);
++    if (!dispatch) {
++        return std::nullopt;
++    }
++    const bool single_group = dispatch->single_group;
++    auto pipeline = ctx->shader_lib->get_hc_post_injection_pipeline(single_group, created);
++    if (created) {
++        views.invalidate();
++        dispatch = prepare_injection(ctx, graph, index, views);
++    }
++    if (!pipeline.pipeline || !dispatch || dispatch->single_group != single_group) {
++        return std::nullopt;
++    }
++    const auto & arena = dispatch->arena;
++    const std::array entries = {ggml_webgpu_make_bind_group_entry(0, arena.buffer, arena.offset, arena.size)};
++    auto result = ggml_backend_webgpu_build(ctx, pipeline, dispatch->params, entries,
++                                           single_group ? 1u : width * streams / 64);
++    consumed = 3;
++    return result;
++}
++
+ } // namespace webgpu_hc_post_rms
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2711,6 +2711,7 @@
+     std::unique_ptr<optional_fusion_cache_type> optional_add_softplus_mul;
+     std::unique_ptr<optional_fusion_cache_type> optional_fwht_signed;
+     using hc_post_rms_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, bool, std::hash<bool>>;
++    std::unique_ptr<hc_post_rms_cache_type> optional_hc_post_injection;
+     std::unique_ptr<hc_post_rms_cache_type> optional_hc_post_rms;
+     std::unordered_map<ggml_webgpu_upscale_pipeline_key, webgpu_pipeline, ggml_webgpu_upscale_pipeline_key_hash>
+         upscale_pipelines;
+@@ -3967,6 +3968,28 @@
+             }, [] { return webgpu_pipeline{}; }).pipeline;
+         } catch (const std::exception & error) {
+             GGML_ABORT("ggml_webgpu: optional HC POST RMS pipeline is terminal: %s", error.what());
++        }
++    }
++
++    webgpu_pipeline get_hc_post_injection_pipeline(bool single_group, bool & created) {
++        created = false;
++        require_healthy_device();
++        if (!optional_hc_post_injection) {
++            optional_hc_post_injection = std::make_unique<hc_post_rms_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_hc_post_injection->select(single_group, true, [&] {
++                created = true;
++                std::vector<std::string> defines{"HC_POST_INJECTION"};
++                if (single_group) {
++                    defines.push_back("HC_POST_INJECTION_SINGLE_GROUP");
++                }
++                return create_scoped_pipeline(preprocessor.preprocess(wgsl_hc_post, defines),
++                                              single_group ? "hc_post_injection_staged" : "hc_post_injection");
++            }, [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional HC POST injection pipeline is terminal: %s", error.what());
+         }
+     }
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7290,6 +7290,15 @@
+         if (auto fused = webgpu_hc_post_rms::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, hc_created)) {
+             return fused;
+         }
++        bool injection_created = false;
++        if ((!hc_created || (node_idx < cgraph->n_nodes && cgraph->nodes[node_idx] == node)) &&
++            node->ne[0] == webgpu_hc_post_rms::streams && node->ne[1] == 1) {
++            if (auto fused = webgpu_hc_post_rms::encode_injection(
++                    ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, injection_created)) {
++                return fused;
++            }
++        }
++        created |= injection_created;
+         created |= hc_created;
+     }
+     const auto refresh_after_pipeline = [&]() {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/hc_post.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/hc_post.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/hc_post.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/hc_post.wgsl
+@@ -1,3 +1,55 @@
++#ifdef HC_POST_INJECTION
++struct Params {
++    offset_x: u32, offset_residual: u32, offset_inject: u32, offset_dst: u32,
++};
++@group(0) @binding(0) var<storage, read_write> arena: array<f32>;
++@group(0) @binding(1) var<uniform> params: Params;
++
++fn coefficient(logit: f32) -> f32 {
++    let probability = 1.0 / (1.0 + exp(-logit));
++    return probability * 2.0 + 0.0;
++}
++
++fn combine(index: u32, value: f32, weight: f32) {
++    let product = value * weight;
++    arena[params.offset_dst + index] = arena[params.offset_residual + index] + product;
++}
++
++#ifdef HC_POST_INJECTION_SINGLE_GROUP
++var<workgroup> weights: vec4<f32>;
++
++@compute @workgroup_size(256)
++fn main(@builtin(local_invocation_index) lane: u32) {
++    if (lane == 0u) {
++        // Stage the four coefficients before any invocation writes the destination.
++        let start = params.offset_inject;
++        weights = vec4<f32>(coefficient(arena[start]), coefficient(arena[start + 1u]),
++                            coefficient(arena[start + 2u]), coefficient(arena[start + 3u]));
++    }
++    storageBarrier();
++    let scatter = workgroupUniformLoad(&weights);
++    for (var column = lane; column < 2048u; column += 256u) {
++        let value = arena[params.offset_x + column];
++        for (var stream = 0u; stream < 4u; stream += 1u) {
++            combine(stream * 2048u + column, value, scatter[stream]);
++        }
++    }
++}
++#else
++var<workgroup> weight: f32;
++
++@compute @workgroup_size(64)
++fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
++    // A workgroup covers one stream because its 2048 columns are divisible by 64.
++    if (lane == 0u) {
++        weight = coefficient(arena[params.offset_inject + group.x / 32u]);
++    }
++    let scatter = workgroupUniformLoad(&weight);
++    let index = group.x * 64u + lane;
++    combine(index, arena[params.offset_x + index % 2048u], scatter);
++}
++#endif
++#else
+ struct Params {
+     offset_x: u32, offset_residual: u32, offset_post: u32, offset_dst: u32,
+     d: u32, t: u32,
+@@ -17,3 +69,4 @@
+     let product = x[params.offset_x + t * params.d + i % params.d] * post[params.offset_post + t * 4u + h];
+     dst[params.offset_dst + i] = residual[params.offset_residual + i] + product;
+ }
++#endif

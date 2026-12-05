@@ -1,0 +1,218 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-short-conv-state.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-short-conv-state.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-short-conv-state.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-short-conv-state.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "ggml-impl.h"
++#include "ggml-webgpu-ssm-conv-silu.hpp"
+ 
+ struct short_conv_state_plan {
+     const ggml_tensor * past;
+@@ -65,3 +66,44 @@
+     plan = {past, current, concat, copy};
+     return true;
+ }
++
++inline bool short_conv_state_inplace(const short_conv_state_plan & plan) {
++    return plan.past->view_src && plan.past->view_src == plan.state->view_src &&
++           plan.past->view_offs == plan.state->view_offs;
++}
++
++inline int plan_short_conv_state_silu(const ggml_cgraph * graph, int index, const short_conv_state_plan & state,
++                                     webgpu_fusion_view_sources & views, ssm_conv_silu_plan & conv) {
++    if (state.history->ne[0] != 4 || !short_conv_state_inplace(state)) {
++        return 0;
++    }
++
++    // Warm decode can put empty state-initialization ops and metadata views
++    // between the state copy and convolution. Never reorder live work.
++    const auto metadata = [](ggml_op op) {
++        return op == GGML_OP_NONE || op == GGML_OP_VIEW || op == GGML_OP_RESHAPE ||
++               op == GGML_OP_TRANSPOSE || op == GGML_OP_PERMUTE;
++    };
++    constexpr int max_gap = 16;
++    const int after_copy = index + 4;
++    int convolution = after_copy;
++    for (; convolution < graph->n_nodes && convolution - after_copy <= max_gap; ++convolution) {
++        const auto * node = graph->nodes[convolution];
++        if (node->op == GGML_OP_SET_ROWS || (!ggml_is_empty(node) && !metadata(node->op))) {
++            break;
++        }
++    }
++    if (convolution - after_copy > max_gap ||
++        !plan_ssm_conv_silu(graph, convolution, views, conv) || conv.history != state.history ||
++        conv.weights->ne[0] != 4 || conv.output->ne[1] != 1 || conv.output->ne[2] != 1 ||
++        !ggml_is_contiguous(conv.weights) || views.contains(state.history)) {
++        return 0;
++    }
++
++    // The history and raw convolution can disappear only if all their
++    // consumers are inside the fusion. Persistent state is still updated.
++    const int nodes[] = {index, index + 1, index + 2, index + 3, convolution, convolution + 1};
++    const ggml_op ops[] = {GGML_OP_CONCAT, GGML_OP_VIEW, GGML_OP_VIEW, GGML_OP_CPY, GGML_OP_SSM_CONV, GGML_OP_UNARY};
++    const int outputs[] = {index + 2, index + 3, convolution + 1};
++    return ggml_can_fuse_subgraph_ext(graph, nodes, 6, ops, outputs, 3) ? convolution + 2 - index : 0;
++}
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2594,6 +2594,7 @@
+     webgpu_pipeline fwht_1024_pipeline;
+     std::array<webgpu_pipeline, 2> add_cast_f16_pipelines;
+     std::array<std::array<webgpu_pipeline, 3>, 2> short_conv_state_pipelines;
++    webgpu_pipeline short_conv_state_silu_pipeline;
+     webgpu_pipeline loop_controller_pipelines[4][2];
+     std::unordered_map<int, webgpu_pipeline> row_norm_scale_pipelines;
+     webgpu_pipeline rms_vec4_pipelines[4];
+@@ -3747,6 +3748,17 @@
+         } catch (const std::exception & error) {
+             GGML_ABORT("ggml_webgpu: optional Q4_0 GEGLU pipeline is terminal: %s", error.what());
+         }
++    }
++
++    static constexpr uint32_t short_conv_state_silu_workgroup = 128;
++
++    webgpu_pipeline get_short_conv_state_silu_pipeline() {
++        if (!short_conv_state_silu_pipeline.pipeline) {
++            const auto source = preprocessor.preprocess(wgsl_ssm_conv_state_silu,
++                {"BLOCK_SIZE=" + std::to_string(short_conv_state_silu_workgroup)});
++            short_conv_state_silu_pipeline = ggml_webgpu_create_pipeline(device, source, "ssm_conv_state_silu_f32");
++        }
++        return short_conv_state_silu_pipeline;
+     }
+ 
+     webgpu_pipeline get_short_conv_state_pipeline(uint32_t width, bool inplace = false) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -6407,11 +6407,65 @@
+     return encoded;
+ }
+ 
++static bool ggml_webgpu_short_conv_state_inplace(const short_conv_state_plan & plan,
++                                                const webgpu_rms_scale_binding & past,
++                                                const webgpu_rms_scale_binding & state) {
++    return short_conv_state_inplace(plan) && past.buffer.Get() == state.buffer.Get() &&
++           past.tensor_offset == state.tensor_offset && past.size == state.size;
++}
++
++static std::optional<webgpu_encoded_op> ggml_webgpu_short_conv_state_silu(
++        webgpu_context & ctx, const short_conv_state_plan & state, const ssm_conv_silu_plan & conv) {
++    constexpr auto wg = ggml_webgpu_shader_lib::short_conv_state_silu_workgroup;
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    const auto count = static_cast<uint32_t>(state.history->ne[1]);
++    const auto groups = CEIL_DIV(count, wg);
++    if (limits.maxComputeInvocationsPerWorkgroup < wg || limits.maxComputeWorkgroupSizeX < wg ||
++        groups > limits.maxComputeWorkgroupsPerDimension || limits.maxStorageBuffersPerShaderStage < 4 ||
++        limits.maxBindingsPerBindGroup < 5 || limits.maxUniformBuffersPerShaderStage == 0 ||
++        limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES) {
++        return std::nullopt;
++    }
++    const ggml_tensor * const tensors[] = {state.past, state.current, conv.weights, conv.output, state.state};
++    std::array<webgpu_rms_scale_binding, std::size(tensors)> bindings;
++    for (size_t i = 0; i < bindings.size(); ++i) {
++        if (!ggml_webgpu_rms_scale_binding(ctx, tensors[i], ggml_nbytes(tensors[i]), bindings[i])) {
++            return std::nullopt;
++        }
++    }
++    if (!ggml_webgpu_short_conv_state_inplace(state, bindings.front(), bindings.back())) {
++        return std::nullopt;
++    }
++    std::array<wgpu::BindGroupEntry, 4> entries;
++    for (uint32_t i = 0; i < entries.size(); ++i) {
++        for (uint32_t j = 0; j < i; ++j) {
++            if (bindings[i].buffer.Get() == bindings[j].buffer.Get() &&
++                !router_tail_disjoint(bindings[i].offset, bindings[i].size, bindings[j].offset, bindings[j].size)) {
++                return std::nullopt;
++            }
++        }
++        entries[i] = ggml_webgpu_make_bind_group_entry(i, bindings[i].buffer, bindings[i].offset, bindings[i].size);
++    }
++    const uint32_t params[] = {
++        bindings[0].element_offset, bindings[1].element_offset, bindings[2].element_offset, bindings[3].element_offset, count
++    };
++    auto pipeline = ctx->shader_lib->get_short_conv_state_silu_pipeline();
++    return ggml_backend_webgpu_build(ctx, pipeline, params, entries, groups, 1);
++}
++
+ static std::optional<webgpu_encoded_op> ggml_webgpu_short_conv_state(webgpu_context & ctx, ggml_cgraph * graph,
+-                                                                     int index, int & consumed) {
++                                                                     int index, webgpu_fusion_view_sources & views,
++                                                                     int & consumed) {
+     short_conv_state_plan plan{};
+     if (!plan_short_conv_state(graph, index, plan)) {
+         return std::nullopt;
++    }
++    ssm_conv_silu_plan conv;
++    if (const int span = plan_short_conv_state_silu(graph, index, plan, views, conv)) {
++        if (auto fused = ggml_webgpu_short_conv_state_silu(ctx, plan, conv)) {
++            consumed = span;
++            return fused;
++        }
+     }
+     constexpr uint32_t wg = 128;
+     const auto & limits = ctx->global_ctx->capabilities.limits;
+@@ -6431,10 +6485,7 @@
+     }
+     // The matcher guarantees equal, packed channel rows in past and state.
+     // Only sibling views of the same persistent bytes may share one binding.
+-    const bool inplace = plan.past->view_src && plan.past->view_src == plan.state->view_src &&
+-                         plan.past->view_offs == plan.state->view_offs &&
+-                         bindings[0].buffer.Get() == bindings[3].buffer.Get() &&
+-                         bindings[0].tensor_offset == bindings[3].tensor_offset && bindings[0].size == bindings[3].size;
++    const bool inplace = ggml_webgpu_short_conv_state_inplace(plan, bindings[0], bindings[3]);
+     const uint32_t storage_bindings = inplace ? 3u : 4u;
+     if (limits.maxStorageBuffersPerShaderStage < storage_bindings ||
+         limits.maxBindingsPerBindGroup < storage_bindings + 1) {
+@@ -7253,7 +7304,7 @@
+         case GGML_OP_ADD_ID:
+             return ggml_webgpu_add_id(ctx, src0, src1, src2, node);
+         case GGML_OP_CONCAT:
+-            if (auto fused = ggml_webgpu_short_conv_state(ctx, cgraph, node_idx, num_encoded_ops)) { return fused; }
++            if (auto fused = ggml_webgpu_short_conv_state(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+             if (ggml_get_op_params_i32(node, 0) == 1 && node->ne[1] == 2) {
+                 if (auto fused = ggml_webgpu_concat_rms(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) {
+                     return fused;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl
+@@ -0,0 +1,37 @@
++struct Params {
++    state_offset: u32,
++    current_offset: u32,
++    weights_offset: u32,
++    output_offset: u32,
++    channels: u32,
++};
++
++@group(0) @binding(0) var<storage, read_write> state: array<u32>;
++@group(0) @binding(1) var<storage, read_write> current: array<u32>;
++@group(0) @binding(2) var<storage, read_write> weights: array<f32>;
++@group(0) @binding(3) var<storage, read_write> output: array<f32>;
++@group(0) @binding(4) var<uniform> params: Params;
++
++@compute @workgroup_size(BLOCK_SIZE)
++fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
++    let channel = gid.x;
++    if (channel >= params.channels) {
++        return;
++    }
++
++    let s = params.state_offset + channel * 3u;
++    let w = params.weights_offset + channel * 4u;
++    let p0 = state[s];
++    let p1 = state[s + 1u];
++    let p2 = state[s + 2u];
++    let cur = current[params.current_offset + channel];
++
++    let sum = bitcast<f32>(p0) * weights[w] +
++              bitcast<f32>(p1) * weights[w + 1u] +
++              bitcast<f32>(p2) * weights[w + 2u] +
++              bitcast<f32>(cur) * weights[w + 3u];
++    output[params.output_offset + channel] = sum / (1.0 + exp(-sum));
++    state[s] = p1;
++    state[s + 1u] = p2;
++    state[s + 2u] = cur;
++}

@@ -1,0 +1,289 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp
+@@ -13,6 +13,8 @@
+ constexpr uint32_t routes = 8;
+ constexpr uint32_t subgroup = 32;
+ constexpr uint32_t workgroup_size = 128;
++constexpr uint32_t ordinary_rows_per_workgroup = 4 * (workgroup_size / subgroup);
++constexpr uint32_t packed_rows_per_workgroup = 8 * (workgroup_size / subgroup);
+ constexpr uint32_t max_batch_tokens = 8;
+ constexpr int operations = 3;
+ using pipeline_kind = ggml_webgpu_indexed_q4_swiglu_kind;
+@@ -83,6 +85,13 @@
+     pipeline_kind kind;
+     uint32_t workgroups_x;
+     uint32_t workgroups_y;
++
++    bool can_use_packed_activation(const webgpu_capabilities & caps) const {
++        constexpr uint32_t packet_size = 4 * sizeof(float);
++        const auto & activation = bindings[1];
++        return kind == pipeline_kind::single_token && caps.supports_dot_product && activation.element_offset % 4 == 0 &&
++               activation.offset % packet_size == 0 && activation.size % packet_size == 0;
++    }
+ 
+     size_t storage_bindings() const { return kind == pipeline_kind::split_short_batch ? 7 : 5; }
+     size_t uniforms() const {
+@@ -212,9 +221,8 @@
+         bound[2].element_offset, bound[4].element_offset, experts, tokens,
+         tokens > 1 ? uint32_t(id_stride / sizeof(int32_t)) : 0,
+         windows ? uint32_t(windows->first / sizeof(uint32_t)) : 0};
+-    constexpr uint32_t rows_per_workgroup = 4 * (workgroup_size / subgroup);
+-    constexpr uint32_t groups = (output_width / rows_per_workgroup) * routes;
+-    static_assert(output_width % rows_per_workgroup == 0);
++    constexpr uint32_t groups = (output_width / ordinary_rows_per_workgroup) * routes;
++    static_assert(output_width % ordinary_rows_per_workgroup == 0 && output_width % packed_rows_per_workgroup == 0);
+     const uint32_t maximum = limits.maxComputeWorkgroupsPerDimension;
+     if (uint64_t(maximum) * maximum < groups * tokens || maximum > UINT32_MAX - groups * tokens) {
+         return std::nullopt;
+@@ -231,17 +239,29 @@
+         return std::nullopt;
+     }
+     const auto kind = dispatch->kind;
+-    const auto pipeline = ctx->shader_lib->get_indexed_q4_swiglu_pipeline(kind, created);
+-    if (created) {
+-        // A rejected cold attempt can yield too; later fusions need fresh views.
+-        views.invalidate();
+-    }
+-    if (!pipeline.pipeline) {
+-        return std::nullopt;
+-    }
+-    if (created) {
+-        dispatch = plan(ctx, graph, index, views);
+-        if (!dispatch || dispatch->kind != kind) {
++    const auto select = [&](pipeline_kind variant) {
++        bool waited = false;
++        auto pipeline = ctx->shader_lib->get_indexed_q4_swiglu_pipeline(variant, waited);
++        if (waited) {
++            created = true;
++            views.invalidate();
++            dispatch = plan(ctx, graph, index, views);
++        }
++        return pipeline;
++    };
++    const auto & caps = ctx->global_ctx->capabilities;
++    auto pipeline = dispatch->can_use_packed_activation(caps) ? select(pipeline_kind::packed_single_token)
++                                                              : webgpu_pipeline{};
++    if (!dispatch || dispatch->kind != kind) {
++        return std::nullopt;
++    }
++    if (pipeline.pipeline && dispatch->can_use_packed_activation(caps)) {
++        const uint32_t groups = (output_width / packed_rows_per_workgroup) * routes;
++        compute_2d_workgroups(groups, caps.limits.maxComputeWorkgroupsPerDimension,
++                              dispatch->workgroups_x, dispatch->workgroups_y);
++    } else {
++        pipeline = select(kind);
++        if (!pipeline.pipeline || !dispatch || dispatch->kind != kind) {
+             return std::nullopt;
+         }
+     }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2542,7 +2542,7 @@
+ static constexpr size_t ggml_webgpu_qsa_ranked_args_bytes =
+     ggml_webgpu_qsa_ranked_max_indirect_stages * 3 * sizeof(uint32_t);
+ 
+-enum class ggml_webgpu_indexed_q4_swiglu_kind : uint32_t { single_token, short_batch, split_short_batch };
++enum class ggml_webgpu_indexed_q4_swiglu_kind : uint32_t { single_token, short_batch, split_short_batch, packed_single_token };
+ 
+ class ggml_webgpu_shader_lib {
+     std::unordered_map<ggml_webgpu_group_norm_pipeline_key, webgpu_pipeline, ggml_webgpu_group_norm_pipeline_key_hash>
+@@ -3650,10 +3650,16 @@
+                 [&] {
+                     created = true;
+                     using pipeline_kind = ggml_webgpu_indexed_q4_swiglu_kind;
+-                    const bool short_batch = kind != pipeline_kind::single_token;
++                    const bool short_batch = kind == pipeline_kind::short_batch || kind == pipeline_kind::split_short_batch;
++                    const bool packed = kind == pipeline_kind::packed_single_token;
+                     const bool split = kind == pipeline_kind::split_short_batch;
+                     std::vector<std::string> defines{"LOGICAL_SUBGROUP_WIDTH=32", "INDEXED_Q4_SWIGLU"};
+                     std::string name = "indexed_q4_swiglu_r4_sg32_wg128";
++                    if (packed) {
++                        defines.emplace_back("INDEXED_Q4_SWIGLU_PACKED_R8");
++                        defines.emplace_back("DENSE_Q4_SWIGLU_ALIGNED_HEADER");
++                        name = "indexed_q4_swiglu_r8_sg32_wg128_packed";
++                    }
+                     if (short_batch) {
+                         defines.emplace_back("INDEXED_Q4_SWIGLU_SHORT_BATCH");
+                         name += "_short_batch";
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+@@ -156,9 +156,24 @@
+     return unpack2x16float(d_bits)[0];
+ }
+ 
++#ifdef INDEXED_Q4_SWIGLU_PACKED_R8
++const swiglu_rows = 8u;
++#else
++const swiglu_rows = 4u;
++#endif
++
++fn swiglu_row_offset(row: u32) -> u32 {
++#ifdef INDEXED_Q4_SWIGLU_PACKED_R8
++    // Keep the same subgroup for each row within the two original 16-row tiles.
++    return row % 4u + (row / 4u) * 16u;
++#else
++    return row;
++#endif
++}
++
+ struct DualAccumulator {
+-    gate: array<array<f32, 4>, 1>,
+-    up: array<array<f32, 4>, 1>,
++    gate: array<array<f32, swiglu_rows>, 1>,
++    up: array<array<f32, swiglu_rows>, 1>,
+ };
+ 
+ #ifdef DENSE_SWIGLU_Q2_0
+@@ -233,6 +248,22 @@
+ 
+     for (var block = block_group; block < num_blocks; block += num_block_groups) {
+         let x_base = src1_idx_base + block * 256 + y_offset;
++#ifdef INDEXED_Q4_SWIGLU_PACKED_R8
++        let x0 = src1[x_base / 4u];
++        let x1 = src1[x_base / 4u + 8u];
++        let x2 = src1[x_base / 4u + 32u];
++        let x3 = src1[x_base / 4u + 40u];
++        let x_x = vec4<f32>(x0.x, x1.x, x2.x, x3.x);
++        let x_y = vec4<f32>(x0.y, x1.y, x2.y, x3.y);
++        let x_z = vec4<f32>(x0.z, x1.z, x2.z, x3.z);
++        let x_w = vec4<f32>(x0.w, x1.w, x2.w, x3.w);
++        // Keep the scalar path's per-component order and initial positive zero.
++        var sumx = vec4<f32>(0.0);
++        sumx += x_x;
++        sumx += x_y;
++        sumx += x_z;
++        sumx += x_w;
++#else
+         var x_block: array<array<f32, 16>, 1>;
+         for (var col = 0u; col < 1;col += 1) {
+             let col_base = x_base + col * params.stride_11;
+@@ -251,9 +282,10 @@
+             sumx[2] += x_block[0u][i + 8u];
+             sumx[3] += x_block[0u][i + 12u];
+         }
+-
+-        for (var row = 0u; row < 4; row++) {
+-            let output_row = row_base + row;
++#endif
++
++        for (var row = 0u; row < swiglu_rows; row++) {
++            let output_row = row_base + swiglu_row_offset(row);
+             if (output_row < params.m) {
+                 let block_byte_base = (src0_batch_offset + output_row * params.stride_01 + block) * 144;
+ 
+@@ -296,6 +328,17 @@
+                 let q2_u32 = load_u32_at_src0_aligned(block_byte_base + 80u + q_offset);
+ 
+                 for (var col = 0u;col < 1;col += 1) {
++#ifdef INDEXED_Q4_SWIGLU_PACKED_R8
++                    let q0 = vec4<f32>(unpack4xU8(q1_u32 & 0x0f0f0f0fu));
++                    let q1 = vec4<f32>(unpack4xU8((q1_u32 >> 4u) & 0x0f0f0f0fu));
++                    let q2 = vec4<f32>(unpack4xU8(q2_u32 & 0x0f0f0f0fu));
++                    let q3 = vec4<f32>(unpack4xU8((q2_u32 >> 4u) & 0x0f0f0f0fu));
++                    var dot = vec4<f32>(0.0);
++                    dot += x_x * vec4<f32>(q0.x, q1.x, q2.x, q3.x);
++                    dot += x_y * vec4<f32>(q0.y, q1.y, q2.y, q3.y);
++                    dot += x_z * vec4<f32>(q0.z, q1.z, q2.z, q3.z);
++                    dot += x_w * vec4<f32>(q0.w, q1.w, q2.w, q3.w);
++#else
+                     var dot = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+                     for (var i = 0u; i < 4u; i++) {
+                         let q1b = byte_of(q1_u32, i);
+@@ -305,14 +348,15 @@
+                         dot[2] += x_block[col][i + 8u] * f32(q2b & 0x0Fu);
+                         dot[3] += x_block[col][i + 12u] * f32(q2b >> 4u);
+                     }
++#endif
+ 
+                     acc.gate[col][row] += d * (dot[0] * scale0 + dot[1] * scale1 + dot[2] * scale2 + dot[3] * scale3)
+                               - dmin * (sumx[0] * min0 + sumx[1] * min1 + sumx[2] * min2 + sumx[3] * min3);
+                 }
+             }
+         }
+-        for (var row = 0u; row < 4; row++) {
+-            let output_row = row_base + row;
++        for (var row = 0u; row < swiglu_rows; row++) {
++            let output_row = row_base + swiglu_row_offset(row);
+             if (output_row < params.m) {
+                 let block_byte_base = (src2_batch_offset + output_row * params.stride_01 + block) * 144;
+ 
+@@ -355,6 +399,17 @@
+                 let q2_u32 = load_u32_at_src2_aligned(block_byte_base + 80u + q_offset);
+ 
+                 for (var col = 0u;col < 1;col += 1) {
++#ifdef INDEXED_Q4_SWIGLU_PACKED_R8
++                    let q0 = vec4<f32>(unpack4xU8(q1_u32 & 0x0f0f0f0fu));
++                    let q1 = vec4<f32>(unpack4xU8((q1_u32 >> 4u) & 0x0f0f0f0fu));
++                    let q2 = vec4<f32>(unpack4xU8(q2_u32 & 0x0f0f0f0fu));
++                    let q3 = vec4<f32>(unpack4xU8((q2_u32 >> 4u) & 0x0f0f0f0fu));
++                    var dot = vec4<f32>(0.0);
++                    dot += x_x * vec4<f32>(q0.x, q1.x, q2.x, q3.x);
++                    dot += x_y * vec4<f32>(q0.y, q1.y, q2.y, q3.y);
++                    dot += x_z * vec4<f32>(q0.z, q1.z, q2.z, q3.z);
++                    dot += x_w * vec4<f32>(q0.w, q1.w, q2.w, q3.w);
++#else
+                     var dot = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+                     for (var i = 0u; i < 4u; i++) {
+                         let q1b = byte_of(q1_u32, i);
+@@ -364,6 +419,7 @@
+                         dot[2] += x_block[col][i + 8u] * f32(q2b & 0x0Fu);
+                         dot[3] += x_block[col][i + 12u] * f32(q2b >> 4u);
+                     }
++#endif
+ 
+                     acc.up[col][row] += d * (dot[0] * scale0 + dot[1] * scale1 + dot[2] * scale2 + dot[3] * scale3)
+                               - dmin * (sumx[0] * min0 + sumx[1] * min1 + sumx[2] * min2 + sumx[3] * min3);
+@@ -437,7 +493,11 @@
+ #endif
+ 
+ @group(0) @binding(0) var<storage, read_write> src0: array<u32>;
++#ifdef INDEXED_Q4_SWIGLU_PACKED_R8
++@group(0) @binding(1) var<storage, read_write> src1: array<vec4<f32>>;
++#else
+ @group(0) @binding(1) var<storage, read_write> src1: array<f32>;
++#endif
+ @group(0) @binding(2) var<storage, read_write> src2: array<u32>;
+ @group(0) @binding(3) var<storage, read_write> dst: array<f32>;
+ #ifdef INDEXED_Q4_SWIGLU
+@@ -515,7 +575,7 @@
+     @builtin(subgroup_invocation_id) subgroup_invocation_id: u32,
+     @builtin(num_subgroups) num_subgroups: u32
+ ) {
+-    let rows_per_wg: u32 = (128 / LOGICAL_SUBGROUP_WIDTH) * 4;
++    let rows_per_wg: u32 = (128 / LOGICAL_SUBGROUP_WIDTH) * swiglu_rows;
+     let output_groups = (params.m + rows_per_wg - 1u) / rows_per_wg;
+     let wg_linear = wg_id.y * num_wg.x + wg_id.x;
+ #ifdef INDEXED_Q4_SWIGLU
+@@ -588,7 +648,7 @@
+             for (var virtual_tid = subgroup_invocation_id; virtual_tid < LOGICAL_SUBGROUP_WIDTH; virtual_tid += active_count) {
+                 let partial = accumulate_gate_up(virtual_tid, row_base, src0_batch_offset, src2_batch_offset, src1_idx_base);
+                 for (var col = 0u; col < 1; col++) {
+-                    for (var row = 0u; row < 4; row++) {
++                    for (var row = 0u; row < swiglu_rows; row++) {
+                         acc.gate[col][row] += partial.gate[col][row];
+                         acc.up[col][row] += partial.up[col][row];
+                     }
+@@ -598,12 +658,13 @@
+     }
+     // Extra partial subgroups still reach every collective in uniform flow;
+     // only the expected subgroups access source rows or write output rows.
+-    for (var row = 0u; row < 4; row++) {
++    for (var row = 0u; row < swiglu_rows; row++) {
+         let total_gate = subgroupAdd(acc.gate[0][row]);
+         let total_up = subgroupAdd(acc.up[0][row]);
+-        if (owns_rows && subgroup_invocation_id == 0u && row_base + row < params.m) {
+-            dst[dst_idx_base + row] = op(total_gate, total_up);
+-        }
+-    }
+-}
+-#endif
++        let offset = swiglu_row_offset(row);
++        if (owns_rows && subgroup_invocation_id == 0u && row_base + offset < params.m) {
++            dst[dst_idx_base + offset] = op(total_gate, total_up);
++        }
++    }
++}
++#endif

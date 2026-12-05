@@ -1,0 +1,139 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2479,6 +2479,11 @@
+     const webgpu_pipeline * selected_pipeline = &pipeline;
+     std::vector<webgpu_dispatch_desc> dispatches;
+     const bool src_overlap = ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, src1) && !use_mmvq;
++    if (use_mat_vec && dst->ne[1] > 1 && !src_overlap && ggml_webgpu_bf16_few_column_shape(shader_lib_ctx)) {
++        shader_lib_ctx.bf16_few_column_matvec =
++            !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, dst) &&
++            !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst);
++    }
+ 
+     uint32_t offset_src0   = (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, src0) / ggml_type_size(src0->type));
+     uint32_t offset_src1   = (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, src1) / ggml_type_size(src1->type));
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -148,6 +148,7 @@
+     bool        supports_q6_paired_n64 = false;
+     bool        supports_qk_paired_n128 = false;
+     bool        supports_iq4_xs_paired_prefill = false;
++    bool        bf16_few_column_matvec = false;
+     uint32_t    f32_shared_weight_k = 0;
+     bool        dense_row_windows = false;
+     uint32_t    indexed_extra_weight_bindings = 0;
+@@ -346,6 +347,23 @@
+     const uint32_t min = context.min_subgroup_size;
+     const uint32_t max = context.max_subgroup_size;
+     return (max == 16 || max == 32) && min >= 8 && min <= max ? max : 0;
++}
++
++inline bool ggml_webgpu_bf16_few_column_shape(const ggml_webgpu_shader_lib_context & context) {
++    const auto * a = context.src0;
++    const auto * x = context.src1;
++    const auto * dst = context.dst;
++    return a->type == GGML_TYPE_BF16 && x->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
++           a->ne[0] == 8192 && a->ne[1] == 260 && x->ne[0] == a->ne[0] && dst->ne[0] == a->ne[1] &&
++           x->ne[1] == dst->ne[1] && dst->ne[1] >= 2 && dst->ne[1] <= 4 &&
++           context.supports_subgroups && ggml_webgpu_matvec_logical_width(context) == 32 &&
++           context.max_wg_size >= 256 && context.mat_max_workgroup_x >= 32 &&
++           context.matvec_epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&
++           ggml_is_matrix(a) && ggml_is_matrix(x) && ggml_is_matrix(dst) &&
++           ggml_is_contiguous(a) && ggml_is_contiguous_rows(x) && ggml_is_contiguous(dst) &&
++           ggml_prec_get_acc(dst) == GGML_PREC_UNDEFINED &&
++           ggml_prec_get_src(dst, 0) == GGML_PREC_UNDEFINED && ggml_prec_get_src(dst, 1) == GGML_PREC_UNDEFINED &&
++           !ggml_get_src_scale(dst, 0) && !ggml_get_src_scale(dst, 1);
+ }
+ 
+ inline bool ggml_webgpu_q8_short_wide_matvec(const ggml_tensor & weight) {
+@@ -4261,6 +4279,11 @@
+                 key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::f32_gate_k4608;
+             }
+         }
++        if (context.bf16_few_column_matvec && vec4_aligned && !src_overlap) {
++            // Match the logical lanes and F32 accumulation of the paired single-column kernel.
++            key.subgroup_size = key.workgroup_size = 32;
++            key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16;
++        }
+         if (key.src0_type == GGML_TYPE_BF16 && key.src1_type == GGML_TYPE_F32 &&
+             context.dst->type == GGML_TYPE_F32 && key.num_cols == 1 && !key.src_overlap &&
+             key.epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&
+@@ -4563,6 +4586,9 @@
+             if (paired_bf16) {
+                 defines.push_back("PAIRED_BF16_MATVEC");
+                 variant += "_paired";
++                if (key.num_cols > 1) {
++                    variant += "_cols" + std::to_string(key.num_cols);
++                }
+             }
+         } else if (key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::f32_projection_k2304) {
+             defines.push_back("BICORE_F32_PROJECTION_K2304");
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -53,19 +53,41 @@
+     // and complete four-row tiles.
+     let row_words = params.stride_01 / 2u;
+     var word = (src0_batch_offset + row_base * params.stride_01) / 2u + thread_id;
++#if NUM_COLS > 1
++    var lo_sum: array<vec4<f32>, NUM_COLS>;
++    var hi_sum: array<vec4<f32>, NUM_COLS>;
++#else
+     var lo_sum = vec4<f32>(0.0);
+     var hi_sum = vec4<f32>(0.0);
++#endif
+     for (var k = 2u * thread_id; k < params.k; k += 2u * WG_SIZE) {
+         let packed = vec4<u32>(SRC0[word], SRC0[word + row_words],
+             SRC0[word + 2u * row_words], SRC0[word + 3u * row_words]);
+         let lo = bitcast<vec4<f32>>(packed << vec4<u32>(16u));
+         let hi = bitcast<vec4<f32>>(packed & vec4<u32>(0xffff0000u));
++#if NUM_COLS > 1
++        for (var col = 0u; col < NUM_COLS; col++) {
++            let offset = src1_idx_base + col * params.stride_11 + k;
++            lo_sum[col] += lo * SRC1[offset];
++            hi_sum[col] += hi * SRC1[offset + 1u];
++        }
++#else
+         lo_sum += lo * SRC1[src1_idx_base + k];
+         hi_sum += hi * SRC1[src1_idx_base + k + 1u];
++#endif
+         word += WG_SIZE;
+     }
++#if NUM_COLS > 1
++    var result: array<array<f32, OUTPUTS_PER_WG>, NUM_COLS>;
++    for (var col = 0u; col < NUM_COLS; col++) {
++        let sums = lo_sum[col] + hi_sum[col];
++        result[col] = array<f32, OUTPUTS_PER_WG>(sums.x, sums.y, sums.z, sums.w);
++    }
++    return result;
++#else
+     let sums = lo_sum + hi_sum;
+     return array<array<f32, OUTPUTS_PER_WG>, NUM_COLS>(array<f32, OUTPUTS_PER_WG>(sums.x, sums.y, sums.z, sums.w));
++#endif
+ #elif defined(COMPACT_BF16_MATVEC)
+     // A full four-row tile with even weight strides. Each lane keeps its
+     // original K indices, all with the same half-word position.
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
+@@ -104,6 +104,16 @@
+     }
+     // Extra partial subgroups still reach every collective in uniform flow;
+     // only the expected subgroups access source rows or write output rows.
++#if NUM_COLS > 1
++    for (var col = 0u; col < NUM_COLS; col++) {
++        for (var row = 0u; row < OUTPUTS_PER_WG; row++) {
++            let total = subgroupAdd(acc[col][row]);
++            if (owns_rows && subgroup_invocation_id == 0u && row_base + row < params.m) {
++                dst[dst_idx_base + col * params.m + row] = total;
++            }
++        }
++    }
++#else
+     for (var row = 0u; row < OUTPUTS_PER_WG; row++) {
+         let total = subgroupAdd(acc[0][row]);
+         if (owns_rows && subgroup_invocation_id == 0u && row_base + row < params.m) {
+@@ -119,4 +129,5 @@
+ #endif
+         }
+     }
++#endif
+ }

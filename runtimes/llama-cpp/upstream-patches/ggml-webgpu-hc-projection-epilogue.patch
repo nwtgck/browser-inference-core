@@ -1,0 +1,271 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -6851,6 +6851,7 @@
+ #include "ggml-webgpu-q8-sigmoid-mul.hpp"
+ #include "ggml-webgpu-rms-mul-add.hpp"
+ #include "ggml-webgpu-hc-post-rms.hpp"
++#include "ggml-webgpu-hc-projection-epilogue.hpp"
+ 
+ static std::optional<webgpu_encoded_op> ggml_webgpu_fwht_1024(webgpu_context & ctx,
+                                                              const ggml_tensor * rotation,
+@@ -7020,9 +7021,17 @@
+     }
+     bool created = false;
+     if (node->op == GGML_OP_MUL_MAT) {
++        bool hc_created = false;
++        if (node->ne[0] == webgpu_hc_projection_epilogue::rows && node->ne[1] == 1) {
++            if (auto fused = webgpu_hc_projection_epilogue::encode(ctx, *cgraph, node_idx, fusion_views,
++                                                                  num_encoded_ops, hc_created)) {
++                return fused;
++            }
++        }
+         if (auto fused = webgpu_dense_q4_swiglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
+             return fused;
+         }
++        created |= hc_created;
+     } else if (node->op == GGML_OP_MUL_MAT_ID) {
+         bool indexed_created = false;
+         if (auto fused = webgpu_indexed_q4_swiglu::encode(ctx, *cgraph, node_idx, fusion_views,
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -126,7 +126,7 @@
+ }
+ 
+ struct ggml_webgpu_shader_lib_context {
+-    enum class matvec_post_op : uint32_t { none = 0, scale_sigmoid_scale = 1, q8_sigmoid_mul, q8_sigmoid_mul_in_place, depth_score_softmax };
++    enum class matvec_post_op : uint32_t { none = 0, scale_sigmoid_scale = 1, q8_sigmoid_mul, q8_sigmoid_mul_in_place, depth_score_softmax, hc_scale_silu };
+     ggml_tensor * src0;
+     ggml_tensor * src1;
+     ggml_tensor * src2;
+@@ -2417,6 +2417,15 @@
+                                                 bool src_overlap) {
+     using post_op = ggml_webgpu_shader_lib_context::matvec_post_op;
+     if (kind == post_op::none) { return true; }
++    if (kind == post_op::hc_scale_silu) {
++        const auto * a = context.src0;
++        const auto * b = context.src1;
++        const auto * out = context.dst;
++        return !src_overlap && a && b && out && (a->type == GGML_TYPE_BF16 || a->type == GGML_TYPE_Q8_0) &&
++            b->type == GGML_TYPE_F32 && out->type == GGML_TYPE_F32 &&
++            a->ne[0] == 8192 && a->ne[1] == 260 && b->ne[0] == 8192 && out->ne[0] == 260 &&
++            a->ne[2] == 1 && a->ne[3] == 1 && ggml_is_vector(b) && ggml_is_vector(out);
++    }
+     if (kind == post_op::q8_sigmoid_mul || kind == post_op::q8_sigmoid_mul_in_place) {
+         if (!context.src0 || !context.src1 || !context.dst) { return false; }
+         const bool mmvq = ggml_webgpu_can_use_mmvq(
+@@ -4376,6 +4385,27 @@
+         return owned_pipeline;
+     }
+ 
++    webgpu_pipeline get_hc_scale_silu_pipeline(const ggml_webgpu_shader_lib_context & context, bool & created) {
++        using post_op = ggml_webgpu_shader_lib_context::matvec_post_op;
++        if (!ggml_webgpu_matvec_post_supported(context, post_op::hc_scale_silu, false)) { return {}; }
++        require_healthy_device();
++        // Keep the exact key the unfused projection uses, including its narrow
++        // Q8 workgroup and the BF16 K8192 paired accumulator.
++        auto key = make_mul_mat_vec_key(context, false, true, false);
++        if (key.use_mmvq || (key.subgroup_size != 16 && key.subgroup_size != 32) ||
++            key.workgroup_size != key.subgroup_size || key.q8_rows_per_tile != 4) { return {}; }
++        key.epilogue = post_op::hc_scale_silu;
++        if (auto it = mul_mat_vec_pipelines.find(key); it != mul_mat_vec_pipelines.end()) {
++            return it->second;
++        }
++        return optional_matvec->select(key, true, [&]() {
++            created = true;
++            ggml_webgpu_optional::Attempt<webgpu_pipeline> attempt;
++            prepare_mul_mat_vec_pipeline_impl(context, key, &attempt);
++            return attempt;
++        }, []() { return webgpu_pipeline{}; }).pipeline;
++    }
++
+     webgpu_pipeline get_mul_mat_vec_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap, bool vec4_aligned) {
+         if (!ggml_webgpu_matvec_post_supported(context, context.matvec_epilogue, src_overlap)) { return {}; }
+         require_healthy_device();
+@@ -4638,6 +4668,9 @@
+         } else if (key.epilogue == post_op::depth_score_softmax) {
+             defines.push_back("DEPTH_SCORE_SOFTMAX");
+             variant += "_depth_softmax";
++        } else if (key.epilogue == post_op::hc_scale_silu) {
++            defines.push_back("HC_PROJECTION_SCALE_SILU");
++            variant += "_hc_scale_silu";
+         } else if (q8_post) {
+             defines.push_back("Q8_SIGMOID_MUL");
+             variant += "_sigmoid_mul";
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
+@@ -30,6 +30,11 @@
+ #ifdef Q8_SIGMOID_MUL
+     broadcast3: u32,
+     offset_value: u32
++#elif defined(HC_PROJECTION_SCALE_SILU)
++    broadcast3: u32,
++    offset_silu: u32,
++    scale: f32,
++    bias: f32
+ #else
+     broadcast3: u32
+ #endif
+@@ -124,6 +129,12 @@
+ #else
+             dst[dst_idx_base + row] = value[params.offset_value + row_base + row] * gate;
+ #endif
++#elif defined(HC_PROJECTION_SCALE_SILU)
++            let scaled = total * params.scale + params.bias;
++            dst[dst_idx_base + row] = scaled;
++            if (row_base + row < 256u) {
++                dst[params.offset_silu + row_base + row] = scaled / (1.0 + exp(-scaled));
++            }
+ #else
+             dst[dst_idx_base + row] = total;
+ #endif
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
+@@ -0,0 +1,143 @@
++#pragma once
++
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++
++namespace webgpu_hc_projection_epilogue {
++
++using namespace webgpu_checked_tensor_binding;
++
++constexpr uint32_t input_width = 8192;
++constexpr uint32_t rows = 260;
++constexpr uint32_t gate_rows = 256;
++constexpr uint32_t output_groups = rows / 4;
++constexpr int operations = 4;
++
++struct plan {
++    ggml_tensor * weights;
++    ggml_tensor * input;
++    ggml_tensor * scaled;
++    std::array<binding, 3> bindings;
++    std::array<uint32_t, 19> params;
++};
++
++static std::optional<plan> prepare(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                   webgpu_fusion_view_sources & views, bool recheck_readers = false) {
++    if (graph.n_nodes - index < operations) { return std::nullopt; }
++    const auto * mat = graph.nodes[index];
++    auto * weights = mat->src[0];
++    if (!weights || (weights->type != GGML_TYPE_BF16 && weights->type != GGML_TYPE_Q8_0) ||
++        !shape(weights, weights->type, input_width, rows) || !shape(mat, GGML_TYPE_F32, rows, 1)) {
++        return std::nullopt;
++    }
++    auto * input = mat->src[1];
++    auto * scaled = graph.nodes[index + 1];
++    const auto * prefix = graph.nodes[index + 2];
++    const auto * silu = graph.nodes[index + 3];
++    const int indices[] = {index, index + 1, index + 2, index + 3};
++    const int outputs[] = {index + 1, index + 2, index + 3};
++    const ggml_op ops[] = {GGML_OP_MUL_MAT, GGML_OP_SCALE, GGML_OP_VIEW, GGML_OP_UNARY};
++    if (!ggml_can_fuse_subgraph_ext(&graph, indices, operations, ops, outputs, 3) ||
++        scaled->src[0] != mat || prefix->src[0] != scaled || prefix->view_src != scaled || prefix->view_offs ||
++        prefix->buffer != scaled->buffer || prefix->data != scaled->data ||
++        silu->src[0] != prefix || ggml_get_unary_op(silu) != GGML_UNARY_OP_SILU ||
++        prefix->type != GGML_TYPE_F32 || prefix->ne[0] != gate_rows || !ggml_is_vector(prefix) ||
++        prefix->nb[0] != sizeof(float) || !shape(input, GGML_TYPE_F32, input_width, 1) ||
++        !shape(scaled, GGML_TYPE_F32, rows, 1) || !shape(silu, GGML_TYPE_F32, gate_rows, 1) || views.contains(mat) ||
++        std::any_of(std::begin(mat->op_params), std::end(mat->op_params), [](int32_t word) { return word != 0; })) {
++        return std::nullopt;
++    }
++    const int source_count[] = {2, 1, 1, 1};
++    for (int i = 0; i < operations; ++i) {
++        const auto * node = graph.nodes[index + i];
++        if ((node != prefix && (node->view_src || node->view_offs)) ||
++            std::any_of(std::begin(node->src) + source_count[i], std::end(node->src),
++                        [](const auto * source) { return source != nullptr; })) {
++            return std::nullopt;
++        }
++    }
++    if (recheck_readers) {
++        // A cold pipeline wait can expose graph changes before use counts are rebuilt.
++        const auto & visited = graph.visited_hash_set;
++        for (size_t word = 0; word < ggml_bitset_size(visited.size); ++word) {
++            for (ggml_bitset_t used = visited.used[word]; used; used &= used - 1) {
++                const auto * reader = visited.keys[(word << BITSET_SHR) + std::countr_zero(used)];
++                if (reader != scaled && std::find(std::begin(reader->src), std::end(reader->src), mat) != std::end(reader->src)) {
++                    return std::nullopt;
++                }
++            }
++        }
++    }
++
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    if (limits.maxStorageBuffersPerShaderStage < 3 || limits.maxBindingsPerBindGroup < 4 ||
++        limits.maxUniformBuffersPerShaderStage < 1 || limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES ||
++        ctx->param_arena.slot_size < WEBGPU_PARAMS_BUF_SIZE_BYTES ||
++        limits.maxComputeWorkgroupSizeX < 16 ||
++        uint64_t(limits.maxComputeWorkgroupsPerDimension) * limits.maxComputeWorkgroupsPerDimension < output_groups) {
++        return std::nullopt;
++    }
++    binding weight_binding, activation, raw, scale_output, silu_output;
++    std::array<buffer_facts, 5> facts{};
++    if (!get_binding(ctx, weights, facts, weight_binding) || !get_binding(ctx, input, facts, activation) ||
++        !get_binding(ctx, mat, facts, raw) || !get_binding(ctx, scaled, facts, scale_output) ||
++        !get_binding(ctx, silu, facts, silu_output) ||
++        (weights->type == GGML_TYPE_BF16 && !ggml_webgpu_mul_mat_vec4_aligned(weights, weight_binding.element_offset, true)) ||
++        !ggml_webgpu_mul_mat_vec4_aligned(input, activation.element_offset) ||
++        bindings_overlap(weight_binding, activation) || raw.buffer.Get() != scale_output.buffer.Get() ||
++        raw.offset != scale_output.offset || raw.size != scale_output.size || raw.element_offset != scale_output.element_offset ||
++        scale_output.buffer.Get() != silu_output.buffer.Get() ||
++        bindings_overlap(scale_output, silu_output)) {
++        return std::nullopt;
++    }
++    const uint64_t begin = std::min(scale_output.offset, silu_output.offset);
++    const uint64_t end = std::max(scale_output.offset + scale_output.size, silu_output.offset + silu_output.size);
++    const binding combined{scale_output.buffer, begin, end - begin, 0};
++    if (combined.size > limits.maxStorageBufferBindingSize || combined.size > UINT32_MAX ||
++        bindings_overlap(combined, activation) || bindings_overlap(combined, weight_binding)) {
++        return std::nullopt;
++    }
++    const auto offset_from_arena = [begin](const binding & value) {
++        return uint32_t((value.offset - begin) / sizeof(float)) + value.element_offset;
++    };
++    const uint32_t weight_stride = input_width / uint32_t(ggml_blck_size(weights->type));
++    const uint32_t scale = ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(scaled, 0));
++    const uint32_t bias = ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(scaled, 1));
++    return plan{weights, input, scaled, {weight_binding, activation, combined}, {
++        weight_binding.element_offset, activation.element_offset, offset_from_arena(scale_output),
++        rows, 1, input_width, weight_stride, input_width, weight_stride * rows, input_width,
++        weight_stride * rows, input_width, 1, 1, 1, 1, offset_from_arena(silu_output), scale, bias,
++    }};
++}
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                               webgpu_fusion_view_sources & views, int & consumed, bool & created) {
++    auto dispatch = prepare(ctx, graph, index, views);
++    if (!dispatch) { return std::nullopt; }
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    const auto weight_type = dispatch->weights->type;
++    bool attempted = false;
++    auto context = ggml_webgpu_mat_context(ctx, dispatch->weights, dispatch->input, dispatch->scaled);
++    const auto pipeline = ctx->shader_lib->get_hc_scale_silu_pipeline(context, attempted);
++    if (attempted) {
++        created = true;
++        views.invalidate();
++    }
++    if (!pipeline.pipeline) { return std::nullopt; }
++    if (attempted) {
++        dispatch = prepare(ctx, graph, index, views, true);
++        if (!dispatch || dispatch->weights->type != weight_type) { return std::nullopt; }
++    }
++    const auto & config = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(pipeline.context.get());
++    if (limits.maxComputeWorkgroupSizeX < config.wg_size) { return std::nullopt; }
++    std::array<wgpu::BindGroupEntry, 3> entries;
++    for (size_t i = 0; i < entries.size(); ++i) {
++        const auto & binding = dispatch->bindings[i];
++        entries[i] = ggml_webgpu_make_bind_group_entry(i, binding.buffer, binding.offset, binding.size);
++    }
++    uint32_t x, y;
++    compute_2d_workgroups(output_groups, limits.maxComputeWorkgroupsPerDimension, x, y);
++    consumed = operations;
++    return ggml_backend_webgpu_build(ctx, pipeline, dispatch->params, entries, x, y);
++}
++
++} // namespace webgpu_hc_projection_epilogue

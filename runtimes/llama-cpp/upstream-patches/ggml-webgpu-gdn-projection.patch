@@ -1,0 +1,413 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7115,6 +7115,7 @@
+ #include "ggml-webgpu-fwht-sign.hpp"
+ #include "ggml-webgpu-add-cast-f16.hpp"
+ #include "ggml-webgpu-add-softplus-mul.hpp"
++#include "ggml-webgpu-gdn-projection.hpp"
+ #include "ggml-webgpu-qsa-ranked.hpp"
+ #include "ggml-webgpu-relative-bias.hpp"
+ 
+@@ -7250,10 +7251,17 @@
+                 return fused;
+             }
+         }
+-        if (auto fused = webgpu_dense_q4_swiglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
++        if (!hc_created && node->ne[0] == webgpu_gdn_projection::rows && node->ne[1] == 1) {
++            if (auto fused = webgpu_gdn_projection::encode(ctx, *cgraph, node_idx, fusion_views,
++                                                         num_encoded_ops, created)) {
++                return fused;
++            }
++        }
++        bool dense_created = false;
++        if (auto fused = webgpu_dense_q4_swiglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, dense_created)) {
+             return fused;
+         }
+-        created |= hc_created;
++        created |= hc_created || dense_created;
+     } else if (node->op == GGML_OP_MUL_MAT_ID) {
+         bool indexed_created = false;
+         if (auto fused = webgpu_indexed_q4_swiglu::encode(ctx, *cgraph, node_idx, fusion_views,
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -123,9 +123,14 @@
+         });
+     }
+ 
+-    bool has_other_matmul_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
++    bool has_other_matmul_consumer(const ggml_tensor * source, const ggml_tensor * allowed,
++                                    const ggml_tensor * alternate = nullptr) {
+         return has_other_consumer(matmul_consumers_, source, allowed, [](const ggml_tensor * tensor) {
+             if (tensor->op == GGML_OP_MUL_MAT || tensor->op == GGML_OP_MUL_MAT_ID) {
++                return true;
++            }
++            if (tensor->op == GGML_OP_VIEW && tensor->src[0] && tensor->src[0]->op == GGML_OP_MUL_MAT &&
++                tensor->src[0]->ne[0] == 64 && tensor->src[0]->ne[1] == 1) {
+                 return true;
+             }
+             const auto * projection = tensor->op == GGML_OP_RESHAPE ? tensor->src[0] : nullptr;
+@@ -133,7 +138,7 @@
+                    projection->src[0] && projection->src[0]->ne[0] == 256 &&
+                    ((projection->src[0]->type == GGML_TYPE_BF16 && webgpu_hc_pre_mix_columns(projection->ne[1])) ||
+                     (projection->src[0]->type == GGML_TYPE_Q8_0 && projection->ne[1] == 1));
+-        });
++        }, alternate);
+     }
+ 
+     bool has_other_elementwise_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
+@@ -275,7 +280,7 @@
+     // so a stale use count after a pipeline wait cannot hide another reader.
+     template <typename Predicate>
+     bool has_other_consumer(consumer_index & index, const ggml_tensor * source, const ggml_tensor * allowed,
+-                            Predicate matches) {
++                            Predicate matches, const ggml_tensor * alternate = nullptr) {
+         const std::less<const ggml_tensor *> order;
+         if (!index) {
+             auto & edges = index.emplace();
+@@ -298,7 +303,7 @@
+         auto it = std::lower_bound(edges.begin(), edges.end(), source,
+             [&](const auto & edge, const auto * target) { return order(edge.first, target); });
+         while (it != edges.end() && it->first == source) {
+-            if (it->second != allowed) { return true; }
++            if (it->second != allowed && it->second != alternate) { return true; }
+             ++it;
+         }
+         return false;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-gdn-projection.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-gdn-projection.hpp
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-gdn-projection.hpp
+@@ -0,0 +1,149 @@
++#pragma once
++
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++
++namespace webgpu_gdn_projection {
++
++using namespace webgpu_checked_tensor_binding;
++
++constexpr uint32_t input_width = 2048;
++constexpr uint32_t heads = 32;
++constexpr uint32_t rows = 2 * heads;
++constexpr int operations = 8;
++
++struct dispatch_plan {
++    ggml_tensor * projection;
++    std::array<uint32_t, 19> params;
++    std::array<binding, 6> storage;
++};
++
++static bool view_of(const ggml_tensor * view, const ggml_tensor * root, size_t offset,
++                    int64_t width, int64_t height) {
++    const auto root_address = reinterpret_cast<uintptr_t>(root->data);
++    return view->src[0] == root && view->view_src == root && view->view_offs == offset &&
++        view->buffer == root->buffer && root_address <= UINTPTR_MAX - offset &&
++        reinterpret_cast<uintptr_t>(view->data) == root_address + offset &&
++        view->type == GGML_TYPE_F32 && view->ne[0] == width && view->ne[1] == height &&
++        view->ne[2] == 1 && view->ne[3] == 1 && view->nb[0] == sizeof(float) &&
++        (height == 1 || view->nb[1] == sizeof(float));
++}
++
++static std::optional<dispatch_plan> prepare(webgpu_context & ctx, const ggml_cgraph & graph, int first,
++                                            webgpu_fusion_view_sources & views) {
++    const auto & caps = ctx->global_ctx->capabilities;
++    const auto & limits = caps.limits;
++    if (first < 0 || first > graph.n_nodes - operations ||
++        !caps.supports_subgroups || caps.min_subgroup_size != caps.max_subgroup_size ||
++        (caps.min_subgroup_size != 16 && caps.min_subgroup_size != 32) ||
++        limits.maxComputeWorkgroupSizeX < 256 || limits.maxComputeInvocationsPerWorkgroup < 256 ||
++        limits.maxComputeWorkgroupStorageSize < 4u * 256 * sizeof(float) ||
++        limits.maxStorageBuffersPerShaderStage < 6 || limits.maxBindingsPerBindGroup < 7 ||
++        limits.maxUniformBuffersPerShaderStage < 1 || ctx->param_arena.slot_size > limits.maxUniformBufferBindingSize ||
++        ctx->param_arena.slot_size < sizeof(dispatch_plan::params) ||
++        limits.maxComputeWorkgroupsPerDimension < rows / 4) {
++        return std::nullopt;
++    }
++    auto * projection = graph.nodes[first];
++    const auto * alpha = graph.nodes[first + 1];
++    const auto * add = graph.nodes[first + 2];
++    const auto * softplus = graph.nodes[first + 3];
++    const auto * gate = graph.nodes[first + 4];
++    const auto * gate_view = graph.nodes[first + 5];
++    const auto * beta = graph.nodes[first + 6];
++    const auto * sigmoid = graph.nodes[first + 7];
++
++    constexpr ggml_op ops[] = {GGML_OP_MUL_MAT, GGML_OP_VIEW, GGML_OP_ADD, GGML_OP_UNARY, GGML_OP_MUL,
++                              GGML_OP_RESHAPE, GGML_OP_VIEW, GGML_OP_UNARY};
++    const int outputs[] = {first + 4, first + 5, first + 7};
++    if (!ggml_can_fuse_subgraph(&graph, first, operations, ops, outputs, std::size(outputs)) ||
++        ggml_get_unary_op(softplus) != GGML_UNARY_OP_SOFTPLUS || ggml_get_unary_op(sigmoid) != GGML_UNARY_OP_SIGMOID ||
++        !shape(projection->src[0], GGML_TYPE_BF16, input_width, rows) ||
++        !shape(projection->src[1], GGML_TYPE_F32, input_width, 1) ||
++        !shape(projection, GGML_TYPE_F32, rows, 1) || !view_of(alpha, projection, heads * sizeof(float), heads, 1) ||
++        !view_of(beta, projection, 0, 1, heads) || !view_of(gate_view, gate, 0, 1, heads) ||
++        !shape(add, GGML_TYPE_F32, heads, 1) || !shape(softplus, GGML_TYPE_F32, heads, 1) ||
++        !shape(gate, GGML_TYPE_F32, heads, 1) || !shape(sigmoid, GGML_TYPE_F32, 1, heads) ||
++        !shape(add->src[1], GGML_TYPE_F32, heads, 1) || !shape(gate->src[1], GGML_TYPE_F32, heads, 1) ||
++        add->src[0] != alpha || softplus->src[0] != add || gate->src[0] != softplus || sigmoid->src[0] != beta) {
++        return std::nullopt;
++    }
++    constexpr int source_counts[] = {2, 1, 2, 1, 2, 1, 1, 1};
++    // VIEW/RESHAPE offsets are checked above. The compute operations must be unscaled F32.
++    for (int i = 0; i < operations; ++i) {
++        const auto * tensor = graph.nodes[first + i];
++        if ((tensor->flags & GGML_TENSOR_FLAG_INPUT) ||
++            std::any_of(std::begin(tensor->src) + source_counts[i], std::end(tensor->src),
++                        [](const auto * source) { return source != nullptr; })) {
++            return std::nullopt;
++        }
++        if (i != 1 && i != 5 && i != 6) {
++            const int unary = i == 3 || i == 7 ? 1 : 0;
++            if (tensor->view_src || tensor->view_offs ||
++                std::any_of(std::begin(tensor->op_params) + unary, std::end(tensor->op_params),
++                            [](int32_t word) { return word != 0; })) {
++                return std::nullopt;
++            }
++        }
++    }
++    if (views.contains(projection) || views.contains(alpha) || views.contains(beta) ||
++        views.contains(add) || views.contains(softplus) ||
++        views.has_other_matmul_consumer(projection, alpha, beta) ||
++        views.has_other_matmul_consumer(alpha, add) || views.has_other_matmul_consumer(beta, sigmoid) ||
++        views.has_other_elementwise_consumer(add, softplus) || views.has_other_elementwise_consumer(softplus, gate)) {
++        return std::nullopt;
++    }
++    const std::array<const ggml_tensor *, 6> tensors{projection->src[0], projection->src[1], add->src[1],
++                                                       gate->src[1], gate, sigmoid};
++    std::array<buffer_facts, 9> facts{};
++    std::array<binding, tensors.size()> live;
++    for (size_t i = 0; i < live.size(); ++i) {
++        if (!get_binding(ctx, tensors[i], facts, live[i])) { return std::nullopt; }
++        for (size_t j = 0; j < i; ++j) {
++            if (bindings_overlap(live[i], live[j])) { return std::nullopt; }
++        }
++    }
++    // The discard is legal even when ADD/SOFTPLUS reused the final gate.
++    // No skipped store may touch a live input or the beta output.
++    for (const auto * tensor : {static_cast<const ggml_tensor *>(projection), add, softplus}) {
++        binding discarded;
++        if (!get_binding(ctx, tensor, facts, discarded) ||
++            tensor->buffer->usage != GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
++            return std::nullopt;
++        }
++        for (size_t i = 0; i < live.size(); ++i) {
++            if (bindings_overlap(live[i], discarded) &&
++                !(i == 4 && tensor != projection && webgpu_add_softplus_mul::same_binding(live[i], discarded))) {
++                return std::nullopt;
++            }
++        }
++    }
++    return dispatch_plan{projection, {
++        live[0].element_offset, live[1].element_offset, live[5].element_offset,
++        rows, 1, input_width, input_width, input_width, rows * input_width, input_width,
++        rows * input_width, input_width, 1, 1, 1, 1,
++        live[4].element_offset, live[2].element_offset, live[3].element_offset,
++    }, {live[0], live[1], live[5], live[2], live[3], live[4]}};
++}
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int first,
++                                               webgpu_fusion_view_sources & views, int & consumed, bool & created) {
++    auto dispatch = prepare(ctx, graph, first, views);
++    if (!dispatch) { return std::nullopt; }
++    auto * projection = dispatch->projection;
++    auto context = ggml_webgpu_mat_context(ctx, projection->src[0], projection->src[1], projection);
++    auto pipeline = ctx->shader_lib->get_gdn_projection_pipeline(context, created);
++    if (created) {
++        views.invalidate();
++        dispatch = pipeline.pipeline ? prepare(ctx, graph, first, views) : std::nullopt;
++    }
++    if (!pipeline.pipeline || !dispatch) { return std::nullopt; }
++    std::array<wgpu::BindGroupEntry, 6> entries;
++    for (size_t i = 0; i < entries.size(); ++i) {
++        const auto & record = dispatch->storage[i];
++        entries[i] = ggml_webgpu_make_bind_group_entry(i, record.buffer, record.offset, record.size);
++    }
++    consumed = operations;
++    return ggml_backend_webgpu_build(ctx, pipeline, dispatch->params, entries, rows / 4);
++}
++
++} // namespace webgpu_gdn_projection
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -134,7 +134,7 @@
+ }
+ 
+ struct ggml_webgpu_shader_lib_context {
+-    enum class matvec_post_op : uint32_t { none = 0, scale_sigmoid_scale = 1, q8_sigmoid_mul, q8_sigmoid_mul_in_place, depth_score_softmax, hc_scale_silu, hc_pre_mix };
++    enum class matvec_post_op : uint32_t { none = 0, scale_sigmoid_scale = 1, q8_sigmoid_mul, q8_sigmoid_mul_in_place, depth_score_softmax, hc_scale_silu, hc_pre_mix, gdn_projection };
+     ggml_tensor * src0;
+     ggml_tensor * src1;
+     ggml_tensor * src2;
+@@ -2455,6 +2455,19 @@
+                                                 bool src_overlap) {
+     using post_op = ggml_webgpu_shader_lib_context::matvec_post_op;
+     if (kind == post_op::none) { return true; }
++    if (kind == post_op::gdn_projection) {
++        const auto * a = context.src0;
++        const auto * x = context.src1;
++        const auto * out = context.dst;
++        return a && x && out && !context.src2 && !src_overlap && context.supports_subgroups &&
++            context.max_wg_size >= 256 && context.mat_max_workgroup_x >= 256 &&
++            context.min_subgroup_size == context.max_subgroup_size &&
++            (context.min_subgroup_size == 16 || context.min_subgroup_size == 32) &&
++            a->type == GGML_TYPE_BF16 && x->type == GGML_TYPE_F32 && out->type == GGML_TYPE_F32 &&
++            a->ne[0] == 2048 && a->ne[1] == 64 && x->ne[0] == 2048 && x->ne[1] == 1 &&
++            out->ne[0] == 64 && out->ne[1] == 1 && ggml_is_matrix(a) && ggml_is_matrix(x) &&
++            ggml_is_matrix(out) && ggml_is_contiguous(a) && ggml_is_contiguous(x) && ggml_is_contiguous(out);
++    }
+     if (kind == post_op::hc_pre_mix) {
+         const auto * a = context.src0;
+         const auto * b = context.src1;
+@@ -4547,6 +4560,33 @@
+         return owned_pipeline;
+     }
+ 
++    webgpu_pipeline get_gdn_projection_pipeline(const ggml_webgpu_shader_lib_context & context, bool & created) {
++        using post_op = ggml_webgpu_shader_lib_context::matvec_post_op;
++        using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
++        created = false;
++        if (!ggml_webgpu_matvec_post_supported(context, post_op::gdn_projection, false)) { return {}; }
++        require_healthy_device();
++        // Preserve the unfused K2048 legacy BF16 subgroup reduction and dispatch geometry.
++        auto key = make_mul_mat_vec_key(context, false, false);
++        if (key.subgroup_mode != mode::legacy || key.subgroup_size || key.requested_subgroup_size ||
++            key.num_cols != 1 || key.workgroup_size != 256 || key.use_mmvq || key.vectorized ||
++            WEBGPU_MUL_MAT_VEC_FLOAT_OUTPUTS_PER_WG != 4) { return {}; }
++        key.epilogue = post_op::gdn_projection;
++        if (auto it = mul_mat_vec_pipelines.find(key); it != mul_mat_vec_pipelines.end()) {
++            return it->second;
++        }
++        try {
++            return optional_matvec->select(key, true, [&]() {
++                created = true;
++                ggml_webgpu_optional::Attempt<webgpu_pipeline> attempt;
++                prepare_mul_mat_vec_pipeline_impl(context, key, &attempt);
++                return attempt;
++            }, []() { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional GDN projection pipeline is terminal: %s", error.what());
++        }
++    }
++
+     webgpu_pipeline get_hc_pre_mix_pipeline(const ggml_webgpu_shader_lib_context & context, bool & created) {
+         using post_op = ggml_webgpu_shader_lib_context::matvec_post_op;
+         using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
+@@ -4904,6 +4944,9 @@
+         } else if (key.epilogue == post_op::hc_scale_silu) {
+             defines.push_back("HC_PROJECTION_SCALE_SILU");
+             variant += "_hc_scale_silu";
++        } else if (key.epilogue == post_op::gdn_projection) {
++            defines.push_back("GDN_PROJECTION");
++            variant += "_gdn_beta_alpha";
+         } else if (key.epilogue == post_op::hc_pre_mix) {
+             defines.push_back("HC_PRE_MIX");
+             variant += "_hc_pre_mix";
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/log1p_f32.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/log1p_f32.tmpl
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/log1p_f32.tmpl
+@@ -0,0 +1,15 @@
++fn log1p(x: f32) -> f32 {
++    let y  = x / (2.0f + x);
++    let y2 = y * y;
++    var p = 1.0f / 13.0f;
++    p = p * y2 + 1.0f / 11.0f;
++    p = p * y2 + 1.0f / 9.0f;
++    p = p * y2 + 1.0f / 7.0f;
++    p = p * y2 + 1.0f / 5.0f;
++    p = p * y2 + 1.0f / 3.0f;
++    p = p * y2 + 1.0f;
++    let s = 2.0f * y * p;
++    let l = log(1.0f + x);
++    let r = select(l, s, (x >= -0.5f) & (x <= 1.0f));
++    return select(r, x, abs(x) < 2.5e-38f);
++}
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
+@@ -38,6 +38,11 @@
+     bs03: u32,
+     broadcast2: u32,
+     broadcast3: u32,
++#ifdef GDN_PROJECTION
++    offset_gate: u32,
++    offset_alpha_bias: u32,
++    offset_alpha_multiplier: u32,
++#endif
+ #ifdef DEPTH_SCORE_SOFTMAX
+     score_scale: f32,
+ #endif
+@@ -56,6 +61,26 @@
+ #define DST_BINDING 2
+ #endif
+ 
++#ifdef GDN_PROJECTION
++@group(0) @binding(DST_BINDING) var<storage, read_write> dst: array<f32>;
++@group(0) @binding(DST_BINDING + 1) var<storage, read_write> alpha_bias: array<f32>;
++@group(0) @binding(DST_BINDING + 2) var<storage, read_write> alpha_multiplier: array<f32>;
++@group(0) @binding(DST_BINDING + 3) var<storage, read_write> gate_dst: array<f32>;
++@group(0) @binding(DST_BINDING + 4) var<uniform> params: MulMatParams;
++
++#include "log1p_f32.tmpl"
++
++fn store_gdn_coefficient(row: u32, total: f32) {
++    if (row < 32u) {
++        dst[params.offset_dst + row] = 1.0 / (1.0 + exp(-total));
++    } else {
++        let index = row - 32u;
++        let biased = total + alpha_bias[params.offset_alpha_bias + index];
++        let softplus = select(log1p(exp(biased)), biased, biased > 20.0);
++        gate_dst[params.offset_gate + index] = softplus * alpha_multiplier[params.offset_alpha_multiplier + index];
++    }
++}
++#else
+ #if defined(DEPTH_SCORE_BLEND_VECTORS)
+ #ifdef DEPTH_SCORE_BLEND_IN_PLACE
+ @group(0) @binding(DST_BINDING) var<uniform> params: MulMatParams;
+@@ -67,6 +92,8 @@
+ @group(0) @binding(DST_BINDING) var<storage, read_write> dst: array<f32>;
+ // "mul_mat_vec_acc.tmpl" requires params.k, params.m, params.stride_01
+ @group(0) @binding(DST_BINDING + 1) var<uniform> params: MulMatParams;
++#endif
++
+ #endif
+ 
+ #ifdef COMPACT_BF16_MATVEC
+@@ -217,6 +244,8 @@
+                 if (subgroup_invocation_id == 0) {
+ #ifdef DEPTH_SCORE_SOFTMAX
+                     depth_scores[col * OUTPUTS_PER_WG + row] = row_total;
++#elif defined(GDN_PROJECTION)
++                    store_gdn_coefficient(output_row, row_total);
+ #else
+                     dst[dst_idx_base + col * params.m + row] = row_total;
+ #endif
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/unary.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/unary.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/unary.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/unary.wgsl
+@@ -88,21 +88,7 @@
+     return TYPE(s * y);
+ }
+ 
+-fn log1p(x: f32) -> f32 {
+-    let y  = x / (2.0f + x);
+-    let y2 = y * y;
+-    var p = 1.0f / 13.0f;
+-    p = p * y2 + 1.0f / 11.0f;
+-    p = p * y2 + 1.0f / 9.0f;
+-    p = p * y2 + 1.0f / 7.0f;
+-    p = p * y2 + 1.0f / 5.0f;
+-    p = p * y2 + 1.0f / 3.0f;
+-    p = p * y2 + 1.0f;
+-    let s = 2.0f * y * p;
+-    let l = log(1.0f + x);
+-    let r = select(l, s, (x >= -0.5f) & (x <= 1.0f));
+-    return select(r, x, abs(x) < 2.5e-38f);
+-}
++#include "log1p_f32.tmpl"
+ 
+ @compute @workgroup_size(WG_SIZE)
+ fn main(@builtin(global_invocation_id) gid: vec3<u32>,

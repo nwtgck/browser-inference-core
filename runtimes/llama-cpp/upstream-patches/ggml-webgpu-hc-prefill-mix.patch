@@ -1,0 +1,264 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -14,6 +14,10 @@
+ static inline bool webgpu_hc_post_rms_tokens(int64_t tokens) {
+     // At 16 tokens the four-stream RMS uses the stock many-row workgroup.
+     return tokens == 1 || (tokens >= 16 && tokens <= 128);
++}
++
++static inline bool webgpu_hc_pre_mix_columns(int64_t columns) {
++    return (columns >= 1 && columns <= 4) || (columns >= 16 && columns <= 128);
+ }
+ 
+ class webgpu_fusion_view_sources {
+@@ -127,7 +131,7 @@
+             const auto * projection = tensor->op == GGML_OP_RESHAPE ? tensor->src[0] : nullptr;
+             return projection && projection->op == GGML_OP_MUL_MAT && projection->ne[0] == 8192 &&
+                    projection->src[0] && projection->src[0]->ne[0] == 256 &&
+-                   ((projection->src[0]->type == GGML_TYPE_BF16 && projection->ne[1] >= 1 && projection->ne[1] <= 4) ||
++                   ((projection->src[0]->type == GGML_TYPE_BF16 && webgpu_hc_pre_mix_columns(projection->ne[1])) ||
+                     (projection->src[0]->type == GGML_TYPE_Q8_0 && projection->ne[1] == 1));
+         });
+     }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-hc-pre-mix.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-hc-pre-mix.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-hc-pre-mix.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-hc-pre-mix.hpp
+@@ -16,6 +16,7 @@
+     ggml_tensor * mat;
+     std::array<binding, 4> bindings;
+     std::array<uint32_t, 19> params;
++    uint32_t prefill_columns;
+ };
+ 
+ static std::optional<plan> prepare(webgpu_context & ctx, const ggml_cgraph & graph, int first,
+@@ -32,7 +33,8 @@
+         reshape->buffer != mat->buffer || reshape->data != mat->data ||
+         mat->view_src || mat->view_offs || mix->view_src || mix->view_offs ||
+         !mat->src[0] || (mat->src[0]->type != GGML_TYPE_BF16 && mat->src[0]->type != GGML_TYPE_Q8_0) ||
+-        cols < 1 || cols > 4 || (cols > 1 && mat->src[0]->type != GGML_TYPE_BF16) ||
++        !webgpu_hc_pre_mix_columns(cols) ||
++        (cols > 1 && mat->src[0]->type != GGML_TYPE_BF16) ||
+         !shape(mat->src[0], mat->src[0]->type, input_width, gate_rows) ||
+         !shape(mat->src[1], GGML_TYPE_F32, input_width, cols) || !shape(mat, GGML_TYPE_F32, gate_rows, cols) ||
+         !shape(reshape, GGML_TYPE_F32, stream_width, stream_count, cols) ||
+@@ -57,14 +59,19 @@
+         return std::nullopt;
+     }
+ 
+-    const auto & limits = ctx->global_ctx->capabilities.limits;
++    const auto & caps = ctx->global_ctx->capabilities;
++    const auto & limits = caps.limits;
+     const auto weight_type = mat->src[0]->type;
+-    const uint32_t wg_size = weight_type == GGML_TYPE_BF16 ? 64 : 128;
+-    const uint32_t max_groups = stream_width / (wg_size / 32); // One mixed output per SG32.
++    const uint32_t prefill_columns = cols <= 4 ? 0u : cols >= 33 && cols <= 48 ? 16u : 32u;
++    const uint32_t wg_size = prefill_columns ? 2 * prefill_columns : weight_type == GGML_TYPE_BF16 ? 64 : 128;
++    const uint32_t max_groups = prefill_columns ? gate_rows / 32 * CEIL_DIV(uint32_t(cols), prefill_columns) :
++                                                 stream_width / (wg_size / 32);
++    const uint32_t prefill_storage = prefill_columns == 16 ? 12 * 1024 : 32 * 1024;
+     if (limits.maxStorageBuffersPerShaderStage < 4 || limits.maxBindingsPerBindGroup < 5 ||
+         limits.maxComputeInvocationsPerWorkgroup < wg_size || limits.maxComputeWorkgroupSizeX < wg_size ||
+         limits.maxUniformBuffersPerShaderStage < 1 || limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES ||
+         ctx->param_arena.slot_size < WEBGPU_PARAMS_BUF_SIZE_BYTES ||
++        (prefill_columns && (caps.supports_subgroup_matrix || limits.maxComputeWorkgroupStorageSize < prefill_storage)) ||
+         uint64_t(limits.maxComputeWorkgroupsPerDimension) * limits.maxComputeWorkgroupsPerDimension < max_groups) {
+         return std::nullopt;
+     }
+@@ -89,7 +96,7 @@
+         gate_rows, uint32_t(cols), input_width, weight_stride, input_width, gate_rows * weight_stride,
+         input_width * uint32_t(cols), gate_rows * weight_stride, input_width * uint32_t(cols), 1, 1, 1, 1,
+         bounds[3].element_offset, ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(mix, 0)), 0,
+-    }};
++    }, prefill_columns};
+ }
+ 
+ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int first,
+@@ -99,15 +106,18 @@
+     auto * projection = dispatch->mat;
+     const auto weight_type = projection->src[0]->type;
+     const auto cols = projection->ne[1];
+-    auto context = ggml_webgpu_mat_context(ctx, projection->src[0], projection->src[1], projection);
++    const auto prefill_columns = dispatch->prefill_columns;
+     bool attempted = false;
+-    const auto pipeline = ctx->shader_lib->get_hc_pre_mix_pipeline(context, attempted);
++    const auto pipeline = prefill_columns ? ctx->shader_lib->get_hc_pre_mix_prefill_pipeline(prefill_columns, attempted) :
++        ctx->shader_lib->get_hc_pre_mix_pipeline(ggml_webgpu_mat_context(ctx, projection->src[0], projection->src[1], projection),
++                                                attempted);
+     if (attempted) {
+         created = true;
+         views.invalidate();
+         dispatch = pipeline.pipeline ? prepare(ctx, graph, first, views) : std::nullopt;
+     }
+-    if (!pipeline.pipeline || !dispatch || dispatch->mat->src[0]->type != weight_type || dispatch->mat->ne[1] != cols) {
++    if (!pipeline.pipeline || !dispatch || dispatch->mat->src[0]->type != weight_type ||
++        dispatch->mat->ne[1] != cols || dispatch->prefill_columns != prefill_columns) {
+         return std::nullopt;
+     }
+     std::array<wgpu::BindGroupEntry, 4> entries;
+@@ -115,10 +125,10 @@
+         const auto & binding = dispatch->bindings[i];
+         entries[i] = ggml_webgpu_make_bind_group_entry(i, binding.buffer, binding.offset, binding.size);
+     }
+-    const auto & config = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(pipeline.context.get());
++    const uint32_t groups = prefill_columns ? gate_rows / 32 * CEIL_DIV(uint32_t(cols), prefill_columns) :
++        gate_rows / static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(pipeline.context.get())->outputs_per_wg;
+     uint32_t gx, gy;
+-    compute_2d_workgroups(gate_rows / config.outputs_per_wg,
+-                          ctx->global_ctx->capabilities.limits.maxComputeWorkgroupsPerDimension, gx, gy);
++    compute_2d_workgroups(groups, ctx->global_ctx->capabilities.limits.maxComputeWorkgroupsPerDimension, gx, gy);
+     consumed = operations;
+     return ggml_backend_webgpu_build(ctx, pipeline, dispatch->params, entries, gx, gy);
+ }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2713,6 +2713,7 @@
+     using hc_post_rms_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, bool, std::hash<bool>>;
+     std::unique_ptr<hc_post_rms_cache_type> optional_hc_post_injection;
+     std::unique_ptr<hc_post_rms_cache_type> optional_hc_post_rms;
++    std::unique_ptr<optional_fusion_cache_type> optional_hc_pre_mix_prefill;
+     std::unordered_map<ggml_webgpu_upscale_pipeline_key, webgpu_pipeline, ggml_webgpu_upscale_pipeline_key_hash>
+         upscale_pipelines;
+ 
+@@ -4584,6 +4585,35 @@
+             if (pipeline.pipeline || created) { return pipeline; }
+         }
+         return select(key);
++    }
++
++    webgpu_pipeline get_hc_pre_mix_prefill_pipeline(uint32_t tile_columns, bool & created) {
++        created = false;
++        require_healthy_device();
++        GGML_ASSERT(tile_columns == 16 || tile_columns == 32);
++        if (!optional_hc_pre_mix_prefill) {
++            optional_hc_pre_mix_prefill = std::make_unique<optional_fusion_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_hc_pre_mix_prefill->select(tile_columns, true, [&] {
++                created = true;
++                const bool wide = tile_columns == 32;
++                std::vector<std::string> defines{
++                    "SRC0_INNER_TYPE=u32", "SRC1_INNER_TYPE=f32", "TYPE_BF16", "MUL_ACC_FLOAT",
++                    "INIT_SRC0_SHMEM_FLOAT", "INIT_SRC1_SHMEM_FLOAT", "VEC",
++                    "PACKED_F32_REG_TILE", "PACKED_F32_FULL_K_TILES", "PACKED_F32_GUARD_INPUT_COLUMNS",
++                    "BICORE_HC_PREFILL_MIX", "TILE_M=4u", "TILE_N=4u", "WORKGROUP_SIZE_M=8u",
++                    wide ? "WORKGROUP_SIZE_N=8u" : "WORKGROUP_SIZE_N=4u",
++                    wide ? "TILE_K=256u" : "TILE_K=128u",
++                };
++                if (wide) { defines.push_back("BICORE_HC_PREFILL_ONE_K_TILE"); }
++                return create_scoped_pipeline(preprocessor.preprocess(wgsl_mul_mat_reg_tile, defines),
++                                              wide ? "hc_pre_mix_bf16_n32_k256" : "hc_pre_mix_bf16_n16_k128");
++            }, [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional HC PRE mix prefill pipeline is terminal: %s", error.what());
++        }
+     }
+ 
+     webgpu_pipeline get_hc_scale_silu_pipeline(const ggml_webgpu_shader_lib_context & context, bool & created) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7244,7 +7244,7 @@
+                 return fused;
+             }
+         }
+-        if (node->ne[0] == webgpu_hc_pre_mix::gate_rows && node->ne[1] <= 4) {
++        if (node->ne[0] == webgpu_hc_pre_mix::gate_rows && webgpu_hc_pre_mix_columns(node->ne[1])) {
+             if (auto fused = webgpu_hc_pre_mix::encode(ctx, *cgraph, node_idx, fusion_views,
+                                                         num_encoded_ops, hc_created)) {
+                 return fused;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+@@ -52,7 +52,12 @@
+     for (var elem_idx = thread_id * VEC_SIZE; elem_idx < TILE_SRC0_SHMEM; elem_idx += TOTAL_WORKGROUP_SIZE * VEC_SIZE) {
+         let tile_m = elem_idx / TILE_K;
+         let tile_k = elem_idx % TILE_K;
++#ifdef BICORE_HC_PREFILL_MIX
++        // Adjacent accumulator lanes are the four streams of one coordinate.
++        let global_m = (offset_m + tile_m) / 4u + (tile_m % 4u) * 2048u;
++#else
+         let global_m = offset_m + tile_m;
++#endif
+ #if defined(PACKED_F32_TWO_COLUMNS) || defined(PACKED_F32_GUARD_INPUT_ROWS)
+         if (global_m >= params.m) {
+             store_shmem(SHMEM_TYPE(0.0), elem_idx);
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile.wgsl
+@@ -44,6 +44,9 @@
+ #ifdef DENSE_ROW_WINDOWS
+     , dst_column_stride: u32
+ #endif
++#ifdef BICORE_HC_PREFILL_MIX
++    , offset_normalized: u32, scale: f32, bias: f32
++#endif
+ };
+ 
+ #ifdef SRC_OVERLAP
+@@ -55,12 +58,35 @@
+ #define DST_BINDING 2
+ #endif
+ 
++#ifdef BICORE_HC_PREFILL_MIX
++@group(0) @binding(2) var<storage, read_write> dst: array<f32>;
++@group(0) @binding(3) var<storage, read_write> normalized: array<f32>;
++@group(0) @binding(4) var<uniform> params: MulMatParams;
++
++fn store_mixed(coordinate: u32, col: u32, gate: vec4<f32>) {
++    if (col >= params.n) { return; }
++    let base = params.offset_normalized + col * 8192u + coordinate;
++    let s0 = 1.0 / (1.0 + exp(-gate.x));
++    let s1 = 1.0 / (1.0 + exp(-gate.y));
++    let s2 = 1.0 / (1.0 + exp(-gate.z));
++    let s3 = 1.0 / (1.0 + exp(-gate.w));
++    let p0 = normalized[base] * s0;
++    let p1 = normalized[base + 2048u] * s1;
++    let p2 = normalized[base + 4096u] * s2;
++    let p3 = normalized[base + 6144u] * s3;
++    let a1 = p0 + p1;
++    let a2 = a1 + p2;
++    let a3 = a2 + p3;
++    dst[params.offset_dst + col * 2048u + coordinate] = a3 * params.scale + params.bias;
++}
++#else
+ @group(0) @binding(DST_BINDING) var<storage, read_write> dst: array<DST_TYPE>; // M rows, N columns (transposed)
+ #ifdef BICORE_RELATIVE_BIAS
+ @group(0) @binding(3) var<storage, read_write> projected_sink: array<f32>;
+ @group(0) @binding(4) var<uniform> params: MulMatParams;
+ #else
+ @group(0) @binding(DST_BINDING + 1) var<uniform> params: MulMatParams;
++#endif
+ #endif
+ 
+ fn get_local_n(thread_id: u32) -> u32 {
+@@ -274,9 +300,18 @@
+         }
+ #endif
+ 
++#ifndef BICORE_HC_PREFILL_ONE_K_TILE
+         workgroupBarrier();
+-    }
+-
++#endif
++    }
++
++#ifdef BICORE_HC_PREFILL_MIX
++    let coordinate = output_row_base / 4u;
++    store_mixed(coordinate, output_col_base, acc0);
++    store_mixed(coordinate, output_col_base + 1u, acc1);
++    store_mixed(coordinate, output_col_base + 2u, acc2);
++    store_mixed(coordinate, output_col_base + 3u, acc3);
++#else
+     let dst_batch_offset = params.offset_dst + dst3_idx * dst3_stride + dst2_idx * dst2_stride;
+ 
+ #ifdef PACKED_F32_REG_TILE
+@@ -321,5 +356,6 @@
+         }
+     }
+ #endif
++#endif
+ }
+ #endif // PACKED_F32_DIRECT_COLUMN

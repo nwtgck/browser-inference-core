@@ -1,0 +1,42 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -503,8 +503,8 @@
+     const bool iq2_or_iq3_xxs = a->type == GGML_TYPE_IQ2_XXS || a->type == GGML_TYPE_IQ2_XS ||
+                                   a->type == GGML_TYPE_IQ2_S || a->type == GGML_TYPE_IQ3_XXS;
+     const bool mxfp4_or_q4_0 = a->type == GGML_TYPE_MXFP4 || a->type == GGML_TYPE_Q4_0;
+-    const bool q4_k = a->type == GGML_TYPE_Q4_K;
+-    if ((!iq1 && !iq2_or_iq3_xxs && !mxfp4_or_q4_0 && !q4_k && a->type != GGML_TYPE_IQ3_S &&
++    const int64_t input_rows_256_experts = ggml_webgpu_indexed_256_expert_input_rows(a);
++    if ((!iq1 && !iq2_or_iq3_xxs && !mxfp4_or_q4_0 && !input_rows_256_experts && a->type != GGML_TYPE_IQ3_S &&
+          a->type != GGML_TYPE_Q5_1 && a->type != GGML_TYPE_IQ4_NL && a->type != GGML_TYPE_NVFP4 &&
+          a->type != GGML_TYPE_Q8_0 && a->type != GGML_TYPE_Q5_K && a->type != GGML_TYPE_Q2_0) ||
+         x->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 || ids->type != GGML_TYPE_I32 ||
+@@ -517,12 +517,10 @@
+         a->ne[3] != 1 || x->ne[3] != 1 || dst->ne[3] != 1 || ids->ne[3] != 1) {
+         return false;
+     }
+-    if (q4_k) {
++    if (input_rows_256_experts) {
+         const bool supported_width = sg == 32 && (sg_min == 8 || sg_min == 32);
+-        const bool gate_up = a->ne[0] == 2048 && a->ne[1] == 512 && x->ne[1] == 1;
+-        const bool down = a->ne[0] == 512 && a->ne[1] == 2048 && x->ne[1] == 8;
+-        return !context.indexed_extra_weight_bindings && supported_width && a->ne[2] == 256 &&
+-               dst->ne[1] == 8 && (gate_up || down);
++        return context.indexed_extra_weight_bindings <= 1 && supported_width &&
++               dst->ne[1] == 8 && x->ne[1] == input_rows_256_experts;
+     }
+     if (a->type == GGML_TYPE_IQ3_S) {
+         return (sg == 16 || sg == 32 || sg == 64) &&
+@@ -5538,7 +5538,11 @@
+                 context.src0->ne[1] == 2560 && !key.extra_weight_bindings;
+             const bool q5_packet = key.src0_type == GGML_TYPE_Q5_1 &&
+                 context.indexed_prefix_bytes[1] % 16 == 0 && context.src1->nb[1] % 16 == 0;
+-            if (short_down && (key.src0_type == GGML_TYPE_IQ4_NL || q5_packet)) {
++            // Two Q6_K blocks fill one logical subgroup for this down projection.
++            const bool split_q6_down = key.src0_type == GGML_TYPE_Q6_K && key.extra_weight_bindings == 1 &&
++                key.subgroup_size == 32 && context.min_subgroup_size == 32 &&
++                ggml_webgpu_indexed_256_expert_input_rows(context.src0) == 8;
++            if (split_q6_down || (short_down && (key.src0_type == GGML_TYPE_IQ4_NL || q5_packet))) {
+                 key.tile_m = 8;
+             }
+         } else if (key.src0_type == GGML_TYPE_Q2_0) {

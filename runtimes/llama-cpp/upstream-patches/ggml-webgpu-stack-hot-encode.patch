@@ -1,0 +1,225 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+index 4c5b595..343ea2c 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -3128,7 +3128,7 @@ class ggml_webgpu_shader_lib {
+         return get_rows_pipelines[key];
+     }
+ 
+-    webgpu_pipeline get_scale_pipeline(const ggml_webgpu_shader_lib_context & context) {
++    const webgpu_pipeline & get_scale_pipeline(const ggml_webgpu_shader_lib_context & context) {
+         ggml_webgpu_scale_pipeline_key key = {};
+         key.inplace                        = ggml_webgpu_tensor_equal(context.src0, context.dst);
+ 
+@@ -5821,7 +5821,7 @@ class ggml_webgpu_shader_lib {
+         }
+     }
+ 
+-    webgpu_pipeline get_rms_norm_mul_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap) {
++    const webgpu_pipeline & get_rms_norm_mul_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap) {
+         ggml_webgpu_rms_norm_mul_pipeline_key key = {};
+         key.inplace                               = ggml_webgpu_tensor_equal(context.src0, context.dst);
+         key.overlap                               = ggml_webgpu_tensor_equal(context.src1, context.dst);
+@@ -6340,7 +6340,7 @@ class ggml_webgpu_shader_lib {
+         return flash_attn_vec_reduce_pipelines[key];
+     }
+ 
+-    webgpu_pipeline get_cpy_pipeline(const ggml_webgpu_shader_lib_context & context) {
++    const webgpu_pipeline & get_cpy_pipeline(const ggml_webgpu_shader_lib_context & context) {
+         ggml_webgpu_cpy_pipeline_key key = {};
+         key.src_type                     = context.src0->type;
+         key.dst_type                     = context.dst->type;
+@@ -6528,7 +6528,7 @@ class ggml_webgpu_shader_lib {
+         return rope_pipelines[key];
+     }
+ 
+-    webgpu_pipeline get_soft_max_pipeline(const ggml_webgpu_shader_lib_context & context) {
++    const webgpu_pipeline & get_soft_max_pipeline(const ggml_webgpu_shader_lib_context & context) {
+         ggml_webgpu_soft_max_pipeline_key key = {};
+         key.mask_type                         = context.src1 ? context.src1->type : GGML_TYPE_F32;
+         key.has_mask                          = (context.src1 != nullptr);
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+index 4b8d430..82d6642 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -1080,13 +1080,13 @@ static webgpu_encoded_op ggml_webgpu_cpy(webgpu_context & ctx, ggml_tensor * src
+     shader_lib_ctx.dst                            = dst;
+     shader_lib_ctx.max_wg_size = ctx->global_ctx->capabilities.limits.maxComputeInvocationsPerWorkgroup;
+ 
+-    webgpu_pipeline pipeline = ctx->shader_lib->get_cpy_pipeline(shader_lib_ctx);
++    const auto & pipeline = ctx->shader_lib->get_cpy_pipeline(shader_lib_ctx);
+ 
+     auto * decisions = static_cast<ggml_webgpu_generic_shader_decisions *>(pipeline.context.get());
+ 
+     uint32_t ne = (uint32_t) ggml_nelements(dst);
+ 
+-    std::vector<uint32_t> params = {
++    const std::array<uint32_t, 17> params = {
+         ne, (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, src) / ggml_type_size(src->type)),
+         (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, dst) / ggml_type_size(dst->type)),
+         // Convert byte-strides to element-strides
+@@ -1099,7 +1099,7 @@ static webgpu_encoded_op ggml_webgpu_cpy(webgpu_context & ctx, ggml_tensor * src
+         (uint32_t) dst->ne[1], (uint32_t) dst->ne[2]
+     };
+ 
+-    std::vector<wgpu::BindGroupEntry> entries = {
++    const std::array<wgpu::BindGroupEntry, 2> entries = {
+         ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, src),
+         ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, dst),
+     };
+@@ -4431,7 +4431,7 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_rms_norm_mul(webgpu_context
+     size_t merged_offset = 0;
+     size_t merged_size   = 0;
+ 
+-    std::vector<uint32_t> params = {
++    std::array<uint32_t, 21> params = {
+         offset_rn_src,
+         offset_mul_src,
+         (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, dst) / ggml_type_size(dst->type)),
+@@ -4455,8 +4455,6 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_rms_norm_mul(webgpu_context
+         ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(rn_dst, 0))  // epsilon, treated as f32 in the shader
+     };
+ 
+-    std::vector<wgpu::BindGroupEntry> entries;
+-
+     ggml_webgpu_shader_lib_context shader_lib_ctx = {};
+     shader_lib_ctx.src0                           = rn_src;
+     shader_lib_ctx.src1                           = mul_src;
+@@ -4464,7 +4462,7 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_rms_norm_mul(webgpu_context
+     shader_lib_ctx.max_wg_size = ctx->global_ctx->capabilities.limits.maxComputeInvocationsPerWorkgroup;
+ 
+     const bool      src_overlap = ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, rn_src, mul_src);
+-    webgpu_pipeline pipeline    = ctx->shader_lib->get_rms_norm_mul_pipeline(shader_lib_ctx, src_overlap);
++    const auto &    pipeline    = ctx->shader_lib->get_rms_norm_mul_pipeline(shader_lib_ctx, src_overlap);
+     auto *          decisions   = static_cast<ggml_webgpu_rms_norm_mul_shader_decisions *>(pipeline.context.get());
+ 
+     if (decisions->src_overlap) {
+@@ -4478,24 +4476,26 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_rms_norm_mul(webgpu_context
+         params[1]      = offset_mul_src;
+     }
+ 
++    std::array<wgpu::BindGroupEntry, 3> entries;
++    int entry_count = 2;
+     if (decisions->inplace || decisions->overlap) {
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, rn_src));
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, mul_src));
++        entries[0] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, rn_src);
++        entries[1] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, mul_src);
+     } else if (decisions->src_overlap) {
+-        entries.push_back(
+-            ggml_webgpu_make_bind_group_entry(0, ggml_webgpu_tensor_buf(rn_src), merged_offset, merged_size));
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, dst));
++        entries[0] = ggml_webgpu_make_bind_group_entry(0, ggml_webgpu_tensor_buf(rn_src), merged_offset, merged_size);
++        entries[1] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, dst);
+     } else {
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, rn_src));
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, mul_src));
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 2, dst));
++        entries[0] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, rn_src);
++        entries[1] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, mul_src);
++        entries[2] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 2, dst);
++        entry_count = 3;
+     }
+ 
+     uint32_t wg_x;
+     uint32_t wg_y;
+     compute_2d_workgroups(ggml_nrows(dst), ctx->global_ctx->capabilities.limits.maxComputeWorkgroupsPerDimension, wg_x,
+                           wg_y);
+-    return ggml_backend_webgpu_build(ctx, pipeline, params, entries, wg_x, wg_y);
++    return ggml_backend_webgpu_build(ctx, pipeline, params, std::span(entries).first(entry_count), wg_x, wg_y);
+ }
+ 
+ static webgpu_encoded_op ggml_webgpu_group_norm(webgpu_context & ctx, ggml_tensor * src, ggml_tensor * dst) {
+@@ -4771,11 +4771,10 @@ static webgpu_encoded_op ggml_webgpu_scale(webgpu_context & ctx, ggml_tensor * s
+     shader_lib_ctx.dst                            = dst;
+     shader_lib_ctx.max_wg_size = ctx->global_ctx->capabilities.limits.maxComputeInvocationsPerWorkgroup;
+ 
+-    webgpu_pipeline pipeline  = ctx->shader_lib->get_scale_pipeline(shader_lib_ctx);
++    const auto &    pipeline  = ctx->shader_lib->get_scale_pipeline(shader_lib_ctx);
+     auto *          decisions = static_cast<ggml_webgpu_generic_shader_decisions *>(pipeline.context.get());
+ 
+-    // params unchanged
+-    std::vector<uint32_t> params = {
++    const std::array<uint32_t, 14> params = {
+         (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, src) / ggml_type_size(src->type)),
+         (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, dst) / ggml_type_size(dst->type)),
+         (uint32_t) (src->nb[1] / ggml_type_size(src->type)),
+@@ -4792,18 +4791,18 @@ static webgpu_encoded_op ggml_webgpu_scale(webgpu_context & ctx, ggml_tensor * s
+         ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(dst, 1))   // bias
+     };
+ 
+-    // bindgroups unchanged
+-    std::vector<wgpu::BindGroupEntry> entries = { ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, src) };
++    std::array<wgpu::BindGroupEntry, 2> entries = { ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, src) };
+ 
+     if (!decisions->inplace) {
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, dst));
++        entries[1] = ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, dst);
+     }
+ 
+     uint32_t wg_x;
+     uint32_t wg_y;
+     uint32_t total_wg = CEIL_DIV(ggml_nelements(dst), decisions->wg_size);
+     compute_2d_workgroups(total_wg, ctx->global_ctx->capabilities.limits.maxComputeWorkgroupsPerDimension, wg_x, wg_y);
+-    return ggml_backend_webgpu_build(ctx, pipeline, params, entries, wg_x, wg_y);
++    return ggml_backend_webgpu_build(ctx, pipeline, params, std::span(entries).first(decisions->inplace ? 1 : 2),
++                                     wg_x, wg_y);
+ }
+ 
+ static webgpu_encoded_op ggml_webgpu_soft_max(webgpu_context & ctx,
+@@ -4818,7 +4817,7 @@ static webgpu_encoded_op ggml_webgpu_soft_max(webgpu_context & ctx,
+     shader_lib_ctx.dst                            = dst;
+     shader_lib_ctx.max_wg_size = ctx->global_ctx->capabilities.limits.maxComputeInvocationsPerWorkgroup;
+ 
+-    webgpu_pipeline pipeline  = ctx->shader_lib->get_soft_max_pipeline(shader_lib_ctx);
++    const auto &    pipeline  = ctx->shader_lib->get_soft_max_pipeline(shader_lib_ctx);
+     auto *          decisions = static_cast<ggml_webgpu_generic_shader_decisions *>(pipeline.context.get());
+ 
+     const bool inplace     = decisions->inplace;
+@@ -4829,7 +4828,7 @@ static webgpu_encoded_op ggml_webgpu_soft_max(webgpu_context & ctx,
+     float      m0          = powf(2.0f, -(max_bias) / n_head_log2);
+     float      m1          = powf(2.0f, -(max_bias / 2.0f) / n_head_log2);
+ 
+-    std::vector<uint32_t> params = {
++    const std::array<uint32_t, 24> params = {
+         (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, src0) / ggml_type_size(src0->type)),
+         has_mask ? (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, src1) / ggml_type_size(src1->type)) : 0,
+         has_sink ? (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, src2) / ggml_type_size(src2->type)) : 0,
+@@ -4856,29 +4855,30 @@ static webgpu_encoded_op ggml_webgpu_soft_max(webgpu_context & ctx,
+         (uint32_t) ggml_nrows(dst)
+     };
+ 
+-    std::vector<wgpu::BindGroupEntry> entries     = { ggml_webgpu_make_bind_group_entry(
++    std::array<wgpu::BindGroupEntry, 4> entries = { ggml_webgpu_make_bind_group_entry(
+         0, ggml_webgpu_tensor_buf(src0), ggml_webgpu_tensor_align_offset(ctx, src0),
+         ggml_webgpu_tensor_binding_size(ctx, src0)) };
+     uint32_t                          binding_num = 1;
+     if (has_mask) {
+-        entries.push_back(ggml_webgpu_make_bind_group_entry(binding_num, ggml_webgpu_tensor_buf(src1),
+-                                                            ggml_webgpu_tensor_align_offset(ctx, src1),
+-                                                            ggml_webgpu_tensor_binding_size(ctx, src1)));
++        entries[binding_num] = ggml_webgpu_make_bind_group_entry(binding_num, ggml_webgpu_tensor_buf(src1),
++                                                               ggml_webgpu_tensor_align_offset(ctx, src1),
++                                                               ggml_webgpu_tensor_binding_size(ctx, src1));
+         binding_num++;
+     }
+     if (has_sink) {
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, binding_num, src2));
++        entries[binding_num] = ggml_webgpu_make_tensor_bind_group_entry(ctx, binding_num, src2);
+         binding_num++;
+     }
+     if (!inplace) {
+-        entries.push_back(ggml_webgpu_make_tensor_bind_group_entry(ctx, binding_num, dst));
++        entries[binding_num] = ggml_webgpu_make_tensor_bind_group_entry(ctx, binding_num, dst);
++        binding_num++;
+     }
+ 
+     uint32_t wg_x;
+     uint32_t wg_y;
+     uint32_t total_wg = ggml_nrows(dst);
+     compute_2d_workgroups(total_wg, ctx->global_ctx->capabilities.limits.maxComputeWorkgroupsPerDimension, wg_x, wg_y);
+-    return ggml_backend_webgpu_build(ctx, pipeline, params, entries, wg_x, wg_y);
++    return ggml_backend_webgpu_build(ctx, pipeline, params, std::span(entries).first(binding_num), wg_x, wg_y);
+ }
+ 
+ static webgpu_encoded_op ggml_webgpu_argmax(webgpu_context & ctx, ggml_tensor * src, ggml_tensor * dst) {

@@ -1,0 +1,215 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2478,6 +2478,7 @@
+     std::unique_ptr<flash_tile_cache_type> optional_flash_gqa;
+     std::unique_ptr<flash_tile_cache_type> optional_flash_sparse;
+     std::unique_ptr<flash_tile_cache_type> optional_flash_vec_head_pair;
++    std::unique_ptr<flash_tile_cache_type> optional_flash_vec_masked_dot;
+     using rms_scale_mul_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t,
+         std::hash<uint32_t>>;
+     std::unique_ptr<rms_scale_mul_cache_type> optional_rms_scale_mul;
+@@ -6509,7 +6510,7 @@
+     }
+ 
+     webgpu_pipeline get_flash_attn_vec_head_pair_pipeline(const ggml_webgpu_shader_lib_context & context,
+-                                                        bool kv_overlap, bool & created) {
++                                                        bool kv_overlap, bool & created, bool prefer_masked_dot = false) {
+         created = false;
+         const auto * q = context.src0;
+         const auto * k = context.src1;
+@@ -6543,27 +6544,40 @@
+         }
+ 
+         require_healthy_device();
+-        if (!optional_flash_vec_head_pair) {
+-            optional_flash_vec_head_pair = std::make_unique<flash_tile_cache_type>(
+-                optional_device->control, optional_device->generation);
+-        }
+         try {
+-            return optional_flash_vec_head_pair->select(subgroup, true,
+-                [&] {
+-                    created = true;
+-                    std::string variant = "flash_attn_vec";
+-                    auto defines = ggml_webgpu_flash_attn_common_defines(common, variant, 1u, 32u, subgroup);
+-                    variant += "_blk_dsplit4_block_bitset_head_pair_sg" + std::to_string(subgroup);
+-                    defines.insert(defines.end(), {"BLK", "D_SPLIT=4", "BICORE_MASK_BLOCK_BITSET", "BICORE_VEC_HEAD_PAIR"});
+-                    const auto source = preprocessor.preprocess(wgsl_flash_attn_vec_split, defines);
+-                    auto result = create_scoped_pipeline(source, variant);
+-                    if (result.outcome == ggml_webgpu_optional::Outcome::ready) {
+-                        result.pipeline.context = std::make_shared<ggml_webgpu_flash_attn_vec_decisions>(
+-                            ggml_webgpu_flash_attn_vec_decisions{32u, subgroup, 2u});
+-                    }
+-                    return result;
+-                },
+-                [] { return webgpu_pipeline{}; }).pipeline;
++            const auto select = [&](bool masked_dot) {
++                auto & cache = masked_dot ? optional_flash_vec_masked_dot : optional_flash_vec_head_pair;
++                if (!cache) {
++                    cache = std::make_unique<flash_tile_cache_type>(optional_device->control, optional_device->generation);
++                }
++                return cache->select(subgroup, true,
++                    [&] {
++                        created = true;
++                        std::string variant = "flash_attn_vec";
++                        auto defines = ggml_webgpu_flash_attn_common_defines(common, variant, 1u, 32u, subgroup);
++                        variant += "_blk_dsplit4_block_bitset_head_pair_sg" + std::to_string(subgroup);
++                        defines.insert(defines.end(), {"BLK", "D_SPLIT=4", "BICORE_MASK_BLOCK_BITSET", "BICORE_VEC_HEAD_PAIR"});
++                        if (masked_dot) {
++                            defines.push_back("BICORE_VEC_MASKED_DOT");
++                            variant += "_masked_dot";
++                        }
++                        const auto source = preprocessor.preprocess(wgsl_flash_attn_vec_split, defines);
++                        auto result = create_scoped_pipeline(source, variant);
++                        if (result.outcome == ggml_webgpu_optional::Outcome::ready) {
++                            result.pipeline.context = std::make_shared<ggml_webgpu_flash_attn_vec_decisions>(
++                                ggml_webgpu_flash_attn_vec_decisions{32u, subgroup, 2u});
++                        }
++                        return result;
++                    },
++                    [] { return webgpu_pipeline{}; }).pipeline;
++            };
++            if (prefer_masked_dot && subgroup == 16u) {
++                auto masked = select(true);
++                if (created || masked.pipeline) {
++                    return masked;
++                }
++            }
++            return select(false);
+         } catch (const std::exception & error) {
+             GGML_ABORT("ggml_webgpu: optional paired-head Flash Attention pipeline is terminal: %s", error.what());
+         }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -4142,7 +4142,8 @@
+     if (!ggml_webgpu_flash_indexed_half_bias(dst)) {
+         auto op = ggml_webgpu_flash_attn_prepare(ctx, Q, K, V, mask, sinks, dst);
+         bool created = false;
+-        auto paired = ctx->shader_lib->get_flash_attn_vec_head_pair_pipeline(op.shader_lib_ctx, op.kv_overlap, created);
++        auto paired = ctx->shader_lib->get_flash_attn_vec_head_pair_pipeline(op.shader_lib_ctx, op.kv_overlap, created,
++                                                                             /*prefer_masked_dot=*/true);
+         if (created) {
+             // Scoped creation can yield. The cache now contains the result or
+             // the rejection, so restart with the current tensors and offsets.
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+@@ -264,6 +264,11 @@
+     let has_bias = params.max_bias > 0.0;
+     let slope = select(1.0, select(pow(params.m1, 2.0 * (head - params.n_head_log2) + 1.0), pow(params.m0, head + 1.0), head < params.n_head_log2), has_bias);
+ 
++#ifdef BICORE_VEC_MASKED_DOT
++    let full_masked_dot_subgroup = full_subgroup && subgroup_size == 16u;
++    var q_checked = false;
++    var q_can_skip = false;
++#endif
+     // load the single Q row into shared memory
+     for (var elem_idx = local_id.x; elem_idx < HEAD_DIM_QK; elem_idx += WG_SIZE) {
+         let global_q_row_offset = q_head_offset + q_row_start * params.stride_q1;
+@@ -300,6 +305,22 @@
+             block_states = vec2<u32>(live, masked);
+         }
+         let states = workgroupUniformLoad(&block_states);
++#ifdef BICORE_VEC_MASKED_DOT
++        let many_mixed_tiles = countOneBits(states.x & states.y) >= 4u;
++        if (many_mixed_tiles && full_masked_dot_subgroup && !q_checked) {
++            // Only the first dense mixed chunk needs to check the two Q rows.
++            var q_abs_bits = 0u;
++            for (var i = local_id.x; i < HEAD_DIM_QK; i += WG_SIZE) {
++                q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[i]) & 0x7fffffffu);
++                q_abs_bits = max(q_abs_bits, bitcast<u32>(q_shmem[HEAD_DIM_QK + i]) & 0x7fffffffu);
++            }
++            // With |Q| <= 2^100 and finite F16 K, 256 terms stay below 2^124.
++            q_can_skip = subgroupAll(q_abs_bits <= 0x71800000u) &&
++                         params.scale > 0.0 && params.scale <= 1.0 &&
++                         params.max_bias == 0.0 && params.logit_softcap == 0.0;
++            q_checked = true;
++        }
++#endif
+         var live = states.x;
+         while (live != 0u) {
+             let bit = firstTrailingBit(live);
+@@ -353,6 +374,24 @@
+       // load k tile into shared memory
+       load_k_tile_block(local_id.x, kv_count, kv_tile, k_head_offset);
+ #endif // defined(K_DIRECT)
++
++#ifdef BICORE_VEC_MASKED_DOT
++      // Publish the same mask tile at the existing barrier before its first use.
++#ifdef MASK
++      let apply_mask = !skip_tile && (blk_state != 2u);
++      if (full_masked_dot_subgroup && apply_mask) {
++          // load mask tile into shared memory for this KV block
++          for (var elem_idx = local_id.x; elem_idx < KV_TILE; elem_idx += WG_SIZE) {
++              let global_k_col = kv_tile + elem_idx;
++              let mask_in_bounds = q_row_start < params.seq_len_q && global_k_col < params.seq_len_kv;
++              let mask_idx = mask_global_offset + global_k_col;
++              mask_shmem[elem_idx] = select(0.0f, f32(mask[mask_idx]), mask_in_bounds);
++          }
++      }
++#else
++      let apply_mask = false;
++#endif
++#endif
+ 
+         workgroupBarrier();
+ 
+@@ -409,7 +448,34 @@
+                   var second_partial: f32 = 0.0;
+ #endif
+                   let kv_valid = selected_lane && kv_idx < KV_TILE && (kv_tile + kv_idx) < params.seq_len_kv;
++#ifdef BICORE_VEC_MASKED_DOT
++                  let check_bits = kv_valid && apply_mask && many_mixed_tiles && q_can_skip &&
++                                   bitcast<u32>(mask_shmem[kv_idx]) == 0xff800000u;
++                  var need_dot = !check_bits;
++                  if (check_bits) {
++                    var nonfinite = vec2<u32>(0u);
++                    for (var i = tx; i < (HEAD_DIM_QK / 4u); i += num_of_threads) {
++                        let idx = k_head_offset + (kv_tile + kv_idx) * params.stride_k1 + i * 4u;
++                        let words = bitcast<vec2<u32>>(K[idx >> 2u]);
++                        // Adding one exponent unit carries into the sign bit
++                        // exactly when that half's exponent was 31.
++                        let exponents = words & vec2<u32>(0x7c007c00u);
++                        nonfinite |= (exponents + vec2<u32>(0x04000400u)) & vec2<u32>(0x80008000u);
++                    }
++                    need_dot = any(nonfinite != vec2<u32>(0u));
++                  }
++                  if (apply_mask && many_mixed_tiles && full_masked_dot_subgroup) {
++                    // If a half is nonfinite, the original four lanes perform
++                    // their full dot and keep the existing reduction order.
++                    let flag = select(0u, 1u, check_bits && need_dot);
++                    let pair = flag | subgroupShuffleXor(flag, 1u);
++                    let stripe = pair | subgroupShuffleXor(pair, 2u);
++                    need_dot = !check_bits || stripe != 0u;
++                  }
++                  if (kv_valid && need_dot) {
++#else
+                   if (kv_valid) {
++#endif
+                     for (var i = tx; i < (HEAD_DIM_QK / 4u); i += num_of_threads) {
+                         let q_off = i * 4u;
+ 
+@@ -511,8 +577,12 @@
+ 
+ 
+ #ifdef MASK
++#ifdef BICORE_VEC_MASKED_DOT
++      if (!full_masked_dot_subgroup && apply_mask) {
++#else
+       let apply_mask = !skip_tile && (blk_state != 2u);
+       if (apply_mask) {
++#endif
+           // load mask tile into shared memory for this KV block
+           for (var elem_idx = local_id.x; elem_idx < KV_TILE; elem_idx += WG_SIZE) {
+               let global_k_col = kv_tile + elem_idx;
+@@ -521,7 +591,9 @@
+               mask_shmem[elem_idx] = select(0.0f, f32(mask[mask_idx]), mask_in_bounds);
+           }
+       }
+ #else
++#ifndef BICORE_VEC_MASKED_DOT
+       let apply_mask = false;
++#endif
+ #endif
+ 

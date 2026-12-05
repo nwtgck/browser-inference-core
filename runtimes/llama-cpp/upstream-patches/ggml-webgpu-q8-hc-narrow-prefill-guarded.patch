@@ -1,0 +1,47 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2036,7 +2036,7 @@
+     enum class quant_shared_mode : uint32_t {
+         scalar, half_pairs, half_pairs_n8, half_pairs_n24,
+         half_pairs_m8, half_pairs_m8_partial_n, half_pairs_m8_n8, half_pairs_m8_n16, half_pairs_m16,
+-        half_pairs_q2_m128, half_pairs_m8_n64, half_pairs_m8_n128,
++        half_pairs_q2_m128, half_pairs_m8_n64, half_pairs_m8_n128, half_pairs_partial_n,
+         half_pairs_iq4_xs_m8_k4,
+     };
+     quant_shared_mode shared_mode = quant_shared_mode::scalar;
+@@ -4835,7 +4835,13 @@
+                                    (n == 128 && ((k == 2560 && (m == 6144 || m == 10240 || m == 12288)) ||
+                                                  (k == 6144 && (m == 2560 || m == 5120)) || (k == 5120 && m == 6144)));
+         // Keep the number of row groups for long-K projections with small M.
+-        const bool q8_long_k_narrow = k == 8192 && (m == 256 || m == 260) && n == 128 &&
++        const bool q8_hc_narrow_prefill = key.src0_type == GGML_TYPE_Q8_0 && k == 8192 && m == 260 &&
++                                          n >= 33 && n <= 96 && context.mat_max_workgroup_x >= 64 &&
++                                          ggml_prec_get_acc(context.dst) == GGML_PREC_UNDEFINED &&
++                                          ggml_prec_get_src(context.dst, 0) == GGML_PREC_UNDEFINED &&
++                                          ggml_prec_get_src(context.dst, 1) == GGML_PREC_UNDEFINED &&
++                                          !ggml_get_src_scale(context.dst, 0) && !ggml_get_src_scale(context.dst, 1);
++        const bool q8_long_k_narrow = ((k == 8192 && (m == 256 || m == 260) && n == 128) || q8_hc_narrow_prefill) &&
+                                       context.max_wg_size >= 64 &&
+                                       ggml_is_matrix(context.src0) && ggml_is_matrix(context.src1) &&
+                                       ggml_is_contiguous(context.src0) && ggml_is_contiguous(context.src1) &&
+@@ -4888,6 +4894,10 @@
+             }
+         }
+ 
++        if (q8_hc_narrow_prefill && key.shared_mode == shared_mode::half_pairs && n % 32 != 0) {
++            key.shared_mode = shared_mode::half_pairs_partial_n;
++        }
++
+         // Share one packed-weight panel across more columns. Each invocation
+         // retains the same 8 x 4 outputs and accumulation order.
+         if (key.shared_mode == shared_mode::half_pairs_m8) {
+@@ -5133,7 +5143,8 @@
+         } else if (wide_n64) {
+             variant += "_n64";
+         }
+-        if (key.shared_mode == shared_mode::half_pairs_m8_partial_n || short_columns_per_lane) {
++        if (key.shared_mode == shared_mode::half_pairs_partial_n ||
++            key.shared_mode == shared_mode::half_pairs_m8_partial_n || short_columns_per_lane) {
+             defines.push_back("PAIRED_PARTIAL_N_TILE");
+             variant += short_columns_per_lane ? "_n" + std::to_string(short_columns_per_lane * wg_n) : "_partial_n";
+         }

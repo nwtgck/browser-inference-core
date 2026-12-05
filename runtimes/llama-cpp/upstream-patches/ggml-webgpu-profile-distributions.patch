@@ -1,0 +1,326 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -111,6 +111,7 @@
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+ #    define WEBGPU_MAX_PROFILE_QUERY_COUNT        4096u
+ #    define WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES (WEBGPU_MAX_PROFILE_QUERY_COUNT * sizeof(uint64_t))
++#    include "ggml-webgpu-profile-distributions.hpp"
+ #endif
+ 
+ /* Constants */
+@@ -523,6 +524,7 @@
+     wgpu::Buffer                            profile_timestamp_host_buf;
+     wgpu::QuerySet                          profile_timestamp_query_set;
+     uint32_t                                profile_timestamp_query_count = 0;
++    webgpu_profile_distributions            profile_distributions;
+ #endif
+ 
+     ~webgpu_context_struct() {
+@@ -3258,11 +3260,20 @@
+         return ggml_backend_webgpu_build_impl<3>(ctx, dispatches.data(), dispatches.size(),
+                                                  webgpu_dispatch_indexed_indirect{*indirect_args});
+     }
+-    if (live_grid) {
+-        return ggml_backend_webgpu_build_impl(ctx, dispatches.data(), dispatches.size(),
+-                                               webgpu_dispatch_indexed_indirect{*indirect_args});
+-    }
+-    return ggml_backend_webgpu_build_multi(ctx, dispatches);
++    auto encoded = live_grid ? ggml_backend_webgpu_build_impl(ctx, dispatches.data(), dispatches.size(),
++                         webgpu_dispatch_indexed_indirect{*indirect_args}) :
++                         ggml_backend_webgpu_build_multi(ctx, dispatches);
++#ifdef GGML_WEBGPU_GPU_PROFILE
++    if (src0->type == GGML_TYPE_Q4_K && src0->ne[0] == 2048 && src0->ne[1] == 512 && src0->ne[2] == 256 &&
++        src1->type == GGML_TYPE_F32 && param_n_expert_used == 8 && param_n_tokens <= 128) {
++        // The sampled range is the gather's descriptor binding, in dst scratch.
++        // Append the copy before another node can reuse that allocation.
++        ctx->profile_distributions.capture_q4(ctx->active_command_encoder, ctx->profile_timestamp_host_buf,
++            dispatches.front().bind_group_entries[2], src2, param_n_tokens,
++            main_decisions.tile_n * main_decisions.wg_size_n);
++    }
++#endif
++    return encoded;
+ }
+ 
+ static webgpu_encoded_op ggml_webgpu_mul_mat_scale(webgpu_context & ctx, ggml_tensor * dst) {
+@@ -4108,7 +4119,17 @@
+         });
+     }
+ 
+-    return ggml_backend_webgpu_build_multi(ctx, dispatches);
++    auto encoded = ggml_backend_webgpu_build_multi(ctx, dispatches);
++#ifdef GGML_WEBGPU_GPU_PROFILE
++    if (!indexed && mask && Q->ne[0] == 256 && Q->ne[1] == 1 && Q->ne[2] == 16 && Q->ne[3] == 1 && K->ne[1] >= 16384 &&
++        K->ne[1] <= UINT32_MAX && mask->type == GGML_TYPE_F16 && ggml_is_contiguous(mask) &&
++        mask->ne[0] == K->ne[1] && mask->ne[1] == 1 && mask->ne[2] == 1 && mask->ne[3] == 1 &&
++        webgpu_profile_distributions::is_ranked_mask(mask)) {
++        ctx->profile_distributions.capture_qsa(ctx->active_command_encoder, ctx->profile_timestamp_host_buf,
++            ggml_webgpu_tensor_buf(mask), ggml_webgpu_tensor_offset(mask), uint32_t(K->ne[1]), decisions->kv_tile);
++    }
++#endif
++    return encoded;
+ }
+ 
+ static webgpu_encoded_op ggml_webgpu_flash_attn(webgpu_context & ctx,
+@@ -7378,7 +7399,7 @@
+     wgpu::CommandBuffer profile_commands = encoder.Finish();
+     ggml_backend_webgpu_submit_commands(ctx, profile_commands, num_inflight_batches);
+ 
+-    const size_t mapped_size = ctx->profile_timestamp_query_count * sizeof(uint64_t);
++    const size_t mapped_size = ctx->profile_distributions.mapped_size(ctx->profile_timestamp_query_count * sizeof(uint64_t));
+     GGML_ASSERT(ctx->profile_timestamp_query_count == 2 * pipeline_names.size());
+ 
+     ggml_backend_webgpu_map_buffer(ctx->global_ctx, ctx->profile_timestamp_host_buf, wgpu::MapMode::Read, 0,
+@@ -7391,6 +7412,7 @@
+         ctx->shader_gpu_time_ms[pipeline_names[i]] += elapsed_ms;
+     }
+ 
++    ctx->profile_distributions.consume(ts_data);
+     ctx->profile_timestamp_host_buf.Unmap();
+ }
+ #endif
+@@ -7453,6 +7475,7 @@
+ 
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+     ctx->profile_timestamp_query_count = 0;
++    ctx->profile_distributions = {};
+     std::vector<std::string> profile_pipeline_names;
+ #endif
+ 
+@@ -7525,6 +7548,7 @@
+ 
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+     ggml_backend_webgpu_collect_profile_results(ctx, profile_pipeline_names, num_inflight_batches);
++    ctx->profile_distributions.report_coverage();
+ #endif
+ 
+     if (contains_set_rows) {
+@@ -8868,8 +8892,10 @@
+     ggml_webgpu_create_buffer(
+         webgpu_ctx->global_ctx->device, webgpu_ctx->profile_timestamp_dev_buf, WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES,
+         wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc, "profile_timestamp_dev_buf");
+-    ggml_webgpu_create_buffer(webgpu_ctx->global_ctx->device, webgpu_ctx->profile_timestamp_host_buf,
+-                              WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES,
++    const auto host_size = webgpu_profile_distributions::host_bytes <=
++            webgpu_ctx->global_ctx->capabilities.limits.maxBufferSize ? webgpu_profile_distributions::host_bytes :
++            WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES;
++    ggml_webgpu_create_buffer(webgpu_ctx->global_ctx->device, webgpu_ctx->profile_timestamp_host_buf, host_size,
+                               wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, "profile_timestamp_host_buf");
+     wgpu::QuerySetDescriptor query_set_desc = {};
+     query_set_desc.type                     = wgpu::QueryType::Timestamp;
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp
+@@ -0,0 +1,214 @@
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cstddef>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++
++// These copies use the tail of the timestamp MAP_READ buffer. The graph owns
++// sample metadata until its last existing timestamp readback.
++class webgpu_profile_distributions {
++    static constexpr uint32_t experts = 256;
++    static constexpr uint32_t max_q4_samples = 4;
++    static constexpr uint32_t max_kv = 32768;
++    static constexpr size_t timestamp_bytes = WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES;
++    static constexpr size_t q4_bytes = (1 + 3 * (experts + (128 * 8 - experts) / 32)) * sizeof(uint32_t);
++
++    enum class kind { q4, qsa };
++
++    struct sample {
++        kind type;
++        size_t offset;
++        uint32_t bytes;
++        uint32_t extent; // Tokens for Q4_K, KV rows for QSA.
++        uint32_t tile;
++        const ggml_tensor * ids;
++    };
++
++    struct coverage {
++        uint32_t seen = 0;
++        uint32_t copied = 0;
++        uint32_t valid = 0;
++        uint32_t duplicate = 0;
++        uint32_t budget = 0;
++        uint32_t unavailable = 0;
++    };
++
++    std::array<sample, max_q4_samples + 1> samples_{};
++    size_t sample_count_ = 0;
++    size_t consumed_ = 0;
++    size_t tail_end_ = timestamp_bytes;
++    coverage q4_{};
++    coverage qsa_{};
++
++    template <typename T>
++    static T read(const uint8_t * data, size_t index) {
++        T value;
++        std::memcpy(&value, data + index * sizeof(value), sizeof(value));
++        return value;
++    }
++
++    bool copy(const wgpu::CommandEncoder & encoder, const wgpu::Buffer & host, const wgpu::Buffer & source,
++              uint64_t offset, size_t bytes, sample record) {
++        if (!host || !source || host.Get() == source.Get() || !bytes || offset % 4 || bytes % 4 ||
++            (source.GetUsage() & wgpu::BufferUsage::CopySrc) == wgpu::BufferUsage::None) {
++            return false;
++        }
++        const uint64_t source_size = source.GetSize();
++        const uint64_t host_size = host.GetSize();
++        if (offset > source_size || bytes > source_size - offset || tail_end_ > host_size ||
++            bytes > host_size - tail_end_ || sample_count_ >= samples_.size()) {
++            return false;
++        }
++        encoder.CopyBufferToBuffer(source, offset, host, tail_end_, bytes);
++        record.offset = tail_end_;
++        record.bytes = static_cast<uint32_t>(bytes);
++        samples_[sample_count_++] = record;
++        tail_end_ += bytes;
++        return true;
++    }
++
++    static bool report_q4(const sample & record, const uint8_t * data) {
++        const uint32_t tiles = read<uint32_t>(data, 0);
++        const uint32_t slots = record.extent * 8;
++        if (tiles > (record.bytes / sizeof(uint32_t) - 1) / 3) {
++            return false;
++        }
++        std::array<uint32_t, experts> counts{};
++        uint32_t used = 0;
++        uint32_t small_tiles = 0;
++        for (uint32_t i = 0; i < tiles; ++i) {
++            const uint32_t expert = read<uint32_t>(data, 1 + 3 * i);
++            const uint32_t first = read<uint32_t>(data, 2 + 3 * i);
++            const uint32_t count = read<uint32_t>(data, 3 + 3 * i);
++            if (expert >= experts || first != used || !count || count > record.tile || count > slots - used) {
++                return false;
++            }
++            counts[expert] += count;
++            used += count;
++            small_tiles += count <= 4;
++        }
++
++        // Exact occupancy for 0–4 slots, then progressively wider bins.
++        std::array<uint32_t, 10> bins{};
++        uint32_t maximum = 0;
++        for (const uint32_t count : counts) {
++            maximum = std::max(maximum, count);
++            const uint32_t bin = count <= 4 ? count : count <= 8 ? 5 : count <= 16 ? 6 :
++                                 count <= 32 ? 7 : count <= 64 ? 8 : 9;
++            ++bins[bin];
++        }
++        std::fprintf(stderr,
++            "webgpu_distribution_v1 q4k tokens=%u tile=%u slots=%u skipped=%u tiles=%u tiles_1to4=%u max=%u "
++            "hist=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
++            record.extent, record.tile, used, slots - used, tiles, small_tiles, maximum,
++            bins[0], bins[1], bins[2], bins[3], bins[4], bins[5], bins[6], bins[7], bins[8], bins[9]);
++        return true;
++    }
++
++    static bool report_qsa(const sample & record, const uint8_t * data) {
++        uint32_t visible = 0, empty = 0, mixed = 0, full = 0;
++        for (uint32_t base = 0; base < record.extent; base += record.tile) {
++            const uint32_t end = std::min(base + record.tile, record.extent);
++            uint32_t live = 0;
++            for (uint32_t i = base; i < end; ++i) {
++                const uint16_t bits = read<uint16_t>(data, i);
++                if ((bits & 0x7fffu) == 0) {
++                    ++live;
++                } else if (bits != 0xfc00u) {
++                    return false;
++                }
++            }
++            visible += live;
++            empty += live == 0;
++            full += live == end - base;
++            mixed += live != 0 && live != end - base;
++        }
++        std::fprintf(stderr, "webgpu_distribution_v1 qsa_t1 kv=%u tile=%u visible=%u empty=%u mixed=%u full=%u\n",
++                     record.extent, record.tile, visible, empty, mixed, full);
++        return true;
++    }
++
++    static void report_coverage(const char * name, const coverage & value) {
++        if (value.seen) {
++            std::fprintf(stderr,
++                "webgpu_distribution_v1 coverage kind=%s seen=%u copied=%u valid=%u duplicate=%u budget=%u unavailable=%u\n",
++                name, value.seen, value.copied, value.valid, value.duplicate, value.budget, value.unavailable);
++        }
++    }
++
++public:
++    static constexpr size_t host_bytes = timestamp_bytes + max_q4_samples * q4_bytes + max_kv * sizeof(uint16_t);
++
++    static bool is_ranked_mask(const ggml_tensor * mask) {
++        if (mask->op == GGML_OP_RESHAPE) {
++            // Qwen4 splits the mask by stream before attention. For one stream
++            // this exact view preserves the producer's ranked-mask hint.
++            const auto * source = mask->src[0];
++            if (!source || source != mask->view_src || mask->view_offs || mask->type != source->type ||
++                mask->buffer != source->buffer || mask->data != source->data ||
++                !ggml_are_same_shape(mask, source) || !ggml_are_same_stride(mask, source)) {
++                return false;
++            }
++            mask = source;
++        }
++        return mask->op == GGML_OP_TOP_K_MASK && ggml_get_op_params_i32(mask, 0) == 1;
++    }
++
++    void capture_q4(const wgpu::CommandEncoder & encoder, const wgpu::Buffer & host,
++                    const wgpu::BindGroupEntry & descriptors, const ggml_tensor * ids, uint32_t tokens, uint32_t tile) {
++        ++q4_.seen;
++        for (size_t i = 0; i < sample_count_; ++i) {
++            if (samples_[i].type == kind::q4 && samples_[i].ids == ids) {
++                ++q4_.duplicate;
++                return;
++            }
++        }
++        if (q4_.copied == max_q4_samples) {
++            ++q4_.budget;
++        } else if (descriptors.size <= q4_bytes && tile &&
++                   copy(encoder, host, descriptors.buffer, descriptors.offset, descriptors.size,
++                        {kind::q4, 0, 0, tokens, tile, ids})) {
++            ++q4_.copied;
++        } else {
++            ++q4_.unavailable;
++        }
++    }
++
++    void capture_qsa(const wgpu::CommandEncoder & encoder, const wgpu::Buffer & host, const wgpu::Buffer & mask,
++                     uint64_t offset, uint32_t kv, uint32_t tile) {
++        ++qsa_.seen;
++        if (qsa_.copied) {
++            ++qsa_.budget;
++        } else if (kv <= max_kv && tile && tile <= 32 &&
++                   copy(encoder, host, mask, offset, kv * sizeof(uint16_t), {kind::qsa, 0, 0, kv, tile, nullptr})) {
++            ++qsa_.copied;
++        } else {
++            ++qsa_.unavailable;
++        }
++    }
++
++    size_t mapped_size(size_t used_timestamp_bytes) const {
++        return sample_count_ == consumed_ ? used_timestamp_bytes : tail_end_;
++    }
++
++    void consume(const void * mapped) {
++        for (; consumed_ < sample_count_; ++consumed_) {
++            const auto & record = samples_[consumed_];
++            const auto * data = static_cast<const uint8_t *>(mapped) + record.offset;
++            if (record.type == kind::q4) {
++                q4_.valid += report_q4(record, data);
++            } else {
++                qsa_.valid += report_qsa(record, data);
++            }
++        }
++        tail_end_ = timestamp_bytes;
++    }
++
++    void report_coverage() const {
++        report_coverage("q4k", q4_);
++        report_coverage("qsa_t1", qsa_);
++    }
++};

@@ -1,0 +1,22 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-short-conv-state.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-short-conv-state.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-short-conv-state.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-short-conv-state.hpp
+@@ -45,7 +45,7 @@
+     if (past->ne[0] != past_width || past->ne[1] != channels || past->nb[0] != sizeof(float) ||
+         past->nb[1] != past_width * sizeof(float) ||
+         current->ne[0] != 1 || current->ne[1] != channels || current->nb[1] != 4 ||
+-        current_root->ne[0] != channels || current_root->ne[1] != 1 || current_root->nb[0] != 4 ||
++        current_root->ne[0] < channels || current_root->ne[1] != 1 || current_root->nb[0] != 4 ||
+         concat->nb[0] != sizeof(float) || concat->nb[1] != width * sizeof(float) || concat->view_src ||
+         tail->ne[0] != past_width || tail->ne[1] != channels || tail->nb[0] != sizeof(float) ||
+         tail->nb[1] != width * sizeof(float) ||
+@@ -61,5 +61,7 @@
+     if (!ggml_can_fuse_subgraph(graph, index, 4, ops, outputs, 3)) {
+         return false;
+     }
+-    plan = {past, current_root, concat, copy};
++    // A packed projection can also contain data for another consumer. Bind
++    // the contiguous prefix view and validate that it points into the root.
++    plan = {past, current, concat, copy};
+     return true;
+ }

@@ -209,11 +209,14 @@ struct PrefillGraph {
     ggml_cgraph slice{};
 
     PrefillGraph(transfer_cases::Backend & gpu, ggml_type type, int64_t columns)
+        : PrefillGraph(gpu, type, columns, type == GGML_TYPE_Q4_K ? 6656 : 2560,
+                       type == GGML_TYPE_Q4_K ? 19968 : 10240) {}
+
+    PrefillGraph(transfer_cases::Backend & gpu, ggml_type type, int64_t columns, int64_t k, int64_t m,
+                 bool preserve_input = false)
         : allocator(ggml_gallocr_new(&gpu.type), ggml_gallocr_free) {
         BICORE_CHECK(weights && memory && allocator);
         const bool swiglu = type == GGML_TYPE_Q4_K;
-        const int64_t k = swiglu ? 6656 : 2560;
-        const int64_t m = swiglu ? 19968 : 10240;
         auto * w = weights.get();
         auto * ctx = memory.get();
         const auto make_weight = [&](size_t prefix) {
@@ -227,6 +230,9 @@ struct PrefillGraph {
         BICORE_CHECK(persistent);
 
         auto * x = ggml_dup(ctx, input);
+        if (preserve_input) {
+            ggml_set_output(x);
+        }
         auto * gate = ggml_mul_mat(ctx, gate_weight, x);
         auto * up = ggml_mul_mat(ctx, up_weight, x);
         auto * output = swiglu ? ggml_swiglu_split(ctx, gate, up) : ggml_geglu_split(ctx, gate, up);

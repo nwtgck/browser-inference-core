@@ -4,11 +4,15 @@
 
 static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_context & input, uint32_t dimension,
                                                    bool overlap, std::optional<bool> expected_matvec = std::nullopt,
-                                                   uint32_t source_byte_offset = 0,
-                                                   uint32_t activation_byte_offset = 0) {
+                                                   uint32_t source_byte_offset = 0, uint32_t activation_byte_offset = 0,
+                                                   uint32_t max_workgroup_x = 0, uint32_t activation_row_padding = 0,
+                                                   bool output_overlap = false) {
     auto ctx = recording_context();
     auto & capabilities = ctx->global_ctx->capabilities;
     capabilities.limits.maxComputeInvocationsPerWorkgroup = input.max_wg_size;
+    if (max_workgroup_x) {
+        capabilities.limits.maxComputeWorkgroupSizeX = max_workgroup_x;
+    }
     capabilities.limits.maxComputeWorkgroupStorageSize = uint32_t(input.wg_mem_limit_bytes);
     capabilities.limits.maxComputeWorkgroupsPerDimension = dimension;
     capabilities.limits.minStorageBufferOffsetAlignment = 256;
@@ -29,7 +33,7 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
     for (size_t i = 0; i < 3; ++i) {
         auto & tensor = tensors[i];
         tensor.nb[0] = ggml_type_size(tensor.type);
-        tensor.nb[1] = ggml_row_size(tensor.type, tensor.ne[0]);
+        tensor.nb[1] = ggml_row_size(tensor.type, tensor.ne[0]) + (i == 1 ? activation_row_padding : 0);
         tensor.nb[2] = tensor.nb[1] * tensor.ne[1];
         tensor.nb[3] = tensor.nb[2] * tensor.ne[2];
         const uint32_t offset = i == 0 ? source_byte_offset : i == 1 ? activation_byte_offset : 0;
@@ -43,6 +47,8 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
     }
     if (overlap)
         tensors[1].buffer = tensors[0].buffer;
+    if (output_overlap)
+        tensors[2].buffer = tensors[0].buffer;
     commands = {};
 #ifndef GGML_WEBGPU_GPU_PROFILE
     ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
@@ -56,6 +62,8 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
                                                : ctx->shader_lib->get_mul_mat_fast_pipeline(input, overlap, aligned);
         BICORE_CHECK(dispatch.pipeline == expected.pipeline.Get()->id);
     }
+    ctx->param_arena.flush(ctx->global_ctx->queue);
+    drain_queue(ctx->global_ctx->queue.Get());
 #ifndef GGML_WEBGPU_GPU_PROFILE
     ctx->active_compute_pass.End();
 #endif
@@ -64,6 +72,10 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
 
 #include "cases/q8-short.hpp"
 #include "cases/quant-matvec.hpp"
+#include "cases/bf16-few-columns.hpp"
+#include "cases/hc-projection-epilogue.hpp"
+#include "cases/hc-pre-mix.hpp"
+#include "cases/q6-few-columns.hpp"
 
 static void fixed_f32_projection() {
     auto backend = recording_context();
@@ -95,6 +107,84 @@ static void fixed_f32_projection() {
     BICORE_CHECK(!general.name.ends_with("_k2304") && candidate.pipeline.Get() != general.pipeline.Get());
     BICORE_CHECK(backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true).pipeline.Get() ==
                  candidate.pipeline.Get());
+}
+
+static void shared_f32_weight_row(const std::filesystem::path & output) {
+    const auto backend = recording_context();
+    const auto memory =
+        std::unique_ptr<ggml_context, decltype(&ggml_free)>(ggml_init({64 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(memory);
+    enum class Precision { automatic, accumulator, activation };
+    struct Case {
+        int64_t k;
+        int64_t tokens = 128;
+        uint32_t shared = 5120;
+        uint32_t input_offset = 16;
+        uint32_t input_row_padding = 0;
+        uint32_t invocations = 32;
+        uint32_t x_limit = 32;
+        bool source_overlap = false;
+        bool output_overlap = false;
+        Precision precision = Precision::automatic;
+        bool selected = false;
+    };
+    const auto run = [&](const Case & test) {
+        ggml_webgpu_shader_lib_context input{};
+        input.src0 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, test.k, 1);
+        input.src1 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, test.k, test.tokens);
+        input.dst = ggml_mul_mat(memory.get(), input.src0, input.src1);
+        input.max_wg_size = test.invocations;
+        input.wg_mem_limit_bytes = test.shared;
+        input.f32_shared_weight_k = test.selected ? static_cast<uint32_t>(test.k) : 0;
+        if (test.precision == Precision::accumulator) {
+            BICORE_CHECK(ggml_prec_set_acc(input.dst, GGML_PREC_F32));
+        } else if (test.precision == Precision::activation) {
+            BICORE_CHECK(ggml_prec_set_src(input.dst, GGML_PREC_F32, 1));
+        }
+        const auto grid = production_dispatch(input, 65535, test.source_overlap, false, 0, test.input_offset,
+                                              test.x_limit, test.input_row_padding, test.output_overlap);
+        BICORE_CHECK((grid == std::array<uint32_t, 2>{uint32_t(CEIL_DIV(test.tokens, 32)), 1}));
+        const auto found =
+            backend->shader_lib->get_mul_mat_fast_pipeline(input, test.source_overlap, test.input_offset % 16 == 0);
+        if (test.selected) {
+            const auto & geometry = *static_cast<const ggml_webgpu_mul_mat_shader_decisions *>(found.context.get());
+            BICORE_CHECK(geometry.tile_k == test.k && geometry.wg_size == 32);
+            BICORE_CHECK(geometry.tile_m * geometry.wg_size_m == 1 && geometry.tile_n * geometry.wg_size_n == 32);
+        }
+        return found;
+    };
+    const auto legacy = run({.k = 2048, .shared = 4096, .selected = true});
+    const auto extended = run({.k = 2560, .selected = true});
+    BICORE_CHECK(legacy.name == "mul_mat_reg_tile_f32_f32_small_m1_shared_weight");
+    BICORE_CHECK(extended.name == "mul_mat_reg_tile_f32_f32_small_m1_shared_weight_k2560");
+    BICORE_CHECK(legacy.pipeline.Get() != extended.pipeline.Get());
+    BICORE_CHECK(run({.k = 2048, .tokens = 32, .shared = 4096, .selected = true}).pipeline.Get() ==
+                 legacy.pipeline.Get());
+    BICORE_CHECK(run({.k = 2048, .tokens = 61, .shared = 4096, .selected = true}).pipeline.Get() ==
+                 legacy.pipeline.Get());
+    BICORE_CHECK(run({.k = 2560, .tokens = 39, .selected = true}).pipeline.Get() == extended.pipeline.Get());
+    for (const int64_t k : {2048, 2560}) {
+        const auto shared_bytes = static_cast<uint32_t>(k * sizeof(ggml_fp16_t));
+        const auto baseline = run({.k = k, .shared = shared_bytes - 1});
+        const auto selected = k == 2048 ? legacy : extended;
+        BICORE_CHECK(baseline.pipeline.Get() != selected.pipeline.Get());
+        run({.k = k, .tokens = 31});
+        run({.k = k, .tokens = 129});
+        run({.k = k - 4});
+        run({.k = k, .input_offset = 4});
+        run({.k = k, .input_row_padding = 16});
+        run({.k = k, .invocations = 31});
+        run({.k = k, .x_limit = 31});
+        run({.k = k, .source_overlap = true});
+        run({.k = k, .output_overlap = true});
+        run({.k = k, .precision = Precision::accumulator});
+        run({.k = k, .precision = Precision::activation});
+    }
+    for (const auto & pipeline : {run({.k = 2560, .shared = 5119}), legacy, extended}) {
+        std::ofstream shader(output / (pipeline.name + ".wgsl"));
+        shader << pipeline.pipeline.Get()->code;
+        BICORE_CHECK(bool(shader));
+    }
 }
 
 static void geometry_and_offsets() {
@@ -295,6 +385,10 @@ static void encoding_and_upload() {
 
 #include "cases/host-encode.hpp"
 #include "cases/host-op-params.hpp"
+#include "cases/gdn-cache.hpp"
+#include "cases/decay-gate.hpp"
+#include "cases/rms-sigmoid-gate.hpp"
+#include "cases/shared-expert-tail.hpp"
 #include "cases/readback.hpp"
 #include "cases/copy.hpp"
 #include "cases/profile-query.hpp"
@@ -307,6 +401,8 @@ static void encoding_and_upload() {
 #include "cases/cache.hpp"
 #include "cases/expert.hpp"
 #include "cases/attention.hpp"
+#include "cases/profile-distributions.hpp"
+#include "cases/qsa-ranked.hpp"
 
 static void export_q4_geglu_shaders(const std::filesystem::path & output) {
     const auto backend = recording_context();
@@ -332,13 +428,22 @@ int main(int argc, char ** argv) {
     BICORE_CHECK(argc == 2);
     BICORE_CHECK(run_q8_short_cases(argc, argv) == 0);
     BICORE_CHECK(run_quant_matvec_cases(argc, argv) == 0);
+    bf16_few_column_matvec(argv[1]);
+    hc_projection_epilogue(argv[1]);
+    hc_pre_mix(argv[1]);
+    q6_vocabulary_few_columns(argv[1]);
     export_q4_geglu_shaders(argv[1]);
     fixed_f32_projection();
+    shared_f32_weight_row(argv[1]);
     geometry_and_offsets();
     cache_identity_and_lifetime();
     encoding_and_upload();
     host_encoding_contracts();
     host_op_params::all();
+    gdn_cache_cases::all(argv[1]);
+    decay_gate_cases::all();
+    rms_sigmoid_gate_cases::all(argv[1]);
+    shared_expert_tail_cases::all(argv[1]);
     readback_cases::scalar();
     copy_cases::all();
     subgroup_cases::all(argv[1]);
@@ -350,6 +455,10 @@ int main(int argc, char ** argv) {
     cache_cases::all();
     expert_cases::all(argv[1]);
     attention_cases::all(argv[1]);
+    profile_distribution_cases::indexed_q4();
+    qsa_ranked_cases::admission();
+    qsa_ranked_cases::stock_ties_all();
+    qsa_ranked_cases::export_shaders(argv[1]);
 #ifdef GGML_WEBGPU_GPU_PROFILE
     profile_query_cases::all();
 #endif

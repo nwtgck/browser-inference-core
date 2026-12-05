@@ -1,0 +1,29 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4825,9 +4825,10 @@
+             key.shared_mode = shared_mode::half_pairs_q2_m128;
+         }
+ 
+-        key.dense_q2_shared_k4 = q2_c8 && n == 128 &&
+-            (key.shared_mode == shared_mode::half_pairs_q2_m128 ||
+-             (key.shared_mode == shared_mode::half_pairs_m8 && k == 5120 && (m == 6144 || m == 10240)));
++        key.dense_q2_shared_k4 = q2_c8 &&
++            ((n == 128 && (key.shared_mode == shared_mode::half_pairs_q2_m128 ||
++                          (key.shared_mode == shared_mode::half_pairs_m8 && k == 5120 && (m == 6144 || m == 10240)))) ||
++             (n == 90 && k == 5120 && m == 17408 && key.shared_mode == shared_mode::half_pairs_m8_partial_n));
+ 
+         auto it = mul_mat_fast_pipelines.find(key);
+         if (it != mul_mat_fast_pipelines.end()) {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
+@@ -9,7 +9,7 @@
+ #if ((defined(DENSE_Q4_SHARED_K4) && (defined(INIT_SRC0_SHMEM_Q4_K) || defined(INIT_SRC0_SHMEM_Q4_0))) || (defined(DENSE_IQ4_XS_SHARED_K4) && defined(INIT_SRC0_SHMEM_IQ4_XS))) && defined(SCALAR) && !defined(SRC_OVERLAP) && !defined(PAIRED_PARTIAL_N_TILE)
+ #define DENSE_Q4_SHARED_K4_ENABLED
+ #endif
+-#if defined(DENSE_Q2_SHARED_K4) && defined(INIT_SRC0_SHMEM_Q2_0) && defined(SCALAR) && !defined(SRC_OVERLAP) && !defined(PAIRED_PARTIAL_N_TILE)
++#if defined(DENSE_Q2_SHARED_K4) && defined(INIT_SRC0_SHMEM_Q2_0) && defined(SCALAR) && !defined(SRC_OVERLAP)
+ #define DENSE_Q2_SHARED_K4_ENABLED
+ #endif
+ #if defined(DENSE_Q4_SHARED_K4_ENABLED) || defined(DENSE_Q2_SHARED_K4_ENABLED)

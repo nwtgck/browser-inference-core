@@ -11,12 +11,15 @@ struct Case {
     std::optional<unsigned> expected_small_m = std::nullopt;
     uint32_t shared_bytes = 0;
     bool packed_half = false;
+    bool packed_guarded_edges = false;
     uint32_t packed_short_columns_per_lane = 0;
     uint32_t source_byte_offset = 0;
     uint32_t max_wg_size = 256;
     bool explicit_acc = false;
     bool packed_direct = false;
     bool q4_shared_k4 = false;
+    bool packed_wide_columns = false;
+    uint32_t max_workgroup_x = 256;
 };
 static unsigned mode(const Case & c) {
     if (c.expected_mode)
@@ -39,7 +42,7 @@ static unsigned mode(const Case & c) {
 static void exercise(const std::vector<Case> & inputs, const std::filesystem::path & output) {
     auto ctx = recording_context();
     std::map<std::tuple<ggml_type, ggml_type, bool, bool, bool, unsigned, uint32_t, uint32_t, uint32_t, uint32_t, bool,
-                        bool>,
+                        bool, bool>,
              unsigned>
         cache;
     for (const auto & input : inputs) {
@@ -62,6 +65,7 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         c.src1 = &b;
         c.dst = &dst;
         c.max_wg_size = input.max_wg_size;
+        c.mat_max_workgroup_x = input.max_workgroup_x;
         c.wg_mem_limit_bytes = input.shared_bytes;
         c.supports_subgroup_matrix = input.subgroup;
         c.min_subgroup_size = c.max_subgroup_size = 16;
@@ -76,7 +80,11 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         BICORE_CHECK((pipeline.name.find("_half_pairs_m8") != std::string::npos) == (selected >= 2));
         BICORE_CHECK(pipeline.name.ends_with("_half_pairs_m8_partial_n") == (selected == 3));
         BICORE_CHECK(d.use_subgroup_matrix == input.subgroup);
-        BICORE_CHECK(pipeline.name.ends_with("_packed_k64") == (input.packed_half && !input.packed_direct));
+        BICORE_CHECK(pipeline.name.ends_with("_packed_k64") ==
+                     (input.packed_half && !input.packed_direct && !input.packed_wide_columns));
+        BICORE_CHECK((pipeline.name.find("_guarded_edges_") != std::string::npos) == input.packed_guarded_edges);
+        BICORE_CHECK((pipeline.name.find("_guarded_rows_") != std::string::npos) ==
+                     (input.packed_wide_columns && !input.packed_guarded_edges));
         BICORE_CHECK(pipeline.name.ends_with("_packed_direct") == input.packed_direct);
         BICORE_CHECK(pipeline.name.ends_with("_n8_packed_k64") == (input.packed_short_columns_per_lane == 1));
         BICORE_CHECK(pipeline.name.ends_with("_n16_packed_k64") == (input.packed_short_columns_per_lane == 2));
@@ -86,8 +94,19 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
             const uint32_t regular_columns =
                 input.packed_short_columns_per_lane ? input.packed_short_columns_per_lane : 4u;
             const uint32_t columns = one_column ? 1u : regular_columns;
-            BICORE_CHECK(d.tile_m == 4 && d.tile_n == columns && d.tile_k == 64 &&
-                         d.wg_size == (one_column ? 32u : 64u));
+            const uint32_t wg_size = input.packed_wide_columns ? 128u : one_column ? 32u : 64u;
+            BICORE_CHECK(pipeline.name.ends_with("_packed_n64_k128") == input.packed_wide_columns);
+            BICORE_CHECK(d.tile_m == 4 && d.tile_n == columns && d.tile_k == (input.packed_wide_columns ? 128u : 64u) &&
+                         d.wg_size == wg_size);
+            if (input.packed_wide_columns || input.packed_guarded_edges) {
+                const auto & wgsl = pipeline.pipeline.Get()->code;
+                const auto row_guard = wgsl.find("if (global_m >= params.m)");
+                const auto weight_load = wgsl.find("let packed = src0[");
+                BICORE_CHECK(weight_load != std::string::npos && row_guard < weight_load);
+                BICORE_CHECK((wgsl.find("if (global_n >= params.n)") != std::string::npos) ==
+                             input.packed_guarded_edges);
+                BICORE_CHECK(wgsl.find("if (output_row_base < params.m)") != std::string::npos);
+            }
             if (input.packed_short_columns_per_lane) {
                 const bool has_second_column =
                     pipeline.pipeline.Get()->code.find("var acc1: vec4<f32>") != std::string::npos;
@@ -126,8 +145,9 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         const bool vectorized = input.packed_half || (aligned && input.k % 4 == 0 && input.m % 4 == 0 &&
                                                       (input.left == GGML_TYPE_F32 || input.left == GGML_TYPE_F16));
         const auto key =
-            std::tuple{input.left, input.right, vectorized, input.subgroup, input.overlap,       selected,
-                       d.tile_m,   d.tile_n,    d.tile_k,   d.wg_size,      input.packed_direct, input.q4_shared_k4};
+            std::tuple{input.left, input.right, vectorized, input.subgroup, input.overlap, selected,
+                       d.tile_m, d.tile_n, d.tile_k, d.wg_size, input.packed_direct, input.q4_shared_k4,
+                       input.packed_guarded_edges};
         const auto [position, inserted] = cache.emplace(key, pipeline.pipeline.Get()->id);
         BICORE_CHECK(inserted || position->second == pipeline.pipeline.Get()->id);
         for (const auto & item : cache)
@@ -139,8 +159,9 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
             const bool verify_pipeline =
                 input.expected_small_m.has_value() || input.expected_mode.has_value() || input.shared_bytes != 0;
             const auto expected_matvec = verify_pipeline ? std::optional{input.n < 5} : std::nullopt;
-            BICORE_CHECK((production_dispatch(c, 65535, input.overlap, expected_matvec, input.source_byte_offset) ==
-                          std::array<uint32_t, 2>{input.expected_grid_x, 1}));
+            BICORE_CHECK(
+                (production_dispatch(c, 65535, input.overlap, expected_matvec, input.source_byte_offset, 0,
+                                     input.max_workgroup_x) == std::array<uint32_t, 2>{input.expected_grid_x, 1}));
             if (input.packed_direct) {
                 BICORE_CHECK((production_dispatch(c, 2, input.overlap, expected_matvec, input.source_byte_offset) ==
                               std::array<uint32_t, 2>{2, 2}));
@@ -212,7 +233,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     const auto run = [&](const Shape & shape, int64_t n, size_t prefix, bool overlap, bool paired, const char * capture,
                          Precision precision = Precision::automatic, uint32_t columns_per_group = 32,
                          bool shared_k4 = false, size_t activation_prefix = 0, size_t output_prefix = 0,
-                         bool overlap_output = false) {
+                         bool overlap_output = false, size_t activation_row_padding = 0) {
         std::array<ggml_tensor, 3> tensors{};
         const std::array columns{shape.k, shape.k, shape.m};
         const std::array rows{shape.m, n, n};
@@ -226,7 +247,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
             tensor.ne[1] = rows[i];
             tensor.ne[2] = tensor.ne[3] = 1;
             tensor.nb[0] = ggml_type_size(tensor.type);
-            tensor.nb[1] = ggml_row_size(tensor.type, tensor.ne[0]);
+            tensor.nb[1] = ggml_row_size(tensor.type, tensor.ne[0]) + (i == 1 ? activation_row_padding : 0);
             tensor.nb[2] = tensor.nb[3] = tensor.nb[1] * tensor.ne[1];
             const size_t offset = std::array{prefix, activation_prefix, output_prefix}[i];
             auto * buffer = new WGPUBufferImpl;
@@ -272,11 +293,22 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
             case 24:
                 suffix = "_half_pairs_n24";
                 break;
+            case 64:
+                suffix = "_half_pairs_m8_n64";
+                break;
+            case 128:
+                suffix = "_half_pairs_m8_n128";
+                break;
             case 32:
                 if (shape.paired_rows == 128) {
                     suffix = shape.type == GGML_TYPE_Q2_0 ? "_half_pairs_m8_wg128" : "_half_pairs_m16";
+                } else if (shape.paired_rows == 32) {
+                    const bool hc_partial = shape.type == GGML_TYPE_Q8_0 && shape.k == 8192 && shape.m == 260 &&
+                                            n >= 33 && n <= 96 && n % 32 != 0;
+                    suffix = hc_partial ? "_half_pairs_partial_n" : "_half_pairs";
                 } else {
-                    const bool partial_n = n % 32 && shape.type != GGML_TYPE_Q4_0 && shape.type != GGML_TYPE_Q4_K;
+                    const bool partial_n = n % 32 && shape.type != GGML_TYPE_Q4_0 && shape.type != GGML_TYPE_Q4_K &&
+                                           (shape.type != GGML_TYPE_Q6_K || n < 32);
                     suffix = partial_n ? "_half_pairs_m8_partial_n" : "_half_pairs_m8";
                 }
                 break;
@@ -289,7 +321,12 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                                                                               suffix + (shared_k4 ? "_k4" : ""));
         const bool four_shared = pipeline.code.find("var<workgroup> shmem: array<vec4<f16>,") != std::string::npos;
         BICORE_CHECK(four_shared == shared_k4);
-        const uint32_t groups = (shape.m / (paired ? shape.paired_rows : 32)) * CEIL_DIV(n, columns_per_group);
+        if (shared_k4 && n % columns_per_group) {
+            BICORE_CHECK(pipeline.code.find("var values = vec4<f16>(0.0h);") != std::string::npos);
+            BICORE_CHECK(pipeline.code.find("if (global_n < params.n)") != std::string::npos);
+            BICORE_CHECK(pipeline.code.find("if (global_col < params.n)") != std::string::npos);
+        }
+        const uint32_t groups = CEIL_DIV(shape.m, paired ? shape.paired_rows : 32) * CEIL_DIV(n, columns_per_group);
         BICORE_CHECK(dispatch.x <= limits.maxComputeWorkgroupsPerDimension && dispatch.z == 1);
         BICORE_CHECK(limits.maxComputeWorkgroupsPerDimension < groups ? dispatch.y > 1
                                                                       : dispatch.x == groups && dispatch.y == 1);
@@ -303,14 +340,15 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
             const size_t weight_bytes = prefix + shape.m * blocks_per_row * block_bytes;
             BICORE_CHECK(slot.bindings.size() == 4 && slot.bindings[0].offset == 0 &&
                          slot.bindings[0].size == ROUNDUP_POW2(weight_bytes, 4));
-            BICORE_CHECK(slot.bindings[1].offset == 0 &&
-                         slot.bindings[1].size == activation_prefix + sizeof(float) * shape.k * n);
+            const size_t activation_bytes = sizeof(float) * shape.k * n + activation_row_padding * (n - 1);
+            BICORE_CHECK(slot.bindings[1].offset == 0 && slot.bindings[1].size == activation_prefix + activation_bytes);
             BICORE_CHECK(slot.bindings[2].offset == 0 &&
                          slot.bindings[2].size == output_prefix + sizeof(float) * shape.m * n);
             const uint32_t k = static_cast<uint32_t>(shape.k);
             const uint32_t m = static_cast<uint32_t>(shape.m);
             const uint32_t cols = static_cast<uint32_t>(n);
             const uint32_t stride = static_cast<uint32_t>(blocks_per_row);
+            const uint32_t activation_stride = k + static_cast<uint32_t>(activation_row_padding / sizeof(float));
             const std::array<uint32_t, 16> expected{
                 static_cast<uint32_t>(prefix / block_bytes),
                 static_cast<uint32_t>(activation_prefix / sizeof(float)),
@@ -319,11 +357,11 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                 cols,
                 k,
                 stride,
-                k,
+                activation_stride,
                 stride * m,
-                k * cols,
+                activation_stride * cols,
                 stride * m,
-                k * cols,
+                activation_stride * cols,
                 1,
                 1,
                 1,
@@ -383,6 +421,38 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(gate, 128, 0, false, false, nullptr, Precision::accumulator) == scalar);
     BICORE_CHECK(run(gate, 128, 0, false, false, nullptr, Precision::input) == scalar);
     BICORE_CHECK(scalar != wide && run(gate, 128, 0, false, true, nullptr) == wide);
+
+    // Keep the N90 partial tile distinct from neighboring K2 and full-column K4 entries.
+    const auto partial_k4 =
+        run(gate, 90, 18, false, true, "q2-prefill-k4-gate90", Precision::automatic, 32, true, 16, 16);
+    BICORE_CHECK(partial_k4 != partial && partial_k4 != wide);
+    BICORE_CHECK(run(gate, 90, 0, false, true, nullptr, Precision::automatic, 32, true, 16, 16) == partial_k4);
+    BICORE_CHECK(run(gate, 90, 36, false, true, nullptr, Precision::automatic, 32, true, 16, 16) == partial_k4);
+    BICORE_CHECK(run(gate, 89, 18, false, true, "q2-prefill-k2-gate89") == partial);
+    BICORE_CHECK(run(gate, 91, 18, false, true, "q2-prefill-k2-gate91") == partial);
+    BICORE_CHECK(run(down, 90, 18, false, true, nullptr) == partial);
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr, Precision::accumulator) == scalar);
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr, Precision::input) == scalar);
+    BICORE_CHECK(run(gate, 90, 0, true, false, nullptr) != partial_k4);
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr, Precision::automatic, 32, false, 16, 16, false, 16) ==
+                 scalar);
+    BICORE_CHECK(run({5056, 17408}, 90, 0, false, false, nullptr) == scalar);
+    BICORE_CHECK(run({5184, 17408}, 90, 0, false, false, nullptr) == scalar);
+    BICORE_CHECK(run({5120, 17344}, 90, 0, false, false, nullptr) == scalar);
+    BICORE_CHECK(run({5120, 17472}, 90, 0, false, false, nullptr) == scalar);
+    --limits.maxComputeWorkgroupStorageSize;
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr) == scalar);
+    ++limits.maxComputeWorkgroupStorageSize;
+    --limits.maxComputeWorkgroupSizeX;
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr) == scalar);
+    ++limits.maxComputeWorkgroupSizeX;
+    --limits.maxComputeInvocationsPerWorkgroup;
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr) == scalar);
+    ++limits.maxComputeInvocationsPerWorkgroup;
+    limits.maxComputeWorkgroupsPerDimension = 1087;
+    BICORE_CHECK(run(gate, 90, 18, false, false, nullptr) == scalar);
+    limits.maxComputeWorkgroupsPerDimension = 65535;
+    BICORE_CHECK(run(gate, 90, 18, false, true, nullptr, Precision::automatic, 32, true, 16, 16) == partial_k4);
 
     const auto check_shape = [&](const Shape & shape, const char * wide_capture, const char * scalar_capture) {
         BICORE_CHECK(run(shape, 128, 0, false, true, wide_capture) == wide);
@@ -500,6 +570,65 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     limits.maxComputeWorkgroupStorageSize = 6144;
     BICORE_CHECK(run(narrow_q8, 39, 0, true, false, nullptr) != narrow_n24);
 
+    constexpr Shape long_k_q8{8192, 260, GGML_TYPE_Q8_0, 32};
+    limits.maxComputeWorkgroupStorageSize = 4096;
+    const auto long_k_paired = run_short(long_k_q8, 128, 32, "q8-dense-k8192-m260-n128");
+    BICORE_CHECK(run_short(long_k_q8, 128, 32, "q8-dense-k8192-m260-n128-offset", 34) == long_k_paired);
+    BICORE_CHECK(run_short({8192, 256, GGML_TYPE_Q8_0, 32}, 128, 32) == long_k_paired);
+    limits.maxComputeWorkgroupStorageSize = 8192;
+    BICORE_CHECK(run_short({8192, 256, GGML_TYPE_Q8_0, 32}, 128, 32) == long_k_paired);
+    limits.maxComputeWorkgroupStorageSize = 4096;
+    const auto long_k_partial = run_short(long_k_q8, 33, 32);
+    BICORE_CHECK(long_k_partial != long_k_paired);
+    for (const int64_t n : {61, 65, 84, 95}) {
+        BICORE_CHECK(run_short(long_k_q8, n, 32) == long_k_partial);
+    }
+    BICORE_CHECK(run_short(long_k_q8, 64, 32, "q8-hc-full-n64") == long_k_paired);
+    BICORE_CHECK(run_short(long_k_q8, 96, 32, "q8-hc-full-n96") == long_k_paired);
+    BICORE_CHECK(run(long_k_q8, 61, 34, false, true, "q8-hc-partial-n61-offset", Precision::automatic, 32, false, 16,
+                     20) == long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 95, 34, false, true, "q8-hc-partial-n95-offset", Precision::automatic, 32, false, 16,
+                     20) == long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 32, 0, false, false, "q8-hc-stock-n32") != long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 97, 0, false, false, "q8-hc-stock-n97") != long_k_partial);
+    BICORE_CHECK(run({8192, 256, GGML_TYPE_Q8_0, 32}, 61, 0, false, false, nullptr) != long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 61, 0, true, false, nullptr) != long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 61, 0, false, false, nullptr, Precision::accumulator) != long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 61, 0, false, false, nullptr, Precision::input) != long_k_partial);
+    BICORE_CHECK(run(long_k_q8, 61, 0, false, false, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) !=
+                 long_k_partial);
+    --limits.maxComputeWorkgroupSizeX;
+    BICORE_CHECK(run(long_k_q8, 61, 0, false, false, nullptr) != long_k_partial);
+    ++limits.maxComputeWorkgroupSizeX;
+    BICORE_CHECK(run(long_k_q8, 127, 0, false, false, nullptr) != long_k_paired);
+    BICORE_CHECK(run(long_k_q8, 129, 0, false, false, nullptr) != long_k_paired);
+    BICORE_CHECK(run({8160, 260, GGML_TYPE_Q8_0}, 128, 0, false, false, nullptr) != long_k_paired);
+    BICORE_CHECK(run({8192, 257, GGML_TYPE_Q8_0}, 128, 0, false, false, nullptr) != long_k_paired);
+    BICORE_CHECK(run(long_k_q8, 128, 0, true, false, nullptr) != long_k_paired);
+    --limits.maxComputeWorkgroupStorageSize;
+    BICORE_CHECK(run(long_k_q8, 128, 0, false, false, "q8-dense-k8192-m260-n128-stock") != long_k_paired);
+    BICORE_CHECK(run(long_k_q8, 61, 0, false, false, nullptr) != long_k_partial);
+
+    constexpr Shape wide_short_k_q8{2048, 12288, GGML_TYPE_Q8_0};
+    limits.maxComputeWorkgroupStorageSize = 6144;
+    const auto wide_short_k_paired = run_short(wide_short_k_q8, 128, 32, "q8-dense-k2048-m12288-n128-m64");
+    BICORE_CHECK(run(wide_short_k_q8, 128, 34, false, true, "q8-dense-k2048-m12288-n128-m64-offset",
+                     Precision::automatic, 32, false, 12, 32) == wide_short_k_paired);
+    --limits.maxComputeWorkgroupStorageSize;
+    const auto wide_short_k_stock = run(wide_short_k_q8, 128, 0, false, false, "q8-dense-k2048-m12288-n128-stock");
+    BICORE_CHECK(wide_short_k_stock != wide_short_k_paired);
+    ++limits.maxComputeWorkgroupStorageSize;
+    BICORE_CHECK(run(wide_short_k_q8, 84, 0, false, false, nullptr) == wide_short_k_stock);
+    BICORE_CHECK(run(wide_short_k_q8, 127, 0, false, false, nullptr) == wide_short_k_stock);
+    BICORE_CHECK(run(wide_short_k_q8, 129, 0, false, false, nullptr) == wide_short_k_stock);
+    BICORE_CHECK(run({2016, 12288, GGML_TYPE_Q8_0}, 128, 0, false, false, nullptr) == wide_short_k_stock);
+    BICORE_CHECK(run({2048, 12224, GGML_TYPE_Q8_0}, 128, 0, false, false, nullptr) == wide_short_k_stock);
+    BICORE_CHECK(run({2048, 12288, GGML_TYPE_BF16}, 128, 0, false, false, nullptr) != wide_short_k_paired);
+    BICORE_CHECK(run(wide_short_k_q8, 128, 0, true, false, nullptr) != wide_short_k_paired);
+    BICORE_CHECK(run(wide_short_k_q8, 128, 0, false, false, "q8-dense-k2048-m12288-n128-strided", Precision::automatic,
+                     32, false, 0, 0, false, 16) == wide_short_k_stock);
+    BICORE_CHECK(run_short(wide_short_k_q8, 128, 32) == wide_short_k_paired);
+
     constexpr Shape wide_q8{320, 10240, GGML_TYPE_Q8_0};
     constexpr Shape extra_rows_q8{320, 10240, GGML_TYPE_Q8_0, 128};
     limits.maxComputeWorkgroupStorageSize = 10239;
@@ -569,6 +698,79 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(iq4_xs, 128, 0, false, true, nullptr, Precision::automatic, 32, true) == iq4_k4);
     --limits.maxComputeWorkgroupStorageSize;
     BICORE_CHECK(run(iq4_xs, 128, 0, false, false, nullptr) == iq4_scalar);
+
+    constexpr Shape wide_q6{2048, 12288, GGML_TYPE_Q6_K};
+    constexpr Shape long_k_q6{6144, 2560, GGML_TYPE_Q6_K};
+    constexpr Shape wide_q4{2048, 12288, GGML_TYPE_Q4_K};
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 128;
+    limits.maxComputeWorkgroupStorageSize = 8191;
+    const auto q6_stock = run_short(wide_q6, 128, 32, "q6-dense-k2048-m12288-n128-stock");
+    BICORE_CHECK(run(long_k_q6, 128, 210, false, true, "q6-dense-k6144-m2560-n128-stock", Precision::automatic, 32,
+                     false, 32, 32) == q6_stock);
+    const auto q4_stock = run_short(wide_q4, 128, 32);
+    ++limits.maxComputeWorkgroupStorageSize;
+    const auto q6_n64 =
+        run(wide_q6, 128, 210, false, true, "q6-dense-k2048-m12288-n128-n64", Precision::automatic, 64, false, 12, 32);
+    BICORE_CHECK(run(long_k_q6, 128, 210, false, true, "q6-dense-k6144-m2560-n128-n64", Precision::automatic, 64, false,
+                     32, 32) == q6_n64);
+    BICORE_CHECK(q6_n64 != q6_stock);
+    BICORE_CHECK(run_short(wide_q4, 128, 32) == q4_stock);
+    for (const Shape shape : {wide_q6, long_k_q6}) {
+        --limits.maxComputeWorkgroupSizeX;
+        BICORE_CHECK(run_short(shape, 128, 32) == q6_stock);
+        ++limits.maxComputeWorkgroupSizeX;
+        --limits.maxComputeInvocationsPerWorkgroup;
+        BICORE_CHECK(run_short(shape, 128, 32) == q6_stock);
+        ++limits.maxComputeInvocationsPerWorkgroup;
+        for (int64_t cols : {61, 84, 127, 129}) {
+            BICORE_CHECK(run_short(shape, cols, 32) == q6_stock);
+        }
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::input) == q6_stock);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::accumulator) == q6_stock);
+        BICORE_CHECK(run(shape, 128, 0, true, false, nullptr) != q6_n64);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, true) == q6_stock);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) ==
+                     q6_stock);
+        BICORE_CHECK(run_short(shape, 128, 64) == q6_n64);
+    }
+    BICORE_CHECK(run_short({1792, 12288, GGML_TYPE_Q6_K}, 128, 32) == q6_stock);
+    BICORE_CHECK(run_short({2048, 12224, GGML_TYPE_Q6_K}, 128, 32) == q6_stock);
+    BICORE_CHECK(run_short({5888, 2560, GGML_TYPE_Q6_K}, 128, 32) == q6_stock);
+    BICORE_CHECK(run_short({6144, 2496, GGML_TYPE_Q6_K}, 128, 32) == q6_stock);
+
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 256;
+    limits.maxComputeWorkgroupStorageSize = 12288;
+    for (const Shape shape : {wide_q4, wide_q6}) {
+        const bool q4 = shape.type == GGML_TYPE_Q4_K;
+        const uint32_t fallback_columns = q4 ? 32 : 64;
+        const auto fallback = q4 ? q4_stock : q6_n64;
+        const auto stock = q4 ? q4_stock : q6_stock;
+        const auto n128 = run(shape, 128, ggml_type_size(shape.type), false, true,
+                              q4 ? "q4-dense-k2048-m12288-n128-n128" : "q6-dense-k2048-m12288-n128-n128",
+                              Precision::automatic, 128, false, 12, 32);
+        BICORE_CHECK(n128 != fallback && run_short(shape, 128, 128) == n128);
+        --limits.maxComputeWorkgroupStorageSize;
+        BICORE_CHECK(run_short(shape, 128, fallback_columns) == fallback);
+        ++limits.maxComputeWorkgroupStorageSize;
+        --limits.maxComputeWorkgroupSizeX;
+        BICORE_CHECK(run_short(shape, 128, fallback_columns) == fallback);
+        ++limits.maxComputeWorkgroupSizeX;
+        --limits.maxComputeInvocationsPerWorkgroup;
+        BICORE_CHECK(run_short(shape, 128, fallback_columns) == fallback);
+        ++limits.maxComputeInvocationsPerWorkgroup;
+        for (int64_t n : {61, 84, 127, 129}) {
+            BICORE_CHECK(run_short(shape, n, 32) == stock);
+        }
+        BICORE_CHECK(run_short({1792, 12288, shape.type}, 128, 32) == stock);
+        BICORE_CHECK(run_short({2048, 12224, shape.type}, 128, 32) == stock);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::input) == stock);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::accumulator) == stock);
+        BICORE_CHECK(run(shape, 128, 0, true, false, nullptr) != n128);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, true) == stock);
+        BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) ==
+                     stock);
+    }
+    BICORE_CHECK(run_short(long_k_q6, 128, 64) == q6_n64);
 }
 
 static void compact_bf16_matvec(const std::filesystem::path & output) {
@@ -595,7 +797,8 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
                          pipeline.pipeline.Get());
             const auto aligned = ctx->shader_lib->get_mul_mat_vec_pipeline(input, overlap, true);
             const bool paired = compact || projection_wg != 0 || independent_wg != 0;
-            BICORE_CHECK(aligned.name.ends_with("_compact_paired") == paired);
+            const bool unrolled = independent_wg == 32 && subgroup == 32 && fixture.a.ne[0] == 8192 && fixture.dst.ne[0] == 260;
+            BICORE_CHECK(aligned.name.ends_with(unrolled ? "_compact_paired_k8192_u4_r8" : "_compact_paired") == paired);
             BICORE_CHECK((pipeline.pipeline.Get() != aligned.pipeline.Get()) == paired);
             const auto & aligned_decisions =
                 *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(aligned.context.get());
@@ -605,7 +808,7 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
                                                                              : 256u;
             BICORE_CHECK(aligned_decisions.wg_size == expected_wg);
             const uint32_t logical_width = independent_wg ? fixture.max_sg : 0;
-            const uint32_t output_rows = logical_width ? 4 * independent_wg / logical_width : 4;
+            const uint32_t output_rows = logical_width ? (unrolled ? 8u : 4u) * independent_wg / logical_width : 4u;
             BICORE_CHECK(aligned_decisions.logical_subgroup_size == logical_width &&
                          aligned_decisions.outputs_per_wg == output_rows && aligned_decisions.vec_size == 1);
             if (dispatch) {
@@ -635,6 +838,12 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
         for (auto [m, aligned_wg] : {std::pair{24, 128u}, {32, 128u}, {384, 64u}, {23, 0u}, {388, 0u}}) {
             auto projection = make_fixture(2304, m, subgroup);
             check(projection, false, false, true, subgroup ? aligned_wg : 0);
+        }
+        for (const auto [k, m] : {std::pair{256, 8192}, {8192, 260}}) {
+            auto projection = make_fixture(k, m, subgroup);
+            const uint32_t workgroup = subgroup == 0 ? 0 : k == 256 ? 64 : subgroup;
+            check(projection, false, false, true, 0, workgroup);
+            check(projection, true, false, true);
         }
         if (subgroup) {
             auto projection = make_fixture(2304, 384, subgroup);
@@ -1189,6 +1398,56 @@ static void all(const std::filesystem::path & output) {
     cases.push_back(bf16_half(10240, 320, 128, 8191, false));
     cases.push_back(bf16_half(10240, 320, 128, 8192, true));
     cases.push_back(bf16_half(10240, 316, 128, 8192, false));
+    const auto bf16_guarded_edges = [&](int64_t columns) {
+        auto test = bf16_half(8192, 260, columns, 8192, true);
+        test.packed_guarded_edges = true;
+        return test;
+    };
+    cases.push_back(bf16_half(8192, 260, 15, 8192, false));
+    for (const auto columns : {16, 17, 32, 33}) {
+        cases.push_back(bf16_guarded_edges(columns));
+    }
+    cases.push_back(bf16_half(8192, 260, 64, 8192, true));
+    for (const auto columns : {84, 96, 97, 112, 127}) {
+        cases.push_back(bf16_guarded_edges(columns));
+    }
+    cases.push_back(bf16_half(8192, 260, 97, 8191, false));
+    cases.push_back(bf16_half(8192, 260, 128, 8191, false));
+    cases.push_back(bf16_half(8192, 260, 128, 8192, true));
+    cases.push_back(bf16_half(8192, 260, 129, 8192, false));
+    for (const auto columns : {61, 128}) {
+        auto wide = bf16_half(8192, 260, columns, 24576, true);
+        wide.packed_guarded_edges = columns == 61;
+        wide.packed_wide_columns = true;
+        wide.expected_grid_x = 9 * CEIL_DIV(columns, 64);
+        wide.max_wg_size = wide.max_workgroup_x = 128;
+        cases.push_back(wide);
+
+        auto fallback = wide;
+        fallback.packed_wide_columns = false;
+        fallback.expected_grid_x = 9 * CEIL_DIV(columns, 32);
+        fallback.shared_bytes = 24575;
+        cases.push_back(fallback);
+        fallback.shared_bytes = 24576;
+        fallback.max_wg_size = 127;
+        cases.push_back(fallback);
+        fallback.max_wg_size = 128;
+        fallback.max_workgroup_x = 127;
+        cases.push_back(fallback);
+    }
+    auto nearby_columns = bf16_guarded_edges(62);
+    nearby_columns.shared_bytes = 24576;
+    cases.push_back(nearby_columns);
+    for (const auto [k, m] : {std::pair{2048, 64}, {2048, 128}, {256, 8192}}) {
+        cases.push_back(bf16_half(k, m, 32, 8192, false));
+        auto partial = bf16_half(k, m, 61, 8192, true);
+        partial.packed_guarded_edges = true;
+        cases.push_back(partial);
+        cases.push_back(bf16_half(k, m, 96, 8192, true));
+        cases.push_back(bf16_half(k, m, 128, 8192, true));
+        cases.push_back(bf16_half(k, m, 129, 8192, false));
+    }
+    cases.push_back(bf16_half(2048, 64, 61, 8191, false));
     cases.push_back(bf16_half(2560, 128, 64, 8192, true));
     cases.push_back(bf16_half(2560, 48, 64, 8192, true));
     cases.push_back(bf16_half(2560, 512, 128, 8192, true));
@@ -1196,7 +1455,45 @@ static void all(const std::filesystem::path & output) {
     cases.push_back(bf16_half(2304, 384, 128, 8191, false));
     cases.push_back(bf16_half(2304, 384, 128, 8192, true));
     cases.push_back(bf16_half(2304, 384, 127, 8192, false));
-    cases.push_back(bf16_half(2304, 32, 128, 8192, false));
+    for (const auto rows : {24, 32}) {
+        auto narrow = bf16_half(2304, rows, 128, 8192, true);
+        narrow.packed_guarded_edges = rows == 24;
+        narrow.expected_grid_x = 4;
+        narrow.max_wg_size = narrow.max_workgroup_x = 64;
+        cases.push_back(narrow);
+        auto fallback = narrow;
+        fallback.packed_half = fallback.packed_guarded_edges = false;
+        fallback.shared_bytes = 8191;
+        cases.push_back(fallback);
+        fallback.shared_bytes = 8192;
+        for (const auto columns : {64, 127, 129}) {
+            fallback.n = columns;
+            fallback.expected_grid_x = CEIL_DIV(columns, 32);
+            cases.push_back(fallback);
+        }
+        fallback.n = 128;
+        fallback.expected_grid_x = 4;
+        for (const auto k : {2240, 2368}) {
+            fallback.k = k;
+            cases.push_back(fallback);
+        }
+        fallback.k = 2304;
+        fallback.source_byte_offset = 4;
+        cases.push_back(fallback);
+        fallback.source_byte_offset = 0;
+        fallback.overlap = true;
+        cases.push_back(fallback);
+        fallback.overlap = false;
+        fallback.batch2 = 2;
+        fallback.expected_grid_x = 8;
+        cases.push_back(fallback);
+        fallback.batch2 = 1;
+        fallback.expected_grid_x = 0;
+        fallback.subgroup = true;
+        cases.push_back(fallback);
+    }
+    for (const auto rows : {23, 28, 33})
+        cases.push_back(bf16_half(2304, rows, 128, 8192, false));
     const auto bf16_tail = [&](int64_t n, uint32_t shared, uint32_t columns_per_lane) {
         auto test = bf16_half(10240, 320, n, shared, columns_per_lane != 0);
         test.packed_short_columns_per_lane = columns_per_lane;

@@ -1,0 +1,44 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -356,13 +356,15 @@
+     return (max == 16 || max == 32) && min >= 8 && min <= max ? max : 0;
+ }
+ 
++inline constexpr int64_t ggml_webgpu_bf16_few_column_limit = 8;
++
+ inline bool ggml_webgpu_bf16_few_column_shape(const ggml_webgpu_shader_lib_context & context) {
+     const auto * a = context.src0;
+     const auto * x = context.src1;
+     const auto * dst = context.dst;
+     return a->type == GGML_TYPE_BF16 && x->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
+            a->ne[0] == 8192 && a->ne[1] == 260 && x->ne[0] == a->ne[0] && dst->ne[0] == a->ne[1] &&
+-           x->ne[1] == dst->ne[1] && dst->ne[1] >= 2 && dst->ne[1] <= 4 &&
++           x->ne[1] == dst->ne[1] && dst->ne[1] >= 2 && dst->ne[1] <= ggml_webgpu_bf16_few_column_limit &&
+            context.supports_subgroups && ggml_webgpu_matvec_logical_width(context) == 32 &&
+            context.max_wg_size >= 256 && context.mat_max_workgroup_x >= 32 &&
+            context.matvec_epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2495,13 +2495,17 @@
+ 
+     const uint32_t offset_dst =
+         (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, dst) / ggml_type_size(dst->type));
+-    if (use_mat_vec && dst->ne[1] > 1 && !src_overlap) {
+-        const bool bf16_shape = ggml_webgpu_bf16_few_column_shape(shader_lib_ctx);
+-        const bool q6_shape = ggml_webgpu_q6_vocabulary_few_column_shape(shader_lib_ctx);
++    if (dst->ne[1] > 1 && dst->ne[1] <= ggml_webgpu_bf16_few_column_limit && !src_overlap) {
++        // Wider batches can only use the paired matvec when both inputs are aligned.
++        const bool bf16_shape = ggml_webgpu_bf16_few_column_shape(shader_lib_ctx) &&
++            (use_mat_vec || (ggml_webgpu_mul_mat_vec4_aligned(src0, offset_src0, true) &&
++                             ggml_webgpu_mul_mat_vec4_aligned(src1, offset_src1)));
++        const bool q6_shape = use_mat_vec && ggml_webgpu_q6_vocabulary_few_column_shape(shader_lib_ctx);
+         if ((bf16_shape || q6_shape) && !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, dst) &&
+             !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst)) {
+             shader_lib_ctx.bf16_few_column_matvec = bf16_shape;
+             shader_lib_ctx.q6_vocabulary_few_column_matvec = q6_shape;
++            use_mat_vec |= bf16_shape;
+         }
+     }
+     // The packed Q4_K and Q6_K matvecs only vectorize the F32 activation binding.

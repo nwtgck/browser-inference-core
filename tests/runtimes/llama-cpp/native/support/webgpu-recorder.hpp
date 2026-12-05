@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <regex>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -128,6 +129,7 @@ struct CommandObserver {
     std::vector<RecordedDispatch> dispatches;
     std::vector<std::array<uint32_t, 3>> indirect_grids;
     std::function<void(const WGPUBindGroupImpl &)> on_direct_dispatch;
+    bool validate_storage_usage = false;
     std::vector<RecordedWrite> writes;
     std::vector<std::pair<uint32_t, uint32_t>> timestamp_pairs;
     std::vector<uint32_t> resolved_queries;
@@ -137,6 +139,7 @@ struct CommandObserver {
     unsigned executed = 0;
     unsigned queue_waits = 0;
     unsigned maps = 0;
+    size_t last_map_size = 0;
     unsigned copies = 0, unmaps = 0, direct_reads = 0, pointer_reads = 0;
     unsigned buffers_created = 0, buffers_destroyed = 0;
 };
@@ -318,6 +321,27 @@ void wgpuComputePassEncoderSetBindGroup(WGPUComputePassEncoder pass, uint32_t in
     commands.order.push_back('B');
 }
 static void record_dispatch_execution(WGPUComputePassEncoder pass, WGPUBuffer arguments, uint64_t offset) {
+    if (commands.validate_storage_usage) {
+        // Model the access-mode portion of Dawn validation for the explicit
+        // storage declarations in the shared-arena shader fixtures.
+        static const std::regex storage_binding(
+            R"(@binding\(\s*(\d+)\s*\)\s*var\s*<\s*storage\s*,\s*(read_write|read)\s*>)");
+        const auto & code = pass->pipeline->code;
+        const auto & entries = pass->group->bindings;
+        std::unordered_map<WGPUBuffer, bool> writable;
+        for (std::sregex_iterator match(code.begin(), code.end(), storage_binding), end; match != end; ++match) {
+            const auto index = std::stoul((*match)[1].str());
+            const auto entry = std::find_if(entries.begin(), entries.end(),
+                                            [index](const auto & binding) { return binding.binding == index; });
+            BICORE_CHECK(entry != entries.end());
+            const bool is_writable = (*match)[2] == "read_write";
+            const auto [previous, first] = writable.try_emplace(entry->buffer, is_writable);
+            if (!first && previous->second != is_writable) {
+                throw std::runtime_error("incompatible storage access modes in dispatch " + pass->pipeline->name);
+            }
+        }
+        BICORE_CHECK(!writable.empty());
+    }
     wgpuBindGroupAddRef(pass->group);
     auto group = wgpu::BindGroup::Acquire(pass->group);
     wgpuComputePipelineAddRef(pass->pipeline);
@@ -450,6 +474,7 @@ WGPUFuture wgpuBufferMapAsync(WGPUBuffer buffer, WGPUMapMode mode, size_t offset
     BICORE_CHECK(offset <= buffer->bytes.size() && size <= buffer->bytes.size() - offset);
     BICORE_CHECK((buffer->usage & WGPUBufferUsage_MapRead) != 0);
     ++commands.maps;
+    commands.last_map_size = size;
     const auto id = next_future++;
     const auto target = buffer->queue->completed + buffer->queue->pending.size();
     futures.emplace(id, Future{[=] {

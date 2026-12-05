@@ -1,0 +1,288 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+index da8e4478..7f546339 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -6883,6 +6883,7 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_fwht_1024(webgpu_context & c
+     return ggml_backend_webgpu_build(ctx, pipeline, params, entries, uint32_t(columns));
+ }
+ 
++#include "ggml-webgpu-fwht-sign.hpp"
+ #include "ggml-webgpu-add-cast-f16.hpp"
+ #include "ggml-webgpu-add-softplus-mul.hpp"
+ #include "ggml-webgpu-qsa-ranked.hpp"
+@@ -7013,6 +7014,10 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
+         if (auto fused = webgpu_iq3s_coacc::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
+             return fused;
+         }
++    } else if (node->op == GGML_OP_MUL) {
++        if (auto fused = webgpu_fwht_sign::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
++            return fused;
++        }
+     } else if (node->op == GGML_OP_ADD) {
+         if (auto fused = webgpu_add_softplus_mul::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
+             return fused;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+index 66ba1ba9..e8b0e2d0 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2604,6 +2604,7 @@ class ggml_webgpu_shader_lib {
+     using optional_fusion_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint64_t, std::hash<uint64_t>>;
+     std::unique_ptr<optional_fusion_cache_type> optional_rms_mul_add;
+     std::unique_ptr<optional_fusion_cache_type> optional_add_softplus_mul;
++    std::unique_ptr<optional_fusion_cache_type> optional_fwht_signed;
+     using hc_post_rms_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, bool, std::hash<bool>>;
+     std::unique_ptr<hc_post_rms_cache_type> optional_hc_post_rms;
+     std::unordered_map<ggml_webgpu_upscale_pipeline_key, webgpu_pipeline, ggml_webgpu_upscale_pipeline_key_hash>
+@@ -4641,11 +4642,31 @@ class ggml_webgpu_shader_lib {
+     webgpu_pipeline & get_fwht_1024_pipeline() {
+         if (!fwht_1024_pipeline.pipeline) {
+             fwht_1024_pipeline = ggml_webgpu_create_pipeline(
+-                device, wgsl_mul_mat_fwht_1024, "mul_mat_fwht_1024_f32_half_input_wg128");
++                device, preprocessor.preprocess(wgsl_mul_mat_fwht_1024, {}), "mul_mat_fwht_1024_f32_half_input_wg128");
+         }
+         return fwht_1024_pipeline;
+     }
+ 
++    webgpu_pipeline get_fwht_signed_1024_pipeline(bool & created) {
++        created = false;
++        require_healthy_device();
++        if (!optional_fwht_signed) {
++            optional_fwht_signed = std::make_unique<optional_fusion_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_fwht_signed->select(0, true,
++                [&] {
++                    created = true;
++                    return create_scoped_pipeline(preprocessor.preprocess(wgsl_mul_mat_fwht_1024, {"FWHT_FUSED_MUL"}),
++                                                  "fwht_1024_mul_f32_half_input_wg128");
++                },
++                [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional Hadamard input multiply pipeline is terminal: %s", error.what());
++        }
++    }
++
+     // Entries are owned until this library dies; unordered-map growth preserves references.
+     const webgpu_pipeline & get_mul_mat_fast_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap, bool vec4_aligned) {
+         ggml_webgpu_mul_mat_pipeline_key key = {};
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+index a6e1cc54..d47a8430 100644
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -21,6 +21,7 @@ public:
+         elementwise_consumers_.reset();
+         half_gather_consumers_.reset();
+         depth_consumers_.reset();
++        fwht_sign_consumers_.reset();
+         gdn_uses_.reset();
+     }
+ 
+@@ -104,6 +105,14 @@ public:
+         });
+     }
+ 
++    bool has_other_fwht_sign_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
++        return has_other_consumer(fwht_sign_consumers_, source, allowed, [](const ggml_tensor * tensor) {
++            if (tensor->type != GGML_TYPE_F32 || tensor->ne[2] != 1 || tensor->ne[3] != 1) { return false; }
++            return (tensor->ne[0] == 5120 && (tensor->ne[1] == 90 || tensor->ne[1] == 128)) ||
++                   (tensor->ne[0] == 1024 && (tensor->ne[1] == 450 || tensor->ne[1] == 640));
++        });
++    }
++
+     bool has_other_gdn_state_use(const ggml_tensor * gdn, const ggml_tensor * snapshot, const ggml_tensor * copy) {
+         const std::less<const ggml_tensor *> order;
+         const auto & visited = graph_.visited_hash_set;
+@@ -219,5 +228,6 @@ private:
+     consumer_index elementwise_consumers_;
+     consumer_index half_gather_consumers_;
+     consumer_index depth_consumers_;
++    consumer_index fwht_sign_consumers_;
+     std::optional<std::vector<gdn_use>> gdn_uses_;
+ };
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fwht-sign.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fwht-sign.hpp
+new file mode 100644
+index 00000000..e6ca3d83
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fwht-sign.hpp
+@@ -0,0 +1,136 @@
++#pragma once
++
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++
++namespace webgpu_fwht_sign {
++using namespace webgpu_checked_tensor_binding;
++
++struct dispatch_plan {
++    std::array<uint32_t, 4> params;
++    std::array<wgpu::BindGroupEntry, 3> entries;
++    uint32_t columns;
++    std::array<const ggml_tensor *, 6> tensors;
++    std::array<binding, 4> bindings;
++};
++
++static bool same_payload(const binding & a, const binding & b) {
++    return a.buffer.Get() == b.buffer.Get() &&
++        a.offset + uint64_t(a.element_offset) * sizeof(float) ==
++            b.offset + uint64_t(b.element_offset) * sizeof(float) &&
++        a.size - uint64_t(a.element_offset) * sizeof(float) ==
++            b.size - uint64_t(b.element_offset) * sizeof(float);
++}
++
++static bool payloads_overlap(const binding & a, const binding & b) {
++    const uint64_t a_start = a.offset + uint64_t(a.element_offset) * sizeof(float);
++    const uint64_t b_start = b.offset + uint64_t(b.element_offset) * sizeof(float);
++    return a.buffer.Get() == b.buffer.Get() && a_start < b.offset + b.size && b_start < a.offset + a.size;
++}
++
++static bool private_source(const ggml_cgraph & graph, webgpu_fusion_view_sources & views,
++                           const ggml_tensor * source, const ggml_tensor * product) {
++    if (source->op == GGML_OP_NONE || source->view_src || source->view_offs ||
++        (source->flags & (GGML_TENSOR_FLAG_INPUT | GGML_TENSOR_FLAG_OUTPUT)) || views.contains(source) ||
++        views.has_other_fwht_sign_consumer(source, product)) { return false; }
++    const auto & visited = graph.visited_hash_set;
++    const size_t slot = ggml_hash_find(&visited, source);
++    return graph.use_counts && slot < visited.size && ggml_bitset_get(visited.used, slot) && graph.use_counts[slot] == 1;
++}
++
++static std::optional<dispatch_plan> plan(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                       webgpu_fusion_view_sources & views) {
++    constexpr int64_t input_width = 5120, width = 1024;
++    constexpr uint32_t workgroup_size = 128;
++    if (index < 0 || index >= graph.n_nodes || graph.n_nodes - index < 3) { return std::nullopt; }
++    const auto * product = graph.nodes[index];
++    const auto * reshaped = graph.nodes[index + 1];
++    const auto * output = graph.nodes[index + 2];
++    if (product->op != GGML_OP_MUL || reshaped->op != GGML_OP_RESHAPE || output->op != GGML_OP_MUL_MAT ||
++        reshaped->src[0] != product || output->src[1] != reshaped ||
++        (product->ne[1] != 90 && product->ne[1] != 128)) { return std::nullopt; }
++    const int64_t tokens = product->ne[1];
++    const int64_t columns = input_width / width * tokens;
++    const auto * source = product->src[0];
++    const auto * signs = product->src[1];
++    const auto * rotation = output->src[0];
++    if (!shape(source, GGML_TYPE_F32, input_width, tokens) ||
++        !shape(signs, GGML_TYPE_F32, input_width, 1) ||
++        !shape(product, GGML_TYPE_F32, input_width, tokens) || product->view_src || product->view_offs ||
++        !shape(reshaped, GGML_TYPE_F32, width, columns) || reshaped->view_src != product || reshaped->view_offs ||
++        !shape(output, GGML_TYPE_F32, width, columns) || output->view_src || output->view_offs ||
++        !shape(rotation, GGML_TYPE_F32, width, width) ||
++        ggml_get_op_params_i32(output, 1) != GGML_HINT_SRC0_IS_HADAMARD ||
++        ggml_get_src_scale(output, 0) || ggml_get_src_scale(output, 1) ||
++        ggml_prec_get_acc(output) != GGML_PREC_UNDEFINED || ggml_prec_get_src(output, 1) != GGML_PREC_UNDEFINED ||
++        std::any_of(std::begin(product->op_params), std::end(product->op_params), [](int32_t word) { return word != 0; }) ||
++        std::any_of(std::begin(reshaped->op_params), std::end(reshaped->op_params), [](int32_t word) { return word != 0; }) ||
++        std::any_of(std::begin(product->src) + 2, std::end(product->src), [](const auto * value) { return value != nullptr; }) ||
++        std::any_of(std::begin(reshaped->src) + 1, std::end(reshaped->src), [](const auto * value) { return value != nullptr; }) ||
++        std::any_of(std::begin(output->src) + 2, std::end(output->src), [](const auto * value) { return value != nullptr; }) ||
++        ((product->flags | reshaped->flags) & GGML_TENSOR_FLAG_INPUT)) { return std::nullopt; }
++
++    const auto & caps = ctx->global_ctx->capabilities;
++    const auto & limits = caps.limits;
++    if (caps.supports_subgroup_matrix || columns > limits.maxComputeWorkgroupsPerDimension ||
++        limits.maxComputeInvocationsPerWorkgroup < workgroup_size || limits.maxComputeWorkgroupSizeX < workgroup_size ||
++        limits.maxComputeWorkgroupStorageSize < width * sizeof(float) ||
++        limits.maxStorageBuffersPerShaderStage < 3 || limits.maxUniformBuffersPerShaderStage < 1 ||
++        limits.maxBindingsPerBindGroup < 4 || limits.maxUniformBufferBindingSize < ctx->param_arena.slot_size ||
++        ctx->param_arena.slot_size < sizeof(dispatch_plan::params)) { return std::nullopt; }
++    if (!ggml_can_fuse_subgraph(&graph, index, {GGML_OP_MUL, GGML_OP_RESHAPE, GGML_OP_MUL_MAT}, {index + 2}) ||
++        views.contains(product) || views.contains(reshaped) ||
++        views.has_other_fwht_sign_consumer(product, reshaped) ||
++        views.has_other_fwht_sign_consumer(reshaped, output)) { return std::nullopt; }
++    ctx->shader_lib->require_healthy_device();
++    std::array<buffer_facts, 5> facts{};
++    binding src, sign, dst, discarded, view;
++    if (!get_binding(ctx, source, facts, src) || !get_binding(ctx, signs, facts, sign) ||
++        !get_binding(ctx, output, facts, dst) || !get_binding(ctx, product, facts, discarded) ||
++        !get_binding(ctx, reshaped, facts, view) || !same_payload(view, discarded) ||
++        product->buffer->usage != GGML_BACKEND_BUFFER_USAGE_COMPUTE ||
++        bindings_overlap(src, sign) || bindings_overlap(src, dst) || bindings_overlap(sign, dst) ||
++        bindings_overlap(discarded, sign) || bindings_overlap(discarded, dst)) { return std::nullopt; }
++    // A removed in-place MUL must not leave its old source visible to another reader.
++    // Binding padding alone is not an overwritten payload.
++    if (payloads_overlap(discarded, src) &&
++        (!same_payload(discarded, src) || !private_source(graph, views, source, product))) {
++        return std::nullopt;
++    }
++    const std::array<uint32_t, 4> params = {
++        src.element_offset, dst.element_offset, sign.element_offset, uint32_t(input_width / width),
++    };
++    const std::array<wgpu::BindGroupEntry, 3> entries = {
++        ggml_webgpu_make_bind_group_entry(0, src.buffer, src.offset, src.size),
++        ggml_webgpu_make_bind_group_entry(1, dst.buffer, dst.offset, dst.size),
++        ggml_webgpu_make_bind_group_entry(2, sign.buffer, sign.offset, sign.size),
++    };
++    return dispatch_plan{params, entries, uint32_t(columns),
++        {source, signs, product, reshaped, output, rotation}, {src, sign, dst, discarded}};
++}
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                             webgpu_fusion_view_sources & views, int & consumed, bool & created) {
++    auto dispatch = plan(ctx, graph, index, views);
++    if (!dispatch) { return std::nullopt; }
++    const auto pipeline = ctx->shader_lib->get_fwht_signed_1024_pipeline(created);
++    // Optional compilation may yield on success or rejection; rebuild all live bindings.
++    if (created) { views.invalidate(); }
++    if (!pipeline.pipeline) { return std::nullopt; }
++    if (created) {
++        const auto fresh = plan(ctx, graph, index, views);
++        if (!fresh || fresh->tensors != dispatch->tensors || fresh->params != dispatch->params ||
++            fresh->columns != dispatch->columns) { return std::nullopt; }
++        for (size_t i = 0; i < fresh->bindings.size(); ++i) {
++            const auto & a = fresh->bindings[i];
++            const auto & b = dispatch->bindings[i];
++            if (a.buffer.Get() != b.buffer.Get() || a.offset != b.offset || a.size != b.size ||
++                a.element_offset != b.element_offset) { return std::nullopt; }
++        }
++        dispatch = fresh;
++    }
++    auto result = ggml_backend_webgpu_build(ctx, pipeline, dispatch->params, dispatch->entries, dispatch->columns);
++    consumed = 3;
++    return result;
++}
++
++} // namespace webgpu_fwht_sign
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_fwht_1024.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_fwht_1024.wgsl
+index 5bb58956..405a4689 100644
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_fwht_1024.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_fwht_1024.wgsl
+@@ -4,12 +4,21 @@ const WG_SIZE = 128u;
+ struct Parameters {
+     src_offset: u32,
+     dst_offset: u32,
++#ifdef FWHT_FUSED_MUL
++    sign_offset: u32,
++    input_blocks: u32,
++#endif
+ }
+ 
+ // The two disjoint ranges may share one storage buffer.
+ @group(0) @binding(0) var<storage, read_write> activation: array<f32>;
+ @group(0) @binding(1) var<storage, read_write> result: array<f32>;
++#ifdef FWHT_FUSED_MUL
++@group(0) @binding(2) var<storage, read_write> signs: array<f32>;
++@group(0) @binding(3) var<uniform> params: Parameters;
++#else
+ @group(0) @binding(2) var<uniform> params: Parameters;
++#endif
+ 
+ var<workgroup> values: array<f32, WIDTH>;
+ 
+@@ -23,9 +32,17 @@ fn butterfly4(input: vec4<f32>) -> vec4<f32> {
+ @compute @workgroup_size(WG_SIZE)
+ fn main(@builtin(workgroup_id) group_id: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
+     let column = group_id.x * WIDTH;
++#ifdef FWHT_FUSED_MUL
++    let sign_column = (group_id.x % params.input_blocks) * WIDTH;
++#endif
+     for (var i = lane; i < WIDTH; i += WG_SIZE) {
+         // Retain the register-tile matmul's half-precision input rounding.
++#ifdef FWHT_FUSED_MUL
++        let signed_input = activation[params.src_offset + column + i] * signs[params.sign_offset + sign_column + i];
++        values[i] = quantizeToF16(signed_input) * 0.03125;
++#else
+         values[i] = quantizeToF16(activation[params.src_offset + column + i]) * 0.03125;
++#endif
+     }
+     workgroupBarrier();
+ 

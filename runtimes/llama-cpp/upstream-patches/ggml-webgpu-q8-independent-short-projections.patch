@@ -1,0 +1,16 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -363,10 +363,10 @@
+                dst->ne[2] == 1 && dst->ne[3] == 1 ? sg : 0;
+     }
+     if (a->ne[0] < 2048 || a->ne[0] > 8192) {
+-        // In this short projection, independent subgroups cover more rows
+-        // per workgroup. Retain the cooperative path for other short shapes.
++        // Independent subgroups cover more rows per workgroup for these short projections.
+         const bool short_projection = (sg == 16 || sg == 32) &&
+-            (short_wide || (a->ne[0] == 640 && a->ne[1] == 2560)) &&
++            (short_wide || (a->ne[0] == 640 && a->ne[1] == 2560) ||
++             (a->ne[0] == 256 && a->ne[1] == 8192) || (a->ne[0] == 512 && a->ne[1] == 2048)) &&
+             context.matvec_epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&
+             a->ne[2] == 1 && a->ne[3] == 1 && x->ne[2] == 1 && x->ne[3] == 1 &&
+             dst->ne[2] == 1 && dst->ne[3] == 1;

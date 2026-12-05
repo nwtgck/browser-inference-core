@@ -153,6 +153,22 @@ static int run_q8_short_cases(int argc, char ** argv) {
             require(production_dispatch(c, 65535, false, true, 34) == grid, "short independent production grid");
             require(get(2560, 2560).pipeline.Get() == independent.pipeline.Get(), "reuse the existing long-K shader");
             require(get(640, 2561).pipeline.Get() == p128.pipeline.Get(), "other row counts keep the cooperative path");
+            for (const auto [k, m] : {std::pair{256, 8192}, {512, 2048}}) {
+                const auto short_projection = get(k, m);
+                require(short_projection.pipeline.Get() == independent.pipeline.Get(),
+                        "short projection reuses the independent Q8 pipeline");
+                const std::array<uint32_t, 2> short_grid{static_cast<uint32_t>(m / rows), 1};
+                require(production_dispatch(c, 65535, false, true, 34) == short_grid,
+                        "short projection production grid");
+                require(get(k, m + 1).pipeline.Get() == (k == 256 ? p32 : p64).pipeline.Get(),
+                        "other row counts keep their cooperative short pipeline");
+                require(get(k, m, 1, true).pipeline.Get() != independent.pipeline.Get(),
+                        "overlap excludes the independent short pipeline");
+                c.min_subgroup_size = 8;
+                require(get(k, m).pipeline.Get() == (k == 256 ? p32 : p64).pipeline.Get(),
+                        "varying widths retain their cooperative short pipeline");
+                c.min_subgroup_size = sg;
+            }
             const auto short_wide = get(320);
             const auto & wide_decision =
                 *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(short_wide.context.get());
@@ -203,7 +219,7 @@ static int run_q8_short_cases(int argc, char ** argv) {
                     "narrow projection profile label");
             require(get(2560, 2560).pipeline.Get() != narrow.pipeline.Get(),
                     "distinct narrow and wide subgroup pipelines");
-            for (const auto [k, m] : {std::pair{10240, 320}, {2560, 640}, {2560, 512}}) {
+            for (const auto [k, m] : {std::pair{10240, 320}, {8192, 256}, {8192, 260}, {2560, 640}, {2560, 512}}) {
                 require(get(k, m).pipeline.Get() == narrow.pipeline.Get(), "reuse narrow projection pipeline");
                 const std::array<uint32_t, 2> grid{static_cast<uint32_t>(m / 4), 1};
                 require(production_dispatch(c, 65535, false, true, 34) == grid, "narrow projection production grid");

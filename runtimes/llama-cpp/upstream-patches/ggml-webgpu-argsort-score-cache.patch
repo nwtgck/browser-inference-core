@@ -1,0 +1,110 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -979,6 +979,7 @@
+     uint32_t workgroup_size;
+     uint32_t network_size;
+     int32_t  order;
++    bool     cache_scores;
+ 
+     bool operator==(const ggml_webgpu_argsort_pipeline_key &) const = default;
+ };
+@@ -989,6 +990,7 @@
+         ggml_webgpu_hash_combine(seed, key.workgroup_size);
+         ggml_webgpu_hash_combine(seed, key.network_size);
+         ggml_webgpu_hash_combine(seed, key.order);
++        ggml_webgpu_hash_combine(seed, key.cache_scores);
+         return seed;
+     }
+ };
+@@ -2892,7 +2894,12 @@
+         const auto [workgroup_size, network_size] = ggml_webgpu_argsort_workgroups(
+             context.src0->ne[0], context.max_wg_size, context.wg_mem_limit_bytes);
+         const bool compact = workgroup_size != network_size;
+-        const ggml_webgpu_argsort_pipeline_key key{workgroup_size, network_size, order};
++        constexpr uint32_t cached_width = 256;
++        const bool cache_scores = context.dst->op == GGML_OP_ARGSORT && order == GGML_SORT_ORDER_DESC &&
++            context.src0->type == GGML_TYPE_F32 && context.dst->type == GGML_TYPE_I32 &&
++            context.src0->ne[0] == cached_width && context.dst->ne[0] == cached_width &&
++            workgroup_size == cached_width && context.wg_mem_limit_bytes >= cached_width * 2 * sizeof(uint32_t);
++        const ggml_webgpu_argsort_pipeline_key key{workgroup_size, network_size, order, cache_scores};
+         auto it = argsort_pipelines.find(key);
+         if (it != argsort_pipelines.end()) {
+             return it->second;
+@@ -2908,6 +2915,10 @@
+             // Keep each later stage's live comparisons, including for NaNs.
+             defines.push_back(std::string("NETWORK_SIZE=") + std::to_string(network_size));
+             variant += "_wg" + std::to_string(workgroup_size);
++        }
++        if (cache_scores) {
++            defines.push_back("ARGSORT_CACHE_SCORES");
++            variant += "_score_cache";
+         }
+         auto processed                   = preprocessor.preprocess(wgsl_argsort, defines);
+         auto decisions                   = std::make_shared<ggml_webgpu_generic_shader_decisions>();
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/argsort.wgsl
+@@ -54,7 +54,13 @@
+ var<uniform> params: Params;
+ #endif
+ 
++#ifdef ARGSORT_CACHE_SCORES
++// This variant has one full tile. Carry the original score bits with each
++// index to keep the comparison and the network order used by ordinary argsort.
++var<workgroup> entries: array<vec2<u32>, WG_SIZE>;
++#else
+ var<workgroup> shmem_idx: array<u32, WG_SIZE>;
++#endif
+ 
+ #if ORDER == 0
+ #define SWAP_COMPARE_UP >
+@@ -87,7 +93,11 @@
+ 
+     let tile_base = tile * WG_SIZE;
+     let idx = tile_base + lid.x;
++#ifdef ARGSORT_CACHE_SCORES
++    entries[lid.x] = vec2<u32>(bitcast<u32>(src[row_base + idx]), idx);
++#else
+     shmem_idx[lid.x] = select(params.src_ne0, idx, idx < params.src_ne0);
++#endif
+ #ifdef BICORE_ROUTER_SORT
+     if (idx < params.src_ne0) {
+         let p = 1.0 / (1.0 + exp(-src[row_base + idx]));
+@@ -113,6 +123,17 @@
+             let ixj = lid.x ^ j;
+             if (ixj > lid.x) {
+                 let dir_up = (lid.x & k) == 0;
++#ifdef ARGSORT_CACHE_SCORES
++                let a = entries[lid.x];
++                let b = entries[ixj];
++                let score_a = bitcast<f32>(a.x);
++                let score_b = bitcast<f32>(b.x);
++                let should_swap = select(score_a SWAP_COMPARE_DOWN score_b, score_a SWAP_COMPARE_UP score_b, dir_up);
++                if (should_swap) {
++                    entries[lid.x] = b;
++                    entries[ixj] = a;
++                }
++#else
+                 let a_idx = shmem_idx[lid.x];
+                 let b_idx = shmem_idx[ixj];
+ #ifdef BICORE_ROUTER_SORT
+@@ -130,6 +151,7 @@
+                     shmem_idx[lid.x] = b_idx;
+                     shmem_idx[ixj] = a_idx;
+                 }
++#endif
+             }
+             workgroupBarrier();
+             j >>= 1;
+@@ -143,6 +165,10 @@
+             i1 * params.stride_dst1 +
+             i2 * params.stride_dst2 +
+             i3 * params.stride_dst3;
++#ifdef ARGSORT_CACHE_SCORES
++        dst[row_dst + out_idx] = i32(entries[lid.x].y);
++#else
+         dst[row_dst + out_idx] = i32(shmem_idx[lid.x]);
++#endif
+     }
+ }

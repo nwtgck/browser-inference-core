@@ -410,6 +410,133 @@ static void binary(unsigned mode) {
         {1, 1, 1});
 }
 
+static void copy() {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    const transfer_cases::Memory memory(ggml_init({65536, nullptr, true}), ggml_free);
+    auto * ctx = memory.get();
+    auto * input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 17, 3);
+    auto * target = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, 17, 3);
+    auto * result = ggml_cpy(ctx, input, target);
+    const transfer_cases::Buffer storage(ggml_backend_alloc_ctx_tensors_from_buft(ctx, &gpu.type),
+                                         ggml_backend_buffer_free);
+    BICORE_CHECK(storage);
+    auto output_binding = binding(result);
+    output_binding.size = (output_binding.size + 3) / 4 * 4;
+    run("copy", gpu.context, [&] { return ggml_webgpu_cpy(gpu.context, input, result); },
+        {binding(input), output_binding}, 17,
+        {{0, 51}, {1, 0}, {2, 0}, {3, 1}, {4, 17}, {7, 1}, {8, 17}, {11, 17}, {12, 3}, {14, 17}}, {1, 1, 1});
+}
+
+static void scale(bool inplace) {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    const transfer_cases::Memory memory(ggml_init({65536, nullptr, true}), ggml_free);
+    auto * ctx = memory.get();
+    auto * input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 17, 3);
+    auto * result =
+        inplace ? ggml_scale_bias_inplace(ctx, input, 0.5f, -0.125f) : ggml_scale_bias(ctx, input, 0.5f, -0.125f);
+    const transfer_cases::Buffer storage(ggml_backend_alloc_ctx_tensors_from_buft(ctx, &gpu.type),
+                                         ggml_backend_buffer_free);
+    BICORE_CHECK(storage);
+    std::vector<Binding> bindings{binding(input)};
+    if (!inplace) {
+        bindings.push_back(binding(result));
+    }
+    run(inplace ? "scale_inplace" : "scale", gpu.context, [&] { return ggml_webgpu_scale(gpu.context, input, result); },
+        std::move(bindings), 14,
+        {{0, 0}, {1, 0}, {2, 17}, {5, 17}, {8, 51}, {9, 17}, {10, 3}, {12, bits(0.5f)}, {13, bits(-0.125f)}},
+        {1, 1, 1});
+}
+
+static void softmax(bool inplace, bool masked, bool has_sinks) {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    const transfer_cases::Memory memory(ggml_init({65536, nullptr, true}), ggml_free);
+    auto * ctx = memory.get();
+    auto * logits = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 16, 3, 2);
+    auto * mask = masked ? ggml_new_tensor_2d(ctx, GGML_TYPE_F16, 16, 3) : nullptr;
+    auto * sinks = has_sinks ? ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 2) : nullptr;
+    auto * result = inplace ? ggml_soft_max_ext_inplace(ctx, logits, mask, 0.5f, 0.0f)
+                            : ggml_soft_max_ext(ctx, logits, mask, 0.5f, 0.0f);
+    if (has_sinks) {
+        ggml_soft_max_add_sinks(result, sinks);
+    }
+    const transfer_cases::Buffer storage(ggml_backend_alloc_ctx_tensors_from_buft(ctx, &gpu.type),
+                                         ggml_backend_buffer_free);
+    BICORE_CHECK(storage);
+    std::vector<Binding> bindings{binding(logits)};
+    if (masked) {
+        bindings.push_back(binding(mask));
+    }
+    if (has_sinks) {
+        bindings.push_back(binding(sinks));
+    }
+    if (!inplace) {
+        bindings.push_back(binding(result));
+    }
+    const auto label = "softmax_" + std::to_string(bindings.size()) + "_" + std::to_string(inplace);
+    run(label, gpu.context, [&] { return ggml_webgpu_soft_max(gpu.context, logits, mask, sinks, result); },
+        std::move(bindings), 24,
+        {{0, 0},
+         {1, 0},
+         {2, 0},
+         {3, 0},
+         {4, 16},
+         {7, masked ? 16u : 0u},
+         {10, 16},
+         {13, 16},
+         {14, 3},
+         {15, 2},
+         {16, masked ? 1u : 0u},
+         {17, masked ? 1u : 0u},
+         {18, bits(0.5f)},
+         {19, bits(0.0f)},
+         {20, bits(2.0f)},
+         {21, bits(1.0f)},
+         {22, bits(1.0f)},
+         {23, 6}},
+        {6, 1, 1});
+}
+
+static void rms_with_multiply(bool overwrite_weight, bool merged_input) {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    const transfer_cases::Memory memory(ggml_init({65536, nullptr, true}), ggml_free);
+    auto * ctx = memory.get();
+    auto * input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 17, 3);
+    auto * weights = merged_input ? ggml_view_1d(ctx, input, 17, 17 * sizeof(float))
+                                  : ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 17, overwrite_weight ? 3 : 1);
+    auto * normalized = ggml_rms_norm(ctx, input, 1e-5f);
+    auto * result = overwrite_weight ? ggml_mul_inplace(ctx, weights, normalized) : ggml_mul(ctx, normalized, weights);
+    const transfer_cases::Buffer storage(ggml_backend_alloc_ctx_tensors_from_buft(ctx, &gpu.type),
+                                         ggml_backend_buffer_free);
+    BICORE_CHECK(storage);
+    std::vector<Binding> bindings{binding(input)};
+    if (!merged_input) {
+        bindings.push_back(binding(weights));
+    }
+    if (!overwrite_weight) {
+        bindings.push_back(binding(result));
+    }
+    run(overwrite_weight ? "rms_overwrite"
+        : merged_input   ? "rms_merged"
+                         : "rms",
+        gpu.context,
+        [&] {
+            return *ggml_webgpu_rms_norm_mul(gpu.context, input, normalized, result->src[0], result->src[1], result);
+        },
+        std::move(bindings), 21,
+        {{0, 0},
+         {1, merged_input ? 17u : 0u},
+         {2, 0},
+         {3, 17},
+         {6, 17},
+         {9, 17},
+         {12, 17},
+         {13, overwrite_weight ? 3u : 1u},
+         {16, 17},
+         {17, 3},
+         {20, bits(1e-5f)}},
+        {3, 1, 1});
+}
+
 static void all() {
     for (bool post : {false, true})
         for (bool prefill : {false, true})
@@ -425,5 +552,15 @@ static void all() {
     unary(Unary::xielu, false);
     for (unsigned mode = 0; mode < 5; ++mode)
         binary(mode);
+    copy();
+    for (bool inplace : {false, true}) {
+        scale(inplace);
+        for (bool masked : {false, true})
+            for (bool has_sinks : {false, true})
+                softmax(inplace, masked, has_sinks);
+    }
+    rms_with_multiply(false, false);
+    rms_with_multiply(false, true);
+    rms_with_multiply(true, false);
 }
 } // namespace host_op_params

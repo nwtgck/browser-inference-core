@@ -1,0 +1,408 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -484,6 +484,7 @@
+     // Stable for all indexed nodes in one graph encode.
+     const wgpu::Buffer *     graph_indexed_live_grid_args = nullptr;
+     bool                     graph_may_issue_indexed_live_grid = false;
++    bool                     recheck_conv_reader_counts = false;
+     std::optional<ggml_webgpu_optional::Attempt<webgpu_iq3s_prefill_resources>> iq3s_prefill;
+     std::optional<ggml_webgpu_optional::Attempt<webgpu_iq3s_prefill_resources>> iq3xxs_prefill;
+     webgpu_iq3s_prefill_graph_state graph_iq3s_prefill = webgpu_iq3s_prefill_graph_state::cold;
+@@ -6457,19 +6458,137 @@
+     return ggml_backend_webgpu_build(ctx, pipeline, params, entries, groups, 1);
+ }
+ 
++static std::optional<webgpu_encoded_op> ggml_webgpu_short_conv_qk_norm(
++        webgpu_context & ctx, const ggml_cgraph * graph, int start, int first, webgpu_fusion_view_sources & views,
++        const short_conv_state_plan & state, const ssm_conv_silu_plan & conv, bool & created) {
++    constexpr uint32_t channels = 8192, width = 128, rows = 16, groups = channels / width;
++    constexpr uint32_t half_bytes = width * rows * sizeof(float);
++    constexpr uint32_t bindings_count = 6;
++    if (conv.output->ne[0] != channels || graph->n_nodes - first < 6) {
++        return std::nullopt;
++    }
++
++    const auto & limits = ctx->global_ctx->capabilities.limits;
++    // Match the two existing vec4 RMS/SCALE dispatches, including their admission.
++    if (limits.maxComputeInvocationsPerWorkgroup < width || limits.maxComputeWorkgroupSizeX < width ||
++        limits.maxComputeWorkgroupStorageSize < width * 2 * sizeof(float) ||
++        limits.maxComputeWorkgroupsPerDimension < groups || limits.maxStorageBuffersPerShaderStage < bindings_count ||
++        limits.maxBindingsPerBindGroup < bindings_count + 1 || !limits.maxUniformBuffersPerShaderStage ||
++        limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES) {
++        return std::nullopt;
++    }
++
++    std::array<row_norm_scale_plan, 2> norm;
++    for (size_t i = 0; i < norm.size(); ++i) {
++        const auto index = first + int(3 * i);
++        auto & step = norm[i];
++        if (!plan_row_norm_scale(graph, index + 1, views, step) || step.norm->op != GGML_OP_RMS_NORM ||
++            step.source != graph->nodes[index] || step.source->op != GGML_OP_VIEW ||
++            step.source->src[0] != conv.output || step.source->view_src != conv.output ||
++            step.source->view_offs != i * half_bytes || step.source->ne[0] != width ||
++            step.source->ne[1] != rows || step.source->ne[2] != 1 || step.source->ne[3] != 1 ||
++            step.source_bytes != half_bytes || step.output_bytes != half_bytes) {
++            return std::nullopt;
++        }
++        scale_unary_plan longer;
++        if (plan_scale_unary(graph, index + 2, 3, views, longer)) {
++            return std::nullopt;
++        }
++    }
++
++    const ggml_tensor * const tensors[] = {
++        state.past, state.current, conv.weights, conv.output, norm[0].output, norm[1].output,
++    };
++    std::array<webgpu_rms_scale_binding, bindings_count> bindings;
++    webgpu_rms_scale_binding state_output;
++    if (!ggml_webgpu_rms_scale_binding(ctx, state.state, ggml_nbytes(state.state), state_output)) {
++        return std::nullopt;
++    }
++    std::array<wgpu::BindGroupEntry, bindings_count> entries;
++    for (uint32_t i = 0; i < bindings.size(); ++i) {
++        auto & binding = bindings[i];
++        if (!ggml_webgpu_rms_scale_binding(ctx, tensors[i], ggml_nbytes(tensors[i]), binding)) {
++            return std::nullopt;
++        }
++        for (uint32_t j = 0; j < i; ++j) {
++            if (binding.buffer.Get() == bindings[j].buffer.Get() &&
++                !rms_scale_disjoint(binding.offset, binding.size, bindings[j].offset, bindings[j].size)) {
++                return std::nullopt;
++            }
++        }
++        entries[i] = ggml_webgpu_make_bind_group_entry(i, binding.buffer, binding.offset, binding.size);
++    }
++    if (!ggml_webgpu_short_conv_state_inplace(state, bindings[0], state_output)) {
++        return std::nullopt;
++    }
++
++    const auto & silu = bindings[3];
++    for (size_t i = 0; i < norm.size(); ++i) {
++        const auto & step = norm[i];
++        webgpu_rms_scale_binding source;
++        if (!ggml_webgpu_rms_scale_binding(ctx, step.source, step.source_bytes, source) ||
++            source.buffer.Get() != silu.buffer.Get() || source.tensor_offset < silu.tensor_offset ||
++            source.tensor_offset - silu.tensor_offset != i * half_bytes ||
++            !ggml_webgpu_can_use_rms_vec4(limits, step.source, step.output, source.element_offset,
++                                         bindings[4 + i].element_offset)) {
++            return std::nullopt;
++        }
++    }
++
++    const std::array eliminated = {
++        webgpu_fusion_view_sources::fused_intermediate{state.history, state.history, {graph->nodes[start + 1], conv.conv}},
++        webgpu_fusion_view_sources::fused_intermediate{graph->nodes[start + 1], state.history, {state.state, nullptr}},
++        webgpu_fusion_view_sources::fused_intermediate{conv.conv, conv.conv, {conv.output, nullptr}},
++        webgpu_fusion_view_sources::fused_intermediate{norm[0].norm, norm[0].norm, {norm[0].output, nullptr}},
++        webgpu_fusion_view_sources::fused_intermediate{norm[1].norm, norm[1].norm, {norm[1].output, nullptr}},
++    };
++    const auto pipeline = ctx->shader_lib->get_short_conv_qk_norm_pipeline(created);
++    if (created) {
++        ctx->recheck_conv_reader_counts |= views.preserve_new_readers(eliminated);
++    }
++    if (created || !pipeline.pipeline) {
++        return std::nullopt;
++    }
++    const uint32_t params[] = {
++        bindings[0].element_offset, bindings[1].element_offset, bindings[2].element_offset,
++        silu.element_offset, channels, bindings[4].element_offset, bindings[5].element_offset,
++        ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(norm[0].norm, 0)),
++        ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(norm[1].norm, 0)),
++        ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(norm[0].output, 0)),
++        ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(norm[1].output, 0)),
++        ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(norm[0].output, 1)),
++        ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(norm[1].output, 1)),
++    };
++    return ggml_backend_webgpu_build(ctx, pipeline, params, entries, groups, 1);
++}
++
+ static std::optional<webgpu_encoded_op> ggml_webgpu_short_conv_state(webgpu_context & ctx, ggml_cgraph * graph,
+                                                                      int index, webgpu_fusion_view_sources & views,
+                                                                      int & consumed) {
+     short_conv_state_plan plan{};
+-    if (!plan_short_conv_state(graph, index, plan)) {
+-        return std::nullopt;
+-    }
+-    ssm_conv_silu_plan conv;
+-    if (const int span = plan_short_conv_state_silu(graph, index, plan, views, conv)) {
++    for (;;) {
++        if (!plan_short_conv_state(graph, index, plan)) {
++            return std::nullopt;
++        }
++        ssm_conv_silu_plan conv;
++        const int span = plan_short_conv_state_silu(graph, index, plan, views, conv);
++        if (!span) {
++            break;
++        }
++        bool created = false;
++        if (auto fused = ggml_webgpu_short_conv_qk_norm(ctx, graph, index, index + span, views, plan, conv, created)) {
++            consumed = span + 6;
++            return fused;
++        }
++        if (created) {
++            // Scoped creation invalidated the view index. Recheck graph and bindings.
++            continue;
++        }
+         if (auto fused = ggml_webgpu_short_conv_state_silu(ctx, plan, conv)) {
+             consumed = span;
+             return fused;
+         }
++        break;
+     }
+     constexpr uint32_t wg = 128;
+     const auto & limits = ctx->global_ctx->capabilities.limits;
+@@ -7463,6 +7582,9 @@
+     explicit webgpu_relative_bias_graph_encoder(const ggml_cgraph & graph) : views(graph) {}
+ 
+     std::optional<webgpu_encoded_op> operator()(webgpu_context ctx, ggml_cgraph * graph, int index, int & count) {
++        if (index == 0 && ctx->recheck_conv_reader_counts) {
++            views.preserve_uncounted_conv_readers();
++        }
+         if (relative_bias) {
+             if (index == relative_bias->projection) {
+                 return std::nullopt;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2707,6 +2707,7 @@
+     using optional_fusion_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint64_t, std::hash<uint64_t>>;
+     std::unique_ptr<optional_fusion_cache_type> optional_rms_mul_add;
+     std::unique_ptr<optional_fusion_cache_type> optional_rms_sigmoid_gate;
++    std::unique_ptr<optional_fusion_cache_type> optional_short_conv_qk_norm;
+     std::unique_ptr<optional_fusion_cache_type> optional_add_softplus_mul;
+     std::unique_ptr<optional_fusion_cache_type> optional_fwht_signed;
+     using hc_post_rms_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, bool, std::hash<bool>>;
+@@ -3767,6 +3768,26 @@
+             short_conv_state_silu_pipeline = ggml_webgpu_create_pipeline(device, source, "ssm_conv_state_silu_f32");
+         }
+         return short_conv_state_silu_pipeline;
++    }
++
++    webgpu_pipeline get_short_conv_qk_norm_pipeline(bool & created) {
++        created = false;
++        require_healthy_device();
++        if (!optional_short_conv_qk_norm) {
++            optional_short_conv_qk_norm = std::make_unique<optional_fusion_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_short_conv_qk_norm->select(0u, true,
++                [&] {
++                    created = true;
++                    return create_scoped_pipeline(preprocessor.preprocess(wgsl_ssm_conv_state_silu, {"QK_NORM"}),
++                                                  "ssm_conv_state_silu_qk_norm_f32");
++                },
++                [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional short convolution Q/K normalization is terminal: %s", error.what());
++        }
+     }
+ 
+     webgpu_pipeline get_short_conv_state_pipeline(uint32_t width, bool inplace = false) {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl
+@@ -4,14 +4,98 @@
+     weights_offset: u32,
+     output_offset: u32,
+     channels: u32,
++#ifdef QK_NORM
++    q_offset: u32,
++    k_offset: u32,
++    q_eps: f32,
++    k_eps: f32,
++    q_scale: f32,
++    k_scale: f32,
++    q_bias: f32,
++    k_bias: f32,
++#endif
+ };
+ 
+ @group(0) @binding(0) var<storage, read_write> state: array<u32>;
+ @group(0) @binding(1) var<storage, read_write> current: array<u32>;
+ @group(0) @binding(2) var<storage, read_write> weights: array<f32>;
+ @group(0) @binding(3) var<storage, read_write> output: array<f32>;
++#ifdef QK_NORM
++@group(0) @binding(4) var<storage, read_write> output_q: array<f32>;
++@group(0) @binding(5) var<storage, read_write> output_k: array<f32>;
++@group(0) @binding(6) var<uniform> params: Params;
++var<workgroup> vector_sum: array<vec4<f32>, 32>;
++#else
+ @group(0) @binding(4) var<uniform> params: Params;
++#endif
+ 
++#ifdef QK_NORM
++fn convolve(channel: u32) -> f32 {
++    let s = params.state_offset + channel * 3u;
++    let w = params.weights_offset + channel * 4u;
++    let p0 = state[s];
++    let p1 = state[s + 1u];
++    let p2 = state[s + 2u];
++    let cur = current[params.current_offset + channel];
++    let value = bitcast<f32>(p0) * weights[w] +
++                bitcast<f32>(p1) * weights[w + 1u] +
++                bitcast<f32>(p2) * weights[w + 2u] +
++                bitcast<f32>(cur) * weights[w + 3u];
++    state[s] = p1;
++    state[s + 1u] = p2;
++    state[s + 2u] = cur;
++    return value / (1.0 + exp(-value));
++}
++
++fn store_norm(row: u32, col: u32, silu: f32, squares: f32) {
++    if (row < 16u) {
++        let factor = 1.0 / sqrt(squares / 128.0 + params.q_eps);
++        let normalized = factor * (silu - 0.0);
++        output_q[params.q_offset + row * 128u + col] = normalized * params.q_scale + params.q_bias;
++    } else {
++        let factor = 1.0 / sqrt(squares / 128.0 + params.k_eps);
++        let normalized = factor * (silu - 0.0);
++        output_k[params.k_offset + (row - 16u) * 128u + col] = normalized * params.k_scale + params.k_bias;
++    }
++}
++
++@compute @workgroup_size(32)
++fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
++    let row = group.x;
++    let lane = local.x;
++    let col = lane * 4u;
++    let channel = row * 128u + col;
++    if (row >= params.channels / 128u) {
++        return;
++    }
++    let values = vec4<f32>(convolve(channel), convolve(channel + 1u), convolve(channel + 2u), convolve(channel + 3u));
++    for (var i = 0u; i < 4u; i++) {
++        output[params.output_offset + channel + i] = values[i];
++    }
++    if (row >= 32u) {
++        return;
++    }
++    vector_sum[lane] = vec4<f32>(0.0) + values * values;
++    workgroupBarrier();
++    for (var offset = 16u; offset >= 8u; offset /= 2u) {
++        if (lane < offset) {
++            vector_sum[lane] += vector_sum[lane + offset];
++        }
++        workgroupBarrier();
++    }
++    if (lane == 0u) {
++        let a = (vector_sum[0] + vector_sum[4]) + (vector_sum[2] + vector_sum[6]);
++        let b = (vector_sum[1] + vector_sum[5]) + (vector_sum[3] + vector_sum[7]);
++        let total = a + b;
++        vector_sum[0].x = (total.x + total.z) + (total.y + total.w);
++    }
++    workgroupBarrier();
++    for (var i = 0u; i < 4u; i++) {
++        store_norm(row, col + i, values[i], vector_sum[0].x);
++    }
++}
++
++#else
+ @compute @workgroup_size(BLOCK_SIZE)
+ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+     let channel = gid.x;
+@@ -35,3 +119,4 @@
+     state[s + 1u] = p2;
+     state[s + 2u] = cur;
+ }
++#endif
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -3,6 +3,7 @@
+ #include "ggml-impl.h"
+ 
+ #include <algorithm>
++#include <array>
+ #include <bit>
+ #include <functional>
+ #include <iterator>
+@@ -30,7 +31,66 @@
+         gdn_uses_.reset();
+     }
+ 
++    struct fused_intermediate {
++        const ggml_tensor * tensor;
++        const ggml_tensor * storage_root;
++        std::array<const ggml_tensor *, 2> consumed_by;
++    };
++
++    template <size_t N>
++    bool preserve_new_readers(const std::array<fused_intermediate, N> & inputs) {
++        invalidate();
++        const auto before = must_materialize_.size();
++        const auto & visited = graph_.visited_hash_set;
++        for (size_t word = 0; word < ggml_bitset_size(visited.size); ++word) {
++            for (ggml_bitset_t used = visited.used[word]; used; used &= used - 1) {
++                const auto * node = visited.keys[(word << BITSET_SHR) + std::countr_zero(used)];
++                for (const auto & input : inputs) {
++                    if (node != input.consumed_by[0] && node != input.consumed_by[1] &&
++                        std::find(std::begin(node->src), std::end(node->src), input.tensor) != std::end(node->src)) {
++                        require_materialization(input.storage_root);
++                    }
++                }
++            }
++        }
++        return must_materialize_.size() != before;
++    }
++
++    void preserve_uncounted_conv_readers() {
++        // A backend only takes this pass after a cold pipeline wait exposed
++        // rewired graph edges. Recheck the next execution without retaining
++        // tensor pointers or relying on graph identity across allocations.
++        std::vector<const ggml_tensor *> reads;
++        const auto & visited = graph_.visited_hash_set;
++        for (size_t word = 0; word < ggml_bitset_size(visited.size); ++word) {
++            for (ggml_bitset_t used = visited.used[word]; used; used &= used - 1) {
++                const auto * node = visited.keys[(word << BITSET_SHR) + std::countr_zero(used)];
++                for (const auto * source : node->src) {
++                    if (source && (source->op == GGML_OP_SSM_CONV || source->op == GGML_OP_RMS_NORM ||
++                        source->op == GGML_OP_CONCAT ||
++                        (source->op == GGML_OP_VIEW && source->view_src && source->view_src->op == GGML_OP_CONCAT))) {
++                        reads.push_back(source);
++                    }
++                }
++            }
++        }
++        std::sort(reads.begin(), reads.end(), std::less<const ggml_tensor *>{});
++        for (auto first = reads.begin(); first != reads.end();) {
++            const auto * source = *first;
++            const auto next = std::find_if(first, reads.end(), [&](const auto * item) { return item != source; });
++            const auto slot = ggml_hash_find(&visited, source);
++            if (slot >= visited.size || !ggml_bitset_get(visited.used, slot) || next - first > graph_.use_counts[slot]) {
++                require_materialization(source->op == GGML_OP_VIEW ? source->view_src : source);
++            }
++            first = next;
++        }
++    }
++
+     bool contains(const ggml_tensor * source) {
++        // Static use counts may miss a consumer attached during pipeline creation.
++        if (std::find(must_materialize_.begin(), must_materialize_.end(), source) != must_materialize_.end()) {
++            return true;
++        }
+         const std::less<const ggml_tensor *> order;
+         if (!roots_) {
+             auto & roots = roots_.emplace();
+@@ -193,6 +253,12 @@
+     }
+ 
+ private:
++    void require_materialization(const ggml_tensor * tensor) {
++        if (std::find(must_materialize_.begin(), must_materialize_.end(), tensor) == must_materialize_.end()) {
++            must_materialize_.push_back(tensor);
++        }
++    }
++
+     struct gdn_use {
+         const ggml_tensor * root;
+         const ggml_tensor * tensor;
+@@ -236,6 +302,7 @@
+ 
+     const ggml_cgraph & graph_;
+     std::optional<std::vector<const ggml_tensor *>> roots_;
++    std::vector<const ggml_tensor *> must_materialize_;
+     consumer_index matmul_consumers_;
+     consumer_index top_k_consumers_;
+     consumer_index elementwise_consumers_;
