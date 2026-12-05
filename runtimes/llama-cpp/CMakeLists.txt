@@ -123,6 +123,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-shared-expert-tail.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/shared_expert_tail.wgsl"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-attention-gate.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-verification-hint.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/qwen4_attention_gate.wgsl"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-t1-plan.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-sampling.hpp"

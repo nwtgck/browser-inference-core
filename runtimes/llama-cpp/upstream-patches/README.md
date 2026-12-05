@@ -4431,6 +4431,17 @@ transpose with equivalent precision and dispatch behavior.
 
 ## Shared key and value loads for grouped vector Flash Attention
 
+`ggml-webgpu-qwen4-verification-attention.patch` also admits four-query
+attention when the existing ranked scorer identifies a short, single-sequence,
+all-output verification batch with enough recurrent rollback. The graph passes
+that marker through the ranked mask. The vector pipeline also requires a sparse
+visibility bound and sufficient storage for eight query heads per workgroup.
+Each query retains its own mask, split order, output and reducer. The ordinary
+batch, unsupported device or layout, and scoped pipeline rejection use the
+existing path. Remove the overlay when equivalent grouped verification is
+available upstream. Compare the entire split scratch and final values as well
+as the dispatch and binding contracts in both profiles.
+
 - **Patch** `ggml-webgpu-vector-attention-grouped-heads.patch` against llama.cpp
   b12986. Applies after the paired masked-dot patches in normal and GPU profile
   builds. The paired path reloads each key and value for every two query heads.

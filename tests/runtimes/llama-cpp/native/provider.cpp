@@ -410,6 +410,7 @@ static void encoding_and_upload() {
 #include "cases/qwen4-t1-plan.hpp"
 #include "cases/expert.hpp"
 #include "cases/attention.hpp"
+#include "cases/vector-verification-attention.hpp"
 #include "cases/profile-distributions.hpp"
 #include "cases/qsa-ranked.hpp"
 
@@ -475,6 +476,7 @@ int main(int argc, char ** argv) {
     qwen4_t1_plan_cases::all();
     expert_cases::all(argv[1]);
     attention_cases::all(argv[1]);
+    vector_verification_attention_cases::all(argv[1]);
     profile_distribution_cases::indexed_q4();
     qsa_ranked_cases::admission();
     qsa_ranked_cases::stock_ties_all();

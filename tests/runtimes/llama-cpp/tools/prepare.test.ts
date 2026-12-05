@@ -125,6 +125,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
   assert.equal(receipt.shaders['ggml-webgpu-aligned-word-load-shaders.hpp']?.[expertTailShader], undefined);
   for (const [directory, name] of [
     ['ggml/include', 'ggml-webgpu-qwen4-attention-gate-hint.h'],
+    ['ggml/include', 'ggml-webgpu-qwen4-verification-hint.h'],
     ['ggml/src/ggml-webgpu', 'ggml-webgpu-qwen4-attention-gate.hpp'],
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'qwen4_attention_gate.wgsl'],
     ['ggml/src/ggml-webgpu', 'ggml-webgpu-qwen4-t1-plan.hpp'],
@@ -144,6 +145,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     assert.deepEqual(output, receipt.runtimeInputs[`native/webgpu/${name}`]);
   }
   assert.ok(receipt.patches.some(entry => entry.file === 'qwen4exp-attention-gate-fusion-hint.patch'));
+  assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-qwen4-verification-attention.patch'));
   const pairedBuffer = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-paired-q6-buffer.patch');
   const pairedModel = receipt.patches.findIndex(entry => entry.file === 'qwen4exp-paired-q6-projections.patch');
   assert.ok(pairedBuffer >= 0 && pairedModel > pairedBuffer);

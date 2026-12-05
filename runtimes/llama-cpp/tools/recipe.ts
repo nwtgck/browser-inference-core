@@ -3093,6 +3093,12 @@ export const qwen4PairSources = [
 ] as const;
 
 export const modelPatches = {
+  webgpuQwen4VerificationAttention: {
+    file: 'ggml-webgpu-qwen4-verification-attention.patch',
+    target: 'llama-webgpu',
+    reason: 'Share K/V between query heads within each token of the ranked short verification batch.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'src/llama-graph.cpp'],
+  },
   modelMemoryPlacement: {
     file: 'llama-bicore-memory-placement.patch',
     target: 'llama',

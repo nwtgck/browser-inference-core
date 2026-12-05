@@ -148,6 +148,10 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
     destination: join(source, 'ggml/include/ggml-webgpu-qwen4-attention-gate-hint.h'),
   });
   await copyCompanion({
+    source: join(runtime, 'native/webgpu/ggml-webgpu-qwen4-verification-hint.h'),
+    destination: join(source, 'ggml/include/ggml-webgpu-qwen4-verification-hint.h'),
+  });
+  await copyCompanion({
     source: join(runtime, 'native/webgpu/ggml-webgpu-qwen4-attention-gate.hpp'),
     destination: join(source, webgpuBase, 'ggml-webgpu-qwen4-attention-gate.hpp'),
   });
@@ -477,6 +481,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4ResidentPle }));
       }
       if (webgpu) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4VerificationAttention }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefill }));
         if (gpuProfile) {
           const topology = 'ggml-webgpu-qsa-topology-profile.hpp';

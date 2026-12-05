@@ -1,0 +1,80 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -38,6 +38,7 @@
+ #include "ggml.h"
+ #include "pre_wgsl.hpp"
+ #include "ggml-webgpu-optional-pipeline.hpp"
++#include "ggml-webgpu-qwen4-verification-hint.h"
+ 
+ #include <webgpu/webgpu_cpp.h>
+ 
+@@ -7182,6 +7183,7 @@
+         const auto * mask = context.src3;
+         const uint32_t subgroup = context.min_subgroup_size;
+         const bool medium_context = k->ne[1] == 8192 || k->ne[1] == 8448;
++        const bool single_query = q->ne[1] == 1;
+         // Each head has its own Q, O and score rows. Count the shared mask and
+         // direct-path scale cache even for F16, and round the bitset to 16 B.
+         constexpr auto shared_bytes = [](uint32_t heads) {
+@@ -7193,14 +7195,17 @@
+             subgroup != context.max_subgroup_size || subgroup > context.max_wg_size ||
+             subgroup > context.flash_vec_max_workgroup_x || context.wg_mem_limit_bytes < shared_bytes(2u) ||
+             common.head_dim_qk != 256u || common.head_dim_v != 256u || k->ne[0] != 256 ||
+-            q->ne[1] != 1 || q->ne[2] != 16 || q->ne[3] != 1 ||
++            (!single_query && (q->ne[1] != 4 || !prefer_masked_dot ||
++                              !webgpu_qwen4_verification::is_verifier_attention(*context.dst))) ||
++            q->ne[2] != 16 || q->ne[3] != 1 ||
+             (k->ne[1] < 16384 && !(medium_context && prefer_masked_dot)) || k->ne[2] != 2 || k->ne[3] != 1 ||
+             v->ne[1] != k->ne[1] || v->ne[2] != 2 || v->ne[3] != 1 ||
+             common.q_type != GGML_TYPE_F32 || common.dst_type != GGML_TYPE_F32 ||
+             common.k_type != GGML_TYPE_F16 || common.v_type != GGML_TYPE_F16 ||
+             !common.k_direct || !common.v_direct || common.kv_overlap ||
+             k->nb[1] % 8u || k->nb[2] % 8u || v->nb[1] % 8u || v->nb[2] % 8u ||
+-            !mask || mask->type != GGML_TYPE_F16 || mask->ne[0] != k->ne[1] || mask->ne[2] != 1 ||
++            !mask || mask->type != GGML_TYPE_F16 || mask->ne[0] != k->ne[1] || mask->ne[1] < q->ne[1] ||
++            mask->ne[2] != 1 ||
+             mask->ne[3] != 1 || !ggml_is_contiguous(mask) || common.has_sinks ||
+             common.uses_logit_softcap || ggml_get_op_params_f32(context.dst, 1) != 0.0f ||
+             context.dst->src[5] || ggml_flash_attn_ext_has_bias(context.dst) ||
+@@ -7253,7 +7258,7 @@
+                 const int64_t visible_limit = medium_context ? 2051 : k->ne[1] / 8 + 3;
+                 if (visible > 0 && visible <= visible_limit) {
+                     for (const uint32_t heads : {8u, 4u}) {
+-                        if (context.wg_mem_limit_bytes < shared_bytes(heads)) {
++                        if ((!single_query && heads != 8u) || context.wg_mem_limit_bytes < shared_bytes(heads)) {
+                             continue;
+                         }
+                         auto grouped = select(true, heads);
+@@ -7262,7 +7267,9 @@
+                         }
+                     }
+                 }
+-                if (medium_context) {
++                // Group heads within each query. Only the sparse hinted shapes
++                // use this route for a short batch; each query uses its own mask.
++                if (medium_context || !single_query) {
+                     return {};
+                 }
+                 auto masked = select(true, 2u);
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -6,6 +6,7 @@
+ #include "llama-batch.h"
+ #include "llama-cparams.h"
+ #include "llama-sampler.h"
++#include "ggml-webgpu-qwen4-verification-hint.h"
+ 
+ #include "llama-kv-cache.h"
+ #include "llama-kv-cache-iswa.h"
+@@ -3334,6 +3335,9 @@
+         ggml_flash_attn_ext_set_sinks(cur, sinks);
+         GGML_ASSERT(n_kv_max >= 0 && n_kv_max <= INT32_MAX);
+         ggml_flash_attn_ext_set_n_kv_max(cur, static_cast<int32_t>(n_kv_max));
++        if (n_kv_max > 0 && q->ne[1] == 4 && !kv_rows && !bias && !sinks) {
++            webgpu_qwen4_verification::mark_attention(*cur, kq_mask);
++        }
+         ggml_prec_set_acc(cur, GGML_PREC_F32);
+ 
+         if (bias && bias_idxs && half_mask) {
