@@ -825,12 +825,12 @@ interface WasmModule {
   _ggml_dsv4_hc_pre_gated(_0: bigint, _1: bigint, _2: bigint, _3: number): Promise<bigint>;
   _ggml_dsv4_hc_post(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<bigint>;
   _ggml_sgn(_0: bigint, _1: bigint): Promise<bigint>;
+  _ggml_backend_dev_supports_op(_0: bigint, _1: bigint): number;
   _ggml_type_size(_0: number): Promise<bigint>;
   _ggml_backend_reg_by_name(_0: bigint): Promise<bigint>;
   _ggml_backend_dev_supports_buft(_0: bigint, _1: bigint): Promise<number>;
   _ggml_lightning_indexer(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<bigint>;
   _ggml_backend_sched_get_buffer_type(_0: bigint, _1: bigint): Promise<bigint>;
-  _ggml_backend_dev_supports_op(_0: bigint, _1: bigint): number;
   _ggml_backend_buft_get_alloc_size(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_backend_buft_get_max_size(_0: bigint): Promise<bigint>;
   _ggml_top_k_mask(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint): Promise<bigint>;
@@ -892,6 +892,7 @@ interface WasmModule {
   _llama_adapter_get_alora_invocation_tokens(_0: bigint): Promise<bigint>;
   _llama_batch_ext_add(_0: bigint, _1: number): Promise<number>;
   _llama_chat_builtin_templates(_0: bigint, _1: bigint): Promise<number>;
+  _llama_model_bicore_arch_optimizations(_0: bigint): number;
   _ggml_backend_dev_host_buffer_type(_0: bigint): Promise<bigint>;
   _llama_set_abort_callback(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_backend_buft_alloc_buffer(_0: bigint, _1: bigint): Promise<bigint>;

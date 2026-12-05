@@ -1045,6 +1045,7 @@ export interface LowLevelFunctions {
   llama_memory_seq_pos_max(mem: PointerArgument<CLlamaMemoryI>, seq_id: CNumber<number>): Promise<CNumber<number>>;
   llama_memory_seq_pos_min(mem: PointerArgument<CLlamaMemoryI>, seq_id: CNumber<number>): Promise<CNumber<number>>;
   llama_memory_seq_rm(mem: PointerArgument<CLlamaMemoryI>, seq_id: CNumber<number>, p0: CNumber<number>, p1: CNumber<number>): Promise<CNumber<0 | 1>>;
+  llama_model_bicore_arch_optimizations(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
   llama_model_chat_template(model: PointerArgument<CQualified<CLlamaModel, "const">>, name: PointerArgument<CQualified<CChar, "const">>): Promise<NullablePtr<CQualified<CChar, "const">>>;
   llama_model_cls_label(model: PointerArgument<CQualified<CLlamaModel, "const">>, i: CNumber<number>): Promise<NullablePtr<CQualified<CChar, "const">>>;
   llama_model_decoder_start_token(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
@@ -1665,6 +1666,7 @@ interface NativeRecords {
       "progress_callback": { read: NullableFnPtr<CFunction<[CFloat, CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>; write: NullableFnPtr<CFunction<[CFloat, CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>; address: Ptr<CPointer<CFunction<[CFloat, CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>>; readonlyAddress: Ptr<CQualified<CPointer<CFunction<[CFloat, CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>, "const">> };
       "progress_callback_user_data": { read: NullablePtr<CVoid>; write: PointerArgument<CVoid>; address: Ptr<CPointer<CVoid>>; readonlyAddress: Ptr<CQualified<CPointer<CVoid>, "const">> };
       "kv_overrides": { read: NullablePtr<CQualified<CLlamaModelKvOverride, "const">>; write: PointerArgument<CQualified<CLlamaModelKvOverride, "const">>; address: Ptr<CPointer<CQualified<CLlamaModelKvOverride, "const">>>; readonlyAddress: Ptr<CQualified<CPointer<CQualified<CLlamaModelKvOverride, "const">>, "const">> };
+      "bicore_arch_optimizations": { read: CNumber<number>; write: CNumber<number>; address: Ptr<CUInt>; readonlyAddress: Ptr<CQualified<CUInt, "const">> };
       "vocab_only": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
       "check_tensors": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
       "use_extra_bufts": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
@@ -2433,6 +2435,7 @@ interface NativeConstants {
   "LLAMA_ATTENTION_TYPE_CAUSAL": CEnumValue<CLlamaAttentionType>;
   "LLAMA_ATTENTION_TYPE_NON_CAUSAL": CEnumValue<CLlamaAttentionType>;
   "LLAMA_ATTENTION_TYPE_UNSPECIFIED": CEnumValue<CLlamaAttentionType>;
+  "LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4": CNumber;
   "LLAMA_CONTEXT_INIT_FAILED": CEnumValue<CLlamaContextInitStatus>;
   "LLAMA_CONTEXT_INIT_OK": CEnumValue<CLlamaContextInitStatus>;
   "LLAMA_CONTEXT_INIT_RETRY_WITHOUT_OPTIONAL_EXPERT_STORAGE": CEnumValue<CLlamaContextInitStatus>;

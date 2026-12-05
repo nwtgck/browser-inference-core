@@ -863,6 +863,7 @@ interface WasmModule {
   _llama_adapter_get_alora_invocation_tokens(_0: number): number;
   _llama_batch_ext_add(_0: number, _1: number): number;
   _llama_chat_builtin_templates(_0: number, _1: number): number;
+  _llama_model_bicore_arch_optimizations(_0: number): number;
   _ggml_is_quantized(_0: number): number;
   _ggml_backend_dev_host_buffer_type(_0: number): number;
   _llama_set_abort_callback(_0: number, _1: number, _2: number): void;

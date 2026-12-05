@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "speech-cpp",
   "abiVersion": 3,
-  "sourceCommit": "6e4eb7725783e71e2643eb901e4fdb84eb33b51e",
+  "sourceCommit": "fd05b5a5e820843732110b30740f6fe29d2a73dc",
   "schemaSha256": "7e57ea606a8d6795f8452c8d4f4644329cdcc4d1092e5ebd0fed3c18d125d914",
   "upstreams": {
     "speech": {
@@ -496,7 +496,7 @@
           "runtime": "speech-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "6e4eb7725783e71e2643eb901e4fdb84eb33b51e",
+          "sourceCommit": "fd05b5a5e820843732110b30740f6fe29d2a73dc",
           "sourceDirty": false,
           "upstreams": {
             "speech": {
@@ -644,7 +644,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e4eb7725783e71e2643eb901e4fdb84eb33b51e",
+            "sourceCommit": "fd05b5a5e820843732110b30740f6fe29d2a73dc",
             "files": {
               "runtimes/speech-cpp/CMakeLists.txt": {
                 "bytes": 8159,
@@ -2686,7 +2686,7 @@
           "runtime": "speech-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "6e4eb7725783e71e2643eb901e4fdb84eb33b51e",
+          "sourceCommit": "fd05b5a5e820843732110b30740f6fe29d2a73dc",
           "sourceDirty": false,
           "upstreams": {
             "speech": {
@@ -2834,7 +2834,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e4eb7725783e71e2643eb901e4fdb84eb33b51e",
+            "sourceCommit": "fd05b5a5e820843732110b30740f6fe29d2a73dc",
             "files": {
               "runtimes/speech-cpp/CMakeLists.txt": {
                 "bytes": 8159,

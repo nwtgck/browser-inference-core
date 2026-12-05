@@ -798,6 +798,7 @@
   "_llama_memory_seq_pos_max",
   "_llama_memory_seq_pos_min",
   "_llama_memory_seq_rm",
+  "_llama_model_bicore_arch_optimizations",
   "_llama_model_chat_template",
   "_llama_model_cls_label",
   "_llama_model_decoder_start_token",

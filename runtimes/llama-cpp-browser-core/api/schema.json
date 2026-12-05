@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "3879c7c29abd73d624fb917b083e267f0c60530f4d7c585ddf18a5e4cd38abc4",
+  "schemaSha256": "be968699c761bfaf44d29c964d74b98ca064392296e7c14edf043cb107ae8a14",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -28382,6 +28382,29 @@
       "bridge": false
     },
     {
+      "name": "llama_model_bicore_arch_optimizations",
+      "export": "_llama_model_bicore_arch_optimizations",
+      "returnType": "uint32_t",
+      "returnKind": "unsigned",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": false
+      },
+      "parameters": [
+        {
+          "name": "model",
+          "cType": "const struct llama_model *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
       "name": "llama_model_chat_template",
       "export": "_llama_model_chat_template",
       "returnType": "const char *",
@@ -39854,7 +39877,7 @@
       "name": "llama_model_params",
       "cType": "struct llama_model_params",
       "id": 27,
-      "size": 52,
+      "size": 56,
       "alignment": 4,
       "fields": [
         {
@@ -39996,6 +40019,19 @@
           "size": 4
         },
         {
+          "name": "bicore_arch_optimizations",
+          "cType": "uint32_t",
+          "kind": "unsigned",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
+          },
+          "id": 11,
+          "offset": 44,
+          "size": 4
+        },
+        {
           "name": "vocab_only",
           "cType": "bool",
           "kind": "boolean",
@@ -40004,8 +40040,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 11,
-          "offset": 44,
+          "id": 12,
+          "offset": 48,
           "size": 1
         },
         {
@@ -40017,8 +40053,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 12,
-          "offset": 45,
+          "id": 13,
+          "offset": 49,
           "size": 1
         },
         {
@@ -40030,8 +40066,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 13,
-          "offset": 46,
+          "id": 14,
+          "offset": 50,
           "size": 1
         },
         {
@@ -40043,8 +40079,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 14,
-          "offset": 47,
+          "id": 15,
+          "offset": 51,
           "size": 1
         },
         {
@@ -40056,8 +40092,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 15,
-          "offset": 48,
+          "id": 16,
+          "offset": 52,
           "size": 1
         },
         {
@@ -40069,8 +40105,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 16,
-          "offset": 49,
+          "id": 17,
+          "offset": 53,
           "size": 1
         }
       ]
@@ -44924,6 +44960,7 @@
     "LLAMA_ATTENTION_TYPE_CAUSAL",
     "LLAMA_ATTENTION_TYPE_NON_CAUSAL",
     "LLAMA_ATTENTION_TYPE_UNSPECIFIED",
+    "LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4",
     "LLAMA_CONTEXT_INIT_FAILED",
     "LLAMA_CONTEXT_INIT_OK",
     "LLAMA_CONTEXT_INIT_RETRY_WITHOUT_OPTIONAL_EXPERT_STORAGE",
@@ -45459,6 +45496,7 @@
     "LLAMA_ATTENTION_TYPE_CAUSAL": "0",
     "LLAMA_ATTENTION_TYPE_NON_CAUSAL": "1",
     "LLAMA_ATTENTION_TYPE_UNSPECIFIED": "-1",
+    "LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4": "1",
     "LLAMA_CONTEXT_INIT_FAILED": "1",
     "LLAMA_CONTEXT_INIT_OK": "0",
     "LLAMA_CONTEXT_INIT_RETRY_WITHOUT_OPTIONAL_EXPERT_STORAGE": "2",
@@ -46506,6 +46544,7 @@
     "_llama_memory_seq_pos_max",
     "_llama_memory_seq_pos_min",
     "_llama_memory_seq_rm",
+    "_llama_model_bicore_arch_optimizations",
     "_llama_model_chat_template",
     "_llama_model_cls_label",
     "_llama_model_decoder_start_token",
@@ -47837,6 +47876,10 @@
       {
         "name": "bicore_llama_get_webgpu_memory_v1",
         "export": "_bicore_llama_get_webgpu_memory_v1"
+      },
+      {
+        "name": "llama_model_bicore_arch_optimizations",
+        "export": "_llama_model_bicore_arch_optimizations"
       }
     ]
   },
@@ -75187,6 +75230,33 @@
           ]
         }
       },
+      "llama_model_bicore_arch_optimizations": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "unsigned int",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "name": "llama_model",
+                  "kind": "record"
+                }
+              }
+            }
+          ]
+        }
+      },
       "llama_model_chat_template": {
         "declaration": {
           "kind": "function",
@@ -87375,6 +87445,10 @@
               }
             }
           },
+          "bicore_arch_optimizations": {
+            "name": "unsigned int",
+            "kind": "builtin"
+          },
           "vocab_only": {
             "name": "bool",
             "kind": "builtin"
@@ -93137,12 +93211,12 @@
     }
   },
   "targets": {
-    "70565e52d9717da5958fc309836429e936e4a9bc9988ea0fd7ad39342fd16672": {
+    "92ac4549cc057ad31045f9cb9c9b257743cb813d56f5a0d2e9570122932611e8": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 4,
-      "schemaSha256": "70565e52d9717da5958fc309836429e936e4a9bc9988ea0fd7ad39342fd16672",
+      "schemaSha256": "92ac4549cc057ad31045f9cb9c9b257743cb813d56f5a0d2e9570122932611e8",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -121515,6 +121589,29 @@
                 "kind": "integer",
                 "bits": 32,
                 "signed": true
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "llama_model_bicore_arch_optimizations",
+          "export": "_llama_model_bicore_arch_optimizations",
+          "returnType": "uint32_t",
+          "returnKind": "unsigned",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
+          },
+          "parameters": [
+            {
+              "name": "model",
+              "cType": "const struct llama_model *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
               }
             }
           ],
@@ -132993,7 +133090,7 @@
           "name": "llama_model_params",
           "cType": "struct llama_model_params",
           "id": 27,
-          "size": 52,
+          "size": 56,
           "alignment": 4,
           "fields": [
             {
@@ -133135,6 +133232,19 @@
               "size": 4
             },
             {
+              "name": "bicore_arch_optimizations",
+              "cType": "uint32_t",
+              "kind": "unsigned",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": false
+              },
+              "id": 11,
+              "offset": 44,
+              "size": 4
+            },
+            {
               "name": "vocab_only",
               "cType": "bool",
               "kind": "boolean",
@@ -133143,8 +133253,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 11,
-              "offset": 44,
+              "id": 12,
+              "offset": 48,
               "size": 1
             },
             {
@@ -133156,8 +133266,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 12,
-              "offset": 45,
+              "id": 13,
+              "offset": 49,
               "size": 1
             },
             {
@@ -133169,8 +133279,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 13,
-              "offset": 46,
+              "id": 14,
+              "offset": 50,
               "size": 1
             },
             {
@@ -133182,8 +133292,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 14,
-              "offset": 47,
+              "id": 15,
+              "offset": 51,
               "size": 1
             },
             {
@@ -133195,8 +133305,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 15,
-              "offset": 48,
+              "id": 16,
+              "offset": 52,
               "size": 1
             },
             {
@@ -133208,8 +133318,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 16,
-              "offset": 49,
+              "id": 17,
+              "offset": 53,
               "size": 1
             }
           ]
@@ -138063,6 +138173,7 @@
         "LLAMA_ATTENTION_TYPE_CAUSAL",
         "LLAMA_ATTENTION_TYPE_NON_CAUSAL",
         "LLAMA_ATTENTION_TYPE_UNSPECIFIED",
+        "LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4",
         "LLAMA_CONTEXT_INIT_FAILED",
         "LLAMA_CONTEXT_INIT_OK",
         "LLAMA_CONTEXT_INIT_RETRY_WITHOUT_OPTIONAL_EXPERT_STORAGE",
@@ -138598,6 +138709,7 @@
         "LLAMA_ATTENTION_TYPE_CAUSAL": "0",
         "LLAMA_ATTENTION_TYPE_NON_CAUSAL": "1",
         "LLAMA_ATTENTION_TYPE_UNSPECIFIED": "-1",
+        "LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4": "1",
         "LLAMA_CONTEXT_INIT_FAILED": "1",
         "LLAMA_CONTEXT_INIT_OK": "0",
         "LLAMA_CONTEXT_INIT_RETRY_WITHOUT_OPTIONAL_EXPERT_STORAGE": "2",
@@ -139645,6 +139757,7 @@
         "_llama_memory_seq_pos_max",
         "_llama_memory_seq_pos_min",
         "_llama_memory_seq_rm",
+        "_llama_model_bicore_arch_optimizations",
         "_llama_model_chat_template",
         "_llama_model_cls_label",
         "_llama_model_decoder_start_token",
@@ -140976,6 +141089,10 @@
           {
             "name": "bicore_llama_get_webgpu_memory_v1",
             "export": "_bicore_llama_get_webgpu_memory_v1"
+          },
+          {
+            "name": "llama_model_bicore_arch_optimizations",
+            "export": "_llama_model_bicore_arch_optimizations"
           }
         ]
       },
@@ -168326,6 +168443,33 @@
               ]
             }
           },
+          "llama_model_bicore_arch_optimizations": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "unsigned int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_model",
+                      "kind": "record"
+                    }
+                  }
+                }
+              ]
+            }
+          },
           "llama_model_chat_template": {
             "declaration": {
               "kind": "function",
@@ -180514,6 +180658,10 @@
                   }
                 }
               },
+              "bicore_arch_optimizations": {
+                "name": "unsigned int",
+                "kind": "builtin"
+              },
               "vocab_only": {
                 "name": "bool",
                 "kind": "builtin"
@@ -186276,12 +186424,12 @@
         }
       }
     },
-    "fd01fd50b12eedacec8ab869a4c362fa44a0ee33eda4bf355777013c6c7079fd": {
+    "57cc644b6fcde2fb4981c1cffb2d4d579603d0c7ce99022448780dd55623ac9f": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "fd01fd50b12eedacec8ab869a4c362fa44a0ee33eda4bf355777013c6c7079fd",
+      "schemaSha256": "57cc644b6fcde2fb4981c1cffb2d4d579603d0c7ce99022448780dd55623ac9f",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -214660,6 +214808,29 @@
           "bridge": false
         },
         {
+          "name": "llama_model_bicore_arch_optimizations",
+          "export": "_llama_model_bicore_arch_optimizations",
+          "returnType": "uint32_t",
+          "returnKind": "unsigned",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
+          },
+          "parameters": [
+            {
+              "name": "model",
+              "cType": "const struct llama_model *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
           "name": "llama_model_chat_template",
           "export": "_llama_model_chat_template",
           "returnType": "const char *",
@@ -226132,7 +226303,7 @@
           "name": "llama_model_params",
           "cType": "struct llama_model_params",
           "id": 27,
-          "size": 80,
+          "size": 88,
           "alignment": 8,
           "fields": [
             {
@@ -226274,6 +226445,19 @@
               "size": 8
             },
             {
+              "name": "bicore_arch_optimizations",
+              "cType": "uint32_t",
+              "kind": "unsigned",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": false
+              },
+              "id": 11,
+              "offset": 72,
+              "size": 4
+            },
+            {
               "name": "vocab_only",
               "cType": "bool",
               "kind": "boolean",
@@ -226282,8 +226466,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 11,
-              "offset": 72,
+              "id": 12,
+              "offset": 76,
               "size": 1
             },
             {
@@ -226295,8 +226479,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 12,
-              "offset": 73,
+              "id": 13,
+              "offset": 77,
               "size": 1
             },
             {
@@ -226308,8 +226492,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 13,
-              "offset": 74,
+              "id": 14,
+              "offset": 78,
               "size": 1
             },
             {
@@ -226321,8 +226505,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 14,
-              "offset": 75,
+              "id": 15,
+              "offset": 79,
               "size": 1
             },
             {
@@ -226334,8 +226518,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 15,
-              "offset": 76,
+              "id": 16,
+              "offset": 80,
               "size": 1
             },
             {
@@ -226347,8 +226531,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 16,
-              "offset": 77,
+              "id": 17,
+              "offset": 81,
               "size": 1
             }
           ]
@@ -231202,6 +231386,7 @@
         "LLAMA_ATTENTION_TYPE_CAUSAL",
         "LLAMA_ATTENTION_TYPE_NON_CAUSAL",
         "LLAMA_ATTENTION_TYPE_UNSPECIFIED",
+        "LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4",
         "LLAMA_CONTEXT_INIT_FAILED",
         "LLAMA_CONTEXT_INIT_OK",
         "LLAMA_CONTEXT_INIT_RETRY_WITHOUT_OPTIONAL_EXPERT_STORAGE",
@@ -231737,6 +231922,7 @@
         "LLAMA_ATTENTION_TYPE_CAUSAL": "0",
         "LLAMA_ATTENTION_TYPE_NON_CAUSAL": "1",
         "LLAMA_ATTENTION_TYPE_UNSPECIFIED": "-1",
+        "LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4": "1",
         "LLAMA_CONTEXT_INIT_FAILED": "1",
         "LLAMA_CONTEXT_INIT_OK": "0",
         "LLAMA_CONTEXT_INIT_RETRY_WITHOUT_OPTIONAL_EXPERT_STORAGE": "2",
@@ -232784,6 +232970,7 @@
         "_llama_memory_seq_pos_max",
         "_llama_memory_seq_pos_min",
         "_llama_memory_seq_rm",
+        "_llama_model_bicore_arch_optimizations",
         "_llama_model_chat_template",
         "_llama_model_cls_label",
         "_llama_model_decoder_start_token",
@@ -234115,6 +234302,10 @@
           {
             "name": "bicore_llama_get_webgpu_memory_v1",
             "export": "_bicore_llama_get_webgpu_memory_v1"
+          },
+          {
+            "name": "llama_model_bicore_arch_optimizations",
+            "export": "_llama_model_bicore_arch_optimizations"
           }
         ]
       },
@@ -261465,6 +261656,33 @@
               ]
             }
           },
+          "llama_model_bicore_arch_optimizations": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "unsigned int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_model",
+                      "kind": "record"
+                    }
+                  }
+                }
+              ]
+            }
+          },
           "llama_model_chat_template": {
             "declaration": {
               "kind": "function",
@@ -273653,6 +273871,10 @@
                   }
                 }
               },
+              "bicore_arch_optimizations": {
+                "name": "unsigned int",
+                "kind": "builtin"
+              },
               "vocab_only": {
                 "name": "bool",
                 "kind": "builtin"
@@ -279415,12 +279637,12 @@
         }
       }
     },
-    "e61009d7c2da2b76ad7551b821c0d8215a4cbb9a5adf8a419ad828e47bef96ab": {
+    "cfde7c4152277142a76983cc30da8c1c6536a0afd011decf41104cd74a1d2a2e": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "e61009d7c2da2b76ad7551b821c0d8215a4cbb9a5adf8a419ad828e47bef96ab",
+      "schemaSha256": "cfde7c4152277142a76983cc30da8c1c6536a0afd011decf41104cd74a1d2a2e",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -307799,6 +308021,29 @@
           "bridge": false
         },
         {
+          "name": "llama_model_bicore_arch_optimizations",
+          "export": "_llama_model_bicore_arch_optimizations",
+          "returnType": "uint32_t",
+          "returnKind": "unsigned",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
+          },
+          "parameters": [
+            {
+              "name": "model",
+              "cType": "const struct llama_model *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
           "name": "llama_model_chat_template",
           "export": "_llama_model_chat_template",
           "returnType": "const char *",
@@ -319271,7 +319516,7 @@
           "name": "llama_model_params",
           "cType": "struct llama_model_params",
           "id": 27,
-          "size": 80,
+          "size": 88,
           "alignment": 8,
           "fields": [
             {
@@ -319413,6 +319658,19 @@
               "size": 8
             },
             {
+              "name": "bicore_arch_optimizations",
+              "cType": "uint32_t",
+              "kind": "unsigned",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": false
+              },
+              "id": 11,
+              "offset": 72,
+              "size": 4
+            },
+            {
               "name": "vocab_only",
               "cType": "bool",
               "kind": "boolean",
@@ -319421,8 +319679,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 11,
-              "offset": 72,
+              "id": 12,
+              "offset": 76,
               "size": 1
             },
             {
@@ -319434,8 +319692,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 12,
-              "offset": 73,
+              "id": 13,
+              "offset": 77,
               "size": 1
             },
             {
@@ -319447,8 +319705,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 13,
-              "offset": 74,
+              "id": 14,
+              "offset": 78,
               "size": 1
             },
             {
@@ -319460,8 +319718,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 14,
-              "offset": 75,
+              "id": 15,
+              "offset": 79,
               "size": 1
             },
             {
@@ -319473,8 +319731,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 15,
-              "offset": 76,
+              "id": 16,
+              "offset": 80,
               "size": 1
             },
             {
@@ -319486,8 +319744,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 16,
-              "offset": 77,
+              "id": 17,
+              "offset": 81,
               "size": 1
             }
           ]
@@ -324341,6 +324599,7 @@
         "LLAMA_ATTENTION_TYPE_CAUSAL",
         "LLAMA_ATTENTION_TYPE_NON_CAUSAL",
         "LLAMA_ATTENTION_TYPE_UNSPECIFIED",
+        "LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4",
         "LLAMA_CONTEXT_INIT_FAILED",
         "LLAMA_CONTEXT_INIT_OK",
         "LLAMA_CONTEXT_INIT_RETRY_WITHOUT_OPTIONAL_EXPERT_STORAGE",
@@ -324876,6 +325135,7 @@
         "LLAMA_ATTENTION_TYPE_CAUSAL": "0",
         "LLAMA_ATTENTION_TYPE_NON_CAUSAL": "1",
         "LLAMA_ATTENTION_TYPE_UNSPECIFIED": "-1",
+        "LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4": "1",
         "LLAMA_CONTEXT_INIT_FAILED": "1",
         "LLAMA_CONTEXT_INIT_OK": "0",
         "LLAMA_CONTEXT_INIT_RETRY_WITHOUT_OPTIONAL_EXPERT_STORAGE": "2",
@@ -325926,6 +326186,7 @@
         "_llama_memory_seq_pos_max",
         "_llama_memory_seq_pos_min",
         "_llama_memory_seq_rm",
+        "_llama_model_bicore_arch_optimizations",
         "_llama_model_chat_template",
         "_llama_model_cls_label",
         "_llama_model_decoder_start_token",
@@ -327258,6 +327519,10 @@
           {
             "name": "bicore_llama_get_webgpu_memory_v1",
             "export": "_bicore_llama_get_webgpu_memory_v1"
+          },
+          {
+            "name": "llama_model_bicore_arch_optimizations",
+            "export": "_llama_model_bicore_arch_optimizations"
           }
         ]
       },
@@ -355140,6 +355405,33 @@
               ]
             }
           },
+          "llama_model_bicore_arch_optimizations": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "unsigned int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_model",
+                      "kind": "record"
+                    }
+                  }
+                }
+              ]
+            }
+          },
           "llama_model_chat_template": {
             "declaration": {
               "kind": "function",
@@ -367327,6 +367619,10 @@
                     "kind": "record"
                   }
                 }
+              },
+              "bicore_arch_optimizations": {
+                "name": "unsigned int",
+                "kind": "builtin"
               },
               "vocab_only": {
                 "name": "bool",
