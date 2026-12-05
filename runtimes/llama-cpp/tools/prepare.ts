@@ -9,7 +9,7 @@ import { temporaryDirectory } from '#tools/shared/temporary-directory';
 import { applyPatch, type PatchReceipt } from '#tools/source/patches';
 import { generateWgsl } from '#tools/source/wgsl';
 import { loadConfiguration, runtimePath } from '#runtimes/llama-cpp/tools/config';
-import { compactCpuRoutes, modelPatches, mtmdPatches, patchDirectory, wasmCpuPatches, webgpuPatches, type SourceMode } from '#runtimes/llama-cpp/tools/recipe';
+import { compactCpuRoutes, modelPatches, mtmdPatches, patchDirectory, qwen4PairSources, wasmCpuPatches, webgpuPatches, type SourceMode } from '#runtimes/llama-cpp/tools/recipe';
 
 const webgpuBase = 'ggml/src/ggml-webgpu';
 const shaderBase = `${webgpuBase}/wgsl-shaders`;
@@ -420,6 +420,28 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4HcBuffer }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4Bf16HcProjections }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuPrivateUploads }));
+      }
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.samplingDecodeApi }));
+      if (webgpu && !gpuProfile && target === 'wasm' && fileRows && qsa) {
+        for (const path of qwen4PairSources) {
+          await copyCompanion({ source: join(owned, 'native/qwen4-pair', path), destination: join(root, path) });
+        }
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4GuardedPair }));
+      } else if (webgpu && !gpuProfile && target === 'wasm') {
+        const provider = 'ggml-webgpu-qwen4-sampling';
+        await copyCompanion({
+          source: join(owned, 'native/webgpu', `${provider}.h`),
+          destination: join(root, 'ggml/include', `${provider}.h`),
+        });
+        for (const suffix of ['.hpp', '-ranker.hpp', '-shader.hpp']) {
+          const name = provider + suffix;
+          await copyCompanion({
+            source: join(owned, 'native/webgpu', name),
+            destination: join(root, webgpuBase, name),
+          });
+        }
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4SamplingProvider }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4CompactSampler }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));

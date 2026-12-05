@@ -1,0 +1,80 @@
+#pragma once
+
+#include "ggml-backend.h"
+
+struct ggml_webgpu_qwen4_exact_result;
+
+inline constexpr size_t GGML_WEBGPU_QWEN4_COMPACT_COUNT = 40;
+
+struct ggml_webgpu_qwen4_compact_entry {
+    uint32_t token;
+    uint32_t logit_bits;
+};
+
+struct ggml_webgpu_qwen4_staged_selection {
+    // Strict greedy supplies a provisional graph input. A host sampler may choose differently.
+    uint32_t token;
+    bool ready;
+    bool completed;
+    uint32_t next_token = UINT32_MAX;
+    size_t first_compact_count = 0;
+    size_t next_compact_count = 0;
+    ggml_webgpu_qwen4_compact_entry first_compact[GGML_WEBGPU_QWEN4_COMPACT_COUNT]{};
+    ggml_webgpu_qwen4_compact_entry next_compact[GGML_WEBGPU_QWEN4_COMPACT_COUNT]{};
+};
+
+struct ggml_webgpu_qwen4_row_config {
+    uint32_t embedding_words;
+    uint32_t ple_words;
+    uint32_t heads_per_ngram;
+    uint32_t eos;
+    uint32_t physical_ple_rows;
+    uint64_t multiplier[3];
+    uint32_t offset[16];
+    uint32_t modulus[16];
+};
+
+// PLE keys are physical row indices. Embedding keys are vocabulary indices.
+struct ggml_webgpu_qwen4_row_refill {
+    bool ple;
+    uint32_t key;
+    const float * values;
+    size_t count;
+};
+
+struct ggml_webgpu_qwen4_exact_v1 {
+    ggml_webgpu_qwen4_exact_result * (*create)(ggml_backend_t backend, const void * owner, uint32_t capacity);
+    void (*destroy)(ggml_webgpu_qwen4_exact_result * state);
+    bool (*select)(ggml_webgpu_qwen4_exact_result * state, ggml_backend_t producer, const void * owner,
+                   const ggml_tensor * logits, uint64_t generation, uint32_t * token);
+    bool (*read)(ggml_webgpu_qwen4_exact_result * state, const void * owner, uint64_t generation, float * destination,
+                 size_t bytes);
+    bool (*enqueue)(ggml_webgpu_qwen4_exact_result * state, ggml_backend_t producer, const void * owner,
+                    const ggml_tensor * logits, uint64_t generation);
+    bool (*collect)(ggml_webgpu_qwen4_exact_result * state, const void * owner, uint64_t generation, uint32_t * token);
+    bool (*stage_inputs)(ggml_webgpu_qwen4_exact_result * state, ggml_backend_t consumer, const void * owner,
+                         uint64_t generation, uint32_t cache_token, const ggml_tensor * cache_embedding,
+                         const ggml_tensor * cache_ple, ggml_tensor * embedding, ggml_tensor * ple);
+    enum ggml_status (*dispatch_staged)(ggml_webgpu_qwen4_exact_result * state, ggml_backend_t consumer,
+                                        const void * owner, uint64_t generation, ggml_cgraph * graph);
+    bool (*collect_staged)(ggml_webgpu_qwen4_exact_result * state, const void * owner, uint64_t generation,
+                           ggml_webgpu_qwen4_staged_selection * result);
+    bool (*configure_rows)(ggml_webgpu_qwen4_exact_result * state, const void * owner,
+                           const ggml_webgpu_qwen4_row_config & config);
+    bool (*refill_rows)(ggml_webgpu_qwen4_exact_result * state, const void * owner,
+                        const ggml_webgpu_qwen4_row_refill * rows, size_t count);
+    bool (*refill_embedding)(ggml_webgpu_qwen4_exact_result * state, const void * owner, ggml_backend_t producer,
+                             uint32_t key, const ggml_tensor * embedding, bool refresh);
+    bool (*stage_rows)(ggml_webgpu_qwen4_exact_result * state, ggml_backend_t consumer, const void * owner,
+                       uint64_t generation, uint32_t previous, uint32_t older, ggml_tensor * embedding,
+                       ggml_tensor * ple);
+    bool (*compact)(ggml_webgpu_qwen4_exact_result * state, ggml_backend_t producer, const void * owner,
+                    const ggml_tensor * logits, uint64_t generation, ggml_webgpu_qwen4_compact_entry * entries);
+    bool (*completed)(ggml_webgpu_qwen4_exact_result * state, const void * owner, uint64_t generation);
+    bool (*prepare_staged_compact)(ggml_webgpu_qwen4_exact_result * state, const void * owner);
+    bool (*enqueue_staged_compact)(ggml_webgpu_qwen4_exact_result * state, ggml_backend_t producer, const void * owner,
+                                   const ggml_tensor * logits, uint64_t generation);
+};
+
+inline constexpr char ggml_webgpu_qwen4_exact_name[] = "ggml_webgpu_qwen4_exact_v1";
+using ggml_webgpu_get_qwen4_exact_v1 = const ggml_webgpu_qwen4_exact_v1 * (*)();

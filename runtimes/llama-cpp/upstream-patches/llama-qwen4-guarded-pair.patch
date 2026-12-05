@@ -1,0 +1,3274 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -15,6 +15,7 @@
+     llama-batch.cpp
+     llama-chat.cpp
+     llama-context.cpp
++    llama-qwen4-gpu-append.cpp
+     llama-cparams.cpp
+     llama-grammar.cpp
+     llama-graph.cpp
+diff --git a/src/llama-batch.cpp b/src/llama-batch.cpp
+--- a/src/llama-batch.cpp
++++ b/src/llama-batch.cpp
+@@ -590,11 +590,13 @@
+ }
+ 
+ llama_ubatch llama_batch_allocr::ubatch_reserve(uint32_t n_seq_tokens, uint32_t n_seqs) {
+-    const uint32_t n_tokens = n_seq_tokens*n_seqs;
+-
+     clear();
+     split_reset();
+-
++    return make_token_ubatch(n_pos_per_embd, n_seq_tokens, n_seqs);
++}
++
++llama_ubatch llama_batch_allocr::make_token_ubatch(uint32_t n_pos_per_embd, uint32_t n_seq_tokens, uint32_t n_seqs) {
++    const uint32_t n_tokens = n_seq_tokens*n_seqs;
+     const int64_t n_pos_all = (int64_t) n_tokens*n_pos_per_embd;
+ 
+     auto udata = std::make_shared<llama_ubatch::data_t>();
+diff --git a/src/llama-batch.h b/src/llama-batch.h
+--- a/src/llama-batch.h
++++ b/src/llama-batch.h
+@@ -223,6 +223,7 @@
+     // a helper method for creating a well-defined ubatch of tokens
+     // TODO: support embeddings if needed in the future
+     llama_ubatch ubatch_reserve(uint32_t n_seq_tokens, uint32_t n_seqs);
++    static llama_ubatch make_token_ubatch(uint32_t n_pos_per_embd, uint32_t n_seq_tokens, uint32_t n_seqs);
+ 
+ private:
+     void clear();
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -2,6 +2,7 @@
+ #include "ggml-backend-tensor-get-batch.h"
+ 
+ #include "ggml.h"
++#include "ggml-cpu.h"
+ #include "llama-arch.h"
+ #include "llama-graph.h"
+ #include "llama-impl.h"
+@@ -11,6 +12,8 @@
+ #include "llama-memory-hybrid-idx.h"
+ #include "llama-mmap.h"
+ #include "llama-model.h"
++#include "llama-qwen4-device-t1.h"
++#include "llama-qwen4-t1-transaction.h"
+ #include "llama-moe-cache.h"
+ #include "llama-ext.h"
+ #include "ggml-webgpu-expert-storage.h"
+@@ -19,6 +22,7 @@
+ #include "ggml-backend-qwen4-t1.h"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cinttypes>
+ #include <cmath>
+ #include <cstring>
+@@ -164,10 +168,34 @@
+     /*.n_tokens_per_seq =*/ 1,
+ };
+ 
++struct llama_context::qwen4_pending_t1 {
++    struct saved_attention_row {
++        ggml_tensor * tensor;
++        size_t offset;
++        std::vector<uint8_t> data;
++    };
++
++    std::unique_ptr<llama_memory_hybrid_idx_context> owner;
++    std::vector<saved_attention_row> attention;
++    std::vector<float> logits;
++    uint64_t ticket = 0;
++    bool executing = false;
++    std::unique_ptr<llama_qwen4_device_t1> device;
++    uint64_t selector_generation = 0;
++    uint64_t device_epoch = 0;
++    llama_qwen4_device_t1_receipt receipt;
++    const llama_sampler * guarded_sampler = nullptr;
++    llama_token sampled = LLAMA_TOKEN_NULL;
++    uint8_t sample_count = 0;
++    int64_t begin_us = 0;
++    int64_t independent_eval_us = 0;
++};
++
+ llama_context::llama_context(
+         const llama_model & model,
+               llama_context_params params,
+-        ggml_webgpu_context_storage_status * storage) :
++        ggml_webgpu_context_storage_status * storage,
++        bool reserve_qwen4_t1) :
+     model(model),
+     qwen4_t1_model_admitted(
+             (llama_model_bicore_arch_optimizations(&model) & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4) != 0),
+@@ -544,7 +572,12 @@
+             /*.qsa_compact_pool =*/ params.qsa_compact_pool && params.ctx_other == nullptr,
+         };
+ 
+-        memory.reset(model.create_memory(params_mem, cparams));
++        qwen4_t1_reserved = reserve_qwen4_t1 && params_mem.qsa_compact_pool &&
++            model.arch == LLM_ARCH_QWEN4EXP && cparams.n_seq_max == 1 && !cparams.kv_unified &&
++            cparams.n_rs_seq == 0 && cparams.flash_attn && cparams.causal_attn &&
++            cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT && params.type_k == GGML_TYPE_F16 &&
++            params.type_v == GGML_TYPE_F16 && !params_mem.no_alloc;
++        memory.reset(model.create_memory(params_mem, cparams, qwen4_t1_reserved));
+         if (params_mem.qsa_compact_pool) {
+             const auto * indexer = dynamic_cast<const llama_memory_hybrid_idx *>(memory.get());
+             if (indexer && indexer->has_compact_pool()) {
+@@ -648,8 +681,14 @@
+ }
+ 
+ llama_context::~llama_context() {
++    if (qwen4_pending && qwen4_pending->device) {
++        discard_qwen4_t1();
++    }
+     // wait for any pending asynchronous copies into the output buffers before they are freed
+     synchronize();
++    qwen4_pending.reset();
++    qwen4_published_device_logits.reset();
++    exact_output.reset();
+ 
+     // when training, ggml_opt allocates extra buffers through the scheduler, so the sizes no longer match the expectation
+     if (!model.no_alloc() && !opt_ctx) {
+@@ -981,7 +1020,10 @@
+     }
+ 
+     ggml_backend_sched_synchronize(sched.get());
+-
++    account_evaluation();
++}
++
++void llama_context::account_evaluation() {
+     // FIXME: if multiple single tokens are evaluated without a synchronization,
+     // the stats will be added to the prompt evaluation stats
+     // this should only happen when using batch size 1 to evaluate a batch
+@@ -1007,6 +1049,37 @@
+ 
+     n_queued_tokens = 0;
+     t_compute_start_us = 0;
++}
++
++bool llama_context::settle_qwen4_sample_output(int32_t idx) {
++    if (n_outputs != 1 || !sampling.samplers.empty() || !exact_output.backend) return false;
++    if (qwen4_pending && (qwen4_pending->executing || !qwen4_pending->device ||
++        qwen4_pending->receipt.status != llama_qwen4_device_t1_status::complete ||
++        qwen4_pending->device->device_epoch() != qwen4_pending->device_epoch)) return false;
++    try {
++        if (output_resolve_row(idx) != 0) return false;
++    } catch (const std::exception &) {
++        return false;
++    }
++    // All asynchronous graph work must use the queue whose terminal packet was
++    // read. The built-in CPU backend returns only after its split completes.
++    for (const auto & backend : backends) {
++        if (backend.get() != exact_output.backend && !ggml_backend_is_cpu(backend.get())) return false;
++    }
++    if (qwen4_published_device_logits) {
++        if (qwen4_device_blocked || (qwen4_published_device_token == LLAMA_TOKEN_NULL && !exact_output.compact_count) ||
++            !qwen4_published_generation ||
++            qwen4_published_device_logits->device_epoch() != qwen4_device_epoch ||
++            ggml_backend_sched_qwen4_graph_generation(sched.get(), qwen4_published_graph) != qwen4_published_generation) {
++            return false;
++        }
++    } else if (!exact_output.lazy || !exact_output.generation || exact_output.generation != exact_output.terminal_generation ||
++               !gf_res_prev_active || !ggml_backend_sched_qwen4_graph_is_current(sched.get(), gf_res_prev_active->get_gf()) ||
++               !exact_output.api->completed(exact_output.state, this, exact_output.generation)) {
++        return false;
++    }
++    account_evaluation();
++    return true;
+ }
+ 
+ const llama_model & llama_context::get_model() const {
+@@ -1115,10 +1188,119 @@
+     return cparams.pooling_type;
+ }
+ 
++void llama_context::materialize_qwen4_logits() {
++    if (exact_output.lazy) {
++        const size_t count = model.vocab.n_tokens();
++        if (!logits.data || logits.size < count || !exact_output.api->read(
++                    exact_output.state, this, exact_output.generation, logits.data, count * sizeof(float))) {
++            GGML_ABORT("Qwen4 exact logits are unavailable");
++        }
++        exact_output.lazy = false;
++    }
++    // Public logits getters expose mutable storage. A later sampler must see
++    // any caller edits rather than reusing the earlier device result.
++    exact_output.token = LLAMA_TOKEN_NULL;
++    exact_output.compact_count = 0;
++}
++
++bool llama_context::qwen4_compact_candidates_ith(int32_t idx, std::vector<llama_token_data> & entries) const {
++    if (!exact_output.compact_count || (!exact_output.lazy && !qwen4_published_device_logits) || n_outputs != 1) return false;
++    try {
++        if (output_resolve_row(idx) != 0) return false;
++    } catch (const std::exception &) {
++        return false;
++    }
++    entries.resize(exact_output.compact_count);
++    for (size_t i = 0; i < entries.size(); ++i) {
++        const auto & candidate = exact_output.compact[i];
++        float logit;
++        static_assert(sizeof(logit) == sizeof(candidate.logit_bits));
++        std::memcpy(&logit, &candidate.logit_bits, sizeof(logit));
++        entries[i] = {llama_token(candidate.token), logit, 0.0f};
++    }
++    return true;
++}
++
++llama_token llama_context::qwen4_exact_token_ith(int32_t idx) const {
++    const auto token = qwen4_published_device_logits ? qwen4_published_device_token : exact_output.token;
++    if (token == LLAMA_TOKEN_NULL || n_outputs != 1) return LLAMA_TOKEN_NULL;
++    try {
++        return output_resolve_row(idx) == 0 ? token : LLAMA_TOKEN_NULL;
++    } catch (const std::exception &) {
++        return LLAMA_TOKEN_NULL;
++    }
++}
++
++bool llama_context::qwen4_has_queued_selection() const {
++    return exact_output.queued;
++}
++
++llama_token llama_context::qwen4_collect_queued_selection() {
++    if (!exact_output.queued) return LLAMA_TOKEN_NULL;
++    exact_output.queued = false;
++    uint32_t token;
++    return exact_output.api->collect(exact_output.state, this, exact_output.generation, &token) ?
++        llama_token(token) : LLAMA_TOKEN_NULL;
++}
++
++bool llama_context::qwen4_stage_queued_inputs(ggml_backend_t backend, llama_token cache_token,
++        const ggml_tensor * cached_embedding, const ggml_tensor * cached_ple, ggml_tensor * embedding, ggml_tensor * ple) {
++    return exact_output.queued && cache_token >= 0 &&
++           exact_output.api->stage_inputs(exact_output.state, backend, this, exact_output.generation,
++                                          uint32_t(cache_token), cached_embedding, cached_ple, embedding, ple);
++}
++
++bool llama_context::prepare_qwen4_exact_output(ggml_backend_t backend, uint32_t vocab) {
++    if (exact_output.backend != backend) {
++        exact_output.reset();
++        exact_output.backend = backend;
++        auto * device = ggml_backend_get_device(backend);
++        auto * reg = device ? ggml_backend_dev_backend_reg(device) : nullptr;
++        auto get = reg ? reinterpret_cast<ggml_webgpu_get_qwen4_exact_v1>(
++            ggml_backend_reg_get_proc_address(reg, ggml_webgpu_qwen4_exact_name)) : nullptr;
++        if (get) {
++            exact_output.api = get();
++            exact_output.state = exact_output.api->create(backend, this, vocab);
++        }
++    }
++    return exact_output.state != nullptr;
++}
++
++bool llama_context::select_qwen4_exact(ggml_backend_t backend, const ggml_tensor * tensor, uint32_t vocab,
++                                       llama_qwen4_pick policy) {
++    if (!prepare_qwen4_exact_output(backend, vocab) || policy == llama_qwen4_pick::ordinary) return false;
++    ++exact_output.generation;
++    if (policy == llama_qwen4_pick::queued) {
++        exact_output.queued = exact_output.api->enqueue(exact_output.state, backend, this, tensor, exact_output.generation);
++        return exact_output.queued;
++    }
++    if (policy == llama_qwen4_pick::queued_compact) {
++        exact_output.queued = exact_output.staged_compact && exact_output.api->enqueue_staged_compact(
++            exact_output.state, backend, this, tensor, exact_output.generation);
++        return exact_output.queued;
++    }
++    if (policy == llama_qwen4_pick::compact) {
++        if (!exact_output.api->compact(exact_output.state, backend, this, tensor,
++                                       exact_output.generation, exact_output.compact.data())) return false;
++        exact_output.compact_count = std::min<size_t>(vocab, GGML_WEBGPU_QWEN4_COMPACT_COUNT);
++        exact_output.terminal_generation = exact_output.generation;
++        exact_output.lazy = true;
++        return true;
++    }
++    uint32_t token;
++    if (!exact_output.api->select(exact_output.state, backend, this, tensor, exact_output.generation, &token)) {
++        return false;
++    }
++    exact_output.token = llama_token(token);
++    exact_output.terminal_generation = exact_output.generation;
++    exact_output.lazy = true;
++    return true;
++}
++
+ float * llama_context::get_logits() {
+     output_reorder();
+-
+-    return logits.data;
++    materialize_qwen4_logits();
++    return materialize_qwen4_t1_logits() ? logits.data : nullptr;
+ }
+ 
+ int64_t llama_context::output_resolve_row(int32_t i) const {
+@@ -1159,6 +1341,10 @@
+         }
+ 
+         const int64_t j = output_resolve_row(i);
++        materialize_qwen4_logits();
++        if (!materialize_qwen4_t1_logits()) {
++            return nullptr;
++        }
+         return logits.data + j*model.vocab.n_tokens();
+     } catch (const std::exception & err) {
+         LLAMA_LOG_ERROR("%s: invalid logits id %d, reason: %s\n", __func__, i, err.what());
+@@ -1863,7 +2049,8 @@
+ 
+ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype,
+                                                  llama_memory_context_i * mctx, ggml_status & ret,
+-                                                 bool qwen4_t1_decode) {
++                                                 bool qwen4_t1_decode, bool * qwen4_t1_selected,
++                                                 const llama_qwen4_input_plan * qwen4_inputs) {
+     if (const uint32_t limit = model.maximum_output_columns; limit > 0 && (ubatch.n_tokens > limit || n_outputs > limit)) {
+         LLAMA_LOG_ERROR("%s: ubatch has %u tokens and %u outputs, exceeds the output column limit (%u)\n",
+                 __func__, ubatch.n_tokens, n_outputs, limit);
+@@ -1871,6 +2058,17 @@
+         return nullptr;
+     }
+ 
++    ggml_backend_t input_backend = nullptr;
++    if (qwen4_inputs) {
++        input_backend = backend_from_dev(qwen4_inputs->device);
++        if (!input_backend || !qwen4_inputs->stage || !qwen4_t1_decode ||
++            gtype != LLM_GRAPH_TYPE_DEFAULT || n_outputs != 1 || ubatch.n_tokens != 1 ||
++            ubatch.n_seqs != 1 || ubatch.n_seq_id[0] != 1 || !ubatch.token || ubatch.is_mixed()) {
++            ret = GGML_STATUS_FAILED;
++            return nullptr;
++        }
++    }
++
+     if (mctx && !mctx->apply()) {
+         LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
+         ret = GGML_STATUS_FAILED;
+@@ -1882,7 +2080,12 @@
+ 
+     // the new graph parameters
+     // in order to correctly reuse a graph, it's full topology has to be uniquely determined by these parameters
+-    const auto gparams = graph_params(res, ubatch, mctx, gtype);
++    auto gparams = graph_params(res, ubatch, mctx, gtype);
++    gparams.qwen4_input_backend = input_backend;
++    gparams.qwen4_capture_rows = exact_output.gpu_rows && !qwen4_inputs && gtype == LLM_GRAPH_TYPE_DEFAULT &&
++        ubatch.n_tokens == 1 && ubatch.n_seqs_unq == 1 && ubatch.n_seq_id[0] == 1 &&
++        ubatch.token && !ubatch.is_mixed() && !ubatch.embd && !ubatch.embd_row && !ubatch.embd_state &&
++        !cparams.cb_eval && !cparams.training && loras->empty();
+ 
+     if (!graph_reuse_disable && gf_res_prev_active == res && res->can_reuse(gparams)) {
+         //LLAMA_LOG_DEBUG("%s: reusing previous graph\n", __func__);
+@@ -1907,7 +2110,10 @@
+             return nullptr;
+         }
+ 
+-        if (!ggml_backend_sched_alloc_graph(sched.get(), gf)) {
++        const bool allocated = exact_output.queued ?
++            ggml_backend_sched_alloc_qwen4_following(sched.get(), gf, exact_output.backend) :
++            ggml_backend_sched_alloc_graph(sched.get(), gf);
++        if (!allocated) {
+             LLAMA_LOG_ERROR("%s: failed to allocate graph\n", __func__);
+             ret = GGML_STATUS_ALLOC_FAILED;
+             return nullptr;
+@@ -1924,6 +2130,16 @@
+         res->set_inputs(&ubatch);
+ 
+         //LLAMA_LOG_INFO("graph set inputs time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
++    }
++
++    if (qwen4_inputs) {
++        if (!res->t_inp_embd || !res->t_qwen4_device_ple ||
++            ggml_backend_sched_get_tensor_backend(sched.get(), res->t_inp_embd) != input_backend ||
++            ggml_backend_sched_get_tensor_backend(sched.get(), res->t_qwen4_device_ple) != input_backend ||
++            !qwen4_inputs->stage(qwen4_inputs->user, input_backend, res->t_inp_embd, res->t_qwen4_device_ple)) {
++            ret = GGML_STATUS_FAILED;
++            return nullptr;
++        }
+     }
+ 
+     const bool qwen4_t1 = qwen4_t1_decode && qwen4_t1_model_admitted && gtype == LLM_GRAPH_TYPE_DEFAULT &&
+@@ -1934,19 +2150,453 @@
+             !cparams.embeddings && !cparams.embeddings_nextn && !cparams.embeddings_nextn_dev &&
+             !cparams.embeddings_layer_inp_dev && !cparams.moe_random_routing &&
+             sampling.samplers.empty() && loras->empty();
+-    const auto status = graph_compute(res->get_gf(), ubatch.n_tokens > 1, qwen4_t1);
++    const auto status = qwen4_inputs && qwen4_inputs->compute ?
++        ggml_backend_sched_graph_compute_qwen4_guarded_async(
++            sched.get(), res->get_gf(), input_backend, qwen4_inputs->compute, qwen4_inputs->user) :
++        graph_compute(res->get_gf(), ubatch.n_tokens > 1, qwen4_t1, exact_output.queued ? exact_output.backend : nullptr);
+     if (status != GGML_STATUS_SUCCESS) {
+         LLAMA_LOG_ERROR("%s: failed to compute graph, compute status: %d\n", __func__, status);
+         ret = status;
+         return nullptr;
+     }
+ 
++    if (qwen4_t1_selected) {
++        *qwen4_t1_selected = qwen4_t1;
++    }
++    if (gparams.qwen4_capture_rows) {
++        learn_qwen4_gpu_rows(ubatch.token[0], *res);
++    }
+     ret = GGML_STATUS_SUCCESS;
+ 
+     return res;
+ }
+ 
++llm_graph_result * llama_context::process_qwen4_append(llama_memory_hybrid_idx_context & pending, ggml_status & status) {
++    status = GGML_STATUS_FAILED;
++    if (pending.mem != memory.get() || pending.qwen4_submitted || pending.qwen4_device_armed || n_outputs != 1 ||
++        !pending.can_commit_qwen4_kv_append() ||
++        !pending.get_recr()->can_commit_t1()) {
++        return nullptr;
++    }
++    pending.qwen4_submitted = true;
++    if (abort_callback && abort_callback(abort_callback_data)) {
++        status = GGML_STATUS_ABORTED;
++        return nullptr;
++    }
++    llm_graph_result * result;
++    {
++        struct executing_scope {
++            bool & flag;
++            ~executing_scope() { flag = false; }
++        };
++        pending.qwen4_executing = true;
++        const executing_scope execution{pending.qwen4_executing};
++        result = process_ubatch(pending.get_ubatch(), LLM_GRAPH_TYPE_DEFAULT, &pending, status);
++    }
++    // This synchronous test driver relates queue completion to the exact
++    // owned input. A GPU-selected token needs an equivalent device receipt.
++    synchronize();
++    if (status != GGML_STATUS_SUCCESS || !result || !result->get_logits() ||
++        (abort_callback && abort_callback(abort_callback_data)) || !pending.can_commit_qwen4_kv_append()) {
++        if (status == GGML_STATUS_SUCCESS) status = GGML_STATUS_ABORTED;
++        return nullptr;
++    }
++    pending.qwen4_completed = true;
++    return result;
++}
++
++bool llama_context::discard_qwen4_t1() {
++    if (!qwen4_pending) {
++        return true;
++    }
++    if (qwen4_pending->executing) {
++        return false;
++    }
++
++    if (qwen4_pending->device) {
++        // The adapter is attached before the first possible write. This also
++        // covers admission failure or cancellation before a receipt exists.
++        qwen4_pending->executing = true;
++        const auto & owner = *qwen4_pending->owner;
++        const bool ordered = owner.can_commit_qwen4_kv_append() && owner.get_recr()->can_commit_t1() &&
++                             qwen4_pending->device->rollback();
++        qwen4_pending->executing = false;
++        qwen4_device_blocked |= !ordered;
++        gf_res_prev_active = nullptr;
++        qwen4_pending.reset();
++        return ordered;
++    }
++
++    // Base attention may load masked padding; restore the original bytes of
++    // its speculative row before the scheduler can use these tensors again.
++    // Raw/pooled QSA scratch and the recurrent destination are not published.
++    // Do not overwrite rows after an out-of-band memory edit claimed the slot.
++    if (qwen4_pending->owner->qwen4_submitted) {
++        if (qwen4_pending->owner->can_commit_qwen4_kv_append()) {
++            for (const auto & row : qwen4_pending->attention) {
++                ggml_backend_tensor_set(row.tensor, row.data.data(), row.offset, row.data.size());
++            }
++        }
++        gf_res_prev_active = nullptr;
++    }
++    qwen4_pending.reset();
++    return true;
++}
++
++int llama_context::prepare_qwen4_t1(llama_pos pos, uint64_t & ticket) {
++    ticket = 0;
++    if (!qwen4_t1_reserved || !compact_qsa_memory || qwen4_pending || qwen4_device_blocked || !cparams.flash_attn ||
++        n_outputs != 1 || !logits.data || output_ids.empty() || !output_swaps.empty() ||
++        pos <= 0 ||
++        cparams.embeddings || cparams.embeddings_nextn || cparams.embeddings_nextn_dev ||
++        std::any_of(cparams.embeddings_layer_inp.begin(), cparams.embeddings_layer_inp.end(), [](bool enabled) { return enabled; }) ||
++        cparams.training || cparams.moe_random_routing || !sampling.samplers.empty() || !loras->empty()) {
++        return LCB_QWEN4_T1_UNSUPPORTED;
++    }
++    if (abort_callback && abort_callback(abort_callback_data)) {
++        return LCB_QWEN4_T1_ABORTED;
++    }
++    try {
++        auto next = std::make_unique<qwen4_pending_t1>();
++        if (!n_queued_tokens && !cparams.no_perf) next->begin_us = ggml_time_us();
++        auto batch = llama_batch_allocr::make_token_ubatch(model.hparams.n_pos_per_embd(), 1, 1);
++        // The reservation uses position and prior owners only. A valid token
++        // placeholder keeps the normal memory admission rules for this ubatch.
++        batch.token[0] = 0;
++        batch.seq_id[0] = batch.seq_id_unq;
++        batch.n_seq_id[0] = 1;
++        batch.output[0] = 1;
++        for (uint32_t d = 0; d < batch.n_pos; ++d) {
++            batch.pos[d] = d == 3 ? 0 : pos;
++        }
++        auto * hybrid = static_cast<llama_memory_hybrid_idx *>(memory.get());
++        next->owner = hybrid->init_qwen4_kv_append(batch);
++        if (!next->owner) {
++            return LCB_QWEN4_T1_UNSUPPORTED;
++        }
++        static std::atomic<uint64_t> generation{0};
++        next->ticket = generation.fetch_add(1, std::memory_order_relaxed) + 1;
++        if (!next->ticket) {
++            return LCB_QWEN4_T1_FAILED;
++        }
++        ticket = next->ticket;
++        qwen4_pending = std::move(next);
++        return LCB_QWEN4_T1_READY;
++    } catch (const std::exception &) {
++        return LCB_QWEN4_T1_FAILED;
++    }
++}
++
++int llama_context::supply_qwen4_t1(uint64_t ticket, llama_token token, bool hit) {
++    if (!ticket || !qwen4_pending || qwen4_pending->executing || qwen4_pending->ticket != ticket ||
++        qwen4_pending->owner->qwen4_submitted || qwen4_pending->device) {
++        return LCB_QWEN4_T1_UNSUPPORTED;
++    }
++    if (abort_callback && abort_callback(abort_callback_data)) {
++        discard_qwen4_t1();
++        return LCB_QWEN4_T1_ABORTED;
++    }
++    if (!hit) {
++        discard_qwen4_t1();
++        return LCB_QWEN4_T1_MISS;
++    }
++    auto & next = *qwen4_pending;
++    if (token < 0 || uint32_t(token) >= model.vocab.n_tokens() || llama_vocab_is_eog(&model.vocab, token) ||
++        !next.owner->can_commit_qwen4_kv_append() || !next.owner->get_recr()->can_commit_t1()) {
++        discard_qwen4_t1();
++        return LCB_QWEN4_T1_UNSUPPORTED;
++    }
++    // Seal the token into the private copy before the ordinary token/PLE
++    // inputs are read. The eventual GPU mode seals after guarded completion.
++    next.owner->get_ubatch().token[0] = token;
++    next.owner->qwen4_input_token = token;
++
++    try {
++        const auto * hybrid = static_cast<const llama_memory_hybrid_idx *>(memory.get());
++        const auto * cache = hybrid->get_mem_attn();
++        const auto & layers = cache->get_layer_ids();
++        const auto slot = cache->get_cells(0).used_max_p1();
++        ggml_context_ptr views(ggml_init({ ggml_tensor_overhead() * (2 * layers.size() + 1), nullptr, true }));
++        if (!views) {
++            discard_qwen4_t1();
++            return LCB_QWEN4_T1_FAILED;
++        }
++        next.attention.reserve(2 * layers.size());
++        for (const auto layer : layers) {
++            auto * v = next.owner->get_attn()->get_v(views.get(), layer);
++            while (v && v->view_src) {
++                v = v->view_src;
++            }
++            for (auto * tensor : {cache->get_k_storage(layer), v}) {
++                if (!tensor || tensor->type != GGML_TYPE_F16 || !ggml_is_contiguous(tensor) ||
++                    tensor->ne[2] != 1 || tensor->ne[3] != 1 || slot >= tensor->ne[1] ||
++                    !tensor->buffer || !ggml_backend_buffer_is_host(tensor->buffer)) {
++                    discard_qwen4_t1();
++                    return LCB_QWEN4_T1_UNSUPPORTED;
++                }
++                const size_t stride = tensor->nb[1];
++                auto & row = next.attention.emplace_back(qwen4_pending_t1::saved_attention_row{
++                    tensor, slot * stride, std::vector<uint8_t>(stride)});
++                ggml_backend_tensor_get(tensor, row.data.data(), row.offset, stride);
++            }
++        }
++        next.logits.resize(model.vocab.n_tokens());
++
++        next.executing = true;
++        ggml_status status;
++        auto * result = process_qwen4_append(*next.owner, status);
++        next.executing = false;
++        if (!result) {
++            discard_qwen4_t1();
++            return status == GGML_STATUS_ABORTED ? LCB_QWEN4_T1_ABORTED : LCB_QWEN4_T1_FAILED;
++        }
++        ggml_backend_tensor_get(result->get_logits(), next.logits.data(), 0, next.logits.size() * sizeof(float));
++        return LCB_QWEN4_T1_READY;
++    } catch (const std::exception &) {
++        if (qwen4_pending) {
++            synchronize();
++            qwen4_pending->executing = false;
++            discard_qwen4_t1();
++        }
++        return LCB_QWEN4_T1_FAILED;
++    }
++}
++
++llama_memory_hybrid_idx_context * llama_context::get_qwen4_t1_device_plan(uint64_t ticket) {
++    if (!ticket || !qwen4_pending || qwen4_pending->ticket != ticket || qwen4_pending->executing ||
++        qwen4_pending->owner->qwen4_submitted || !qwen4_pending->owner->can_commit_qwen4_kv_append() ||
++        !qwen4_pending->owner->get_recr()->can_commit_t1()) {
++        return nullptr;
++    }
++    return qwen4_pending->owner.get();
++}
++
++bool llama_context::attach_qwen4_t1_device(uint64_t ticket, uint64_t selector_generation,
++                                           std::unique_ptr<llama_qwen4_device_t1> adapter) {
++    auto * owner = get_qwen4_t1_device_plan(ticket);
++    if (!owner || qwen4_pending->device || !selector_generation || !adapter) {
++        return false;
++    }
++
++    const auto epoch = adapter->device_epoch();
++    const auto span = adapter->logits_span();
++    const size_t bytes = size_t(model.vocab.n_tokens()) * sizeof(float);
++    if (!epoch || (qwen4_device_epoch && epoch != qwen4_device_epoch) ||
++        !span.buffer || span.size != bytes || span.offset % sizeof(float) != 0 ||
++        span.offset > std::numeric_limits<size_t>::max() - span.size) {
++        return false;
++    }
++    if (qwen4_published_device_logits) {
++        const auto prior = qwen4_published_device_logits->logits_span();
++        if (span.buffer == prior.buffer && span.offset < prior.offset + prior.size && prior.offset < span.offset + span.size) {
++            return false;
++        }
++    }
++    if (!owner->arm_qwen4_device_append()) {
++        return false;
++    }
++    qwen4_device_epoch = epoch;
++    qwen4_pending->selector_generation = selector_generation;
++    qwen4_pending->device_epoch = epoch;
++    qwen4_pending->device = std::move(adapter);
++    return true;
++}
++
++llama_qwen4_device_t1_status llama_context::observe_qwen4_t1_device(uint64_t ticket, llama_qwen4_device_t1_receipt & receipt) {
++    using status = llama_qwen4_device_t1_status;
++    receipt = {};
++    if (!ticket || !qwen4_pending || qwen4_pending->ticket != ticket || !qwen4_pending->device || qwen4_pending->executing) {
++        return receipt.status = status::failed;
++    }
++    auto & next = *qwen4_pending;
++    if (next.device->device_epoch() != next.device_epoch) {
++        next.receipt = {};
++        return next.receipt.status = receipt.status = status::failed;
++    }
++    if (next.receipt.status != status::pending) {
++        receipt = next.receipt;
++        return receipt.status;
++    }
++
++    next.executing = true;
++    const auto candidate = next.device->completion();
++    next.executing = false;
++    if (candidate.status == status::pending) {
++        return status::pending;
++    }
++    if (candidate.status != status::complete && candidate.status != status::miss && candidate.status != status::eog) {
++        return next.receipt.status = receipt.status = status::failed;
++    }
++    if (candidate.ticket != ticket || candidate.device_epoch != next.device_epoch ||
++        candidate.selector_generation != next.selector_generation || candidate.position != next.owner->qwen4_input_pos[0] ||
++        candidate.token < 0 || uint32_t(candidate.token) >= model.vocab.n_tokens() ||
++        (candidate.status != status::miss && (candidate.status == status::eog) != llama_vocab_is_eog(&model.vocab, candidate.token))) {
++        return next.receipt.status = receipt.status = status::failed;
++    }
++    if (candidate.next_token != LLAMA_TOKEN_NULL && (candidate.status != status::complete || candidate.next_token < 0 ||
++        uint32_t(candidate.next_token) >= model.vocab.n_tokens())) {
++        return next.receipt.status = receipt.status = status::failed;
++    }
++    // The terminal map covers both queued graphs. Charge the elapsed interval
++    // once here if the first decode was waiting. Count the second on acceptance.
++    if (next.begin_us) next.independent_eval_us = ggml_time_us() - next.begin_us;
++    account_evaluation();
++    receipt = next.receipt = candidate;
++    return receipt.status;
++}
++
++bool llama_context::materialize_qwen4_t1_logits() {
++    if (!qwen4_published_device_logits) {
++        return !qwen4_device_blocked;
++    }
++    if (qwen4_device_blocked || qwen4_published_device_logits->device_epoch() != qwen4_device_epoch ||
++        !qwen4_published_device_logits->read_logits(logits.data, model.vocab.n_tokens())) {
++        qwen4_device_blocked = true;
++        return false;
++    }
++    qwen4_published_device_logits.reset();
++    qwen4_published_device_token = LLAMA_TOKEN_NULL;
++    qwen4_published_graph = nullptr;
++    qwen4_published_generation = 0;
++    return true;
++}
++
++bool llama_context::finish_qwen4_t1(uint64_t ticket, llama_token token, bool accept, bool * aborted) {
++    if (!ticket || !qwen4_pending || qwen4_pending->executing || qwen4_pending->ticket != ticket) {
++        return false;
++    }
++    const bool interrupted = accept && abort_callback && abort_callback(abort_callback_data);
++    if (aborted) *aborted = interrupted;
++    if (!accept || interrupted) {
++        return discard_qwen4_t1() && !accept;
++    }
++    if (qwen4_pending->guarded_sampler &&
++        (qwen4_pending->sample_count != 1 || qwen4_pending->sampled != token)) {
++        return false;
++    }
++    if (qwen4_pending->device) {
++        llama_qwen4_device_t1_receipt receipt;
++        if (observe_qwen4_t1_device(ticket, receipt) != llama_qwen4_device_t1_status::complete ||
++            receipt.token != token || !qwen4_pending->owner->commit_qwen4_device_append(receipt.token)) {
++            return false;
++        }
++        qwen4_pending->device->accept();
++        qwen4_published_device_logits = std::move(qwen4_pending->device);
++        qwen4_published_device_token = receipt.next_token;
++        exact_output.compact_count = qwen4_published_device_logits->read_compact(
++            exact_output.compact.data(), exact_output.compact.size());
++        qwen4_published_graph = gf_res_prev_active ? gf_res_prev_active->get_gf() : nullptr;
++        qwen4_published_generation = ggml_backend_sched_qwen4_graph_generation(sched.get(), qwen4_published_graph);
++        t_eval_us += qwen4_pending->independent_eval_us;
++        ++n_eval;
++    } else {
++        if (!qwen4_pending->owner->commit_qwen4_append(token)) {
++            return false;
++        }
++        qwen4_published_device_logits.reset();
++        qwen4_published_device_token = LLAMA_TOKEN_NULL;
++        qwen4_published_graph = nullptr;
++        qwen4_published_generation = 0;
++        exact_output.compact_count = 0;
++        std::copy(qwen4_pending->logits.begin(), qwen4_pending->logits.end(), logits.data);
++    }
++    exact_output.lazy = false;
++    exact_output.token = LLAMA_TOKEN_NULL;
++    std::fill(output_ids.begin(), output_ids.end(), -1);
++    output_ids[0] = 0;
++    gf_res_prev_active = nullptr;
++    qwen4_pending.reset();
++    return true;
++}
++
++int llama_context::decode_qwen4_guarded_sampling(const llama_batch & batch, const llama_sampler * sampler, uint64_t & ticket) {
++    using status = llama_qwen4_device_t1_status;
++    ticket = 0;
++    const auto greedy = llama_sampler_is_plain_host_greedy(sampler);
++    const auto compact = llama_sampler_can_use_qwen4_compact(sampler);
++    if (!greedy && !compact) return decode(batch);
++    const auto single = greedy ? llama_qwen4_pick::immediate : llama_qwen4_pick::compact;
++    if (!exact_output.gpu_rows || (!greedy && !exact_output.staged_compact) || batch.n_tokens != 1 || !batch.token ||
++        batch.embd || (batch.logits && !batch.logits[0]) ||
++        (batch.seq_id && (!batch.n_seq_id || batch.n_seq_id[0] != 1 || !batch.seq_id[0] || batch.seq_id[0][0] != 0))) {
++        return decode(batch, single);
++    }
++    if (exact_output.pair_cooldown) {
++        --exact_output.pair_cooldown;
++        return decode(batch, single);
++    }
++
++    const auto code = decode(batch, greedy ? llama_qwen4_pick::queued : llama_qwen4_pick::queued_compact);
++    if (code != 0 || !exact_output.queued) return code;
++    const auto last = llama_memory_seq_pos_max(get_memory(), 0);
++    const auto position = last < std::numeric_limits<llama_pos>::max() ? last + 1 : -1;
++    llama_qwen4_device_t1_receipt receipt;
++    switch (begin_qwen4_gpu_append(position, nullptr, ticket, receipt)) {
++        case status::complete:
++            qwen4_pending->guarded_sampler = sampler;
++            return 0;
++        case status::miss:
++        case status::eog:
++            if (ticket && !finish_qwen4_t1(ticket, LLAMA_TOKEN_NULL, false)) return -3;
++            ticket = 0;
++            qwen4_pair_rejected();
++            return 0;
++        case status::aborted:
++            return 2;
++        case status::pending:
++        case status::failed:
++            return -3;
++    }
++    return -3;
++}
++
++void llama_context::qwen4_pair_rejected() {
++    // An input-row miss or a different sampled token makes a second graph
++    // unproductive. Keep learning rows on single decode during the cooldown.
++    if (++exact_output.pair_rejections == 2) {
++        exact_output.pair_cooldown = 4;
++        exact_output.pair_rejections = 0;
++    }
++}
++
++int llama_context::finish_qwen4_guarded_sampling(uint64_t ticket, llama_token sampled, bool continue_generation) {
++    using status = llama_qwen4_device_t1_status;
++    if (!ticket || !qwen4_pending || qwen4_pending->ticket != ticket || !qwen4_pending->device) return -3;
++    if (!continue_generation) return finish_qwen4_t1(ticket, sampled, false) ? 2 : -3;
++    bool aborted = false;
++    if (qwen4_pending->sample_count == 1 && qwen4_pending->sampled == sampled &&
++        qwen4_pending->receipt.status == status::complete &&
++        qwen4_pending->receipt.token == sampled && !llama_vocab_is_eog(&model.vocab, sampled)) {
++        if (finish_qwen4_t1(ticket, sampled, true, &aborted)) {
++            exact_output.pair_rejections = 0;
++            return 1;
++        }
++        if (aborted) return qwen4_device_blocked ? -3 : 2;
++    } else {
++        aborted = abort_callback && abort_callback(abort_callback_data);
++    }
++    if (!finish_qwen4_t1(ticket, sampled, false)) return -3;
++    if (!aborted) qwen4_pair_rejected();
++    return aborted ? 2 : 0;
++}
++
++void llama_context::record_qwen4_guarded_sample_impl(const llama_sampler * sampler, int32_t row, llama_token token) {
++    auto & pending = *qwen4_pending;
++    if (pending.guarded_sampler != sampler || pending.executing || n_outputs != 1 ||
++        exact_output.generation != pending.selector_generation) return;
++    try {
++        if (output_resolve_row(row) != 0) return;
++        pending.sampled = token;
++        if (pending.sample_count < 2) ++pending.sample_count;
++    } catch (const std::exception &) {
++        return;
++    }
++}
++
+ int llama_context::encode(const llama_batch_ext & batch_inp) {
++    if (qwen4_device_blocked || (qwen4_pending && !discard_qwen4_t1())) {
++        return -3;
++    }
+     if (batch_inp.tokens.empty()) {
+         LLAMA_LOG_ERROR("%s: n_tokens == 0\n", __func__);
+         return -1;
+@@ -2057,6 +2707,8 @@
+         GGML_ASSERT(backend_res != nullptr);
+         GGML_ASSERT(logits.data != nullptr);
+ 
++        exact_output.lazy = false;
++        exact_output.token = LLAMA_TOKEN_NULL;
+         ggml_backend_tensor_get_async(backend_res, t_logits, logits.data, 0, n_outputs*n_vocab*sizeof(float));
+     }
+ 
+@@ -2208,7 +2860,31 @@
+     return false; // all sequences use backend sampling
+ }
+ 
+-int llama_context::decode(const llama_batch_ext & batch_inp) {
++int llama_context::decode(const llama_batch_ext & batch_inp, llama_qwen4_pick exact_greedy,
++                          const llama_qwen4_input_plan * qwen4_inputs) {
++    exact_output.compact_count = 0;
++    exact_output.terminal_generation = 0;
++    if (qwen4_device_blocked || (qwen4_pending && !discard_qwen4_t1())) {
++        return -3;
++    }
++    if (exact_output.queued && !qwen4_inputs) return -1;
++    if (qwen4_inputs) {
++        const auto dev = qwen4_inputs->device;
++        const auto reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
++        const auto & hp = model.hparams;
++        if (!memory || !reg || std::strcmp(ggml_backend_reg_name(reg), "WebGPU") ||
++            !qwen4_t1_model_admitted || model.arch != LLM_ARCH_QWEN4EXP ||
++            !hp.ple_n_heads || model.per_layer_tok_embd || hp.n_embd_inp() != hp.n_embd ||
++            hp.f_embedding_scale || !model.hdmd.inv.empty() || !model.hdmd.rot.empty() ||
++            cparams.ctx_type != LLAMA_CONTEXT_TYPE_DEFAULT || !cparams.causal_attn ||
++            !cparams.offload_kqv || cparams.cb_eval || cparams.training || cparams.embeddings ||
++            cparams.embeddings_nextn || cparams.embeddings_nextn_dev || cparams.embeddings_layer_inp_dev ||
++            cparams.moe_random_routing || !sampling.samplers.empty() || !loras->empty() ||
++            batch_inp.tokens.size() != 1 || batch_inp.n_embd || batch_inp.tokens[0].embd_row >= 0 ||
++            batch_inp.tokens[0].state_row >= 0) {
++            return -1;
++        }
++    }
+     if (!memory) {
+         LLAMA_LOG_DEBUG("%s: cannot decode batches with this context (calling encode() instead)\n", __func__);
+         return encode(batch_inp);
+@@ -2463,8 +3139,10 @@
+ 
+         // Use the logical decode size so a one-token prefill tail stays generic.
+         const bool qwen4_t1_decode = n_tokens_all == 1 && n_outputs_all == 1 && !has_embd_row && !has_state_row;
++        bool select_exact = false;
+         const auto * res = process_ubatch(
+-                ubatch, ctx_type_to_graph_type(cparams.ctx_type), mctx.get(), status, qwen4_t1_decode);
++                ubatch, ctx_type_to_graph_type(cparams.ctx_type), mctx.get(), status, qwen4_t1_decode,
++                exact_greedy != llama_qwen4_pick::ordinary ? &select_exact : nullptr, qwen4_inputs);
+ 
+         if (!res) {
+             // the last ubatch failed or was aborted -> remove all positions of that ubatch from the memory module
+@@ -2512,6 +3190,8 @@
+ 
+         auto * t_embd_span = cparams.embeddings && ubatch.span ? res->get_embd_span() : nullptr;
+ 
++        exact_output.lazy = false;
++        exact_output.token = LLAMA_TOKEN_NULL;
+         // extract logits
+         if (logits.data && t_logits && n_outputs > 0 && needs_raw_logits(ubatch, sampling.samplers)) {
+             ggml_backend_t backend_res = ggml_backend_sched_get_tensor_backend(sched.get(), t_logits);
+@@ -2523,7 +3203,9 @@
+             if (n_outputs) {
+                 GGML_ASSERT( n_outputs_prev + n_outputs <= n_outputs_all);
+                 GGML_ASSERT((n_outputs_prev + n_outputs)*n_vocab <= (int64_t) logits.size);
+-                ggml_backend_tensor_get_async(backend_res, t_logits, logits_out, 0, n_outputs*n_vocab*sizeof(float));
++                if (!select_exact || !select_qwen4_exact(backend_res, t_logits, uint32_t(n_vocab), exact_greedy)) {
++                    ggml_backend_tensor_get_async(backend_res, t_logits, logits_out, 0, n_outputs*n_vocab*sizeof(float));
++                }
+             }
+         }
+ 
+@@ -2719,6 +3401,12 @@
+ //
+ 
+ uint32_t llama_context::output_reserve(int32_t n_outputs) {
++    exact_output.compact_count = 0;
++    exact_output.terminal_generation = 0;
++    qwen4_published_device_logits.reset();
++    qwen4_published_device_token = LLAMA_TOKEN_NULL;
++    qwen4_published_graph = nullptr;
++    qwen4_published_generation = 0;
+     const auto & hparams = model.hparams;
+     const auto & vocab   = model.vocab;
+ 
+@@ -3229,7 +3917,8 @@
+ ggml_status llama_context::graph_compute(
+             ggml_cgraph * gf,
+                    bool   batched,
+-                   bool   qwen4_t1) {
++                   bool   qwen4_t1,
++         ggml_backend_t   following_producer) {
+     int n_threads        = batched ? cparams.n_threads_batch : cparams.n_threads;
+     ggml_threadpool_t tp = batched ? threadpool_batch        : threadpool;
+ 
+@@ -3251,8 +3940,10 @@
+ 
+     copy_experts.reset();
+ 
+-    const auto status = qwen4_t1 ? ggml_backend_sched_graph_compute_qwen4_t1_async(sched.get(), gf) :
+-                                   ggml_backend_sched_graph_compute_async(sched.get(), gf);
++    const auto status = following_producer ?
++        ggml_backend_sched_graph_compute_qwen4_following_async(sched.get(), gf, following_producer) :
++        qwen4_t1 ? ggml_backend_sched_graph_compute_qwen4_t1_async(sched.get(), gf) :
++                   ggml_backend_sched_graph_compute_async(sched.get(), gf);
+     if (status != GGML_STATUS_SUCCESS) {
+         LLAMA_LOG_ERROR("%s: ggml_backend_sched_graph_compute_async failed with error %d\n", __func__, status);
+     }
+@@ -4230,6 +4921,9 @@
+ }
+ 
+ size_t llama_context::state_write_data(llama_io_write_i & io) {
++    if (qwen4_device_blocked) {
++        throw std::runtime_error("Qwen4 state is unavailable after a device failure");
++    }
+     LLAMA_LOG_DEBUG("%s: writing state\n", __func__);
+ 
+     // write model info
+@@ -4250,6 +4944,9 @@
+ }
+ 
+ size_t llama_context::state_read_data(llama_io_read_i & io) {
++    if (qwen4_device_blocked || (qwen4_pending && !discard_qwen4_t1())) {
++        throw std::runtime_error("cannot restore state while a pending Qwen4 step is executing");
++    }
+     LLAMA_LOG_DEBUG("%s: reading state\n", __func__);
+ 
+     // read model info
+@@ -4276,6 +4973,9 @@
+ }
+ 
+ size_t llama_context::state_seq_write_data(llama_io_write_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) {
++    if (qwen4_device_blocked) {
++        throw std::runtime_error("Qwen4 sequence state is unavailable after a device failure");
++    }
+     if (memory) {
+         memory->state_write(io, seq_id, flags);
+     }
+@@ -4284,6 +4984,9 @@
+ }
+ 
+ size_t llama_context::state_seq_read_data(llama_io_read_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) {
++    if (qwen4_device_blocked || (qwen4_pending && !discard_qwen4_t1())) {
++        throw std::runtime_error("cannot restore sequence state while a pending Qwen4 step is executing");
++    }
+     if (memory) {
+         memory->state_read(io, seq_id, flags);
+     }
+@@ -4652,7 +5355,8 @@
+ static llama_context * llama_init_from_model_impl(
+                  llama_model * model,
+         llama_context_params   params,
+-        int32_t * status) {
++        int32_t * status,
++        bool reserve_qwen4_t1 = false) {
+     if (!model) {
+         LLAMA_LOG_ERROR("%s: model cannot be NULL\n", __func__);
+         return nullptr;
+@@ -4803,7 +5507,11 @@
+         }
+     } storage(model->optional_storage_device);
+     try {
+-        auto * ctx = new llama_context(*model, params, storage.api ? &storage.current : nullptr);
++        auto ctx = std::make_unique<llama_context>(
++            *model, params, storage.api ? &storage.current : nullptr, reserve_qwen4_t1 || params.bicore_qwen4_pair);
++        if (params.bicore_qwen4_pair && ctx->prepare_qwen4_gpu_append_storage()) {
++            ctx->prepare_qwen4_guarded_sampling();
++        }
+         const auto & cparams = ctx->get_cparams();
+ 
+         if (cparams.rope_scaling_type == LLAMA_ROPE_SCALING_TYPE_YARN && cparams.rope_freq_scale != model->hparams.rope_freq_scale_train) {
+@@ -4815,7 +5523,7 @@
+         if (status) {
+             *status = LLAMA_CONTEXT_INIT_OK;
+         }
+-        return ctx;
++        return ctx.release();
+     } catch (const std::exception & err) {
+         LLAMA_LOG_ERROR("%s: failed to initialize the context: %s\n", __func__, err.what());
+     }
+@@ -4838,6 +5546,36 @@
+     return llama_init_from_model_impl(model, params, nullptr);
+ }
+ 
++llama_context * lcb_llama_init_qwen4_pending_t1(llama_model * model, const llama_context_params * params) {
++    auto * context = params ? llama_init_from_model_impl(model, *params, nullptr, true) : nullptr;
++    if (context) context->prepare_qwen4_gpu_append_storage();
++    return context;
++}
++
++int lcb_llama_qwen4_prepare_t1(llama_context * ctx, llama_pos pos, uint64_t * ticket) {
++    return ctx && ticket ? ctx->prepare_qwen4_t1(pos, *ticket) : LCB_QWEN4_T1_UNSUPPORTED;
++}
++
++int lcb_llama_qwen4_supply_t1(llama_context * ctx, uint64_t ticket, llama_token token, bool hit) {
++    return ctx ? ctx->supply_qwen4_t1(ticket, token, hit) : LCB_QWEN4_T1_UNSUPPORTED;
++}
++
++int lcb_llama_qwen4_begin_t1(llama_context * ctx, llama_pos pos, llama_token token, bool hit, uint64_t * ticket) {
++    const int reserved = lcb_llama_qwen4_prepare_t1(ctx, pos, ticket);
++    if (reserved != LCB_QWEN4_T1_READY) {
++        return reserved;
++    }
++    const int supplied = lcb_llama_qwen4_supply_t1(ctx, *ticket, token, hit);
++    if (supplied != LCB_QWEN4_T1_READY) {
++        *ticket = 0;
++    }
++    return supplied;
++}
++
++bool lcb_llama_qwen4_finish_t1(llama_context * ctx, uint64_t ticket, llama_token token, bool accept) {
++    return ctx && ctx->finish_qwen4_t1(ticket, token, accept);
++}
++
+ llama_context * llama_init_from_model_with_allocation_status(
+         llama_model * model, const llama_context_params * params, int32_t * status) {
+     if (status) {
+@@ -5318,9 +6056,10 @@
+     return encode(*compat.batch_ext);
+ }
+ 
+-int llama_context::decode(const llama_batch & batch_inp) {
++int llama_context::decode(const llama_batch & batch_inp, llama_qwen4_pick exact_greedy,
++                          const llama_qwen4_input_plan * qwen4_inputs) {
+     llama_batch_compat compat(this, batch_inp);
+-    return decode(*compat.batch_ext);
++    return decode(*compat.batch_ext, exact_greedy, qwen4_inputs);
+ }
+ 
+ ///
+@@ -5351,24 +6090,26 @@
+ 
+ int32_t llama_decode_bicore_with_sampler(
+         llama_context * ctx, const llama_batch * batch, const llama_sampler * sampler) {
+-    GGML_UNUSED(sampler);
+-    return ctx && batch ? llama_decode_batch(ctx, *batch) : -1;
++    if (!ctx || !batch) return -1;
++    return llama_sampler_can_use_qwen4_compact(sampler) ?
++        ctx->decode(*batch, llama_qwen4_pick::compact) : llama_decode_batch(ctx, *batch);
+ }
+ 
+ int32_t llama_decode_bicore_qwen4_pair(
+         llama_context * ctx, const llama_batch * batch, const llama_sampler * sampler, uint64_t * ticket) {
+     if (!ticket) return -1;
+     *ticket = 0;
+-    return llama_decode_bicore_with_sampler(ctx, batch, sampler);
++    return ctx && batch ? ctx->decode_qwen4_guarded_sampling(*batch, sampler, *ticket) : -1;
+ }
+ 
+ int32_t llama_finish_bicore_qwen4_pair(
+         llama_context * ctx, uint64_t ticket, llama_token sampled, bool continue_generation) {
+-    GGML_UNUSED(ctx);
+-    GGML_UNUSED(ticket);
+-    GGML_UNUSED(sampled);
+-    GGML_UNUSED(continue_generation);
+-    return -3;
++    return ctx ? ctx->finish_qwen4_guarded_sampling(ticket, sampled, continue_generation) : -3;
++}
++
++int32_t llama_decode_qwen4_test_device_inputs(
++        llama_context * ctx, llama_batch batch, const llama_qwen4_input_plan & inputs) {
++    return ctx->decode(batch, llama_qwen4_pick::ordinary, &inputs);
+ }
+ 
+ //
+diff --git a/src/llama-context.h b/src/llama-context.h
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -8,6 +8,8 @@
+ #include "llama-impl.h"
+ #include "llama-memory.h"
+ #include "llama-moe-cache.h"
++#include "ggml-webgpu-qwen4-exact.h"
++#include "llama-qwen4-input-plan.h"
+ 
+ #include "ggml-cpp.h"
+ #include "ggml-opt.h"
+@@ -17,6 +19,8 @@
+ #include <vector>
+ 
+ struct llama_model;
++struct ggml_webgpu_qwen4_device_storage;
++struct ggml_webgpu_qwen4_device_storage_v1;
+ class llama_batch_allocr;
+ class llama_memory_hybrid_idx;
+ class llama_moe_cache;
+@@ -44,13 +48,15 @@
+ using llama_memory_buffers = std::map<ggml_backend_buffer_type_t, llama_memory_buffer>;
+ 
+ struct ggml_webgpu_context_storage_status;
++enum class llama_qwen4_device_t1_status;
+ 
+ struct llama_context {
+     // init scheduler and compute buffers, reserve worst-case graphs
+     llama_context(
+             const llama_model & model,
+                   llama_context_params params,
+-            ggml_webgpu_context_storage_status * storage = nullptr);
++            ggml_webgpu_context_storage_status * storage = nullptr,
++            bool reserve_qwen4_t1 = false);
+ 
+     ~llama_context();
+ 
+@@ -86,6 +92,15 @@
+     enum llama_pooling_type pooling_type() const;
+ 
+     float * get_logits();
++    llama_token qwen4_exact_token_ith(int32_t idx) const;
++    bool qwen4_has_compact_output() const { return exact_output.compact_count != 0; }
++    bool settle_qwen4_sample_output(int32_t idx);
++    bool qwen4_compact_candidates_ith(int32_t idx, std::vector<llama_token_data> & entries) const;
++    bool qwen4_has_queued_selection() const;
++    llama_token qwen4_collect_queued_selection();
++    bool qwen4_stage_queued_inputs(ggml_backend_t backend, llama_token cache_token,
++                                   const ggml_tensor * cached_embedding, const ggml_tensor * cached_ple,
++                                   ggml_tensor * embedding, ggml_tensor * ple);
+     float * get_logits_ith(int32_t i);
+ 
+     float * get_embeddings();
+@@ -164,14 +179,41 @@
+                     llm_graph_type   gtype,
+             llama_memory_context_i * mctx,
+                        ggml_status & ret,
+-                                bool qwen4_t1_decode = false);
++                                bool qwen4_t1_decode = false,
++                                bool * qwen4_t1_selected = nullptr,
++           const llama_qwen4_input_plan * qwen4_inputs = nullptr);
++
++    llm_graph_result * process_qwen4_append(class llama_memory_hybrid_idx_context & pending, ggml_status & status);
++    int prepare_qwen4_t1(llama_pos pos, uint64_t & ticket);
++    int supply_qwen4_t1(uint64_t ticket, llama_token token, bool hit);
++    bool finish_qwen4_t1(uint64_t ticket, llama_token token, bool accept, bool * aborted = nullptr);
++    class llama_memory_hybrid_idx_context * get_qwen4_t1_device_plan(uint64_t ticket);
++    bool attach_qwen4_t1_device(uint64_t ticket, uint64_t selector_generation,
++                               std::unique_ptr<class llama_qwen4_device_t1> adapter);
++    llama_qwen4_device_t1_status observe_qwen4_t1_device(uint64_t ticket, struct llama_qwen4_device_t1_receipt & receipt);
++    bool prepare_qwen4_gpu_append_storage();
++    bool prepare_qwen4_gpu_rows();
++    bool prepare_qwen4_guarded_sampling();
++    int decode_qwen4_guarded_sampling(const llama_batch & batch, const llama_sampler * sampler, uint64_t & ticket);
++    // A finish returns 1 for a committed row, 0 for a retry using the sampled ID,
++    // 2 for a stopped generation, or a negative error if the context is unusable.
++    int finish_qwen4_guarded_sampling(uint64_t ticket, llama_token sampled, bool continue_generation);
++    void record_qwen4_guarded_sample(const llama_sampler * sampler, int32_t row, llama_token token) {
++        if (qwen4_pending) record_qwen4_guarded_sample_impl(sampler, row, token);
++    }
++    bool refill_qwen4_gpu_rows(const ggml_webgpu_qwen4_row_refill * rows, size_t count);
++    llama_qwen4_device_t1_status begin_qwen4_gpu_append(
++            llama_pos position, const llama_qwen4_cached_input * cached, uint64_t & ticket,
++            struct llama_qwen4_device_t1_receipt & receipt);
+ 
+     int encode(const llama_batch_ext & batch_inp);
+-    int decode(const llama_batch_ext & batch_inp);
++    int decode(const llama_batch_ext & batch_inp, llama_qwen4_pick exact_greedy = llama_qwen4_pick::ordinary,
++               const llama_qwen4_input_plan * qwen4_inputs = nullptr);
+ 
+     // compat version
+     int encode(const llama_batch & batch_inp);
+-    int decode(const llama_batch & batch_inp);
++    int decode(const llama_batch & batch_inp, llama_qwen4_pick exact_greedy = llama_qwen4_pick::ordinary,
++               const llama_qwen4_input_plan * qwen4_inputs = nullptr);
+ 
+     //
+     // state save/load
+@@ -286,7 +328,8 @@
+     llm_graph_result * get_gf_res_reserve() const;
+ 
+     // returns the result of ggml_backend_sched_graph_compute_async execution
+-    ggml_status graph_compute(ggml_cgraph * gf, bool batched, bool qwen4_t1 = false);
++    ggml_status graph_compute(ggml_cgraph * gf, bool batched, bool qwen4_t1 = false,
++                               ggml_backend_t following_producer = nullptr);
+ 
+     // reserve a graph with a dummy ubatch of the specified size
+     ggml_cgraph * graph_reserve(
+@@ -345,6 +388,56 @@
+ 
+     const llama_model & model;
+     const bool qwen4_t1_model_admitted;
++
++    struct qwen4_exact_output {
++        ggml_backend_t backend = nullptr;
++        const ggml_webgpu_qwen4_exact_v1 * api = nullptr;
++        ggml_webgpu_qwen4_exact_result * state = nullptr;
++        const ggml_webgpu_qwen4_device_storage_v1 * append_api = nullptr;
++        std::shared_ptr<ggml_webgpu_qwen4_device_storage> append_storage;
++        uint64_t generation = 0;
++        uint64_t terminal_generation = 0;
++        llama_token token = LLAMA_TOKEN_NULL;
++        std::array<ggml_webgpu_qwen4_compact_entry, GGML_WEBGPU_QWEN4_COMPACT_COUNT> compact{};
++        size_t compact_count = 0;
++        llama_token refresh_embedding = LLAMA_TOKEN_NULL;
++        bool lazy = false;
++        bool queued = false;
++        bool gpu_rows = false;
++        bool staged_compact = false;
++        uint8_t pair_rejections = 0;
++        uint8_t pair_cooldown = 0;
++
++        qwen4_exact_output() = default;
++        qwen4_exact_output(const qwen4_exact_output &) = delete;
++        qwen4_exact_output & operator=(const qwen4_exact_output &) = delete;
++        ~qwen4_exact_output() { reset(); }
++        void reset() {
++            append_storage.reset();
++            append_api = nullptr;
++            if (state) api->destroy(state);
++            state = nullptr;
++            backend = nullptr;
++            api = nullptr;
++            lazy = false;
++            queued = false;
++            gpu_rows = false;
++            staged_compact = false;
++            pair_rejections = 0;
++            pair_cooldown = 0;
++            token = LLAMA_TOKEN_NULL;
++            compact_count = 0;
++            terminal_generation = 0;
++            refresh_embedding = LLAMA_TOKEN_NULL;
++        }
++    } exact_output;
++
++    bool prepare_qwen4_exact_output(ggml_backend_t backend, uint32_t vocab);
++    void learn_qwen4_gpu_rows(llama_token token, const llm_graph_result & result);
++    bool select_qwen4_exact(ggml_backend_t backend, const ggml_tensor * logits, uint32_t vocab, llama_qwen4_pick policy);
++    void materialize_qwen4_logits();
++    void account_evaluation();
++    void qwen4_pair_rejected();
+ 
+     llama_cparams cparams;
+ 
+@@ -524,4 +617,17 @@
+     mutable int32_t n_eval   = 0; // number of eval calls
+ 
+     mutable int32_t n_reused = 0; // number of times the previous graph was reused
++
++    struct qwen4_pending_t1;
++    void record_qwen4_guarded_sample_impl(const llama_sampler * sampler, int32_t row, llama_token token);
++    bool discard_qwen4_t1();
++    bool materialize_qwen4_t1_logits();
++    std::unique_ptr<qwen4_pending_t1> qwen4_pending;
++    std::unique_ptr<class llama_qwen4_device_t1> qwen4_published_device_logits;
++    llama_token qwen4_published_device_token = LLAMA_TOKEN_NULL;
++    const ggml_cgraph * qwen4_published_graph = nullptr;
++    uint64_t qwen4_published_generation = 0;
++    uint64_t qwen4_device_epoch = 0;
++    bool qwen4_t1_reserved = false;
++    bool qwen4_device_blocked = false;
+ };
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -21,6 +21,7 @@
+ #include <cmath>
+ #include <algorithm>
+ #include <array>
++#include <cstdlib>
+ #include <cstring>
+ #include <numeric>
+ #include <random>
+@@ -1307,6 +1308,17 @@
+     }
+ }
+ 
++static int32_t qwen4_t1_recurrent_source(
++        const llama_model & model, const llama_memory_recurrent_context & memory) {
++    // In the isolated fixture the same reader is exercised using upstream COW
++    // before the staged attention and recurrent owners are connected.
++    if (model.arch != LLM_ARCH_QWEN4EXP ||
++        (!memory.has_staged_t1() && std::getenv("QWEN4_TEST_DIRECT_RECURRENT") == nullptr)) {
++        return -1;
++    }
++    return memory.get_t1_source_row();
++}
++
+ void llm_graph_input_mem_hybrid::set_input(const llama_ubatch * ubatch) {
+     mctx->get_attn()->set_input_k_idxs(inp_attn->self_k_idxs, ubatch);
+     mctx->get_attn()->set_input_v_idxs(inp_attn->self_v_idxs, ubatch);
+@@ -1316,7 +1328,8 @@
+ 
+     const int64_t n_rs = mctx->get_recr()->get_n_rs();
+ 
+-    if (inp_rs->s_copy) {
++    // A separate source view can make the unused gather indices allocator-free.
++    if (inp_rs->s_copy && inp_rs->s_copy->buffer) {
+         GGML_ASSERT(ggml_backend_buffer_is_host(inp_rs->s_copy->buffer));
+         int32_t * data = (int32_t *) inp_rs->s_copy->data;
+ 
+@@ -1348,6 +1361,7 @@
+     res &= inp_rs->head == mctx->get_recr()->get_head();
+     res &= inp_rs->rs_z == mctx->get_recr()->get_rs_z();
+     res &= inp_rs->rs_in_place == mctx->get_recr()->get_rs_in_place();
++    res &= inp_rs->t1_source_row == qwen4_t1_recurrent_source(*params.model, *mctx->get_recr());
+ 
+     return res;
+ }
+@@ -1627,6 +1641,9 @@
+ void llm_graph_result::reset() {
+     t_inp_tokens  = nullptr;
+     t_inp_embd    = nullptr;
++    t_qwen4_device_ple = nullptr;
++    qwen4_ple_keys.clear();
++    qwen4_ple_values = nullptr;
+     t_logits      = nullptr;
+     t_embd        = nullptr;
+     t_embd_pooled = nullptr;
+@@ -4412,6 +4429,14 @@
+     const bool from_cache = !gathered && !kv_state->get_rs_snapshots();
+     GGML_ASSERT(get_state_rows || !from_cache || s->type == GGML_TYPE_F32); // the states are read from the cache, the gather is F32
+ 
++    if (from_cache && !get_state_rows && inp->t1_source_row >= 0) {
++        GGML_ASSERT(n_seqs == 1 && s->type == GGML_TYPE_F32);
++        const auto offset = static_cast<size_t>(inp->t1_source_row) * s->nb[1];
++        auto * source = ggml_view_2d(ctx0, s, state_size, 1, s->nb[1], offset);
++        ggml_build_forward_expand(gf, source);
++        return source;
++    }
++
+     // a custom getter reads the states of the ubatch straight from the cache, so the gather skips the first
+     // state: it still holds the n_rs - n_seqs extra states and copies no state of a single sequence ubatch
+     ggml_tensor * state_copy = get_state_rows ? inp->s_copy_tail : from_cache ? inp->s_copy_rows : inp->s_copy;
+@@ -4527,6 +4552,7 @@
+     const auto * mctx_cur = static_cast<const llama_memory_hybrid_context *>(mctx);
+ 
+     auto inp_rs   = build_rs_inp_impl     (ctx0, ubatch, hparams, cparams, mctx_cur->get_recr());
++    inp_rs->t1_source_row = qwen4_t1_recurrent_source(model, *mctx_cur->get_recr());
+     auto inp_attn = build_attn_inp_kv_impl(ctx0, ubatch, hparams, cparams, mctx_cur->get_attn());
+ 
+     auto inp = std::make_unique<llm_graph_input_mem_hybrid>(cparams, std::move(inp_attn), std::move(inp_rs), mctx_cur);
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -354,6 +354,7 @@
+     // used in view offsets, need to match for valid graph reuse
+     uint32_t head;
+     int32_t rs_z;
++    int32_t t1_source_row = -1;
+ 
+     // the states are read from the cache, see llama_memory_recurrent_context::get_rs_in_place
+     bool rs_in_place;
+@@ -924,6 +925,9 @@
+     llm_graph_cb cb;
+ 
+     llm_graph_result * res;
++
++    ggml_backend_t qwen4_input_backend = nullptr;
++    bool qwen4_capture_rows = false;
+ 
+     // return true if the "other" params would result in a graph with the same topology as with the current params
+     //   having the same topology allows us to reuse the graph in some cases
+@@ -966,6 +970,10 @@
+             return false;
+         }
+ 
++        if (qwen4_input_backend != other.qwen4_input_backend || qwen4_capture_rows != other.qwen4_capture_rows) {
++            return false;
++        }
++
+         if (!samplers_equal(samplers, other.samplers)) {
+             return false;
+         }
+@@ -1061,6 +1069,9 @@
+     // important graph nodes
+     ggml_tensor * t_inp_tokens  = nullptr;
+     ggml_tensor * t_inp_embd    = nullptr; // [n_embd_inp, n_tokens]
++    ggml_tensor * t_qwen4_device_ple = nullptr;
++    std::vector<int32_t> qwen4_ple_keys;
++    const std::vector<float> * qwen4_ple_values = nullptr;
+     ggml_tensor * t_logits      = nullptr;
+     ggml_tensor * t_embd        = nullptr;
+     ggml_tensor * t_embd_pooled = nullptr;
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -1317,6 +1317,10 @@
+ }
+ 
+ uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo) const {
++    return get_n_kv(sinfo, false);
++}
++
++uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo, bool include_append) const {
+     uint32_t result = 0;
+ 
+     // pad the n_kv value so that the graph remains constant across batches and can be reused
+@@ -1326,10 +1330,27 @@
+     for (uint32_t s = 0; s < sinfo.n_stream(); ++s) {
+         const auto & cells = v_cells[sinfo.strm[s]];
+ 
+-        result = std::max(std::min(cells.size(), std::max(n_pad, GGML_PAD(cells.used_max_p1(), n_pad))), result);
++        const uint32_t populated = cells.used_max_p1() + (include_append ? 1u : 0u);
++        result = std::max(std::min(cells.size(), std::max(n_pad, GGML_PAD(populated, n_pad))), result);
+     }
+ 
+     return result;
++}
++
++bool llama_kv_cache::can_stage_append(const slot_info & sinfo, const llama_ubatch & ubatch) const {
++    if (other || n_stream != 1 || n_seq_max != 1 || n_swa != 0 || swa_type != LLAMA_SWA_TYPE_NONE ||
++        get_has_shift() || !sc_info.empty() || hparams.use_alibi ||
++        ubatch.n_tokens != 1 || ubatch.n_seqs_unq != 1 || ubatch.n_seq_id[0] != 1 || ubatch.seq_id[0][0] != 0 ||
++        !ubatch.token || ubatch.embd || ubatch.embd_state || ubatch.embd_row || ubatch.is_mixed() ||
++        ubatch.span || ubatch.attn_scope || sinfo.n_stream() != 1 || sinfo.size() != 1 ||
++        sinfo.s0 != 0 || sinfo.s1 != 0 || sinfo.strm[0] != 0) {
++        return false;
++    }
++    const auto & cells = v_cells[0];
++    const uint32_t slot = sinfo.head();
++    return slot < cells.size() && slot == cells.used_max_p1() && cells.is_empty(slot) &&
++           cells.seq_n_cells(0) == slot && ubatch.pos[0] >= 0 &&
++           int64_t(ubatch.pos[0]) == int64_t(cells.seq_pos_max(0)) + 1;
+ }
+ 
+ uint32_t llama_kv_cache::get_n_kv_slices(const llama_ubatch & ubatch) {
+@@ -3247,6 +3268,7 @@
+ 
+ bool llama_kv_cache_context::next() {
+     assert(status == LLAMA_MEMORY_STATUS_SUCCESS);
++    GGML_ASSERT(!append_staged);
+ 
+     if (++i_cur >= ubatches.size()) {
+         return false;
+@@ -3257,6 +3279,10 @@
+ 
+ bool llama_kv_cache_context::apply() {
+     assert(!llama_memory_status_is_fail(status));
++
++    if (append_staged) {
++        return can_stage_append();
++    }
+ 
+     // no ubatches -> this is a KV cache update
+     if (ubatches.empty()) {
+@@ -3272,6 +3298,42 @@
+     return true;
+ }
+ 
++bool llama_kv_cache_context::can_stage_append() const {
++    return status == LLAMA_MEMORY_STATUS_SUCCESS && i_cur == 0 && ubatches.size() == 1 && sinfos.size() == 1 &&
++           kv->can_stage_append(sinfos[0], ubatches[0]) && (!append_staged || kv->v_cells[0].can_publish_append(append_nodes));
++}
++
++bool llama_kv_cache_context::stage_append() {
++    if (append_staged || !can_stage_append()) {
++        return false;
++    }
++    auto & cells = kv->v_cells[0];
++    auto nodes = cells.reserve_append(sinfos[0].head(), ubatches[0].pos[0]);
++    if (!cells.can_publish_append(nodes)) {
++        return false;
++    }
++    append_nodes = std::move(nodes);
++    n_kv = kv->get_n_kv(sinfos[0], true);
++    // The sole sequence occupies the entire live prefix, without SWA or holes.
++    n_kv_rows = n_kv;
++    append_staged = true;
++    return true;
++}
++
++void llama_kv_cache_context::commit_append(llama_token token) noexcept {
++    GGML_ASSERT(append_staged && can_stage_append() && token >= 0);
++    llama_kv_cell_ext accepted;
++    const auto & batch = ubatches[0];
++    if (batch.is_pos_2d()) {
++        accepted.x = batch.pos[2];
++        accepted.y = batch.pos[1];
++    }
++    accepted.tok = token;
++    kv->v_cells[0].publish_append(std::move(append_nodes), accepted);
++    kv->v_heads[0] = sinfos[0].head() + 1;
++    append_staged = false;
++}
++
+ llama_memory_status llama_kv_cache_context::get_status() const {
+     return status;
+ }
+@@ -3352,6 +3414,23 @@
+ 
+ void llama_kv_cache_context::set_input_attn_mask(const llm_attn_mask & attn_mask, const llama_ubatch * ubatch, bool causal_attn) const {
+     kv->set_input_attn_mask(attn_mask, ubatch, causal_attn);
++    if (!append_staged) {
++        return;
++    }
++    const uint32_t slot = sinfos[0].head();
++    if (attn_mask.rows && attn_mask.rows->buffer) {
++        GGML_ASSERT(slot < attn_mask.rows->ne[0]);
++        static_cast<int32_t *>(attn_mask.rows->data)[slot] = slot;
++    }
++    if (auto * raw = attn_mask.raw; raw && raw->buffer) {
++        GGML_ASSERT(slot < raw->ne[0]);
++        if (raw->type == GGML_TYPE_F16) {
++            static_cast<ggml_fp16_t *>(raw->data)[slot] = llama_cast<ggml_fp16_t>(0.0f);
++        } else {
++            GGML_ASSERT(raw->type == GGML_TYPE_F32);
++            static_cast<float *>(raw->data)[slot] = 0.0f;
++        }
++    }
+ }
+ 
+ void llama_kv_cache_context::set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch * ubatch) const {
+diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
+--- a/src/llama-kv-cache.h
++++ b/src/llama-kv-cache.h
+@@ -274,6 +274,11 @@
+     void get_prev_tokens(const llama_ubatch & ubatch, uint32_t n, std::vector<llama_token> & res) const;
+ 
+ private:
++    friend class llama_kv_cache_context;
++
++    uint32_t get_n_kv(const slot_info & sinfo, bool include_append) const;
++    bool can_stage_append(const slot_info & sinfo, const llama_ubatch & ubatch) const;
++
+     const llama_model & model;
+     const llama_hparams & hparams;
+ 
+@@ -431,6 +436,12 @@
+ 
+     uint32_t get_n_kv() const;
+     uint32_t get_n_kv_rows() const;
++
++    // Exclusive, single-ubatch reservation. The backing cell remains empty
++    // until commit_append publishes its accepted token and position.
++    bool can_stage_append() const;
++    bool stage_append();
++    void commit_append(llama_token token) noexcept;
+ 
+     ggml_type type_k() const;
+     ggml_type type_v() const;
+@@ -510,4 +521,7 @@
+ 
+     // see llama_kv_cache::get_n_kv_rows
+     uint32_t n_kv_rows = 0;
++
++    llama_kv_cells::append_reservation append_nodes;
++    bool append_staged = false;
+ };
+diff --git a/src/llama-kv-cells.h b/src/llama-kv-cells.h
+--- a/src/llama-kv-cells.h
++++ b/src/llama-kv-cells.h
+@@ -11,6 +11,7 @@
+ #include <iterator>
+ #include <limits>
+ #include <set>
++#include <utility>
+ #include <vector>
+ 
+ #if defined(__GNUC__)
+@@ -76,6 +77,47 @@
+ class llama_kv_cells {
+ public:
+     using seq_set_t = std::bitset<LLAMA_MAX_SEQ>;
++
++    class append_reservation {
++        friend class llama_kv_cells;
++
++        std::set<uint32_t>::node_type used_node;
++        std::set<std::pair<llama_pos, uint32_t>>::node_type seq_node;
++    };
++
++    // This narrow reservation is for a clean, nonempty seq0 prefix. It
++    // prepares both nodes without publishing occupancy or sequence state.
++    append_reservation reserve_append(uint32_t slot, llama_pos position) const {
++        if (!can_append(slot, position)) {
++            return {};
++        }
++        std::set<uint32_t> new_used{slot};
++        std::set<std::pair<llama_pos, uint32_t>> new_seq{{position, slot}};
++        append_reservation reserved;
++        reserved.used_node = new_used.extract(new_used.begin());
++        reserved.seq_node = new_seq.extract(new_seq.begin());
++        return reserved;
++    }
++
++    bool can_publish_append(const append_reservation & reserved) const noexcept {
++        return !reserved.used_node.empty() && !reserved.seq_node.empty() &&
++               reserved.used_node.value() == reserved.seq_node.value().second &&
++               can_append(reserved.seq_node.value().second, reserved.seq_node.value().first);
++    }
++
++    // Both sets use std::allocator. Their preallocated nodes insert without
++    // allocating, and the only comparisons are of integer coordinates.
++    void publish_append(append_reservation && reserved, llama_kv_cell_ext accepted) noexcept {
++        GGML_ASSERT(can_publish_append(reserved));
++        const auto [position, slot] = reserved.seq_node.value();
++        used.insert(used.end(), std::move(reserved.used_node));
++        seq_pos[0].insert(seq_pos[0].end(), std::move(reserved.seq_node));
++        GGML_ASSERT(reserved.used_node.empty() && reserved.seq_node.empty());
++        pos[slot] = position;
++        ext[slot] = accepted;
++        seq[slot].set(0);
++        seq_bits[0][slot / 64] |= 1ull << (slot % 64);
++    }
+ 
+     void reset() {
+         for (uint32_t i = 0; i < pos.size(); ++i) {
+@@ -717,6 +759,12 @@
+     }
+ 
+ private:
++    bool can_append(uint32_t slot, llama_pos position) const noexcept {
++        return !has_shift && slot < size() && slot == used_max_p1() && pos[slot] == -1 &&
++               shift[slot] == 0 && seq[slot].none() && slot != 0 && seq_pos[0].size() == slot &&
++               seq_bits[0].size() > slot / 64 && int64_t(seq_pos[0].rbegin()->first) + 1 == position;
++    }
++
+     bool has_shift = false;
+ 
+     // set of indices of used cells (i.e. pos[i] != -1, allowed to not have any seq_id)
+diff --git a/src/llama-memory-hybrid-idx.cpp b/src/llama-memory-hybrid-idx.cpp
+--- a/src/llama-memory-hybrid-idx.cpp
++++ b/src/llama-memory-hybrid-idx.cpp
+@@ -118,6 +118,37 @@
+     return compact_pool_capacity() + compact_ubatch / get_kpool() + 1;
+ }
+ 
++std::unique_ptr<llama_memory_hybrid_idx_context> llama_memory_hybrid_idx::init_qwen4_kv_append(const llama_ubatch & ubatch) {
++    if (!has_compact_pool() || ubatch.n_tokens != 1 || ubatch.n_seqs != 1 || ubatch.n_seqs_unq != 1 ||
++        !ubatch.n_seq_id || ubatch.n_seq_id[0] != 1 || !ubatch.seq_id || !ubatch.seq_id[0] ||
++        ubatch.seq_id[0][0] != 0 || !ubatch.token || ubatch.token[0] < 0 || !ubatch.pos || ubatch.pos[0] <= 0 ||
++        ubatch.n_pos != 4 || !ubatch.output || !ubatch.output[0] ||
++        ubatch.is_mixed() || ubatch.embd || ubatch.embd_row || ubatch.embd_state || ubatch.span || ubatch.attn_scope) {
++        return nullptr;
++    }
++
++    // Each prepared graph owns its input ID and every position plane.
++    auto owned = llama_batch_allocr::make_token_ubatch(ubatch.n_pos, 1, 1);
++    owned.token[0] = ubatch.token[0];
++    std::copy_n(ubatch.pos, owned.n_pos, owned.pos);
++    owned.seq_id[0] = owned.seq_id_unq;
++    owned.n_seq_id[0] = 1;
++    owned.output[0] = 1;
++
++    // For one ubatch find_slot is sufficient. prepare temporarily writes cell metadata
++    // to permit finding non-overlapping slots for later ubatches.
++    auto slot = get_mem_attn()->find_slot(owned, false);
++    if (slot.empty()) {
++        return nullptr;
++    }
++    auto result = std::make_unique<llama_memory_hybrid_idx_context>(
++            this, llama_kv_cache::slot_info_vec_t{slot}, llama_kv_cache::slot_info_vec_t{slot},
++            std::vector<llama_ubatch>{owned});
++    result->qwen4_input_token = owned.token[0];
++    std::copy_n(owned.pos, result->qwen4_input_pos.size(), result->qwen4_input_pos.begin());
++    return result->stage_qwen4_kv_append() && result->stage_qwen4_recurrent() ? std::move(result) : nullptr;
++}
++
+ llama_memory_context_ptr llama_memory_hybrid_idx::init_batch(llama_batch_allocr & balloc, uint32_t n_ubatch, bool embd_all) {
+     // note: repeats llama_memory_hybrid::init_batch, as the indexer needs the attention slot infos that the base context hides
+     do {
+@@ -599,6 +630,9 @@
+ llama_memory_hybrid_idx_context::~llama_memory_hybrid_idx_context() = default;
+ 
+ bool llama_memory_hybrid_idx_context::next() {
++    if (qwen4_kv_staged) {
++        return false;
++    }
+     // Clear only after a successful ubatch.
+     if (i_cur == 0 && mem != nullptr) {
+         mem->mem_idx_stale_clear();
+@@ -614,6 +648,10 @@
+ }
+ 
+ bool llama_memory_hybrid_idx_context::apply() {
++    if (qwen4_input_token >= 0 && (!(qwen4_executing || qwen4_device_armed) || !can_commit_qwen4_kv_append() ||
++        !get_recr()->can_commit_t1())) {
++        return false;
++    }
+     bool res = llama_memory_hybrid_context::apply();
+ 
+     if (ctx_idx) {
+@@ -621,7 +659,7 @@
+     }
+ 
+     // Extend the pool layout with this ubatch's cells, then pick what it must re-pool.
+-    if (res && kpool_track()) {
++    if (res && kpool_track() && !qwen4_kv_staged) {
+         mem->kpool_layout_update();
+         if (!kpool_st) {
+             kpool_st = std::make_unique<kpool_state>();
+@@ -631,6 +669,122 @@
+     }
+ 
+     return res;
++}
++
++bool llama_memory_hybrid_idx_context::stage_qwen4_kv_append() {
++    auto * attn = get_attn_mut();
++    auto * idx = static_cast<llama_kv_cache_context *>(ctx_idx.get());
++    if (qwen4_kv_staged || !mem || !mem->has_compact_pool() || !mem->kpool_lay || !attn || !idx ||
++        !attn->can_stage_append() || !idx->can_stage_append() ||
++        mem->mem_idx_stale_get()[0] != llama_memory_hybrid_idx::POS_CLEAN) {
++        return false;
++    }
++
++    const uint32_t slot = sinfos_kpool[0].head();
++    auto & layout = *mem->kpool_lay;
++    auto & committed = layout.seqs[0];
++    const uint32_t pool = mem->get_kpool();
++    if (committed.cells.size() != slot || layout.n_pool_real != committed.pools.size() ||
++        committed.pools.size() != slot / pool || committed.cells.empty() ||
++        committed.j_next != committed.pools.size() * pool || committed.strm != 0 ||
++        int64_t(committed.cells.back().first) + 1 != get_ubatch().pos[0]) {
++        return false;
++    }
++
++    const bool complete = (slot + 1) % pool == 0;
++    if (committed.cells.size() == committed.cells.capacity()) {
++        committed.cells.reserve(std::max<size_t>(1, 2 * committed.cells.capacity()));
++    }
++    if (complete && committed.pools.size() == committed.pools.capacity()) {
++        committed.pools.reserve(std::max<size_t>(1, 2 * committed.pools.capacity()));
++    }
++    kpool_st = std::make_unique<kpool_state>();
++    kpool_st->n_new = complete ? 1 : 0;
++    kpool_st->n_pool_real = layout.n_pool_real + kpool_st->n_new;
++    kpool_st->n_pool_ub = kpool_st->n_pool_real;
++    if (!attn->stage_append() || !idx->stage_append()) {
++        return false;
++    }
++    GGML_ASSERT(attn->get_n_kv() == idx->get_n_kv());
++    i_kpool = i_cur;
++    qwen4_kv_staged = true;
++    return true;
++}
++
++bool llama_memory_hybrid_idx_context::can_commit_qwen4_kv_append() const {
++    if (!qwen4_kv_staged || !get_attn()->can_stage_append() || !get_idx()->can_stage_append() ||
++        mem->mem_idx_stale_get()[0] != llama_memory_hybrid_idx::POS_CLEAN) {
++        return false;
++    }
++    const auto & batch = get_ubatch();
++    if (batch.token[0] != qwen4_input_token || !std::equal(qwen4_input_pos.begin(), qwen4_input_pos.end(), batch.pos) ||
++        batch.seq_id[0][0] != 0 || batch.n_seq_id[0] != 1 || batch.seq_id_unq[0] != 0 || batch.output[0] != 1) {
++        return false;
++    }
++    const auto & layout = mem->kpool_layout_get();
++    const auto & committed = layout.seqs[0];
++    const auto slot = sinfos_kpool[0].head();
++    const auto pool = mem->get_kpool();
++    return committed.cells.size() == slot && committed.cells.capacity() > slot &&
++           committed.pools.size() == slot / pool && layout.n_pool_real == committed.pools.size() &&
++           committed.j_next == committed.pools.size() * pool &&
++           (kpool_st->n_new == 0 || committed.pools.size() < committed.pools.capacity());
++}
++
++bool llama_memory_hybrid_idx_context::stage_qwen4_recurrent() {
++    return can_commit_qwen4_kv_append() && get_recr_mut()->stage_t1();
++}
++
++bool llama_memory_hybrid_idx_context::arm_qwen4_device_append() noexcept {
++    if (qwen4_device_armed || qwen4_submitted || !can_commit_qwen4_kv_append() || !get_recr()->can_commit_t1()) {
++        return false;
++    }
++    qwen4_device_armed = true;
++    return true;
++}
++
++bool llama_memory_hybrid_idx_context::commit_qwen4_device_append(llama_token token) noexcept {
++    if (!qwen4_device_armed || qwen4_submitted || token < 0 ||
++        !can_commit_qwen4_kv_append() || !get_recr()->can_commit_t1()) {
++        return false;
++    }
++    auto & input = get_ubatch().token[0];
++    const auto placeholder = input;
++    input = qwen4_input_token = token;
++    qwen4_completed = true;
++    if (!commit_qwen4_append(token)) {
++        input = qwen4_input_token = placeholder;
++        qwen4_completed = false;
++        return false;
++    }
++    qwen4_device_armed = false;
++    return true;
++}
++
++bool llama_memory_hybrid_idx_context::commit_qwen4_append(llama_token token) noexcept {
++    auto * recurrent = get_recr_mut();
++    if (!qwen4_completed || token != qwen4_input_token || !can_commit_qwen4_kv_append() ||
++        !recurrent->can_commit_t1()) {
++        return false;
++    }
++    auto & layout = *mem->kpool_lay;
++    auto & committed = layout.seqs[0];
++    const auto slot = sinfos_kpool[0].head();
++    const auto pos = get_ubatch().pos[0];
++    // Both KV trees already own their append nodes and both vectors have
++    // capacity. None of these mutations needs to allocate.
++    get_attn_mut()->commit_append(token);
++    static_cast<llama_kv_cache_context *>(ctx_idx.get())->commit_append(token);
++    committed.cells.emplace_back(pos, slot);
++    if (kpool_st->n_new) {
++        committed.pools.push_back(static_cast<uint32_t>(committed.j_next));
++        committed.j_next += mem->get_kpool();
++        ++layout.n_pool_real;
++    }
++    qwen4_kv_staged = false;
++    i_kpool = SIZE_MAX;
++    GGML_ASSERT(recurrent->commit_t1());
++    return true;
+ }
+ 
+ bool llama_memory_hybrid_idx_context::kpool_track() const {
+@@ -840,9 +994,22 @@
+     const uint32_t n_new_g  = st.n_new_g;
+ 
+     const bool by_order = mem->get_kpool_by_order();
++    const bool staged = qwen4_kv_staged;
++    const std::pair<llama_pos, uint32_t> candidate = staged ?
++        std::make_pair(get_ubatch().pos[0], sinfos_kpool[0].head()) : std::pair<llama_pos, uint32_t>{};
++    const auto pool_count = [&](llama_seq_id s) {
++        return lay.seqs[s].pools.size() + (staged && s == 0 ? st.n_new : 0u);
++    };
++    const auto cell_at = [&](llama_seq_id s, size_t i) -> const std::pair<llama_pos, uint32_t> & {
++        const auto & cells = lay.seqs[s].cells;
++        if (staged && s == 0 && i == cells.size()) {
++            return candidate;
++        }
++        return cells[i];
++    };
+ 
+     GGML_ASSERT(n_pool == kpool_pad(st.n_pool_ub));
+-    GGML_ASSERT(st.is_new.size() == st.n_pool_real);
++    GGML_ASSERT(staged || st.is_new.size() == st.n_pool_real);
+     GGML_ASSERT(pool_mask->ne[0] == (int64_t) n_pool && pool_mask->ne[1] == (int64_t) n_tokens);
+     GGML_ASSERT(tail_idxs->ne[0] == (int64_t) kpool - 1 && tail_idxs->ne[1] == (int64_t) n_tokens);
+     GGML_ASSERT(pool_idxs->ne[0] == (int64_t) kpool && pool_idxs->ne[1] == (int64_t) n_pool);
+@@ -873,7 +1040,9 @@
+ 
+     // a cell of this ubatch, written before any read, so the padded pools read a finite K row
+     int64_t dummy_cell = 0;
+-    {
++    if (staged) {
++        dummy_cell = candidate.second;
++    } else {
+         const llama_seq_id s = ubatch->seq_id[0][0];
+         const auto & sq = lay.seqs[s];
+         auto it = std::lower_bound(sq.cells.begin(), sq.cells.end(), std::make_pair(ubatch->pos[0], 0u));
+@@ -883,7 +1052,9 @@
+ 
+     // in order mode a token sees the pools and the tail up to its own rank in the sequence, which its cell pins down
+     std::vector<int64_t> rank;
+-    if (by_order) {
++    if (staged) {
++        rank.push_back(lay.seqs[0].cells.size());
++    } else if (by_order) {
+         const auto &   sinfo = sinfos_kpool[i_cur];
+         const uint32_t n_tps = (uint32_t) sinfo.size();
+ 
+@@ -938,11 +1109,12 @@
+         const auto & sq = lay.seqs[s];
+         seq_pool_start[s] = (uint32_t) pool_end.size();
+ 
+-        for (size_t pi = 0; pi < sq.pools.size(); ++pi, ++ip_all) {
+-            const uint32_t j = sq.pools[pi];
++        for (size_t pi = 0; pi < pool_count(s); ++pi, ++ip_all) {
++            const bool candidate_pool = staged && pi == sq.pools.size();
++            const uint32_t j = candidate_pool ? (uint32_t) (sq.cells.size() + 1 - kpool) : sq.pools[pi];
+ 
+             // The pooled key lives in the last member's row.
+-            const uint32_t rep = sq.cells[j + kpool - 1].second;
++            const uint32_t rep = cell_at(s, j + kpool - 1).second;
+             const int64_t rep_row = compact ? ip_all : gcell(sq, rep);
+             if (compact && gcell(sq, rep) == dummy_cell) {
+                 dummy_row = rep_row;
+@@ -951,10 +1123,10 @@
+                 is_rep[gcell(sq, rep)] = 1;
+             }
+ 
+-            if (st.is_new[ip_all] == st.generation) {
++            if (staged ? candidate_pool : st.is_new[ip_all] == st.generation) {
+                 GGML_ASSERT(i_new < n_new);
+                 for (uint32_t k = 0; k < kpool; ++k) {
+-                    nidx[(size_t) i_new*kpool + k] = (int32_t) gcell(sq, sq.cells[j + k].second);
++                    nidx[(size_t) i_new*kpool + k] = (int32_t) gcell(sq, cell_at(s, j + k).second);
+                 }
+                 nrep[i_new] = rep_row;
+                 if (npos != nullptr) {
+@@ -978,10 +1150,10 @@
+ 
+             pcell[ip] = (int32_t) rep_row;
+             for (uint32_t k = 0; k < kpool; ++k) {
+-                pidx[(size_t) ip*kpool + k] = (int32_t) sq.cells[j + k].second;
+-            }
+-
+-            pool_end.push_back(sq.cells[j + kpool - 1].first);
++                pidx[(size_t) ip*kpool + k] = (int32_t) cell_at(s, j + k).second;
++            }
++
++            pool_end.push_back(cell_at(s, j + kpool - 1).first);
+         }
+     }
+     GGML_ASSERT(i_new == n_new);
+@@ -1032,7 +1204,7 @@
+             std::fill(row, row + n_pool, drop);
+ 
+             const uint32_t p0 = seq_pool_start[s];
+-            const uint32_t p1 = p0 + (uint32_t) lay.seqs[s].pools.size();
++            const uint32_t p1 = p0 + (uint32_t) pool_count(s);
+             const uint32_t nv = by_order ? std::min(p1 - p0, (uint32_t) ((rank[i] + 1)/kpool)) :
+                 (uint32_t) (std::upper_bound(pool_end.begin() + p0, pool_end.begin() + p1, p) - (pool_end.begin() + p0));
+             std::fill(row + p0, row + p0 + nv, keep);
+@@ -1066,7 +1238,7 @@
+             int32_t cell = sentinel;
+             bool    real = false;
+             if (k < n_tail && by_order) {
+-                const uint32_t c = sq.cells[rank[i] - k].second;
++                const uint32_t c = cell_at(s, rank[i] - k).second;
+                 cell = (int32_t) c;
+                 real = true;
+             } else if (k < n_tail) {
+diff --git a/src/llama-memory-hybrid-idx.h b/src/llama-memory-hybrid-idx.h
+--- a/src/llama-memory-hybrid-idx.h
++++ b/src/llama-memory-hybrid-idx.h
+@@ -81,6 +81,7 @@
+     llama_kv_cache * get_mem_idx() const;   // nullptr when the model carries no indexer
+     bool has_compact_pool() const { return compact_ubatch != 0; }
+     bool accepts_compact_batch(const llama_batch_allocr & batch) const;
++    std::unique_ptr<class llama_memory_hybrid_idx_context> init_qwen4_kv_append(const llama_ubatch & ubatch);
+     ggml_tensor * get_compact_pool(int32_t il) const;
+     uint32_t compact_pool_capacity() const;
+     uint32_t compact_zero_row() const;
+@@ -116,6 +117,8 @@
+     void mem_idx_stale_clear() { mem_idx_stale.fill(POS_CLEAN); }
+ 
+ private:
++    friend class llama_memory_hybrid_idx_context;
++
+     // forget seq_id (all of it if seq_id < 0) in every cache at once, so a failed restore cannot leave the caches out of step
+     // seq_id < 0 drops the whole context, as the caches themselves do on a failed restore
+     void state_drop(llama_seq_id seq_id);
+@@ -195,6 +198,11 @@
+ 
+     // nullptr with no indexer
+     const llama_kv_cache_context * get_idx() const;
++
++    // The owning llama_context records completion for this staged input.
++    // The caller keeps the memory exclusive until commit or abandonment.
++    bool can_commit_qwen4_kv_append() const;
++    bool commit_qwen4_append(llama_token token) noexcept;
+ 
+     // streams in the current slot info, the `ns` of get_k/get_v; 1 if unified
+     uint32_t get_n_stream() const;
+@@ -211,6 +219,20 @@
+                          const llama_ubatch * ubatch, ggml_tensor * new_pool_pos = nullptr) const;
+ 
+ private:
++    friend class llama_context;
++    friend class llama_memory_hybrid_idx;
++
++    bool stage_qwen4_kv_append();
++    bool stage_qwen4_recurrent();
++    bool arm_qwen4_device_append() noexcept;
++    bool commit_qwen4_device_append(llama_token token) noexcept;
++    llama_token qwen4_input_token = -1;
++    std::array<llama_pos, 4> qwen4_input_pos{};
++    bool qwen4_submitted = false;
++    bool qwen4_executing = false;
++    bool qwen4_completed = false;
++    bool qwen4_device_armed = false;
++
+     llama_memory_hybrid_idx * mem = nullptr;
+ 
+     // streams per ubatch, read from the slot infos before ctx_idx takes them
+@@ -239,6 +261,8 @@
+     // The ubatch kpool_st was built for, guards against reads before apply.
+     size_t i_kpool = SIZE_MAX;
+ 
++    bool qwen4_kv_staged = false;
++
+     // Whether this context tracks k-pool states.
+     bool kpool_track() const;
+ 
+diff --git a/src/llama-memory-hybrid.cpp b/src/llama-memory-hybrid.cpp
+--- a/src/llama-memory-hybrid.cpp
++++ b/src/llama-memory-hybrid.cpp
+@@ -281,6 +281,14 @@
+     return static_cast<const llama_kv_cache_context *>(ctx_attn.get());
+ }
+ 
++llama_kv_cache_context * llama_memory_hybrid_context::get_attn_mut() {
++    return static_cast<llama_kv_cache_context *>(ctx_attn.get());
++}
++
++llama_memory_recurrent_context * llama_memory_hybrid_context::get_recr_mut() {
++    return static_cast<llama_memory_recurrent_context *>(ctx_recr.get());
++}
++
+ const llama_memory_recurrent_context * llama_memory_hybrid_context::get_recr() const {
+     return static_cast<const llama_memory_recurrent_context *>(ctx_recr.get());
+ }
+diff --git a/src/llama-memory-hybrid.h b/src/llama-memory-hybrid.h
+--- a/src/llama-memory-hybrid.h
++++ b/src/llama-memory-hybrid.h
+@@ -128,6 +128,10 @@
+     const llama_kv_cache_context * get_attn() const;
+     const llama_memory_recurrent_context * get_recr() const;
+ 
++protected:
++    llama_kv_cache_context * get_attn_mut();
++    llama_memory_recurrent_context * get_recr_mut();
++
+ private:
+     // the index of the next ubatch to process
+     size_t i_next = 0;
+diff --git a/src/llama-memory-recurrent.cpp b/src/llama-memory-recurrent.cpp
+--- a/src/llama-memory-recurrent.cpp
++++ b/src/llama-memory-recurrent.cpp
+@@ -177,6 +177,7 @@
+ }
+ 
+ void llama_memory_recurrent::clear(bool data) {
++    ++state_generation;
+     for (int32_t i = 0; i < (int32_t) size; ++i) {
+         cells[i].pos = -1;
+         cells[i].seq_id.clear();
+@@ -200,6 +201,7 @@
+ }
+ 
+ bool llama_memory_recurrent::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
++    ++state_generation;
+     uint32_t new_head = size;
+ 
+     if (p0 < 0) {
+@@ -303,6 +305,7 @@
+ }
+ 
+ void llama_memory_recurrent::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) {
++    ++state_generation;
+     if (seq_id_src == seq_id_dst) {
+         return;
+     }
+@@ -340,6 +343,7 @@
+ }
+ 
+ void llama_memory_recurrent::seq_keep(llama_seq_id seq_id) {
++    ++state_generation;
+     uint32_t new_head = size;
+ 
+     for (uint32_t i = 0; i < size; ++i) {
+@@ -372,6 +376,7 @@
+ }
+ 
+ void llama_memory_recurrent::seq_add(llama_seq_id seq_id, llama_pos p0, llama_pos p1, llama_pos shift) {
++    ++state_generation;
+     if (shift == 0) {
+         return;
+     }
+@@ -402,6 +407,7 @@
+ }
+ 
+ void llama_memory_recurrent::seq_div(llama_seq_id seq_id, llama_pos p0, llama_pos p1, int d) {
++    ++state_generation;
+     if (d == 1) {
+         return;
+     }
+@@ -555,6 +561,7 @@
+ }
+ 
+ bool llama_memory_recurrent::find_slot(const llama_ubatch & ubatch) {
++    ++state_generation;
+     const uint32_t n_seq_tokens = ubatch.n_seq_tokens;
+     const uint32_t n_seqs       = ubatch.n_seqs;
+ 
+@@ -925,6 +932,7 @@
+ }
+ 
+ void llama_memory_recurrent::state_read(llama_io_read_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) {
++    ++state_generation;
+     GGML_UNUSED(flags);
+ 
+     uint32_t cell_count;
+@@ -1411,7 +1419,12 @@
+         llama_memory_recurrent * mem,
+         std::vector<llama_ubatch> ubatches) : status(LLAMA_MEMORY_STATUS_SUCCESS), mem(mem), ubatches(std::move(ubatches)) {}
+ 
+-llama_memory_recurrent_context::~llama_memory_recurrent_context() = default;
++llama_memory_recurrent_context::~llama_memory_recurrent_context() {
++    if (pending) {
++        GGML_ASSERT(mem->staged_owner == this);
++        mem->staged_owner = nullptr;
++    }
++}
+ 
+ bool llama_memory_recurrent_context::next() {
+     assert(status == LLAMA_MEMORY_STATUS_SUCCESS);
+@@ -1425,6 +1438,9 @@
+ 
+ bool llama_memory_recurrent_context::apply() {
+     assert(!llama_memory_status_is_fail(status));
++    if (pending) {
++        return can_commit_t1();
++    }
+ 
+     // no ubatches -> this is an update
+     if (ubatches.empty()) {
+@@ -1450,20 +1466,29 @@
+ }
+ 
+ uint32_t llama_memory_recurrent_context::get_n_rs() const {
++    if (pending) {
++        return 1;
++    }
+     return is_full ? mem->size : mem->n;
+ }
+ 
+ uint32_t llama_memory_recurrent_context::get_head() const {
++    if (pending) {
++        return pending->destination;
++    }
+     return is_full ? 0 : mem->head;
+ }
+ 
+ int32_t llama_memory_recurrent_context::get_rs_z() const {
++    if (pending) {
++        return -1;
++    }
+     return is_full ? 0 : mem->rs_z;
+ }
+ 
+ bool llama_memory_recurrent_context::get_rs_in_place() const {
+     // rollback snapshots, zeroed states and extra states go through the gather
+-    if (is_full || get_rs_snapshots() || mem->rs_z >= 0 || mem->n != get_ubatch().n_seqs) {
++    if (pending || is_full || get_rs_snapshots() || mem->rs_z >= 0 || mem->n != get_ubatch().n_seqs) {
+         return false;
+     }
+ 
+@@ -1477,6 +1502,92 @@
+     return true;
+ }
+ 
++int32_t llama_memory_recurrent_context::get_t1_source_row() const {
++    if (pending) {
++        return pending->source;
++    }
++    if (is_full || mem->n_rs_seq != 0 || mem->n != 1 || get_ubatch().n_tokens != 1) {
++        return -1;
++    }
++    const auto source = mem->cells[mem->head].src0;
++    if (source < 0 || static_cast<uint32_t>(source) >= mem->size ||
++        source == static_cast<int32_t>(mem->head) || source == mem->rs_z) {
++        return -1;
++    }
++    const auto & cell = mem->cells[source];
++    return !cell.is_empty() && cell.src == source ? source : -1;
++}
++
++bool llama_memory_recurrent_context::stage_t1() {
++    if (status != LLAMA_MEMORY_STATUS_SUCCESS || is_full || ubatches.size() != 1 || mem->staged_owner ||
++        mem->n_rs_seq != 0 || mem->used != 1 || mem->size < 2) {
++        return false;
++    }
++    const auto & ubatch = get_ubatch();
++    if (ubatch.n_tokens != 1 || ubatch.n_seqs != 1 || ubatch.n_seq_id[0] != 1 || ubatch.n_pos == 0 ||
++        !ubatch.token || ubatch.is_mixed()) {
++        return false;
++    }
++    const auto sequence = ubatch.seq_id[0][0];
++    if (sequence < 0 || static_cast<size_t>(sequence) >= mem->rs_idx.size()) {
++        return false;
++    }
++    const auto source = mem->cells[sequence].tail;
++    if (source < 0 || static_cast<uint32_t>(source) >= mem->size) {
++        return false;
++    }
++    const auto & cell = mem->cells[source];
++    const auto position = ubatch.pos[0];
++    if (cell.src != source || cell.seq_id.size() != 1 || !cell.has_seq_id(sequence) ||
++        position <= 0 || cell.pos != position - 1) {
++        return false;
++    }
++    for (uint32_t destination = 0; destination < mem->size; ++destination) {
++        const auto & candidate = mem->cells[destination];
++        if (candidate.is_empty() && candidate.src < 0) {
++            pending = staged_t1{sequence, position, source, static_cast<int32_t>(destination), mem->state_generation};
++            mem->staged_owner = this;
++            return true;
++        }
++    }
++    return false;
++}
++
++bool llama_memory_recurrent_context::can_commit_t1() const {
++    if (!pending || mem->staged_owner != this || mem->state_generation != pending->generation || mem->used != 1) {
++        return false;
++    }
++    const auto & plan = *pending;
++    const auto & source = mem->cells[plan.source];
++    const auto & destination = mem->cells[plan.destination];
++    return mem->cells[plan.sequence].tail == plan.source && source.src == plan.source &&
++           source.pos == plan.position - 1 && source.seq_id.size() == 1 && source.has_seq_id(plan.sequence) &&
++           destination.is_empty() && destination.src < 0;
++}
++
++bool llama_memory_recurrent_context::commit_t1() noexcept {
++    if (!can_commit_t1()) {
++        return false;
++    }
++    const auto plan = *pending;
++    auto & source = mem->cells[plan.source];
++    auto & destination = mem->cells[plan.destination];
++    destination.seq_id.swap(source.seq_id);
++    destination.pos = plan.position;
++    destination.src = destination.src0 = plan.destination;
++    destination.rs_max = destination.rs_pend = destination.rs_rep = 0;
++    source.pos = source.src = source.src0 = -1;
++    source.rs_max = source.rs_pend = source.rs_rep = 0;
++    mem->cells[plan.sequence].tail = plan.destination;
++    mem->head = plan.destination;
++    mem->n = 1;
++    mem->rs_z = -1;
++    ++mem->state_generation;
++    mem->staged_owner = nullptr;
++    pending.reset();
++    return true;
++}
++
+ uint32_t llama_memory_recurrent_context::get_size() const {
+     return mem->size;
+ }
+@@ -1519,6 +1630,10 @@
+ }
+ 
+ int32_t llama_memory_recurrent_context::s_copy(int i) const {
++    if (pending) {
++        GGML_ASSERT(i == 0);
++        return pending->source;
++    }
+     const uint32_t cell_idx = i + mem->head;
+     const int32_t  src0     = mem->cells[cell_idx].src0;
+ 
+diff --git a/src/llama-memory-recurrent.h b/src/llama-memory-recurrent.h
+--- a/src/llama-memory-recurrent.h
++++ b/src/llama-memory-recurrent.h
+@@ -5,12 +5,15 @@
+ #include "llama-memory.h"
+ 
+ #include <map>
++#include <optional>
+ #include <set>
+ #include <vector>
+ 
+ //
+ // llama_memory_recurrent
+ //
++
++class llama_memory_recurrent_context;
+ 
+ // TODO: extract the cache state used for graph computation into llama_memory_recurrent_context_i
+ //       see the implementation of llama_kv_cache_context_i for an example how to do it
+@@ -132,6 +135,11 @@
+     std::vector<ggml_tensor *> spgb_l;
+ 
+ private:
++    friend class llama_memory_recurrent_context;
++
++    uint64_t state_generation = 0;
++    const llama_memory_recurrent_context * staged_owner = nullptr;
++
+     //const llama_model & model;
+     const llama_hparams & hparams;
+ 
+@@ -173,6 +181,8 @@
+             std::vector<llama_ubatch> ubatches);
+ 
+     virtual ~llama_memory_recurrent_context();
++    llama_memory_recurrent_context(const llama_memory_recurrent_context &) = delete;
++    llama_memory_recurrent_context & operator=(const llama_memory_recurrent_context &) = delete;
+ 
+     //
+     // llama_memory_context_i
+@@ -193,6 +203,14 @@
+     int32_t  get_rs_z() const;
+     uint32_t get_size() const;
+     bool     get_rs_in_place() const; // every state of the ubatch is read from its own cell
++    int32_t  get_t1_source_row() const;
++    bool     has_staged_t1() const { return pending.has_value(); }
++
++    // The caller owns the context exclusively until commit or abandonment.
++    // A discarded destination must stay unused until queued work has retired.
++    bool stage_t1();
++    bool can_commit_t1() const;
++    bool commit_t1() noexcept;
+ 
+     ggml_tensor * get_r_l(int32_t il) const;
+     ggml_tensor * get_s_l(int32_t il) const;
+@@ -212,6 +230,16 @@
+ 
+     llama_memory_recurrent * mem;
+ 
++    struct staged_t1 {
++        llama_seq_id sequence;
++        llama_pos position;
++        int32_t source;
++        int32_t destination;
++        uint64_t generation;
++    };
++
++    std::optional<staged_t1> pending;
++
+     size_t i_next = 0;
+ 
+     std::vector<llama_ubatch> ubatches;
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2040,7 +2040,12 @@
+         }
+     }
+ 
++#ifdef LCB_PRIVATE_PENDING_T1_NO_MODEL_PREFETCH
++    // Keep the local real-GGUF CPU probe demand-paged.
++    ml.init_mappings(false, use_mlock ? &pimpl->mlock_mmaps : nullptr);
++#else
+     ml.init_mappings(true, use_mlock ? &pimpl->mlock_mmaps : nullptr);
++#endif
+     pimpl->mappings.reserve(ml.mappings.size());
+ 
+     // create the backend buffers
+@@ -3070,7 +3075,8 @@
+     return layers[il].rope_short;
+ }
+ 
+-llama_memory_i * llama_model::create_memory(const llama_memory_params & params, const llama_cparams & cparams) const {
++llama_memory_i * llama_model::create_memory(const llama_memory_params & params, const llama_cparams & cparams,
++                                           bool reserve_qwen4_t1) const {
+     llama_memory_i * res;
+ 
+     // the non-causal LFM2 and LFM3 decision graphs read the whole prompt in one batch, nothing is kept
+@@ -3545,6 +3551,7 @@
+                             params.type_k == GGML_TYPE_F16 && filter_idx && hparams.indexer_kpool_by_order &&
+                             hparams.indexer_kpool == 4 && hparams.indexer_kpool_row == 2 &&
+                             hparams.indexer_head_size == 128;
++                        const bool reserve_recurrent = compact_qsa && cparams.n_rs_seq == 0 && reserve_qwen4_t1;
+                         // sparse attention over a per-token indexer cache, in its own memory type
+                         res = new llama_memory_hybrid_idx(
+                             /* model             */ *this,
+@@ -3557,7 +3564,7 @@
+                             /* attn_swa_type     */ hparams.swa_type,
+                             /* recurrent_type_k  */ GGML_TYPE_F32,
+                             /* recurrent_type_v  */ GGML_TYPE_F32,
+-                            /* recurrent_kv_size */ std::max((uint32_t) 1, cparams.n_seq_max),
++                            /* recurrent_kv_size */ std::max(reserve_recurrent ? 2u : 1u, cparams.n_seq_max),
+                             /* n_seq_max         */ cparams.n_seq_max,
+                             /* n_rs_seq          */ cparams.n_rs_seq,
+                             /* rs_replay         */ cparams.rs_replay,
+diff --git a/src/llama-model.h b/src/llama-model.h
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -1063,7 +1063,8 @@
+ 
+     ggml_tensor * get_rope_factors(const llama_cparams & cparams, int il) const;
+ 
+-    llama_memory_i * create_memory(const llama_memory_params & params, const llama_cparams & cparams) const;
++    llama_memory_i * create_memory(const llama_memory_params & params, const llama_cparams & cparams,
++                                   bool reserve_qwen4_t1 = false) const;
+ 
+     // graph size budget: max graph nodes per model tensor
+     virtual uint32_t graph_nodes_per_tensor() const { return 8; }
+diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -903,8 +903,17 @@
+ static llama_token llama_sampler_try_grammar_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab);
+ 
+ llama_token llama_sampler_sample(struct llama_sampler * smpl, struct llama_context * ctx, int32_t idx) {
+-    // Settle all backends and evaluation metrics once before reading host outputs.
+-    ctx->synchronize();
++    const llama_token exact = ctx->qwen4_exact_token_ith(idx);
++    const bool use_greedy = exact != LLAMA_TOKEN_NULL && llama_sampler_is_plain_host_greedy(smpl);
++    const bool use_compact = ctx->qwen4_has_compact_output() && llama_sampler_can_use_qwen4_compact(smpl);
++    if (!(use_greedy || use_compact) || !ctx->settle_qwen4_sample_output(idx)) {
++        ctx->synchronize();
++    }
++    if (use_greedy) {
++        llama_sampler_accept(smpl, exact);
++        ctx->record_qwen4_guarded_sample(smpl, idx, exact);
++        return exact;
++    }
+ 
+     const llama_token   sampled_token  = ctx->get_sampled_token_ith     (idx);
+     const float *       sampled_probs  = ctx->get_sampled_probs_ith     (idx);
+@@ -935,6 +944,7 @@
+     }
+ 
+     auto & cur = *cur_ptr;
++    bool already_sorted = false;
+ 
+     if (sampled_probs) {
+         const uint32_t sampled_probs_count = ctx->get_sampled_probs_count(idx);
+@@ -948,6 +958,8 @@
+         for (llama_token i = 0; i < (int)sampled_logits_count; i++) {
+             cur[i] = llama_token_data{sampled_ids[i], sampled_logits[i], 0.0f};
+         }
++    } else if (use_compact && ctx->qwen4_compact_candidates_ith(idx, cur)) {
++        already_sorted = true;
+     } else {
+         const auto * logits = ctx->get_logits_ith(idx);
+         GGML_ASSERT(logits != nullptr);
+@@ -957,6 +969,7 @@
+         }
+         if (greedy_token != LLAMA_TOKEN_NULL) {
+             llama_sampler_accept(smpl, greedy_token);
++            ctx->record_qwen4_guarded_sample(smpl, idx, greedy_token);
+             return greedy_token;
+         }
+         cur.resize(n_vocab);
+@@ -969,7 +982,7 @@
+         /* .data       = */ cur.data(),
+         /* .size       = */ cur.size(),
+         /* .selected   = */ -1,
+-        /* .sorted     = */ false,
++        /* .sorted     = */ already_sorted,
+     };
+ 
+     llama_sampler_apply(smpl, &cur_p);
+@@ -979,6 +992,7 @@
+     auto token = cur_p.data[cur_p.selected].id;
+ 
+     llama_sampler_accept(smpl, token);
++    ctx->record_qwen4_guarded_sample(smpl, idx, token);
+ 
+     return token;
+ }
+@@ -1130,6 +1144,16 @@
+     /* .backend_reset     = */ nullptr,
+     /* .copy_state        = */ llama_sampler_backend_copy_state<llama_sampler_greedy>,
+ };
++
++bool llama_sampler_is_plain_host_greedy(const llama_sampler * sampler) {
++    if (!sampler) return false;
++    if (sampler->iface == &llama_sampler_greedy_i) return true;
++    if (sampler->iface != &llama_sampler_chain_i) return false;
++    const auto * chain = static_cast<const llama_sampler_chain *>(sampler->ctx);
++    if (chain->samplers.size() != 1) return false;
++    const auto & entry = chain->samplers.front();
++    return entry.ptr->iface == &llama_sampler_greedy_i && !(chain->is_init && entry.is_backend);
++}
+ 
+ static llama_token llama_sampler_greedy_raw(const float * logits, size_t n_vocab) {
+     size_t i = 1;
+@@ -2849,6 +2873,50 @@
+     /* .backend_reset     = */ nullptr,
+     /* .copy_state        = */ nullptr,
+ };
++
++bool llama_sampler_can_use_qwen4_compact(const llama_sampler * sampler) {
++    if (!sampler || sampler->iface != &llama_sampler_chain_i) {
++        return false;
++    }
++    auto * chain = static_cast<const llama_sampler_chain *>(sampler->ctx);
++    if (chain->is_init) {
++        return false;
++    }
++
++    // Chat may retain an outer chain when grammar is detached or is still
++    // awaiting a lazy trigger. In both cases apply/accept use the original root.
++    if (chain->samplers.size() == 1 || chain->samplers.size() == 2) {
++        if (chain->samplers.size() == 2) {
++            const auto * grammar = chain->samplers.front().ptr;
++            if (grammar->iface != &llama_sampler_grammar_i) {
++                return false;
++            }
++            const auto * ctx = static_cast<const llama_sampler_grammar *>(grammar->ctx);
++            if (ctx->grammar && !ctx->grammar->awaiting_trigger) {
++                return false;
++            }
++        }
++        const auto * inner = chain->samplers.back().ptr;
++        if (inner->iface != &llama_sampler_chain_i) {
++            return false;
++        }
++        chain = static_cast<const llama_sampler_chain *>(inner->ctx);
++    }
++
++    if (chain->is_init || chain->samplers.size() != 4) {
++        return false;
++    }
++    const auto * top_k = chain->samplers[0].ptr;
++    const auto * top_p = chain->samplers[1].ptr;
++    const auto * temp = chain->samplers[2].ptr;
++    const auto * dist = chain->samplers[3].ptr;
++    return top_k->iface == &llama_sampler_top_k_i &&
++           static_cast<const llama_sampler_top_k *>(top_k->ctx)->k == GGML_WEBGPU_QWEN4_COMPACT_COUNT &&
++           (top_p->iface == &llama_sampler_top_p_i || top_p->iface == &llama_sampler_empty_i) &&
++           (temp->iface == &llama_sampler_temp_i || temp->iface == &llama_sampler_empty_i) &&
++           dist->iface == &llama_sampler_dist_i &&
++           !static_cast<const llama_sampler_dist *>(dist->ctx)->backend_transactional;
++}
+ 
+ static llama_token llama_sampler_try_grammar_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab) {
+     if (smpl->iface != &llama_sampler_chain_i) {
+diff --git a/src/llama-sampler.h b/src/llama-sampler.h
+--- a/src/llama-sampler.h
++++ b/src/llama-sampler.h
+@@ -37,6 +37,8 @@
+ 
+ uint32_t llama_sampler_backend_n_nodes(const llama_sampler * sampler);
+ void llama_sampler_backend_begin(llama_sampler * sampler);
++bool llama_sampler_is_plain_host_greedy(const llama_sampler * sampler);
++bool llama_sampler_can_use_qwen4_compact(const llama_sampler * sampler);
+ 
+ struct llama_sampler * llama_sampler_init_dry_testing(
+         float   dry_multiplier,
+diff --git a/src/models/file-backed-rows.h b/src/models/file-backed-rows.h
+--- a/src/models/file-backed-rows.h
++++ b/src/models/file-backed-rows.h
+@@ -77,6 +77,13 @@
+     int64_t columns() const {
+         return columns_;
+     }
++    int64_t rows() const {
++        return rows_;
++    }
++    bool source_valid() const {
++        struct stat status;
++        return fstat(fd_, &status) == 0 && status.st_size >= 0 && uint64_t(status.st_size) == file_bytes_;
++    }
+ 
+     size_t elements(size_t count) const {
+         if (count > max_gather_rows || count > max_staging_bytes / sizeof(float) / size_t(columns_)) {
+@@ -111,8 +118,7 @@
+             // This is a metadata-only lookup on the browser's immutable mounts,
+             // not another source read. As with resident weights, same-size file
+             // mutation is outside the model's immutable-source contract.
+-            struct stat status;
+-            if (fstat(fd_, &status) != 0 || status.st_size < 0 || uint64_t(status.st_size) != file_bytes_) {
++            if (!source_valid()) {
+                 for (auto & entry : cache_entries_)
+                     entry = {};
+                 throw std::runtime_error("file-backed rows: backing file size changed");
+diff --git a/src/models/models.h b/src/models/models.h
+--- a/src/models/models.h
++++ b/src/models/models.h
+@@ -3247,7 +3247,9 @@
+                             int   il);
+ 
+         ggml_tensor * build_inp_ple(
+-  const llama_memory_hybrid_idx_context * mctx_hyb);
++  const llama_memory_hybrid_idx_context * mctx_hyb,
++                         ggml_backend_t   input_backend,
++                                   bool   capture_rows);
+ 
+         ggml_tensor * build_ple(
+              llm_graph_input_rs * inp,
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -508,12 +508,24 @@
+ 
+     ggml_tensor * ple_emb = nullptr;
+     if (hparams.ple_n_heads > 0) {
+-        ple_emb = build_inp_ple(mctx_hyb);
++        ple_emb = build_inp_ple(mctx_hyb, params.qwen4_input_backend, params.qwen4_capture_rows);
+         // make sure ple_emb and build_inp_embd are in the same graph split
+         ggml_build_forward_expand(gf, ple_emb);
+     }
+ 
+-    ggml_tensor * inpL = build_inp_embd(model.tok_embd);
++    ggml_tensor * inpL;
++    if (params.qwen4_input_backend) {
++        GGML_ASSERT(n_tokens == 1 && hparams.n_embd_inp() == n_embd && !hparams.f_embedding_scale && !hdmd);
++        inpL = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, n_embd, 1);
++        ggml_set_input(inpL);
++        ggml_backend_sched_set_tensor_backend(params.sched, inpL, params.qwen4_input_backend);
++        res->t_inp_embd = inpL;
++    } else {
++        inpL = build_inp_embd(model.tok_embd);
++        if (params.qwen4_capture_rows) {
++            ggml_set_output(res->t_inp_embd);
++        }
++    }
+     cb(inpL, "model.input_embed", -1);
+     ggml_build_forward_expand(gf, inpL);
+ 
+@@ -1531,6 +1543,7 @@
+     ggml_tensor * rows = nullptr;   // I32 [ple_n_heads * n_tokens]
+     ggml_tensor * staged_rows = nullptr; // F32 [ple_head_dim, ple_n_heads * n_tokens]
+     std::vector<float> staging;
++    llm_graph_result * refill = nullptr;
+ 
+     const llama_model & model;
+ 
+@@ -1604,6 +1617,10 @@
+             throw;
+         }
+         ggml_backend_tensor_set(staged_rows, staging.data(), 0, staging.size() * sizeof(float));
++        if (refill) {
++            refill->qwen4_ple_keys.swap(idx);
++            refill->qwen4_ple_values = &staging;
++        }
+         return;
+     }
+ 
+@@ -1655,7 +1672,7 @@
+ }
+ 
+ ggml_tensor * llama_model_qwen4exp::graph::build_inp_ple(
+-        const llama_memory_hybrid_idx_context * mctx_hyb) {
++        const llama_memory_hybrid_idx_context * mctx_hyb, ggml_backend_t input_backend, bool capture_rows) {
+     const int64_t n_heads = hparams.ple_n_heads;
+ 
+     // the attention cells see every ubatch regardless of the layer types
+@@ -1663,17 +1680,28 @@
+ 
+     ggml_tensor * emb;
+     const auto & reader = static_cast<const llama_model_qwen4exp &>(model).file_backed_ple;
+-    if (reader) {
++    if (input_backend) {
++        GGML_ASSERT(reader && n_tokens == 1);
++        reader->elements(n_heads);
++        emb = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hparams.ple_head_dim, n_heads);
++        ggml_set_input(emb);
++        ggml_set_name(emb, "qwen4.ple_device_rows");
++        ggml_backend_sched_set_tensor_backend(sched, emb, input_backend);
++        res->t_qwen4_device_ple = emb;
++    } else if (reader) {
+         reader->elements(size_t(n_heads) * size_t(n_tokens)); // validate before graph allocation
+         ple_inp->staged_rows = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hparams.ple_head_dim, n_heads * n_tokens);
+         ggml_set_input(ple_inp->staged_rows);
++        if (capture_rows) ple_inp->refill = res;
+         emb = ple_inp->staged_rows;
+     } else {
+         ple_inp->rows = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_heads * n_tokens);
+         ggml_set_input(ple_inp->rows);
+         emb = ggml_get_rows(ctx0, model.per_layer_tok_embd, ple_inp->rows);
+     }
+-    res->add_input(std::move(ple_inp));
++    if (!input_backend) {
++        res->add_input(std::move(ple_inp));
++    }
+ 
+     // Preserve the upstream gather layout and all downstream operations.
+     if (model.per_layer_tok_embd_s) {
+diff --git a/ggml/include/ggml-alloc.h b/ggml/include/ggml-alloc.h
+--- a/ggml/include/ggml-alloc.h
++++ b/ggml/include/ggml-alloc.h
+@@ -67,6 +67,10 @@
+     const int * node_buffer_ids,
+     const int * leaf_buffer_ids);
+ 
++// Recompute the placement using only already allocated physical chunks.
++GGML_API bool ggml_gallocr_replan_n_existing(
++        ggml_gallocr_t galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids);
++
+ // automatic reallocation if the topology changes when using a single buffer
+ // returns false if using multiple buffers and a re-allocation is needed (call ggml_gallocr_reserve_n first to set the node buffers)
+ GGML_API bool ggml_gallocr_alloc_graph(ggml_gallocr_t galloc, struct ggml_cgraph * graph);
+diff --git a/ggml/include/ggml-backend-qwen4-t1.h b/ggml/include/ggml-backend-qwen4-t1.h
+--- a/ggml/include/ggml-backend-qwen4-t1.h
++++ b/ggml/include/ggml-backend-qwen4-t1.h
+@@ -11,6 +11,23 @@
+ GGML_API enum ggml_status ggml_backend_sched_graph_compute_qwen4_t1_async(
+         ggml_backend_sched_t sched, struct ggml_cgraph * graph);
+ 
++GGML_API bool ggml_backend_sched_qwen4_graph_is_current(
++        ggml_backend_sched_t sched, const struct ggml_cgraph * graph);
++GGML_API uint64_t ggml_backend_sched_qwen4_graph_generation(
++        ggml_backend_sched_t sched, const struct ggml_cgraph * graph);
++
++// A single follow-on graph with its result collected before the next pair.
++GGML_API bool ggml_backend_sched_alloc_qwen4_following(
++        ggml_backend_sched_t sched, struct ggml_cgraph * graph, ggml_backend_t producer);
++GGML_API enum ggml_status ggml_backend_sched_graph_compute_qwen4_following_async(
++        ggml_backend_sched_t sched, struct ggml_cgraph * graph, ggml_backend_t producer);
++
++typedef enum ggml_status (*ggml_backend_qwen4_following_compute)(
++        void * user, ggml_backend_t backend, struct ggml_cgraph * graph);
++GGML_API enum ggml_status ggml_backend_sched_graph_compute_qwen4_guarded_async(
++        ggml_backend_sched_t sched, struct ggml_cgraph * graph, ggml_backend_t producer,
++        ggml_backend_qwen4_following_compute compute, void * user);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
+--- a/ggml/src/ggml-alloc.c
++++ b/ggml/src/ggml-alloc.c
+@@ -823,7 +823,11 @@
+ }
+ 
+ static bool ggml_gallocr_reserve_n_impl(
+-        ggml_gallocr_t galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids, bool no_alloc) {
++        ggml_gallocr_t galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids,
++        bool no_alloc, bool existing_only) {
++    if (existing_only && !galloc->materialized) {
++        return false;
++    }
+     // The simulated assignments below may replace an existing plan, but a
+     // size-only reserve does not allocate buffers for those assignments.
+     galloc->materialized = false;
+@@ -918,6 +922,10 @@
+         bool realloc = galloc->buffers[i] == NULL;
+         size_t new_size = 0;
+         for (int c = 0; c < galloc->buf_tallocs[i]->n_chunks; c++) {
++            if (existing_only && (!galloc->buffers[i] || !galloc->buffers[i]->chunks[c])) {
++                // Even a zero-byte allocation must resolve an existing chunk.
++                return false;
++            }
+             size_t cur_chunk_size = galloc->buffers[i] ? ggml_vbuffer_chunk_size(galloc->buffers[i], c) : 0;
+             size_t new_chunk_size = ggml_dyn_tallocr_max_size(galloc->buf_tallocs[i], c);
+             new_size += new_chunk_size;
+@@ -926,6 +934,9 @@
+             }
+         }
+         if (realloc) {
++            if (existing_only) {
++                return false;
++            }
+ #ifndef NDEBUG
+             {
+                 size_t cur_size = galloc->buffers[i] ? ggml_vbuffer_size(galloc->buffers[i]) : 0;
+@@ -954,7 +965,7 @@
+ 
+ void ggml_gallocr_reserve_n_size(
+         ggml_gallocr_t galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids, size_t * sizes) {
+-    GGML_ASSERT(ggml_gallocr_reserve_n_impl(galloc, graph, node_buffer_ids, leaf_buffer_ids, /*no_alloc =*/ true));
++    GGML_ASSERT(ggml_gallocr_reserve_n_impl(galloc, graph, node_buffer_ids, leaf_buffer_ids, true, false));
+     for (int i = 0; i < galloc->n_buffers; i++) {
+         sizes[i] = 0;
+         for (int c = 0; c < galloc->buf_tallocs[i]->n_chunks; c++) {
+@@ -964,7 +975,12 @@
+ }
+ 
+ bool ggml_gallocr_reserve_n(ggml_gallocr_t galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids) {
+-    return ggml_gallocr_reserve_n_impl(galloc, graph, node_buffer_ids, leaf_buffer_ids, /*no_alloc =*/ false);
++    return ggml_gallocr_reserve_n_impl(galloc, graph, node_buffer_ids, leaf_buffer_ids, false, false);
++}
++
++bool ggml_gallocr_replan_n_existing(
++        ggml_gallocr_t galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids) {
++    return ggml_gallocr_reserve_n_impl(galloc, graph, node_buffer_ids, leaf_buffer_ids, false, true);
+ }
+ 
+ bool ggml_gallocr_reserve(ggml_gallocr_t galloc, struct ggml_cgraph *graph) {
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -2104,7 +2104,7 @@
+     }
+ }
+ 
+-static bool ggml_backend_sched_alloc_splits(ggml_backend_sched_t sched) {
++static bool ggml_backend_sched_alloc_splits(ggml_backend_sched_t sched, bool allow_existing_replan = false) {
+     bool backend_ids_changed = false;
+     for (int i = 0; i < sched->graph.n_nodes; i++) {
+         if (sched->node_backend_ids[i] != sched->prev_node_backend_ids[i] &&
+@@ -2125,6 +2125,12 @@
+ 
+     // allocate graph
+     if (backend_ids_changed || !ggml_gallocr_alloc_graph(sched->galloc, &sched->graph)) {
++        // The follow-on uses the same physical WebGPU queue. Its host setup
++        // may relayout existing storage, while no buffer is freed or replaced.
++        if (allow_existing_replan) {
++            return ggml_gallocr_replan_n_existing(sched->galloc, &sched->graph, sched->node_backend_ids, sched->leaf_backend_ids) &&
++                   ggml_gallocr_alloc_graph(sched->galloc, &sched->graph);
++        }
+ #ifndef NDEBUG
+         GGML_LOG_DEBUG("%s: failed to allocate graph, reserving (backend_ids_changed = %d)\n", __func__, backend_ids_changed);
+ #endif
+@@ -2183,7 +2189,8 @@
+ 
+ // returns true if the copy is reading asynchronously from host memory, to safely write to the memory a synchronization on the split backend is then needed
+ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split,
+-                                          struct ggml_tensor * input, bool * destination_waited = nullptr) {
++                                          struct ggml_tensor * input, bool * destination_waited = nullptr,
++                                          bool following_on_same_queue = false) {
+     const int split_backend_id = split->backend_id;
+     ggml_backend_t split_backend = sched->backends[split_backend_id];
+     ggml_backend_t input_backend = ggml_backend_sched_get_tensor_backend(sched, input);
+@@ -2224,7 +2231,9 @@
+     const bool destination_wait_completed = destination_waited && *destination_waited;
+     // A reserved first input can be copied later (host weights). Empty
+     // snapshots may only use a destination wait that already completed.
+-    if ((first_input_copied || destination_wait_completed) && snapshot && sched->n_copies == 1 &&
++    const bool bounded_following_snapshot = following_on_same_queue && !ggml_is_empty(input);
++    if ((first_input_copied || destination_wait_completed || bounded_following_snapshot) &&
++        snapshot && sched->n_copies == 1 &&
+         sched->events[split_backend_id][sched->cur_copy] == NULL && !ggml_backend_sched_is_host_weight(input) &&
+         ((destination_wait_completed && split_backend->iface.synchronize != nullptr) || !ggml_is_empty(input)) &&
+         snapshot(input_backend, split_backend, input, input_cpy)) {
+@@ -2449,7 +2458,9 @@
+     }
+ }
+ 
+-static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t sched) {
++static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t sched,
++                                                         bool following_on_same_queue,
++                                                         ggml_backend_qwen4_following_compute compute, void * user) {
+     GGML_ASSERT(sched);
+     struct ggml_backend_sched_split * splits = sched->splits;
+ 
+@@ -2476,6 +2487,22 @@
+         bool host_read_pending = false;
+         bool destination_waited = false;
+         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
++            auto * input = split->inputs[input_id];
++            if (following_on_same_queue && ggml_is_empty(input)) {
++                // Retain the tensor and its dependency; there are no bytes to enqueue.
++                continue;
++            }
++            if (compute) {
++                if (sched->hv_tensor_requires_copy[hash_id(input)]) {
++                    const auto snapshot = sched->host_input_snapshot[split_backend_id];
++                    auto * src_backend = ggml_backend_sched_get_tensor_backend(sched, input);
++                    auto * destination = tensor_copy(input, split_backend_id, sched->cur_copy);
++                    if (!snapshot || !snapshot(src_backend, split_backend, input, destination)) {
++                        return GGML_STATUS_FAILED;
++                    }
++                }
++                continue;
++            }
+             if (ordered_readback) {
+                 const int count = ggml_backend_sched_readback_run(sched, split, input_id);
+                 if (count) {
+@@ -2483,9 +2510,9 @@
+                     continue;
+                 }
+             }
+-            struct ggml_tensor * input = split->inputs[input_id];
+             if (!ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
+-                host_read_pending |= ggml_backend_sched_copy_input(sched, split, input, &destination_waited);
++                host_read_pending |= ggml_backend_sched_copy_input(
++                    sched, split, input, &destination_waited, following_on_same_queue);
+             }
+         }
+         // the host data of async copies can be overwritten by later splits or by the user after this function returns
+@@ -2497,7 +2524,8 @@
+         ggml_backend_sched_prefetch_inputs(sched, split_id);
+         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
+             struct ggml_tensor * input = split->inputs[input_id];
+-            if (ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
++            if (!compute && (!following_on_same_queue || !ggml_is_empty(input)) &&
++                ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
+                 ggml_backend_sched_copy_input(sched, split, input);
+             }
+         }
+@@ -2512,7 +2540,8 @@
+                 qwen4_graph.bicore_qwen4_t1_generation = sched->bicore_qwen4_t1_generation;
+                 graph = &qwen4_graph;
+             }
+-            enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, graph);
++            enum ggml_status ec = compute ? compute(user, split_backend, graph) :
++                                            ggml_backend_graph_compute_async(split_backend, graph);
+             if (ec != GGML_STATUS_SUCCESS) {
+                 return ec;
+             }
+@@ -2730,7 +2759,16 @@
+     return true;
+ }
+ 
+-bool ggml_backend_sched_alloc_graph(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
++static bool ggml_backend_sched_supports_qwen4_t1(ggml_backend_sched_t sched);
++
++static bool ggml_backend_sched_can_follow_qwen4_t1(ggml_backend_sched_t sched, ggml_backend_t producer) {
++    return sched->n_splits == 1 && sched->n_copies == 1 && !sched->callback_eval &&
++           sched->backends[sched->splits[0].backend_id] == producer &&
++           ggml_backend_sched_supports_qwen4_t1(sched);
++}
++
++static bool ggml_backend_sched_alloc_graph_impl(ggml_backend_sched_t sched, struct ggml_cgraph * graph,
++                                                 ggml_backend_t following_producer) {
+     GGML_ASSERT(sched);
+     GGML_ASSERT((int)sched->hash_set.size >= graph->n_nodes + graph->n_leafs);
+     GGML_ASSERT(!sched->is_alloc);
+@@ -2740,7 +2778,8 @@
+ 
+     ggml_backend_sched_split_graph(sched, graph);
+ 
+-    if (!ggml_backend_sched_alloc_splits(sched)) {
++    if ((following_producer && !ggml_backend_sched_can_follow_qwen4_t1(sched, following_producer)) ||
++        !ggml_backend_sched_alloc_splits(sched, following_producer != nullptr)) {
+         return false;
+     }
+ 
+@@ -2748,6 +2787,15 @@
+     sched->bicore_qwen4_t1_allocated_graph = graph;
+ 
+     return true;
++}
++
++bool ggml_backend_sched_alloc_graph(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
++    return ggml_backend_sched_alloc_graph_impl(sched, graph, nullptr);
++}
++
++bool ggml_backend_sched_alloc_qwen4_following(
++        ggml_backend_sched_t sched, struct ggml_cgraph * graph, ggml_backend_t producer) {
++    return producer && ggml_backend_sched_alloc_graph_impl(sched, graph, producer);
+ }
+ 
+ enum ggml_status ggml_backend_sched_graph_compute(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
+@@ -2778,16 +2826,23 @@
+ }
+ 
+ static enum ggml_status ggml_backend_sched_graph_compute_async_impl(
+-        ggml_backend_sched_t sched, struct ggml_cgraph * graph, bool qwen4_t1) {
++        ggml_backend_sched_t sched, struct ggml_cgraph * graph, bool qwen4_t1,
++        ggml_backend_t following_producer = nullptr,
++        ggml_backend_qwen4_following_compute compute = nullptr, void * user = nullptr) {
+     GGML_ASSERT(sched);
+     if (!sched->is_reset && !sched->is_alloc) {
+         ggml_backend_sched_reset(sched);
+     }
+ 
+     if (!sched->is_alloc) {
++        if (compute) return GGML_STATUS_FAILED;
+         if (!ggml_backend_sched_alloc_graph(sched, graph)) {
+             return GGML_STATUS_ALLOC_FAILED;
+         }
++    }
++
++    if (following_producer && !ggml_backend_sched_can_follow_qwen4_t1(sched, following_producer)) {
++        return GGML_STATUS_FAILED;
+     }
+ 
+     if (!qwen4_t1 || sched->n_copies != 1 || sched->callback_eval || sched->bicore_qwen4_t1_allocated_graph != graph) {
+@@ -2799,7 +2854,10 @@
+         }
+     }
+ 
+-    const auto status = ggml_backend_sched_compute_splits(sched);
++    if (compute && sched->bicore_qwen4_t1_generation == 0) {
++        return GGML_STATUS_FAILED;
++    }
++    const auto status = ggml_backend_sched_compute_splits(sched, following_producer != nullptr, compute, user);
+     if (status != GGML_STATUS_SUCCESS) {
+         ggml_backend_sched_reset_qwen4_t1(sched);
+     }
+@@ -2812,6 +2870,19 @@
+ 
+ enum ggml_status ggml_backend_sched_graph_compute_qwen4_t1_async(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
+     return ggml_backend_sched_graph_compute_async_impl(sched, graph, true);
++}
++
++enum ggml_status ggml_backend_sched_graph_compute_qwen4_following_async(
++        ggml_backend_sched_t sched, struct ggml_cgraph * graph, ggml_backend_t producer) {
++    if (!producer) return GGML_STATUS_FAILED;
++    return ggml_backend_sched_graph_compute_async_impl(sched, graph, true, producer);
++}
++
++enum ggml_status ggml_backend_sched_graph_compute_qwen4_guarded_async(
++        ggml_backend_sched_t sched, struct ggml_cgraph * graph, ggml_backend_t producer,
++        ggml_backend_qwen4_following_compute compute, void * user) {
++    if (!producer || !compute) return GGML_STATUS_FAILED;
++    return ggml_backend_sched_graph_compute_async_impl(sched, graph, true, producer, compute, user);
+ }
+ 
+ void ggml_backend_sched_synchronize(ggml_backend_sched_t sched) {
+@@ -2825,6 +2896,15 @@
+         // which avoids changes in the graph that could cause CUDA or other graphs to be disabled
+         sched->next_copy = 0;
+     }
++}
++
++bool ggml_backend_sched_qwen4_graph_is_current(ggml_backend_sched_t sched, const ggml_cgraph * graph) {
++    return graph && sched->is_alloc && sched->bicore_qwen4_t1_allocated_graph == graph &&
++           !sched->callback_eval;
++}
++
++uint64_t ggml_backend_sched_qwen4_graph_generation(ggml_backend_sched_t sched, const ggml_cgraph * graph) {
++    return ggml_backend_sched_qwen4_graph_is_current(sched, graph) ? sched->bicore_qwen4_t1_generation : 0;
+ }
+ 
+ void ggml_backend_sched_set_eval_callback(ggml_backend_sched_t sched, ggml_backend_sched_eval_callback callback, void * user_data) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp
+@@ -5,6 +5,8 @@
+ #include <new>
+ #include <utility>
+ #include <vector>
++
++#include "guarded-plan.hpp"
+ 
+ #ifdef GGML_WEBGPU_QWEN4_T1_BULK
+ extern "C" uint32_t lcb_qwen4_t1_bulk_register(WGPUDevice device, const void * commands, uint32_t count);
+@@ -195,6 +197,63 @@
+         return true;
+     }
+ 
++    class guarded {
++      public:
++        template <class Check>
++        bool execute(const epoch & current, const Check & check_device, uint32_t * batch_count = nullptr) const {
++            if (current != captured) {
++                return false;
++            }
++            const uint32_t submitted = commands.execute(check_device);
++            if (batch_count) {
++                *batch_count = submitted;
++            }
++            return true;
++        }
++
++      private:
++        friend class plan;
++        guarded(const epoch & current, qwen4_gpu_admission::packet && commands) :
++            captured(current), commands(std::move(commands)) {}
++
++        epoch captured;
++        qwen4_gpu_admission::packet commands;
++    };
++
++    std::optional<guarded> prepare_guarded(
++        const epoch & current, const wgpu::Device & device, const wgpu::Queue & queue, const wgpu::Limits & limits,
++        const qwen4_gpu_admission::selection_range & selection, const wgpu::Buffer & arena) const {
++        if (!is_ready() || !matches(current) || current.arena != arena.Get()) {
++            return std::nullopt;
++        }
++#ifdef GGML_WEBGPU_CHECK_SET_ROWS
++        if (updates_rows()) {
++            // This diagnostic would map device data during the transaction.
++            return std::nullopt;
++        }
++#endif
++        try {
++            std::vector<qwen4_gpu_admission::launch> launches;
++            std::vector<qwen4_gpu_admission::batch_end> bounds;
++            launches.reserve(dispatches.size());
++            bounds.reserve(batches.size());
++            for (const auto & item : dispatches) {
++                launches.push_back({item.pipeline, item.group, item.x, item.y, item.indirect, item.indirect_offset});
++            }
++            for (const auto & item : batches) {
++                bounds.push_back({item.end_dispatch, item.end_uniform});
++            }
++            auto commands = qwen4_gpu_admission::packet::prepare(device, queue, limits, selection, arena,
++                                                                launches, bounds, parameters);
++            if (!commands) {
++                return std::nullopt;
++            }
++            return guarded(current, std::move(*commands));
++        } catch (const std::bad_alloc &) {
++            return std::nullopt;
++        }
++    }
++
+   private:
+     enum class phase { recording, ready, unsupported };
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7775,14 +7775,41 @@
+ #endif
+ }
+ 
+-static ggml_status ggml_backend_webgpu_graph_compute(ggml_backend_t backend, struct ggml_cgraph * cgraph) {
++namespace qwen4_gpu_admission {
++struct selection_range;
++}
++
++static ggml_status ggml_backend_webgpu_graph_compute_impl(
++        ggml_backend_t backend, struct ggml_cgraph * cgraph,
++        const qwen4_gpu_admission::selection_range * selection, uint64_t expected_generation, uint32_t * batch_count) {
+     WEBGPU_LOG_DEBUG("ggml_backend_webgpu_graph_compute(" << cgraph->n_nodes << " nodes)");
+ 
+     ggml_backend_webgpu_context * backend_ctx = (ggml_backend_webgpu_context *) backend->context;
+     webgpu_context                ctx         = backend_ctx->webgpu_ctx;
+ 
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++    const bool can_prepare = cgraph->bicore_qwen4_t1_generation != 0 && ctx->batch_compute_passes &&
++                             ctx->global_ctx->optional_device && ctx->param_arena.next_slot == 0 &&
++                             !ctx->recheck_conv_reader_counts;
++    if (selection && (!can_prepare || expected_generation != cgraph->bicore_qwen4_t1_generation ||
++                      selection->owner != ctx->global_ctx->device.Get())) {
++        return GGML_STATUS_FAILED;
++    }
++#else
++    GGML_UNUSED(expected_generation);
++    GGML_UNUSED(batch_count);
++    if (selection) {
++        return GGML_STATUS_FAILED;
++    }
++#endif
++
+     ctx->graph_indexed_live_grid_args = ggml_webgpu_snapshot_indexed_live_grid_args(
+         *ctx->global_ctx, ctx->graph_may_issue_indexed_live_grid);
++    if (selection) {
++        // Use an existing live-grid buffer when available. A guarded cold graph
++        // must not trigger new optional backing during its fixed-epoch capture.
++        ctx->graph_may_issue_indexed_live_grid = false;
++    }
+     ctx->graph_iq3s_prefill = webgpu_iq3s_prefill::snapshot(ctx);
+     ctx->graph_iq3xxs_prefill = webgpu_iq3s_prefill::snapshot(ctx, GGML_TYPE_IQ3_XXS);
+     WEBGPU_CPU_PROFILE_TOTAL_START(graph_compute);
+@@ -7812,13 +7839,28 @@
+             ctx->graph_may_issue_indexed_live_grid,
+         };
+     };
+-    if (cgraph->bicore_qwen4_t1_generation != 0 && ctx->batch_compute_passes && ctx->global_ctx->optional_device &&
+-        ctx->param_arena.next_slot == 0 && !ctx->recheck_conv_reader_counts) {
++    const auto submit_guarded = [&] {
++        auto & global = *ctx->global_ctx;
++        auto guarded = ctx->qwen4_t1->prepare_guarded(plan_epoch(), global.device, global.queue,
++                                                     global.capabilities.limits, *selection, ctx->param_arena.buffer);
++        const auto check_device = [&] { ctx->shader_lib->require_healthy_device(); };
++        const bool submitted = guarded && guarded->execute(plan_epoch(), check_device, batch_count);
++        if (!submitted) {
++            ctx->qwen4_t1.reset();
++        }
++        ctx->bind_group_cache.end_graph();
++        WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
++        return submitted ? GGML_STATUS_SUCCESS : GGML_STATUS_FAILED;
++    };
++    if (can_prepare) {
+         const auto current = plan_epoch();
+         if (!ctx->qwen4_t1 || !ctx->qwen4_t1->matches(current)) {
+             ctx->qwen4_t1.emplace(current);
+         }
+         if (ctx->qwen4_t1->is_ready()) {
++            if (selection) {
++                return submit_guarded();
++            }
+             const auto check_device = [&] { ctx->shader_lib->require_healthy_device(); };
+             if (!ctx->qwen4_t1->execute(ctx.get(), ctx->global_ctx->device, ctx->global_ctx->queue,
+                                        ctx->param_arena.buffer, check_device, submit_graph_batch)) {
+@@ -7876,14 +7918,16 @@
+                 ctx->active_compute_pass.End();
+             }
+             num_batched_kernels                = 0;
+-            wgpu::CommandBuffer batch_commands = ctx->active_command_encoder.Finish();
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+             record_batch();
+ #endif
++            if (!selection) {
++                wgpu::CommandBuffer batch_commands = ctx->active_command_encoder.Finish();
+ #ifdef GGML_WEBGPU_BATCH_PARAM_UPLOADS
+-            ctx->param_arena.flush(ctx->global_ctx->queue);
++                ctx->param_arena.flush(ctx->global_ctx->queue);
+ #endif
+-            submit_graph_batch(batch_commands);
++                submit_graph_batch(batch_commands);
++            }
+ 
+             // reset state for next batch
+             ctx->shader_lib->require_healthy_device();
+@@ -7914,14 +7958,16 @@
+     }
+ 
+     if (num_batched_kernels > 0) {
+-        wgpu::CommandBuffer batch_commands = ctx->active_command_encoder.Finish();
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+         record_batch();
+ #endif
++        if (!selection) {
++            wgpu::CommandBuffer batch_commands = ctx->active_command_encoder.Finish();
+ #ifdef GGML_WEBGPU_BATCH_PARAM_UPLOADS
+-        ctx->param_arena.flush(ctx->global_ctx->queue);
++            ctx->param_arena.flush(ctx->global_ctx->queue);
+ #endif
+-        submit_graph_batch(batch_commands);
++            submit_graph_batch(batch_commands);
++        }
+         ctx->param_arena.reset();
+     }
+     ctx->active_command_encoder = nullptr;
+@@ -7930,7 +7976,7 @@
+     ggml_backend_webgpu_collect_profile_results(ctx, profile_pipeline_names, num_inflight_batches);
+ #endif
+ 
+-    if (contains_set_rows) {
++    if (contains_set_rows && !selection) {
+         ggml_backend_webgpu_check_set_rows(ctx, num_inflight_batches);
+     }
+ 
+@@ -7938,14 +7984,34 @@
+     if (ctx->qwen4_t1 && ctx->qwen4_t1->is_recording()) {
+         ctx->qwen4_t1->finish(plan_epoch(), contains_set_rows);
+ #ifdef GGML_WEBGPU_QWEN4_T1_BULK
+-        ctx->qwen4_t1->prepare_bulk(ctx.get(), ctx->global_ctx->device);
++        if (!selection) {
++            ctx->qwen4_t1->prepare_bulk(ctx.get(), ctx->global_ctx->device);
++        }
+ #endif
++    }
++    if (selection) {
++        // A cold guarded request records the same launches but discards each
++        // ordinary encoder. The whole plan must be valid before any submission.
++        return submit_guarded();
+     }
+ #endif
+     ctx->bind_group_cache.end_graph();
+     WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
+     return GGML_STATUS_SUCCESS;
+ }
++
++static ggml_status ggml_backend_webgpu_graph_compute(ggml_backend_t backend, struct ggml_cgraph * cgraph) {
++    return ggml_backend_webgpu_graph_compute_impl(backend, cgraph, nullptr, 0, nullptr);
++}
++
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++static ggml_status ggml_backend_webgpu_graph_compute_guarded(
++        ggml_backend_t backend, struct ggml_cgraph * cgraph,
++        const qwen4_gpu_admission::selection_range & selection, uint64_t expected_generation,
++        uint32_t * batch_count = nullptr) {
++    return ggml_backend_webgpu_graph_compute_impl(backend, cgraph, &selection, expected_generation, batch_count);
++}
++#endif
+ 
+ struct ggml_backend_webgpu_event_context {
+     webgpu_global_context global_ctx;
+@@ -10360,7 +10426,26 @@
+     return &functions;
+ }
+ 
++#define GGML_WEBGPU_QWEN4_GUARDED_CALL
++#include "ggml-webgpu-qwen4-exact.inc"
++#undef GGML_WEBGPU_QWEN4_GUARDED_CALL
++#if defined(GGML_WEBGPU_QWEN4_EXACT_GREEDY) && defined(__EMSCRIPTEN__) && defined(__wasm64__) && \
++    defined(GGML_WEBGPU_QWEN4_T1_PLAN)
++#include "ggml-webgpu-qwen4-device-storage.inc"
++#endif
++
+ static void * ggml_backend_webgpu_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
++#if defined(GGML_WEBGPU_QWEN4_EXACT_GREEDY) && defined(__EMSCRIPTEN__) && defined(__wasm64__) && \
++    defined(GGML_WEBGPU_QWEN4_T1_PLAN)
++    if (name && strcmp(name, ggml_webgpu_qwen4_exact_name) == 0) {
++        ggml_webgpu_get_qwen4_exact_v1 get = ggml_webgpu_qwen4_exact;
++        return reinterpret_cast<void *>(get);
++    }
++    if (name && strcmp(name, GGML_WEBGPU_QWEN4_DEVICE_STORAGE_V1) == 0) {
++        ggml_webgpu_get_qwen4_device_storage_v1_t get = ggml_webgpu_qwen4_device_storage_api;
++        return reinterpret_cast<void *>(get);
++    }
++#endif
+     GGML_UNUSED(reg);
+     if (name && strcmp(name, GGML_WEBGPU_CONTEXT_STORAGE_V1) == 0) {
+         ggml_webgpu_get_context_storage_v1_t get = ggml_webgpu_context_storage;

@@ -1,0 +1,97 @@
+diff --git a/include/llama.h b/include/llama.h
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -432,6 +432,7 @@
+                           // try to disable when n_seq_max > 1 for improved performance when the sequences do not share a large prefix
+                           // ref: https://github.com/ggml-org/llama.cpp/pull/14363
+         bool qsa_compact_pool; // opt into compact QSA for single-sequence, append-only Qwen4Exp token input
++        bool bicore_qwen4_pair; // reserve optional guarded WebGPU decode state
+ 
+         // [EXPERIMENTAL]
+         // backend sampler chain configuration (make sure the caller keeps the sampler chains alive)
+@@ -1054,6 +1055,30 @@
+               struct llama_batch   batch),
+             "use llama_process with LLAMA_PROCESS_TYPE_DECODE instead");
+ 
++    // Same status and output as llama_decode. The optional sampler is a borrowed
++    // hint for preparing logits. This call does not apply or advance it.
++    LLAMA_API int32_t llama_decode_bicore_with_sampler(
++            struct llama_context * ctx,
++        const struct llama_batch * batch,
++      const struct llama_sampler * sampler);
++
++    // Evaluate one input. A nonzero ticket owns an optional follow-on output
++    // until it is accepted or discarded. Profiles without this mode return a
++    // zero ticket and the ordinary decode status.
++    LLAMA_API int32_t llama_decode_bicore_qwen4_pair(
++            struct llama_context * ctx,
++        const struct llama_batch * batch,
++      const struct llama_sampler * sampler,
++                        uint64_t * ticket);
++
++    // A finish returns 1 for a committed follow-on, 0 for a retry using the
++    // sampled token, 2 for a stop, or a negative context error.
++    LLAMA_API int32_t llama_finish_bicore_qwen4_pair(
++            struct llama_context * ctx,
++                         uint64_t   ticket,
++                      llama_token   sampled,
++                             bool   continue_generation);
++
+     //
+     // Extended batch API
+     //
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -4640,6 +4640,7 @@
+         /*.swa_full                    =*/ true,
+         /*.kv_unified                  =*/ false,
+         /*.qsa_compact_pool            =*/ false,
++        /*.bicore_qwen4_pair           =*/ false,
+         /*.sampler                     =*/ nullptr,
+         /*.n_sampler                   =*/ 0,
+         /*.ctx_other                   =*/ nullptr,
+@@ -5335,15 +5336,39 @@
+     return ret;
+ }
+ 
+-int32_t llama_decode(
+-        llama_context * ctx,
+-          llama_batch   batch) {
++static int32_t llama_decode_batch(llama_context * ctx, const llama_batch & batch) {
+     const int ret = ctx->decode(batch);
+     if (ret != 0 && ret != 1) {
+-        LLAMA_LOG_ERROR("%s: failed to decode, ret = %d\n", __func__, ret);
++        LLAMA_LOG_ERROR("llama_decode: failed to decode, ret = %d\n", ret);
+     }
+ 
+     return ret;
++}
++
++int32_t llama_decode(llama_context * ctx, llama_batch batch) {
++    return llama_decode_batch(ctx, batch);
++}
++
++int32_t llama_decode_bicore_with_sampler(
++        llama_context * ctx, const llama_batch * batch, const llama_sampler * sampler) {
++    GGML_UNUSED(sampler);
++    return ctx && batch ? llama_decode_batch(ctx, *batch) : -1;
++}
++
++int32_t llama_decode_bicore_qwen4_pair(
++        llama_context * ctx, const llama_batch * batch, const llama_sampler * sampler, uint64_t * ticket) {
++    if (!ticket) return -1;
++    *ticket = 0;
++    return llama_decode_bicore_with_sampler(ctx, batch, sampler);
++}
++
++int32_t llama_finish_bicore_qwen4_pair(
++        llama_context * ctx, uint64_t ticket, llama_token sampled, bool continue_generation) {
++    GGML_UNUSED(ctx);
++    GGML_UNUSED(ticket);
++    GGML_UNUSED(sampled);
++    GGML_UNUSED(continue_generation);
++    return -3;
+ }
+ 
+ //

@@ -1,0 +1,49 @@
+diff --git a/ggml/include/ggml-backend-qwen4-t1.h b/ggml/include/ggml-backend-qwen4-t1.h
+--- a/ggml/include/ggml-backend-qwen4-t1.h
++++ b/ggml/include/ggml-backend-qwen4-t1.h
+@@ -11,6 +11,9 @@
+ GGML_API enum ggml_status ggml_backend_sched_graph_compute_qwen4_t1_async(
+         ggml_backend_sched_t sched, struct ggml_cgraph * graph);
+ 
++GGML_API bool ggml_backend_sched_qwen4_graph_is_current(
++        ggml_backend_sched_t sched, const struct ggml_cgraph * graph);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -2827,6 +2827,10 @@
+     }
+ }
+ 
++bool ggml_backend_sched_qwen4_graph_is_current(ggml_backend_sched_t sched, const ggml_cgraph * graph) {
++    return graph && sched->is_alloc && sched->bicore_qwen4_t1_allocated_graph == graph && !sched->callback_eval;
++}
++
+ void ggml_backend_sched_set_eval_callback(ggml_backend_sched_t sched, ggml_backend_sched_eval_callback callback, void * user_data) {
+     GGML_ASSERT(sched);
+     sched->callback_eval = callback;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -10360,8 +10360,18 @@
+     return &functions;
+ }
+ 
++#if defined(__EMSCRIPTEN__) && defined(__wasm64__) && defined(GGML_WEBGPU_QWEN4_T1_PLAN)
++#include "ggml-webgpu-qwen4-sampling.hpp"
++#endif
++
+ static void * ggml_backend_webgpu_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
+     GGML_UNUSED(reg);
++#if defined(__EMSCRIPTEN__) && defined(__wasm64__) && defined(GGML_WEBGPU_QWEN4_T1_PLAN)
++    if (name && strcmp(name, ggml_webgpu_qwen4_sampling_name) == 0) {
++        ggml_webgpu_get_qwen4_sampling_v1 get = ggml_webgpu_qwen4_sampling_api;
++        return reinterpret_cast<void *>(get);
++    }
++#endif
+     if (name && strcmp(name, GGML_WEBGPU_CONTEXT_STORAGE_V1) == 0) {
+         ggml_webgpu_get_context_storage_v1_t get = ggml_webgpu_context_storage;
+         return reinterpret_cast<void *>(get);

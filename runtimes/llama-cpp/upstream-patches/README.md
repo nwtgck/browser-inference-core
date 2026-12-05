@@ -87,6 +87,60 @@ comparisons, when retained by tests, own their reference inputs separately.
 - **Removal.** Remove the request and provider plan together once equivalent
   prepared WebGPU execution is available upstream.
 
+## Qwen4 compact sampling readback
+
+- **Scope.** `llama_decode_bicore_with_sampler` accepts a borrowed sampler hint
+  and returns the ordinary decode status. Normal WebGPU Wasm64 builds can
+  capture the upper 40 logits for an eligible Qwen4 text-token decode. All
+  profiles expose the function. The ordinary decode supplies the full row
+  whenever the optimized model, sampler, output shape, or provider is
+  unavailable. The later sample applies and accepts the original chain once.
+- **Coupling.** At llama.cpp `78ab1ed222410777bc1431254de47f2fae04428f`,
+  this uses the existing logical T1 admission and the current scheduler graph.
+  The provider preserves a raw snapshot in the same submission as the
+  generation-tagged candidate packet. Late raw reads have a separate receipt.
+  Active grammar, penalties, ambiguous ranks and nonfinite logits use the full
+  row. Writable logits access also invalidates the compact view.
+- **Validation.** Verify a compiled ABI in both the optimized and ordinary
+  source modes. Verify raw bytes, sampler ordering, seeded repeat sampling,
+  stale submissions and backend completion in Wasm. Device throughput and
+  first-token timing require physical GPU measurements.
+- **Removal.** The existing full-row decode and sampler remain usable while
+  upstream has no equivalent exact top-candidate output. Remove the extension
+  and its provider together when upstream exposes an equivalent result.
+
+## Qwen4 guarded follow-on decode
+
+- **Scope.** An eligible Qwen4 text context may opt in with
+  `llama_context_params.bicore_qwen4_pair`. Normal WebGPU Wasm64 JSPI can
+  use cached embedding and PLE rows to evaluate a follow-on on the same
+  queue as the base token. The public decode returns a ticket only for a
+  transaction the caller must retire. Other profiles return the ordinary
+  decode result with an empty ticket.
+- **Ownership.** `llama_sampler_sample` applies and accepts the real host
+  sampler once. A native sample record binds the first output generation,
+  sampler, row and ID to the ticket. The follow-on is committed only after
+  the caller continues with that token. Rejection, cancellation and
+  invalid output receipts restore any touched base K/V rows and keep the
+  recurrent and QSA state of the accepted prefix.
+- **Implementation.** `llama-qwen4-guarded-pair.patch` connects the
+  scheduler, transaction state and model graph at upstream `78ab1ed222`.
+  The owned provider sources under `native/qwen4-pair/` hold the row
+  directory, undo buffers and independent outputs. A valid terminal
+  transfer supplies greedy results or ordered top candidates for both
+  evaluations. Write suppression also prevents ranking the second output
+  on an input-row miss. Two unsuccessful proposals cause four ordinary
+  decodes so the row cache can warm without repeatedly scheduling a
+  follow-on.
+- **Validation.** Verify the fallback signatures in ordinary profiles and
+  both transaction outcomes against sequential decode. Include wrong
+  samples, cancellation, stale commands, raw logits, and the same seeded
+  sampler sequence. Timing and the proposal acceptance rate depend on the
+  device and input.
+- **Removal.** Remove the provider and transaction hooks together when
+  upstream has a same-queue mechanism with equivalent state and sampler
+  guarantees. A caller may leave the context option disabled.
+
 ## Qwen4 BF16 hyper-connection weights
 
 When Qwen4 optimization is enabled, `qwen4exp-bf16-hc-projections.patch`

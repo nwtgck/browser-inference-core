@@ -65,6 +65,29 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
     assert.ok(schema.constants.includes(name), name);
   }
   const initializer = functions.get('mtmd_init_from_file_with_vision_bf16_storage');
+  const decodeWithSampler = functions.get('llama_decode_bicore_with_sampler');
+  assert.ok(decodeWithSampler);
+  assert.equal(decodeWithSampler.bridge, false);
+  assert.equal(decodeWithSampler.abiType.bits, 32);
+  assert.equal(decodeWithSampler.abiType.signed, true);
+  assert.deepEqual(decodeWithSampler.parameters.map(parameter => parameter.cType), [
+    'struct llama_context *', 'const struct llama_batch *', 'const struct llama_sampler *',
+  ]);
+  assert.ok(schema.exports.includes(decodeWithSampler.export));
+  assert.ok(schema.suspendingExports.includes(decodeWithSampler.name));
+  for (const [name, parameters] of [
+    ['llama_decode_bicore_qwen4_pair', ['struct llama_context *', 'const struct llama_batch *', 'const struct llama_sampler *', 'uint64_t *']],
+    ['llama_finish_bicore_qwen4_pair', ['struct llama_context *', 'uint64_t', 'llama_token', 'bool']],
+  ] as const) {
+    const contract = functions.get(name);
+    assert.ok(contract, name);
+    assert.equal(contract.bridge, false, name);
+    assert.equal(contract.abiType.bits, 32, name);
+    assert.equal(contract.abiType.signed, true, name);
+    assert.deepEqual(contract.parameters.map(parameter => parameter.cType), parameters, name);
+    assert.ok(schema.exports.includes(contract.export), name);
+    assert.ok(schema.suspendingExports.includes(name), name);
+  }
   assert.ok(initializer);
   assert.equal(initializer.returnKind, 'pointer');
   assert.equal(initializer.returnType, 'struct mtmd_context *');
@@ -99,6 +122,7 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   const records = new Map(schema.records.map(record => [record.name, record]));
   assert.ok(records.get('llama_context_params')?.fields.some(field => field.name === 'moe_cache_cpu_share' && field.cType === 'float'));
   assert.ok(records.get('llama_context_params')?.fields.some(field => field.name === 'moe_cache_size'));
+  assert.equal(records.get('llama_context_params')?.fields.find(field => field.name === 'bicore_qwen4_pair')?.kind, 'boolean');
   assert.ok(records.get('mtmd_gen_audio_info')?.fields.some(field => field.name === 'n_voices'));
   assert.ok(records.get('mtmd_helper_gen_audio_inp')?.fields.some(field => field.name === 'speaker_ref'));
   assert.ok(records.get('mtmd_helper_gen_audio_inp')?.fields.some(field => field.name === 'temp' && field.cType === 'float'));

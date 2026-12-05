@@ -112,6 +112,9 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/prepared-source-root.txt" "${LCB_LLAMA_S
 # intermediate and final source digests are not compatibility gates.
 file(GLOB_RECURSE LCB_PREPARATION_DEPENDENCIES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/native/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/qwen4-pair/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/qwen4-pair/*.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/qwen4-pair/*.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/upstream-patches/*.patch"
     "${LCB_COMPILE_ROOT}/tools/abi/*.cmake"
     "${LCB_COMPILE_ROOT}/tools/abi/*.in")
@@ -122,6 +125,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-attention-gate.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/qwen4_attention_gate.wgsl"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-t1-plan.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-sampling.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-sampling-ranker.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-sampling-shader.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-shared-expert-hc.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/qwen4_shared_expert_hc.wgsl"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-paired-q6-buffer.hpp"

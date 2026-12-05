@@ -1,0 +1,214 @@
+static constexpr const char * qwen4_row_directory_shader = R"WGSL(
+// Single-stream Qwen4 T1 input admission. Values hold floats as raw words.
+struct Selector {
+    token: u32,
+    stamp: u32,
+}
+
+struct Receipt {
+    token: u32,
+    stamp: u32,
+    found: u32,
+    ready: u32,
+}
+
+struct Key {
+    row: u32,
+    model_generation: u32,
+    cache_generation: u32,
+}
+
+struct Directory {
+    model_generation: u32,
+    cache_generation: u32,
+    embeddings: u32,
+    ple_rows: u32,
+    entries: array<Key>,
+}
+
+struct Params {
+    // Exact selector's unshifted 14-bit tag, vocabulary, and requested generations.
+    selector: vec4<u32>,
+    // Immediate predecessor, older predecessor, EOS and full PLE tensor row count.
+    history: vec4<u32>,
+    // Embedding and PLE destination word offsets, and whether backup is mandatory.
+    destination: vec4<u32>,
+    multiplier01: vec4<u32>,
+    multiplier2: vec4<u32>,
+    offsets: array<vec4<u32>, 4>,
+    moduli: array<vec4<u32>, 4>,
+}
+
+struct U64 {
+    lo: u32,
+    hi: u32,
+}
+
+const missing = 0xffffffffu;
+override heads: u32 = 16u;
+override heads_per_ngram: u32 = 8u;
+const ways = 4u;
+override embedding_words: u32 = 2048u;
+override ple_words: u32 = 128u;
+const token_mask = 0x3ffffu;
+const width = 64u;
+
+@group(0) @binding(0) var<storage, read> selector: Selector;
+@group(0) @binding(1) var<storage, read> directory: Directory;
+@group(0) @binding(2) var<storage, read> source: array<u32>;
+@group(0) @binding(3) var<storage, read_write> destination: array<u32>;
+@group(0) @binding(4) var<uniform> params: Params;
+@group(0) @binding(5) var<storage, read_write> receipt: Receipt;
+@group(0) @binding(6) var<storage, read> progress: array<u32>;
+var<workgroup> slots: array<u32, 17>;
+var<workgroup> ready: u32;
+
+fn mul_words(value: u32, multiplier: U64) -> U64 {
+    let mask = 65535u;
+    let t0 = value & mask;
+    let t1 = value >> 16u;
+    let m0 = multiplier.lo & mask;
+    let m1 = multiplier.lo >> 16u;
+    let a = t0 * m0;
+    let b = t0 * m1;
+    let c = t1 * m0;
+    let carry = (a >> 16u) + (b & mask) + (c & mask);
+    return U64((a & mask) | (carry << 16u),
+        t1 * m1 + (b >> 16u) + (c >> 16u) + (carry >> 16u) + value * multiplier.hi);
+}
+
+fn xor_words(left: U64, right: U64) -> U64 {
+    return U64(left.lo ^ right.lo, left.hi ^ right.hi);
+}
+
+fn mod_word(word: u32, remainder: u32, modulus: u32) -> u32 {
+    var rem = remainder;
+    rem = ((rem << 8u) | (word >> 24u)) % modulus;
+    rem = ((rem << 8u) | ((word >> 16u) & 255u)) % modulus;
+    rem = ((rem << 8u) | ((word >> 8u) & 255u)) % modulus;
+    return ((rem << 8u) | (word & 255u)) % modulus;
+}
+
+fn ple_row(current: u32, head: u32) -> u32 {
+    let eos = params.history.z;
+    let cut_previous = bitcast<i32>(params.history.x) < 0 || params.history.x == eos;
+    let cut_older = cut_previous || bitcast<i32>(params.history.y) < 0 || params.history.y == eos;
+    let previous = select(params.history.x, eos, cut_previous);
+    let older = select(params.history.y, eos, cut_older);
+    var mixed = mul_words(current, U64(params.multiplier01.x, params.multiplier01.y));
+    mixed = xor_words(mixed, mul_words(previous, U64(params.multiplier01.z, params.multiplier01.w)));
+    if (head >= heads_per_ngram) {
+        mixed = xor_words(mixed, mul_words(older, U64(params.multiplier2.x, params.multiplier2.y)));
+    }
+    let offset = params.offsets[head / 4u][head % 4u];
+    let modulus = params.moduli[head / 4u][head % 4u];
+    if (modulus == 0u || modulus > 0x1000000u || offset >= params.history.w ||
+        modulus > params.history.w - offset) {
+        return missing;
+    }
+    return mod_word(mixed.lo, mod_word(mixed.hi, 0u, modulus), modulus) + offset;
+}
+
+fn lookup(key: u32, start: u32, capacity: u32) -> u32 {
+    if (key == missing) {
+        return missing;
+    }
+    var hash = (key ^ (key >> 16u)) * 0x7feb352du;
+    hash = (hash ^ (hash >> 15u)) * 0x846ca68bu;
+    hash ^= hash >> 16u;
+    let begin = (hash & (capacity / ways - 1u)) * ways;
+    var result = missing;
+    for (var way = 0u; way < ways; way++) {
+        let slot = begin + way;
+        let entry = directory.entries[start + slot];
+        if (entry.row == key && entry.model_generation == params.selector.z &&
+            entry.cache_generation == params.selector.w) {
+            if (result != missing) {
+                return missing;
+            }
+            result = slot;
+        }
+    }
+    return result;
+}
+
+fn valid_capacity(capacity: u32) -> bool {
+    return capacity >= ways && (capacity & (capacity - 1u)) == 0u;
+}
+
+fn fits_range(offset: u32, count: u32, extent: u32) -> bool {
+    return offset <= extent && count <= extent - offset;
+}
+
+fn history_token_valid(token: u32) -> bool {
+    return bitcast<i32>(token) < 0 || token < params.selector.y;
+}
+
+fn admitted() -> bool {
+    let token = selector.token;
+    let stamp = selector.stamp;
+    if (token >= params.selector.y || token != (stamp & token_mask) || params.selector.x == 0u ||
+        (stamp >> 18u) != params.selector.x ||
+        (params.destination.z != 0u && progress[0] != stamp) ||
+        params.selector.z == 0u || directory.model_generation != params.selector.z ||
+        params.selector.w == 0u || directory.cache_generation != params.selector.w ||
+        params.history.z >= params.selector.y ||
+        !history_token_valid(params.history.x) || !history_token_valid(params.history.y)) {
+        return false;
+    }
+    let emb = directory.embeddings;
+    let ple = directory.ple_rows;
+    let entries = arrayLength(&directory.entries);
+    let payload = arrayLength(&source);
+    let output = arrayLength(&destination);
+    let emb_dst = params.destination.x;
+    let ple_dst = params.destination.y;
+    let ple_count = heads * ple_words;
+    if (!valid_capacity(emb) || !valid_capacity(ple) ||
+        emb > entries || ple > entries - emb || emb > payload / embedding_words ||
+        ple > (payload - emb * embedding_words) / ple_words ||
+        !fits_range(emb_dst, embedding_words, output) || !fits_range(ple_dst, ple_count, output)) {
+        return false;
+    }
+    return emb_dst + embedding_words <= ple_dst || ple_dst + ple_count <= emb_dst;
+}
+
+@compute @workgroup_size(width)
+fn main(@builtin(local_invocation_index) lane: u32) {
+    if (lane <= heads) {
+        var slot = missing;
+        if (admitted()) {
+            if (lane == heads) {
+                slot = lookup(selector.token, 0u, directory.embeddings);
+            } else {
+                slot = lookup(ple_row(selector.token, lane), directory.embeddings, directory.ple_rows);
+            }
+        }
+        slots[lane] = slot;
+    }
+    workgroupBarrier();
+    if (lane == 0u) {
+        var hit = true;
+        for (var i = 0u; i <= heads; i++) {
+            hit = hit && slots[i] != missing;
+        }
+        ready = u32(hit);
+        receipt = Receipt(selector.token, selector.stamp, ready, ready);
+    }
+    workgroupBarrier();
+    if (ready == 0u) {
+        return;
+    }
+
+    let embed_source = slots[heads] * embedding_words;
+    let ple_source = directory.embeddings * embedding_words;
+    for (var column = lane; column < embedding_words; column += width) {
+        destination[params.destination.x + column] = source[embed_source + column];
+    }
+    for (var column = lane; column < heads * ple_words; column += width) {
+        let head = column / ple_words;
+        let within_row = column % ple_words;
+        destination[params.destination.y + column] = source[ple_source + slots[head] * ple_words + within_row];
+    }
+}
+)WGSL";
