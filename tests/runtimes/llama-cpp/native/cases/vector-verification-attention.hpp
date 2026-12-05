@@ -209,6 +209,7 @@ static void all(const std::filesystem::path & output) {
     compare(output, 32, 32768, 4);
     compare(output, 32, 32768, 1);
     compare({}, 32, 32768, 4, GroupedExpectation::rejected);
+    compare({}, 32, 4096, 4, GroupedExpectation::ineligible);
     compare({}, 32, 12288, 4, GroupedExpectation::ineligible);
 }
 

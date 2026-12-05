@@ -427,7 +427,7 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     const auto pushes_before = pushes;
     if (keys < 16384) {
         limits.maxComputeWorkgroupStorageSize = eight_head_bytes;
-        if (keys < 8192) {
+        if (keys <= visible_limit) {
             ggml_set_op_params_i32(dst, 4, visible_limit);
             BICORE_CHECK(encode(false)[1].pipeline.Get() == stock[1].pipeline.Get() && pushes == pushes_before);
             return;
@@ -1299,11 +1299,13 @@ static void all(const std::filesystem::path & output) {
     vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_four);
     vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_eight);
     vector_head_pair_dispatch(output, 32, HeadPairRejection::grouped_eight);
-    vector_head_pair_dispatch(output, 16, HeadPairRejection::none, 7936);
+    vector_head_pair_dispatch(output, 16, HeadPairRejection::none, 2048);
     for (const uint32_t subgroup : {16u, 32u}) {
+        vector_head_pair_dispatch(output, subgroup, HeadPairRejection::none, 2304);
         vector_head_pair_dispatch(output, subgroup, HeadPairRejection::none, 8192);
         vector_head_pair_dispatch(output, subgroup, HeadPairRejection::none, 8448);
     }
+    vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 7936);
     vector_head_pair_dispatch(output, 16, HeadPairRejection::none, 8704);
     vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 12288);
     vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 16128);
