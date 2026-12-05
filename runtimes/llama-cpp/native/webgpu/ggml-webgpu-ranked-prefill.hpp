@@ -5,34 +5,37 @@ namespace webgpu_qsa_prefill {
 // Issued once for this backend context. WebGPU callbacks retain only the
 // independent error-scope records until all allocations are validated.
 static void issue(webgpu_context & ctx, uint32_t subgroup_width);
+static void issue_paired(webgpu_context & ctx, uint32_t subgroup_width);
 
 static void issue_after_submit(webgpu_context & ctx) {
-    if (!ctx->ranked_prefill_requested) {
-        return;
+    if (ctx->ranked_prefill_requested) {
+        ctx->ranked_prefill_requested = false;
+        // Defer optional compilation until the already encoded graph is queued.
+        issue(ctx, ctx->global_ctx->capabilities.min_subgroup_size);
+        ctx->shader_lib->require_healthy_device();
     }
-    ctx->ranked_prefill_requested = false;
-    // Submit the ordinary batch before asking the driver to compile optional
-    // pipelines. The admitted device subgroup width is fixed for this context.
-    issue(ctx, ctx->global_ctx->capabilities.min_subgroup_size);
-    // The last batch may return directly without creating another encoder.
-    ctx->shader_lib->require_healthy_device();
+    if (ctx->ranked_prefill_pair_requested) {
+        ctx->ranked_prefill_pair_requested = false;
+        issue_paired(ctx, ctx->global_ctx->capabilities.min_subgroup_size);
+        ctx->shader_lib->require_healthy_device();
+    }
 }
 
-static const webgpu_ranked_prefill_resources * ready(webgpu_context & ctx) {
+template<class Resource>
+static const Resource * ready(webgpu_context & ctx, std::optional<ggml_webgpu_optional::Attempt<Resource>> & stored,
+                              bool & request) {
     using ggml_webgpu_optional::Outcome;
-    if (!ctx->ranked_prefill) {
-        ctx->ranked_prefill_requested = true;
+    if (!stored) {
+        request = true;
         return nullptr;
     }
-    auto & attempt = *ctx->ranked_prefill;
+    auto & attempt = *stored;
     if (attempt.outcome == Outcome::pending) {
         if (std::any_of(attempt.scopes.begin(), attempt.scopes.end(),
                         [](const auto & scope) { return !scope->done.load(std::memory_order_acquire); })) {
             return nullptr;
         }
-        // The shared factory records host exceptions and still closes every
-        // scope. Honor terminal device results, while a host-side failure with
-        // valid scope completion falls back before any dispatch.
+        // Honor terminal device errors even if the same attempt caught a host exception.
         ggml_webgpu_optional::finish_optional(
             attempt, ctx->global_ctx->optional_device->control,
             [&](const auto & resources) { return attempt.host_exception || resources.valid(); });
@@ -51,16 +54,20 @@ static const webgpu_ranked_prefill_resources * ready(webgpu_context & ctx) {
 
 struct launch {
     const wgpu::Buffer & args;
+    const wgpu::Buffer * replay_args;
 
     // Keep each selection separate from the previous op's consumers of the
     // same args. Split again before the indirect scan and before attention.
     static bool split_before(size_t index) {
-        return index == 0 || index == indirect_first || index == indirect_first + 1;
+        return index == 0 || index == indirect_first || index == indirect_first + 1 || index == kernels;
     }
 
     void operator()(wgpu::ComputePassEncoder & pass, const std::pair<uint32_t, uint32_t> & groups, size_t index) const {
         if (index < indirect_first) {
             webgpu_dispatch_direct{}(pass, groups, index);
+        } else if (index == kernels) {
+            GGML_ASSERT(replay_args);
+            pass.DispatchWorkgroupsIndirect(*replay_args, 0);
         } else {
             constexpr std::array offsets{indirect_stride, size_t(0), 2 * indirect_stride};
             pass.DispatchWorkgroupsIndirect(args, offsets[index - indirect_first]);
@@ -165,6 +172,23 @@ static bool can_dispatch(webgpu_context & ctx, const ggml_webgpu_flash_attn_op &
     return true;
 }
 
+static bool can_dispatch_paired(const webgpu_context & ctx) {
+    const auto & capabilities = ctx->global_ctx->capabilities;
+    const auto & limits = capabilities.limits;
+    const auto workgroup = paired_subgroups * capabilities.min_subgroup_size;
+    if (limits.maxComputeInvocationsPerWorkgroup < workgroup || limits.maxComputeWorkgroupSizeX < workgroup ||
+        limits.maxComputeWorkgroupStorageSize < paired_shared_bytes ||
+        ctx->param_arena.slot_count - ctx->param_arena.next_slot < paired_kernels) {
+        return false;
+    }
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    if (ctx->profile_timestamp_query_count > WEBGPU_MAX_PROFILE_QUERY_COUNT - 2 * paired_kernels) {
+        return false;
+    }
+#endif
+    return true;
+}
+
 static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_webgpu_flash_attn_op & op,
                                                const webgpu_pipeline & stock, bool stock_sparse) {
     const auto & shader = op.shader_lib_ctx;
@@ -173,11 +197,17 @@ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_
         !bindings_supported(ctx, op)) {
         return std::nullopt;
     }
-    const auto * resources = ready(ctx);
+    const auto * resources = ready(ctx, ctx->ranked_prefill, ctx->ranked_prefill_requested);
     if (!resources) {
         return std::nullopt;
     }
 
+    const auto * paired = can_dispatch_paired(ctx) ?
+        ready(ctx, ctx->ranked_prefill_pair, ctx->ranked_prefill_pair_requested) : nullptr;
+    if (paired && (paired->replay_args.Get() == resources->args.Get() ||
+                   paired->replay_args.Get() == resources->scratch.Get())) {
+        paired = nullptr;
+    }
     const auto & g = *geometry;
     const auto & p = op.params;
     const std::array<uint32_t, 7> index_params{p[3], p[8], p[7], g.key_tiles, 0, g.list_offset, g.list_stride};
@@ -205,14 +235,29 @@ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_
     std::copy(op.entries.begin(), op.entries.end(), indexed_bindings.begin());
     indexed_bindings[5] = scratch(5);
 
-    const webgpu_dispatch_view dispatches[kernels] = {
+    const auto * replay_args = paired ? &paired->replay_args : nullptr;
+    std::array<wgpu::BindGroupEntry, 3> paired_select_bindings;
+    std::array<wgpu::BindGroupEntry, 6> paired_bindings;
+    if (replay_args) {
+        // The paired shader reads the ranked index, so the raw mask remains only
+        // in the common index, stock, and indexed replay bindings.
+        paired_select_bindings = {select_bindings[0], select_bindings[1],
+            ggml_webgpu_make_bind_group_entry(2, *replay_args, 0, indirect_stride)};
+        paired_bindings = {at(0, 0), at(1, 1), at(2, 2), at(4, 3), scratch(4),
+            ggml_webgpu_make_bind_group_entry(5, *replay_args, 0, indirect_stride)};
+    }
+    const webgpu_dispatch_view dispatches[paired_kernels] = {
         {resources->index, index_params, index_bindings, {g.query_groups, 1}},
-        {resources->select, select_params, select_bindings, {1, 1}},
+        {paired ? paired->select : resources->select, select_params,
+         paired ? std::span<const wgpu::BindGroupEntry>(paired_select_bindings) : std::span<const wgpu::BindGroupEntry>(select_bindings), {1, 1}},
         {resources->finite, finite_params, finite_bindings, {g.key_tiles, 1}},
         {stock, p, op.entries, {g.attention_groups(), 1}},
+        {paired ? paired->attention : resources->indexed, indexed_params,
+         paired ? paired_bindings : indexed_bindings, {g.attention_groups() / (paired ? paired_heads : 1u), 1}},
         {resources->indexed, indexed_params, indexed_bindings, {g.attention_groups(), 1}},
     };
-    auto encoded = ggml_backend_webgpu_build_impl<kernels>(ctx, dispatches, kernels, launch{resources->args});
+    auto encoded = ggml_backend_webgpu_build_impl<paired_kernels>(
+        ctx, dispatches, paired ? paired_kernels : kernels, launch{resources->args, replay_args});
 #ifdef GGML_WEBGPU_GPU_PROFILE
     // The profiled builder closes its compute passes. Capture before another
     // eligible op on the same encoder can reuse these arguments.

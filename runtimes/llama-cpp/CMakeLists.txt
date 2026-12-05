@@ -140,7 +140,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qsa-topology-profile.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_index.wgsl"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_select.wgsl"
-    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_finite.wgsl")
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_finite.wgsl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_pair.wgsl")
 
 # Flags affecting the ABI must also apply to the outer bridge target.
 if(EMSCRIPTEN)

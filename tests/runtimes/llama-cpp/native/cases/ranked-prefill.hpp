@@ -3,7 +3,8 @@
 enum class ranked_prefill_setup { ready, device_oom, host_exception, invalid_future, device_lost };
 
 static void ranked_prefill_dispatch(const std::filesystem::path & output, int64_t keys, uint32_t subgroup,
-                                    ranked_prefill_setup setup_result) {
+                                    ranked_prefill_setup setup_result,
+                                    ranked_prefill_setup pair_result = ranked_prefill_setup::ready) {
     auto ctx = recording_context();
     auto & global = *ctx->global_ctx;
     auto & caps = global.capabilities;
@@ -342,7 +343,149 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, int64_
     BICORE_CHECK(spontaneous_scopes.empty() && waits == wait_count);
     ggml_flash_attn_ext_set_n_kv_max(dst, 2051);
     ctx->param_arena.reset();
-    record_graph(success ? 5 : 1);
     BICORE_CHECK(pushes == allocation_pushes + 3);
-    std::cout << "ranked prefill post-submit compile count=" << after_submit << " reuse=" << success << '\n';
+    if (!success) {
+        record_graph(1);
+        return;
+    }
+    if (subgroup == 32) {
+        // A device that only permits WG128 still gets the original ranked path.
+        record_graph(5);
+        BICORE_CHECK(!ctx->ranked_prefill_pair && spontaneous_scopes.empty());
+        limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 256;
+    }
+    size_t paired_compiles = 0;
+    resources.before_compute_pipeline_create = [&](const std::string & label) {
+        if (!label.starts_with("flash_attn_ranked_tile_pair_")) {
+            return;
+        }
+        BICORE_CHECK(commands.dispatches.size() == 5 && commands.submissions == 1 && commands.maps == 0);
+        ++paired_compiles;
+        if (pair_result == ranked_prefill_setup::host_exception) {
+            throw std::bad_alloc();
+        }
+    };
+    if (pair_result == ranked_prefill_setup::device_oom) {
+        resources.buffer_error = [](uint64_t bytes) {
+            return bytes == webgpu_qsa_prefill::indirect_stride ? WGPUErrorType_OutOfMemory : WGPUErrorType_NoError;
+        };
+    }
+    record_graph(5);
+    resources.before_compute_pipeline_create = {};
+    resources.buffer_error = {};
+    BICORE_CHECK(ctx->ranked_prefill_pair && !ctx->ranked_prefill_pair_requested && spontaneous_scopes.size() == 3);
+    BICORE_CHECK(paired_compiles == (pair_result == ranked_prefill_setup::host_exception ? 1 : 2));
+    record_graph(5);
+    complete_scopes();
+    const bool pair_ready = pair_result == ranked_prefill_setup::ready;
+    record_graph(pair_ready ? 6 : 5);
+    BICORE_CHECK(ctx->ranked_prefill->outcome == ggml_webgpu_optional::Outcome::ready);
+    BICORE_CHECK(ctx->ranked_prefill_pair->outcome ==
+        (pair_ready ? ggml_webgpu_optional::Outcome::ready : ggml_webgpu_optional::Outcome::rejected));
+    if (pair_ready) {
+        const auto & pair = ctx->ranked_prefill_pair->pipeline;
+        const auto & ranked = ctx->ranked_prefill->pipeline;
+        const auto fallback = pair.replay_args.Get();
+        const auto args = ranked.args.Get();
+        const auto scratch = ranked.scratch.Get();
+        BICORE_CHECK(fallback && fallback != args && fallback != scratch && fallback != physical);
+        BICORE_CHECK(fallback->bytes.size() == webgpu_qsa_prefill::indirect_stride);
+        BICORE_CHECK(fallback->usage == (WGPUBufferUsage_Indirect | WGPUBufferUsage_Storage));
+        BICORE_CHECK(commands.dispatches[2].arguments == args && commands.dispatches[2].argument_offset == 12);
+        BICORE_CHECK(commands.dispatches[3].arguments == args && commands.dispatches[3].argument_offset == 0);
+        BICORE_CHECK(commands.dispatches[4].arguments == args && commands.dispatches[4].argument_offset == 24);
+        BICORE_CHECK(commands.dispatches[5].arguments == fallback && commands.dispatches[5].argument_offset == 0);
+        const auto & slots = ctx->bind_group_cache.slots;
+        BICORE_CHECK(slots[1].bindings[2].buffer.Get() == fallback);
+        BICORE_CHECK(slots[1].bindings[3].buffer.Get() == ctx->param_arena.buffer.Get());
+        BICORE_CHECK(slots[4].bindings[4].buffer.Get() == scratch && slots[4].bindings[5].buffer.Get() == fallback);
+        BICORE_CHECK(slots[4].bindings[6].buffer.Get() == ctx->param_arena.buffer.Get());
+        BICORE_CHECK(slots[5].bindings[5].buffer.Get() == scratch);
+        std::ofstream shader(output / ("flash-attn-ranked-prefill-pair-sg" + std::to_string(subgroup) + ".wgsl"));
+        shader << pair.attention.pipeline.Get()->code;
+        BICORE_CHECK(bool(shader));
+        std::ofstream selector(output / "flash-attn-ranked-prefill-pair-select.wgsl");
+        selector << pair.select.pipeline.Get()->code;
+        BICORE_CHECK(bool(selector));
+        // Retain the working pair while this graph has room for only the old route.
+        limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = subgroup * 8 - 1;
+        if (subgroup == 32) {
+            record_graph(5);
+            BICORE_CHECK(ctx->ranked_prefill_pair->pipeline.replay_args.Get() == fallback);
+        }
+        limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = subgroup * 8;
+        record_graph(6);
+
+        // Record two pairs into one parameter arena and retire the host's
+        // optional handles before the submitted command is allowed to run.
+        commands = {};
+        commands.validate_storage_usage = true;
+        ctx->param_arena.reset();
+        ctx->bind_group_cache.begin_graph(global.buffer_generation.load(std::memory_order_relaxed));
+        ctx->active_command_encoder = global.device.CreateCommandEncoder();
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        ctx->profile_timestamp_query_count = 0;
+        ctx->profile_timestamp_host_buf = profile_host;
+        ctx->profile_distributions = {};
+#else
+        ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
+#endif
+        for (int i = 0; i < 2; ++i) {
+            BICORE_CHECK(ggml_webgpu_flash_attn(ctx, q, k, v, mask, nullptr, dst).num_kernels == 6);
+        }
+        if (ctx->active_compute_pass) {
+            ctx->active_compute_pass.End();
+            ctx->active_compute_pass = nullptr;
+        }
+        ctx->bind_group_cache.end_graph();
+        BICORE_CHECK(ctx->param_arena.next_slot == 12 && commands.dispatches.size() == 12);
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        BICORE_CHECK(commands.passes == 12 && commands.timestamp_pairs.size() == 12);
+#else
+        BICORE_CHECK(commands.passes == 9 && commands.passes == commands.ends);
+#endif
+        size_t selections = 0;
+        commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+            if (group.bindings[1].buffer != args) {
+                return;
+            }
+            BICORE_CHECK(group.bindings[2].buffer == fallback);
+            const bool sparse = selections++ == 0;
+            const std::array<uint32_t, 9> dispatch{
+                sparse ? 0u : geometry.attention_groups(), 1u, 1u,
+                sparse ? geometry.key_tiles : 0u, 1u, 1u,
+                sparse ? geometry.attention_groups() / 2 : 0u, 1u, 1u,
+            };
+            // Model the paired shader's first topology rejection and the next
+            // selector's reset. The real shader is exercised by Dawn replay.
+            const std::array<uint32_t, 3> replay{sparse ? geometry.attention_groups() : 0u, 1u, 1u};
+            std::memcpy(args->bytes.data(), dispatch.data(), sizeof(dispatch));
+            std::memcpy(fallback->bytes.data(), replay.data(), sizeof(replay));
+#ifdef GGML_WEBGPU_GPU_PROFILE
+            const std::array<uint32_t, 4> route{sparse ? 701u : 900u, 1000u, 0u, uint32_t(sparse)};
+            std::memcpy(args->bytes.data() + sizeof(dispatch), route.data(), sizeof(route));
+#endif
+        };
+        ctx->param_arena.flush(global.queue);
+        const auto command = ctx->active_command_encoder.Finish();
+        global.queue.Submit(1, &command);
+        BICORE_CHECK(commands.executed == 0);
+        ctx->ranked_prefill_pair.reset();
+        ctx->bind_group_cache.slots.clear();
+        drain_queue(global.queue.Get());
+        commands.on_direct_dispatch = {};
+        const std::vector<std::array<uint32_t, 3>> grids{
+            {geometry.key_tiles, 1, 1}, {0, 1, 1}, {geometry.attention_groups() / 2, 1, 1},
+            {geometry.attention_groups(), 1, 1}, {0, 1, 1}, {geometry.attention_groups(), 1, 1},
+            {0, 1, 1}, {0, 1, 1},
+        };
+        BICORE_CHECK(selections == 2 && commands.executed == 12 && commands.indirect_grids == grids);
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        const std::array<uint32_t, 4> first_selection{701, 1000, 0, 1};
+        BICORE_CHECK(commands.copies == 1);
+        BICORE_CHECK(std::memcmp(profile_host.Get()->bytes.data() + WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES,
+                                 first_selection.data(), sizeof(first_selection)) == 0);
+#endif
+    }
+    BICORE_CHECK(spontaneous_scopes.empty());
 }

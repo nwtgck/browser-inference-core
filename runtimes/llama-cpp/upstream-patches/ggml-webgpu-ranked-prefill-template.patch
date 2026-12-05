@@ -57,7 +57,29 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile_body.tmpl b/ggml/
      var risky_q = false;
  #endif
      for (var elem_idx = local_id.x; elem_idx < Q_TILE * HEAD_DIM_QK; elem_idx += WG_SIZE) {
-@@ -167,7 +177,30 @@
+@@ -49,6 +59,13 @@
+         let q_col = elem_idx % HEAD_DIM_QK;
+         let head_q_row = q_row_start + q_tile_row;
+         let global_q_row_offset = q_head_offset + head_q_row * params.stride_q1;
++#ifdef BICORE_FLASH_ATTN_RANKED_TILE_INDEX
++        // An inactive query can lie beyond the bound Q view. Guard the load.
++        var staged_q = Q_TYPE(0.0);
++        if (head_q_row < params.seq_len_q) {
++            staged_q = Q_TYPE(Q[global_q_row_offset + q_col]) * params.scale;
++        }
++#else
+ #ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+         let staged_q = select(
+ #else
+@@ -57,6 +74,7 @@
+             0.0,
+             Q_TYPE(Q[global_q_row_offset + q_col]) * params.scale,
+             head_q_row < params.seq_len_q);
++#endif
+ #ifdef BICORE_FLASH_ATTN_SPARSE_MASK
+         q_shmem[elem_idx] = staged_q;
+         if (qsa_sparse) {
+@@ -167,7 +185,30 @@
      }
      for (var kv_tile = start; kv_tile < params.seq_len_kv; kv_tile += KV_TILE) {
  #else
@@ -88,7 +110,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile_body.tmpl b/ggml/
  #endif
          let kv_count = min(KV_TILE, params.seq_len_kv - kv_tile);
  #ifdef BICORE_FLASH_ATTN_PARTIAL_LANES
-@@ -197,6 +230,22 @@
+@@ -197,6 +238,22 @@
          var qsa_union = vec2<u32>(0xffffffffu);
          var qsa_values: array<f16, SCORE_REGS_PER_LANE>;
          if (qsa_sparse) {
@@ -111,7 +133,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile_body.tmpl b/ggml/
              let row_mask = mask_global_offset + subgroup_id * params.seq_len_kv + kv_tile;
              qsa_live = vec2<u32>(0u);
              var risky_mask = false;
-@@ -229,6 +278,7 @@
+@@ -229,6 +286,7 @@
              if (all(qsa_union == vec2<u32>(0u))) {
                  continue;
              }
@@ -119,7 +141,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile_body.tmpl b/ggml/
          }
  #endif
  #ifdef SKIP_MASKED_TILES
-@@ -305,7 +355,11 @@
+@@ -305,7 +363,11 @@
  #ifndef K_DIRECT
  #ifdef BICORE_FLASH_ATTN_SPARSE_MASK
          if (qsa_sparse && atomicLoad(&qsa_risky) == 0u) {
@@ -131,7 +153,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile_body.tmpl b/ggml/
          } else {
              load_k_tile_block(local_id.x, kv_count, kv_tile, k_head_offset);
          }
-@@ -472,6 +526,20 @@
+@@ -472,6 +534,20 @@
              }
          }
  
@@ -152,7 +174,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile_body.tmpl b/ggml/
          workgroupBarrier();
  
          // The tile path stages K/V in shared memory so each tile can be reused across
-@@ -479,7 +547,11 @@
+@@ -479,7 +555,11 @@
  #ifndef V_DIRECT
  #ifdef BICORE_FLASH_ATTN_SPARSE_MASK
          if (qsa_sparse && atomicLoad(&qsa_risky) == 0u) {

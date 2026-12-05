@@ -91,6 +91,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     ['flash_attn_ranked_tile_index.wgsl', 'ggml-webgpu-flash-attn-ranked-tile-shaders.hpp'],
     ['flash_attn_ranked_tile_select.wgsl', 'ggml-webgpu-flash-attn-ranked-tile-shaders.hpp'],
     ['flash_attn_ranked_tile_finite.wgsl', 'ggml-webgpu-flash-attn-ranked-tile-shaders.hpp'],
+    ['flash_attn_ranked_tile_pair.wgsl', 'ggml-webgpu-flash-attn-ranked-tile-shaders.hpp'],
     ['q4_prefill_geglu.wgsl', 'ggml-webgpu-q4-prefill-geglu-shaders.hpp'],
     ['dense_q4_swiglu.wgsl', 'ggml-webgpu-dense-q4-swiglu-shaders.hpp'],
     ['q4_k_half_pairs_stage.tmpl', 'ggml-webgpu-quant-half-pairs-shaders.hpp'],
@@ -134,6 +135,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'flash_attn_ranked_tile_index.wgsl'],
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'flash_attn_ranked_tile_select.wgsl'],
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'flash_attn_ranked_tile_finite.wgsl'],
+    ['ggml/src/ggml-webgpu/wgsl-shaders', 'flash_attn_ranked_tile_pair.wgsl'],
     ['ggml/src/ggml-webgpu', 'ggml-webgpu-qwen4-shared-expert-hc.hpp'],
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'qwen4_shared_expert_hc.wgsl'],
     ['ggml/include', 'ggml-webgpu-paired-q6-buft.h'],
@@ -146,6 +148,9 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
   }
   assert.ok(receipt.patches.some(entry => entry.file === 'qwen4exp-attention-gate-fusion-hint.patch'));
   assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-qwen4-verification-attention.patch'));
+  const rankedPostSubmit = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-ranked-prefill-post-submit.patch');
+  const rankedPair = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-ranked-prefill-pair.patch');
+  assert.ok(rankedPostSubmit >= 0 && rankedPair > rankedPostSubmit);
   assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-qwen4-q4-verifier-template.patch'));
   assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-qwen4-q4-verifier.patch'));
   assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-bf16-k2048-four-rows.patch'));

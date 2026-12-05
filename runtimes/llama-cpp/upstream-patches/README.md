@@ -2986,6 +2986,18 @@ coverage. The standard recipe keeps the original selector bytes and 36-byte
 arguments. Remove the two profile overlays when this sample is no longer
 needed or when upstream provides equivalent telemetry in its profiling path.
 
+`ggml-webgpu-ranked-prefill-pair.patch` lets two query heads share the K/V
+loads for an indexed prefill tile. It keeps four query rows per head and
+uses eight complete subgroups in each workgroup. The additional 12-byte
+indirect argument buffer lets a workgroup with incomplete subgroup coverage
+request a replay of the existing indexed attention before the next graph
+operation. Keep the original indexed path when paired resource preparation
+fails or the device limits do not admit the larger workgroup. GPU Profile
+route counts continue to describe the mask decision. The paired and replay
+passes have separate names, and a recorded pass can have a zero-work grid.
+Remove the paired overlay when upstream provides equivalent K/V reuse with
+the same arithmetic and partial-subgroup coverage.
+
 ## Scalar attention on partial WebGPU subgroups
 
 - **Patch:** `ggml-webgpu-flash-attn-tile-partial-subgroup.patch`.

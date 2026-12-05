@@ -1,0 +1,75 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -500,4 +500,14 @@
+ };
+
++struct webgpu_ranked_prefill_pair_resources {
++    webgpu_pipeline select;
++    webgpu_pipeline attention;
++    wgpu::Buffer replay_args;
++
++    bool valid() const {
++        return select.pipeline && attention.pipeline && replay_args;
++    }
++};
++
+ // All the base objects needed to run operations on a WebGPU device
+ struct webgpu_context_struct {
+@@ -528,4 +538,6 @@
+     std::optional<ggml_webgpu_optional::Attempt<webgpu_ranked_prefill_resources>> ranked_prefill;
+     bool ranked_prefill_requested = false;
++    std::optional<ggml_webgpu_optional::Attempt<webgpu_ranked_prefill_pair_resources>> ranked_prefill_pair;
++    bool ranked_prefill_pair_requested = false;
+
+     webgpu_param_arena       param_arena;
+@@ -7878,3 +7890,4 @@
+     ctx->graph_iq3xxs_prefill = webgpu_iq3s_prefill::snapshot(ctx, GGML_TYPE_IQ3_XXS);
+     ctx->ranked_prefill_requested = false;
++    ctx->ranked_prefill_pair_requested = false;
+     WEBGPU_CPU_PROFILE_TOTAL_START(graph_compute);
+@@ -8869,7 +8882,20 @@
+                                   "ranked prefill attention indirect arguments");
+         out.index = ggml_webgpu_create_pipeline(global.device, wgsl_flash_attn_ranked_tile_index, "flash_attn_ranked_tile_index");
+-        out.select = ggml_webgpu_create_pipeline(global.device, wgsl_flash_attn_ranked_tile_select, "flash_attn_ranked_tile_select");
++        out.select = ctx->shader_lib->create_flash_attn_ranked_prefill_select_pipeline(false);
+         out.finite = ggml_webgpu_create_pipeline(global.device, wgsl_flash_attn_ranked_tile_finite, "flash_attn_ranked_tile_finite");
+         out.indexed = ctx->shader_lib->create_flash_attn_ranked_tile_pipeline(subgroup_width);
++        return out;
++    }, true));
++}
++
++void webgpu_qsa_prefill::issue_paired(webgpu_context & ctx, uint32_t subgroup_width) {
++    auto & global = *ctx->global_ctx;
++    ctx->ranked_prefill_pair.emplace(ggml_webgpu_checked_create(global, [&] {
++        webgpu_ranked_prefill_pair_resources out;
++        ggml_webgpu_create_buffer(global.device, out.replay_args, indirect_stride,
++                                  wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect,
++                                  "ranked prefill fallback indirect arguments");
++        out.select = ctx->shader_lib->create_flash_attn_ranked_prefill_select_pipeline(true);
++        out.attention = ctx->shader_lib->create_flash_attn_ranked_prefill_pair_pipeline(subgroup_width);
+         return out;
+     }, true));
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -7007,4 +7007,19 @@
+     }
+
++    webgpu_pipeline create_flash_attn_ranked_prefill_select_pipeline(bool paired) {
++        const std::vector<std::string> defines = paired ?
++            std::vector<std::string>{"BICORE_QSA_PREFILL_PAIRED_SELECT"} : std::vector<std::string>{};
++        const auto source = preprocessor.preprocess(wgsl_flash_attn_ranked_tile_select, defines);
++        return ggml_webgpu_create_pipeline(device, source,
++            paired ? "flash_attn_ranked_tile_pair_select" : "flash_attn_ranked_tile_select");
++    }
++
++    webgpu_pipeline create_flash_attn_ranked_prefill_pair_pipeline(uint32_t subgroup_width) {
++        const auto width = std::to_string(subgroup_width);
++        const auto source = preprocessor.preprocess(wgsl_flash_attn_ranked_tile_pair,
++            {"BICORE_QSA_PREFILL_PAIRED_WIDTH=" + width + "u"});
++        return ggml_webgpu_create_pipeline(device, source, "flash_attn_ranked_tile_pair_sg" + width);
++    }
++
+     // The caller batches this factory with its three supporting pipelines and
+     // two buffers under one optional creation scope.

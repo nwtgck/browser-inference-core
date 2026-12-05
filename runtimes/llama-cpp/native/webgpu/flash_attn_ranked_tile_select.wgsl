@@ -14,10 +14,25 @@ struct Dispatch {
 };
 @group(0) @binding(0) var<storage, read_write> aux: array<u32>;
 @group(0) @binding(1) var<storage, read_write> indirect: array<Dispatch>;
+#ifdef BICORE_QSA_PREFILL_PAIRED_SELECT
+struct FallbackDispatch {
+    x: atomic<u32>,
+    y: u32,
+    z: u32,
+};
+@group(0) @binding(2) var<storage, read_write> fallback_dispatch: FallbackDispatch;
+@group(0) @binding(3) var<uniform> params: Params;
+#else
 @group(0) @binding(2) var<uniform> params: Params;
+#endif
 
 @compute @workgroup_size(1)
 fn main() {
+#ifdef BICORE_QSA_PREFILL_PAIRED_SELECT
+    atomicStore(&fallback_dispatch.x, 0u);
+    fallback_dispatch.y = 1u;
+    fallback_dispatch.z = 1u;
+#endif
     var unsupported = 0u;
     var live_rows = 0u;
     var visited_rows = 0u;
@@ -33,5 +48,10 @@ fn main() {
     let sparse = unsupported == 0u && visited_rows > 0u && live_rows * 4u <= visited_rows * 3u;
     indirect[0] = Dispatch(select(params.attention_groups, 0u, sparse), 1u, 1u);
     indirect[1] = Dispatch(select(0u, params.tiles, sparse), 1u, 1u);
-    indirect[2] = Dispatch(select(0u, params.attention_groups, sparse), 1u, 1u);
+#ifdef BICORE_QSA_PREFILL_PAIRED_SELECT
+    let sparse_groups = params.attention_groups / 2u;
+#else
+    let sparse_groups = params.attention_groups;
+#endif
+    indirect[2] = Dispatch(select(0u, sparse_groups, sparse), 1u, 1u);
 }

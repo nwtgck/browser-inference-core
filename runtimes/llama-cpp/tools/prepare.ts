@@ -72,7 +72,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
     'ggml-webgpu-flash-attn-gqa-shaders.hpp': edited({ names: ['flash_attn_gqa.wgsl'] }),
     'ggml-webgpu-flash-attn-ranked-tile-shaders.hpp': edited({
       names: [
-        'flash_attn_ranked_tile_index.wgsl', 'flash_attn_ranked_tile_select.wgsl', 'flash_attn_ranked_tile_finite.wgsl',
+        'flash_attn_ranked_tile_index.wgsl', 'flash_attn_ranked_tile_select.wgsl', 'flash_attn_ranked_tile_finite.wgsl', 'flash_attn_ranked_tile_pair.wgsl',
       ],
     }),
     'ggml-webgpu-iq3s-coacc-shaders.hpp': edited({ names: ['iq3s_coacc.wgsl'] }),
@@ -157,7 +157,7 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   });
   for (const name of [
     'qwen4_attention_gate.wgsl', 'qwen4_shared_expert_hc.wgsl',
-    'flash_attn_ranked_tile_index.wgsl', 'flash_attn_ranked_tile_select.wgsl', 'flash_attn_ranked_tile_finite.wgsl',
+    'flash_attn_ranked_tile_index.wgsl', 'flash_attn_ranked_tile_select.wgsl', 'flash_attn_ranked_tile_finite.wgsl', 'flash_attn_ranked_tile_pair.wgsl',
   ]) {
     await copyCompanion({ source: join(runtime, 'native/webgpu', name), destination: join(source, shaderBase, name) });
   }
@@ -492,6 +492,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
           patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQsaT1TopologyProfile }));
         }
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefillPostSubmit }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefillPair }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));

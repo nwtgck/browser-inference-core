@@ -14,18 +14,23 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_ranked_tile_select.wgs
  @group(0) @binding(0) var<storage, read_write> aux: array<u32>;
 -@group(0) @binding(1) var<storage, read_write> indirect: array<Dispatch>;
 +@group(0) @binding(1) var<storage, read_write> indirect: SelectionResult;
- @group(0) @binding(2) var<uniform> params: Params;
- 
- @compute @workgroup_size(1)
-@@ -31,7 +37,8 @@
+ #ifdef BICORE_QSA_PREFILL_PAIRED_SELECT
+ struct FallbackDispatch {
+     x: atomic<u32>,
+@@ -46,12 +52,13 @@
      // Experimental threshold for the measured key/tile distribution. It is
      // independent of the number of rows in completely hidden tiles.
      let sparse = unsupported == 0u && visited_rows > 0u && live_rows * 4u <= visited_rows * 3u;
 -    indirect[0] = Dispatch(select(params.attention_groups, 0u, sparse), 1u, 1u);
 -    indirect[1] = Dispatch(select(0u, params.tiles, sparse), 1u, 1u);
--    indirect[2] = Dispatch(select(0u, params.attention_groups, sparse), 1u, 1u);
 +    indirect.grids[0] = Dispatch(select(params.attention_groups, 0u, sparse), 1u, 1u);
 +    indirect.grids[1] = Dispatch(select(0u, params.tiles, sparse), 1u, 1u);
-+    indirect.grids[2] = Dispatch(select(0u, params.attention_groups, sparse), 1u, 1u);
+ #ifdef BICORE_QSA_PREFILL_PAIRED_SELECT
+     let sparse_groups = params.attention_groups / 2u;
+ #else
+     let sparse_groups = params.attention_groups;
+ #endif
+-    indirect[2] = Dispatch(select(0u, sparse_groups, sparse), 1u, 1u);
++    indirect.grids[2] = Dispatch(select(0u, sparse_groups, sparse), 1u, 1u);
 +    indirect.route = array<u32, 4>(live_rows, visited_rows, unsupported, u32(sparse));
  }

@@ -3135,6 +3135,12 @@ export const modelPatches = {
     reason: 'Reuse packed workgroup Q reads across two key rows in the long single-token vector attention path.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
   },
+  webgpuRankedPrefillPair: {
+    file: 'ggml-webgpu-ranked-prefill-pair.patch',
+    target: 'llama-webgpu',
+    reason: 'Share ranked prefill K/V across two heads and replay the indexed pipeline on incomplete subgroups.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+  },
   modelMemoryPlacement: {
     file: 'llama-bicore-memory-placement.patch',
     target: 'llama',

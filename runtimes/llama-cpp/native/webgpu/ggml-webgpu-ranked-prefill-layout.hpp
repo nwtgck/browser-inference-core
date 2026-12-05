@@ -12,6 +12,11 @@ inline constexpr uint32_t max_queries = 128;
 inline constexpr uint32_t max_keys = 32768;
 inline constexpr uint32_t query_heads = 16;
 inline constexpr uint32_t kernels = 5;
+inline constexpr uint32_t paired_kernels = kernels + 1;
+inline constexpr uint32_t paired_heads = 2;
+inline constexpr uint32_t paired_subgroups = paired_heads * query_tile;
+// Workgroup variables rounded individually to 16-byte boundaries.
+inline constexpr size_t paired_shared_bytes = 13936 + 8192 + 864 + 16 + 16 + 16;
 inline constexpr size_t indirect_stride = 3 * sizeof(uint32_t);
 inline constexpr size_t indirect_bytes = 3 * indirect_stride;
 #ifdef GGML_WEBGPU_GPU_PROFILE
