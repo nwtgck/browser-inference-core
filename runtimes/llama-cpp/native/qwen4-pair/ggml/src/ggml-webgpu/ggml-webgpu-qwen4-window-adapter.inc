@@ -101,10 +101,7 @@ class exact_window {
         std::array<phase_binding, max_steps> bindings{};
         if (request.count) {
             const auto & cache = *exact.rows;
-            directory = {cache.pipeline, {cache.directory, 0, cache.directory.GetSize()}, {cache.payload, 0, cache.payload.GetSize()}};
-            if (cache.resident) {
-                directory.ple_shards = {cache.resident->buffers.data(), cache.resident->shard_count};
-            }
+            directory = cache.bindings();
             for (unsigned i = 0; i < request.count; ++i) {
                 const auto & graph = graphs[i];
                 auto binding = bind_graph(request, i, graph, cache);

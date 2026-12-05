@@ -17,10 +17,11 @@ these workarounds as permanent.
 - **Scope.** `llama-bicore-memory-placement.patch` accepts a memory placement
   preference in the model-load parameters. Balanced is the default. Models
   without a placement-specific implementation keep their ordinary placement.
-  `llama_model_get_bicore_memory_placement_v1` copies a model-owned decision,
-  including the requested ID and any fallback reason. The query issues no
-  device work. The snapshot lock protects only publication and reading of the
-  record. It never covers resource creation or queue operations.
+  Both placement queries copy a model-owned decision including the requested
+  ID and any fallback reason. `llama_model_get_bicore_memory_placement_v2`
+  reports the additional token embedding bytes separately from PLE bytes.
+  The snapshot lock protects only publication and reading of the record.
+  Device work runs outside the snapshot lock.
 - **Coupling.** At upstream `78ab1ed222410777bc1431254de47f2fae04428f`,
   this patch extends the by-value `llama_model_params` and its default
   initializer. The compiler describes the public record layouts separately for
@@ -36,13 +37,18 @@ these workarounds as permanent.
   path, `llama-qwen4-resident-ple.patch` shares one immutable upload across
   contexts of a speed-priority model. The owned WebGPU source gathers packed
   width-128 Q5_0, Q8_0, and IQ4_NL rows directly, preserving their original
-  bit patterns until evaluation. Other policies keep their previous placement.
-- **Limits and fallback.** The upload is capped at 24 GiB per model, split
-  across at most six storage bindings. Each read stages at most 4 MiB and the
-  queue drains every 64 MiB or less. Insufficient device limits, checked
-  allocation failures, and unsupported model geometry leave the file-backed
-  path available. Only a complete upload that its context can bind is
-  published. Cancellation leaves the model eligible to retry.
+  bit patterns until evaluation. With a compatible host Q4_K or Q8_0 token
+  embedding, the existing lookup gathers both tables from the same shards.
+  This variant replaces the writable row cache with reads of the model's
+  original packed rows.
+- **Limits and fallback.** The combined upload is capped at 24 GiB per model
+  across at most six model storage bindings. The token embedding fits only
+  when it can be appended to the final shard within the device's binding
+  limit. Each read stages at most 4 MiB and the queue drains every 64 MiB or
+  less. PLE-only residency and the file-backed path remain available for
+  other device limits and model geometries. Only a complete upload that its
+  context can bind is published. Cancellation leaves the model eligible to
+  retry.
 - **Coupling and removal.** This depends on the file-backed reader, the exact
   row-directory provider and the native model lifetime. Recheck the row
   encoding, device identity, and checked WebGPU allocation at each pin change.

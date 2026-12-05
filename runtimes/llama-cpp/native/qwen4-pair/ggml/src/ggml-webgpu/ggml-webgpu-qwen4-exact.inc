@@ -10,6 +10,9 @@ struct ggml_webgpu_qwen4_resident_ple {
     uint64_t epoch = 0;
     uint32_t rows = 0, rows_per_shard = 0, shard_count = 0;
     ggml_webgpu_qwen4_ple_storage storage = ggml_webgpu_qwen4_ple_storage::f32;
+    ggml_webgpu_qwen4_embedding_format embedding_format = ggml_webgpu_qwen4_embedding_format::none;
+    uint32_t embedding_base_words = 0;
+    uint64_t embedding_bytes = 0;
     std::array<wgpu::Buffer, qwen4_provider_window::max_ple_shards> buffers;
 
     ~ggml_webgpu_qwen4_resident_ple() {
@@ -47,6 +50,18 @@ struct ggml_webgpu_qwen4_row_directory {
     std::shared_ptr<const ggml_webgpu_qwen4_resident_ple> resident;
     wgpu::ComputePipeline pipeline;
     wgpu::Buffer directory, payload, uniform, key_upload;
+
+    qwen4_provider_window::directory_binding bindings() const {
+        qwen4_provider_window::directory_binding binding;
+        binding.pipeline = pipeline;
+        if (directory) binding.keys = {directory, 0, directory.GetSize()};
+        if (payload) binding.values = {payload, 0, payload.GetSize()};
+        if (resident) {
+            binding.ple_shards = {resident->buffers.data(), resident->shard_count};
+            binding.resident_embedding = resident->embedding_bytes != 0;
+        }
+        return binding;
+    }
 };
 
 struct ggml_webgpu_qwen4_exact_result {

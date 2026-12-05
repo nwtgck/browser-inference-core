@@ -28,21 +28,30 @@ struct ggml_webgpu_qwen4_staged_selection {
 
 enum class ggml_webgpu_qwen4_ple_storage : uint8_t { f32, q5_0_128, q8_0_128, iq4_nl_128 };
 enum class ggml_webgpu_qwen4_ple_setup : uint8_t { ready, unsupported, device_limits, upload_failure, cancelled };
+enum class ggml_webgpu_qwen4_embedding_format : uint8_t { none = 0, q4_k = 1, q8_0 = 2 };
 inline constexpr size_t GGML_WEBGPU_QWEN4_PLE_Q5_0_ROW_BYTES = 88;
 inline constexpr size_t GGML_WEBGPU_QWEN4_PLE_Q8_0_ROW_BYTES = 136;
 inline constexpr size_t GGML_WEBGPU_QWEN4_PLE_IQ4_NL_ROW_BYTES = 72;
+
+struct ggml_webgpu_qwen4_embedding_source {
+    ggml_webgpu_qwen4_embedding_format format = ggml_webgpu_qwen4_embedding_format::none;
+    const uint8_t * data = nullptr;
+    uint64_t bytes = 0;
+};
 
 struct ggml_webgpu_qwen4_ple_source {
     void * user;
     bool (*read)(void * user, uint32_t first, void * destination, size_t bytes);
     ggml_abort_callback abort;
     void * abort_data;
+    ggml_webgpu_qwen4_embedding_source embedding;
 };
 
 struct ggml_webgpu_qwen4_ple_upload {
     ggml_webgpu_qwen4_ple_setup status;
     std::shared_ptr<const ggml_webgpu_qwen4_resident_ple> resource;
     uint64_t bytes = 0;
+    uint64_t embedding_bytes = 0;
 };
 
 struct ggml_webgpu_qwen4_row_config {
@@ -87,7 +96,7 @@ struct ggml_webgpu_qwen4_exact_v1 {
     bool (*configure_rows)(ggml_webgpu_qwen4_exact_result * state, const void * owner,
                            const ggml_webgpu_qwen4_row_config & config,
                            const std::shared_ptr<const ggml_webgpu_qwen4_resident_ple> & resident,
-                           ggml_abort_callback abort, void * abort_data);
+                           ggml_abort_callback abort, void * abort_data, uint64_t & embedding_bytes);
     bool (*refill_rows)(ggml_webgpu_qwen4_exact_result * state, const void * owner,
                         const ggml_webgpu_qwen4_row_refill * rows, size_t count);
     bool (*refill_embedding)(ggml_webgpu_qwen4_exact_result * state, const void * owner, ggml_backend_t producer,

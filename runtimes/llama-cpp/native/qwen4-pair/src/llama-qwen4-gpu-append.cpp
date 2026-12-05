@@ -1,3 +1,4 @@
+#include "ggml-backend.h"
 #include "llama-context.h"
 #include "llama-memory-hybrid-idx.h"
 #include "llama-model.h"
@@ -12,6 +13,39 @@
 #include <vector>
 
 namespace {
+
+ggml_webgpu_qwen4_embedding_source model_embedding_source(const llama_model & model) {
+    using format = ggml_webgpu_qwen4_embedding_format;
+    const auto * tensor = model.tok_embd;
+    if (!tensor || !tensor->data || !tensor->buffer || tensor->view_src || tensor->view_offs ||
+        tensor->ne[0] != model.hparams.n_embd || tensor->ne[1] != model.vocab.n_tokens() || tensor->ne[0] <= 0 ||
+        tensor->ne[1] <= 0 || tensor->ne[2] != 1 || tensor->ne[3] != 1 ||
+        !ggml_backend_buffer_is_host(tensor->buffer) ||
+        ggml_backend_buffer_get_usage(tensor->buffer) != GGML_BACKEND_BUFFER_USAGE_WEIGHTS) {
+        return {};
+    }
+    const auto encoding = tensor->type == GGML_TYPE_Q4_K   ? format::q4_k
+                          : tensor->type == GGML_TYPE_Q8_0 ? format::q8_0
+                                                           : format::none;
+    if (encoding == format::none || tensor->ne[0] % ggml_blck_size(tensor->type) != 0) {
+        return {};
+    }
+    const size_t row_bytes = ggml_row_size(tensor->type, tensor->ne[0]);
+    const uint64_t bytes = uint64_t(row_bytes) * uint64_t(tensor->ne[1]);
+    if (!bytes || row_bytes % 4 || tensor->nb[0] != ggml_type_size(tensor->type) || tensor->nb[1] != row_bytes ||
+        tensor->nb[2] != bytes || tensor->nb[3] != bytes || ggml_nbytes(tensor) != bytes) {
+        return {};
+    }
+    // The source must be a direct immutable span of a model weights buffer.
+    // It is only borrowed for the checked upload and never kept by the provider.
+    const auto base = reinterpret_cast<uintptr_t>(ggml_backend_buffer_get_base(tensor->buffer));
+    const auto data = reinterpret_cast<uintptr_t>(tensor->data);
+    const auto extent = ggml_backend_buffer_get_size(tensor->buffer);
+    if (!base || data < base || data - base > extent || bytes > extent - (data - base)) {
+        return {};
+    }
+    return {encoding, static_cast<const uint8_t *>(tensor->data), bytes};
+}
 
 class webgpu_append final : public llama_qwen4_device_t1 {
   public:
@@ -215,8 +249,12 @@ bool llama_context::prepare_qwen4_gpu_rows() {
         config.modulus[i] = uint32_t(hp.ple_head_vocab_sizes[i]);
     }
     const auto configure = [&](const std::shared_ptr<const ggml_webgpu_qwen4_resident_ple> & resident) {
-        return exact_output.api->configure_rows(exact_output.state, this, config, resident, abort_callback,
-                                                abort_callback_data);
+        uint64_t embedding_bytes = 0;
+        const bool configured = exact_output.api->configure_rows(exact_output.state, this, config, resident,
+                                                                 abort_callback, abort_callback_data, embedding_bytes);
+        if (configured)
+            exact_output.resident_embedding = embedding_bytes != 0;
+        return configured;
     };
     if (model.bicore_memory_policy() == LLAMA_BICORE_MEMORY_POLICY_PREFER_SPEED) {
         using storage = ggml_webgpu_qwen4_ple_storage;
@@ -232,7 +270,7 @@ bool llama_context::prepare_qwen4_gpu_rows() {
                                 : reader->can_upload_q8_0()   ? storage::q8_0_128
                                 : reader->can_upload_iq4_nl() ? storage::iq4_nl_128
                                                               : storage::f32;
-            const ggml_webgpu_qwen4_ple_source source{
+            ggml_webgpu_qwen4_ple_source source{
                 reader.get(),
                 +[](void * user, uint32_t first, void * destination, size_t bytes) {
                     const auto & rows = *static_cast<const lcb_file_backed_rows *>(user);
@@ -240,28 +278,36 @@ bool llama_context::prepare_qwen4_gpu_rows() {
                 },
                 abort_callback,
                 abort_callback_data,
+                packed == storage::f32 ? ggml_webgpu_qwen4_embedding_source{} : model_embedding_source(model),
             };
-            auto upload = exact_output.api->upload_ple(exact_output.state, this, config, packed, source);
-            if (upload.status == setup::cancelled) {
-                qwen4.bicore_resident_ple_attempted.store(false);
-                return false;
-            }
-            if (upload.resource && reader->source_valid() && configure(upload.resource)) {
-                std::atomic_store(&qwen4.bicore_resident_ple, std::move(upload.resource));
-                model.record_bicore_ple_placement(LLAMA_BICORE_PLE_PLACEMENT_GPU_RESIDENT,
-                                                  LLAMA_BICORE_MEMORY_PLACEMENT_REASON_NONE, upload.bytes);
-                exact_output.gpu_rows = true;
-                return true;
-            }
-            if (abort_callback && abort_callback(abort_callback_data)) {
-                // Checked pipeline creation can suspend after upload completes.
-                qwen4.bicore_resident_ple_attempted.store(false);
-                return false;
+            setup status;
+            for (;;) {
+                auto upload = exact_output.api->upload_ple(exact_output.state, this, config, packed, source);
+                if (upload.status != setup::cancelled && upload.resource && reader->source_valid() &&
+                    configure(upload.resource)) {
+                    std::atomic_store(&qwen4.bicore_resident_ple, std::move(upload.resource));
+                    model.record_bicore_ple_placement(LLAMA_BICORE_PLE_PLACEMENT_GPU_RESIDENT,
+                                                      LLAMA_BICORE_MEMORY_PLACEMENT_REASON_NONE, upload.bytes,
+                                                      upload.embedding_bytes);
+                    exact_output.gpu_rows = true;
+                    return true;
+                }
+                if (upload.status == setup::cancelled || (abort_callback && abort_callback(abort_callback_data))) {
+                    // Checked pipeline creation can suspend after upload completes.
+                    qwen4.bicore_resident_ple_attempted.store(false);
+                    return false;
+                }
+                status = upload.status;
+                if (!source.embedding.bytes || !reader->source_valid())
+                    break;
+                // The larger upload failed or could not be configured; drop
+                // it before trying the original placement without embeddings.
+                source.embedding = {};
             }
             uint32_t reason = LLAMA_BICORE_MEMORY_PLACEMENT_REASON_ALLOCATION_FAILURE;
-            if (upload.status == setup::unsupported)
+            if (status == setup::unsupported)
                 reason = LLAMA_BICORE_MEMORY_PLACEMENT_REASON_UNSUPPORTED;
-            if (upload.status == setup::device_limits)
+            if (status == setup::device_limits)
                 reason = LLAMA_BICORE_MEMORY_PLACEMENT_REASON_DEVICE_LIMITS;
             model.record_bicore_ple_placement(LLAMA_BICORE_PLE_PLACEMENT_FILE_BACKED, reason, 0);
         }
@@ -285,6 +331,8 @@ bool llama_context::refill_qwen4_gpu_rows(const ggml_webgpu_qwen4_row_refill * r
 }
 
 void llama_context::learn_qwen4_gpu_rows(llama_token token, const llm_graph_result & result) {
+    if (exact_output.resident_embedding)
+        return;
     const auto & keys = result.qwen4_ple_keys;
     const size_t width = model.hparams.ple_head_dim;
     auto * embedding = result.t_inp_embd;
@@ -475,7 +523,8 @@ llama_qwen4_device_t1_status llama_context::begin_qwen4_gpu_append(llama_pos pos
         const auto outcome = observe_qwen4_t1_device(ticket, receipt);
         if (outcome != status::complete && outcome != status::miss)
             return fallback(status::miss, append->first_token(), append->failed_completion_read());
-        if (outcome == status::miss && !cached && receipt.token != LLAMA_TOKEN_NULL) {
+        if (outcome == status::miss && !cached && !exact_output.resident_embedding &&
+            receipt.token != LLAMA_TOKEN_NULL) {
             exact_output.refresh_embedding = receipt.token;
         }
         exact_output.queued = false;

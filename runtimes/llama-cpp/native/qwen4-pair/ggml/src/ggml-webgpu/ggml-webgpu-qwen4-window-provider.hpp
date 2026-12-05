@@ -25,7 +25,51 @@ struct directory_binding {
     wgpu::ComputePipeline pipeline;
     region keys, values;
     std::span<const wgpu::Buffer> ple_shards{};
+    bool resident_embedding = false;
+
+    bool aliases(const wgpu::Buffer & buffer) const {
+        if (buffer.Get() == keys.buffer.Get() || buffer.Get() == values.buffer.Get())
+            return true;
+        for (const auto & shard : ple_shards) {
+            if (buffer.Get() == shard.Get())
+                return true;
+        }
+        return false;
+    }
 };
+
+struct directory_entries {
+    std::array<wgpu::BindGroupEntry, 7 + max_ple_shards> entries{};
+    size_t count = 0;
+
+    void append(unsigned slot, const region & range) {
+        auto & entry = entries[count++];
+        entry.binding = slot;
+        entry.buffer = range.buffer;
+        entry.offset = range.offset;
+        entry.size = range.bytes;
+    }
+};
+
+inline directory_entries row_directory_entries(const directory_binding & directory, const region & selector,
+                                               const region & activation, const region & params, const region & receipt,
+                                               const region & progress) {
+    directory_entries entries;
+    entries.append(0, selector);
+    if (!directory.resident_embedding) {
+        entries.append(1, directory.keys);
+        entries.append(2, directory.values);
+    }
+    entries.append(3, activation);
+    entries.append(4, params);
+    entries.append(5, receipt);
+    entries.append(6, progress);
+    for (size_t i = 0; i < directory.ple_shards.size(); ++i) {
+        const auto & shard = directory.ple_shards[i];
+        entries.append(7 + i, {shard, 0, shard.GetSize()});
+    }
+    return entries;
+}
 
 struct phase_binding {
     region activation, logits;
@@ -208,17 +252,25 @@ class queue_window {
             return submission::rejected;
         const region proposal_seed = use_rank ? region{ranked->seed, 0, 8} : seed;
         const auto & terminal_buffer = use_rank ? ranked->mailbox : mailbox;
-        if (request.count && (!directory.pipeline || !valid(directory.keys) || !valid(directory.values) ||
-                              directory.keys.buffer.Get() == directory.values.buffer.Get()))
-            return submission::rejected;
+        if (request.count) {
+            if (!directory.pipeline || directory.ple_shards.size() > max_ple_shards ||
+                (directory.resident_embedding
+                     ? directory.ple_shards.empty() || directory.keys.buffer || directory.values.buffer
+                     : !valid(directory.keys) || !valid(directory.values) ||
+                           directory.keys.buffer.Get() == directory.values.buffer.Get()))
+                return submission::rejected;
+            for (const auto & shard : directory.ple_shards) {
+                if (!shard || !valid({shard, 0, shard.GetSize()}))
+                    return submission::rejected;
+            }
+        }
 
         std::array<stage_groups, max_steps> resources;
         for (unsigned i = 0; i < request.count; ++i) {
             const auto & binding = bindings[i];
             if (!valid(binding.activation) || !valid(binding.logits) ||
                 uint64_t(binding.logit_word) + request.vocabulary > binding.logits.bytes / 4 ||
-                binding.activation.buffer.Get() == directory.keys.buffer.Get() ||
-                binding.activation.buffer.Get() == directory.values.buffer.Get())
+                directory.aliases(binding.activation.buffer))
                 return submission::rejected;
             const auto & params = binding.lookup_params;
             if (params[0] != request.phases[i].tag || params[1] != request.vocabulary ||
@@ -635,14 +687,11 @@ class queue_window {
 
     wgpu::BindGroup bind_directory(const stage_buffers & step, const directory_binding & directory,
                                    const region & activation) const {
-        std::array<wgpu::BindGroupEntry, 7 + max_ple_shards> entries{
-            entry(0, step.selector),      entry(1, directory.keys), entry(2, directory.values), entry(3, activation),
-            entry(4, step.lookup_params), entry(5, step.lookup),    entry(6, step.backup),
-        };
-        for (size_t i = 0; i < directory.ple_shards.size(); ++i) {
-            entries[7 + i] = entry(7 + i, directory.ple_shards[i]);
-        }
-        return bind_entries(directory.pipeline, {entries.data(), 7 + directory.ple_shards.size()});
+        const auto entries =
+            row_directory_entries(directory, {step.selector, 0, step.selector.GetSize()}, activation,
+                                  {step.lookup_params, 0, step.lookup_params.GetSize()},
+                                  {step.lookup, 0, step.lookup.GetSize()}, {step.backup, 0, step.backup.GetSize()});
+        return bind_entries(directory.pipeline, {entries.entries.data(), entries.count});
     }
 
     stage_groups bind_stage(const stage_buffers & step, const region & base, const directory_binding & directory,

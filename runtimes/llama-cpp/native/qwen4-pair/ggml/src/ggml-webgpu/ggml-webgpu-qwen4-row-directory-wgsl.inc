@@ -1,5 +1,5 @@
 static constexpr const char * qwen4_row_directory_common_shader = R"WGSL(
-// Single-stream Qwen4 T1 input admission. Embeddings are always raw F32 words.
+// Single-stream Qwen4 T1 input admission with F32 graph destinations.
 struct Selector {
     token: u32,
     stamp: u32,
@@ -10,20 +10,6 @@ struct Receipt {
     stamp: u32,
     found: u32,
     ready: u32,
-}
-
-struct Key {
-    row: u32,
-    model_generation: u32,
-    cache_generation: u32,
-}
-
-struct Directory {
-    model_generation: u32,
-    cache_generation: u32,
-    embeddings: u32,
-    ple_rows: u32,
-    entries: array<Key>,
 }
 
 struct Params {
@@ -67,8 +53,6 @@ const iq4_nl_block_bytes = 18u;
 const iq4_nl_values = array<i32, 16>(-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113);
 
 @group(0) @binding(0) var<storage, read> selector: Selector;
-@group(0) @binding(1) var<storage, read> directory: Directory;
-@group(0) @binding(2) var<storage, read> source: array<u32>;
 @group(0) @binding(3) var<storage, read_write> destination: array<u32>;
 @group(0) @binding(4) var<uniform> params: Params;
 @group(0) @binding(5) var<storage, read_write> receipt: Receipt;
@@ -188,6 +172,102 @@ fn ple_row(current: u32, head: u32) -> u32 {
     return mod_word(mixed.lo, mod_word(mixed.hi, 0u, modulus), modulus) + offset;
 }
 
+fn fits_range(offset: u32, count: u32, extent: u32) -> bool {
+    return offset <= extent && count <= extent - offset;
+}
+
+fn history_token_valid(token: u32) -> bool {
+    return bitcast<i32>(token) < 0 || token < params.selector.y;
+}
+
+fn admitted() -> bool {
+    let token = selector.token;
+    let stamp = selector.stamp;
+    if (token >= params.selector.y || token != (stamp & token_mask) || params.selector.x == 0u ||
+        (stamp >> 18u) != params.selector.x ||
+        (params.destination.z != 0u && progress[0] != stamp) ||
+        params.selector.z == 0u || params.selector.w == 0u ||
+        params.history.z >= params.selector.y ||
+        !history_token_valid(params.history.x) || !history_token_valid(params.history.y)) {
+        return false;
+    }
+    let output = arrayLength(&destination);
+    let emb_dst = params.destination.x;
+    let ple_dst = params.destination.y;
+    let ple_count = heads * ple_words;
+    if (!valid_inputs() || !fits_range(emb_dst, embedding_words, output) || !fits_range(ple_dst, ple_count, output)) {
+        return false;
+    }
+    return emb_dst + embedding_words <= ple_dst || ple_dst + ple_count <= emb_dst;
+}
+
+@compute @workgroup_size(width)
+fn main(@builtin(local_invocation_index) lane: u32) {
+    if (lane <= heads) {
+        var location = PleLocation(missing, 0u);
+        if (admitted()) {
+            if (lane == heads) {
+                location = find_embedding_location(selector.token);
+            } else {
+                location = find_ple_location(ple_row(selector.token, lane));
+                if (packed_ple() && location.shard != missing &&
+                    !packed_row_is_finite(location)) {
+                    location.shard = missing;
+                }
+            }
+        }
+        locations[lane] = location;
+    }
+    check_embedding_scales(lane);
+    workgroupBarrier();
+    if (lane == 0u) {
+        var hit = embedding_scales_valid();
+        for (var i = 0u; i <= heads; i++) {
+            hit = hit && locations[i].shard != missing;
+        }
+        ready = u32(hit);
+        receipt = Receipt(selector.token, selector.stamp, ready, ready);
+    }
+    workgroupBarrier();
+    if (ready == 0u) {
+        return;
+    }
+
+    let embedding = locations[heads];
+    for (var column = lane; column < embedding_words; column += width) {
+        destination[params.destination.x + column] = embedding_bits(embedding, column);
+    }
+    for (var column = lane; column < heads * ple_words; column += width) {
+        let head = column / ple_words;
+        let within_row = column % ple_words;
+        let location = locations[head];
+        if (packed_ple()) {
+            destination[params.destination.y + column] = packed_f32_bits(location, within_row);
+        } else {
+            destination[params.destination.y + column] = ple_word(location, within_row);
+        }
+    }
+}
+)WGSL";
+
+static constexpr const char * qwen4_row_directory_cached_embedding = R"WGSL(
+struct Key {
+    row: u32,
+    model_generation: u32,
+    cache_generation: u32,
+}
+
+struct Directory {
+    model_generation: u32,
+    cache_generation: u32,
+    embeddings: u32,
+    ple_rows: u32,
+    entries: array<Key>,
+}
+
+@group(0) @binding(1) var<storage, read> directory: Directory;
+@group(0) @binding(2) var<storage, read> source: array<u32>;
+
 fn lookup(key: u32, start: u32, capacity: u32) -> u32 {
     if (key == missing) {
         return missing;
@@ -215,87 +295,26 @@ fn valid_capacity(capacity: u32) -> bool {
     return capacity >= ways && (capacity & (capacity - 1u)) == 0u;
 }
 
-fn fits_range(offset: u32, count: u32, extent: u32) -> bool {
-    return offset <= extent && count <= extent - offset;
-}
-
-fn history_token_valid(token: u32) -> bool {
-    return bitcast<i32>(token) < 0 || token < params.selector.y;
-}
-
-fn admitted() -> bool {
-    let token = selector.token;
-    let stamp = selector.stamp;
-    if (token >= params.selector.y || token != (stamp & token_mask) || params.selector.x == 0u ||
-        (stamp >> 18u) != params.selector.x ||
-        (params.destination.z != 0u && progress[0] != stamp) ||
-        params.selector.z == 0u || directory.model_generation != params.selector.z ||
-        params.selector.w == 0u || directory.cache_generation != params.selector.w ||
-        params.history.z >= params.selector.y ||
-        !history_token_valid(params.history.x) || !history_token_valid(params.history.y)) {
-        return false;
-    }
+fn valid_inputs() -> bool {
     let emb = directory.embeddings;
-    let output = arrayLength(&destination);
-    let emb_dst = params.destination.x;
-    let ple_dst = params.destination.y;
-    let ple_count = heads * ple_words;
-    if (!valid_capacity(emb) || emb > arrayLength(&directory.entries) ||
-        emb > arrayLength(&source) / embedding_words || !valid_ple_range(emb) ||
-        !fits_range(emb_dst, embedding_words, output) || !fits_range(ple_dst, ple_count, output)) {
-        return false;
-    }
-    return emb_dst + embedding_words <= ple_dst || ple_dst + ple_count <= emb_dst;
+    return directory.model_generation == params.selector.z && directory.cache_generation == params.selector.w &&
+        valid_capacity(emb) && emb <= arrayLength(&directory.entries) &&
+        emb <= arrayLength(&source) / embedding_words && valid_ple_range(emb);
 }
 
-@compute @workgroup_size(width)
-fn main(@builtin(local_invocation_index) lane: u32) {
-    if (lane <= heads) {
-        var location = PleLocation(missing, 0u);
-        if (admitted()) {
-            if (lane == heads) {
-                let slot = lookup(selector.token, 0u, directory.embeddings);
-                if (slot != missing) {
-                    location = PleLocation(0u, slot * embedding_words);
-                }
-            } else {
-                location = find_ple_location(ple_row(selector.token, lane));
-                if (packed_ple() && location.shard != missing &&
-                    !packed_row_is_finite(location)) {
-                    location.shard = missing;
-                }
-            }
-        }
-        locations[lane] = location;
+fn find_embedding_location(token: u32) -> PleLocation {
+    let slot = lookup(token, 0u, directory.embeddings);
+    if (slot == missing) {
+        return PleLocation(missing, 0u);
     }
-    workgroupBarrier();
-    if (lane == 0u) {
-        var hit = true;
-        for (var i = 0u; i <= heads; i++) {
-            hit = hit && locations[i].shard != missing;
-        }
-        ready = u32(hit);
-        receipt = Receipt(selector.token, selector.stamp, ready, ready);
-    }
-    workgroupBarrier();
-    if (ready == 0u) {
-        return;
-    }
+    return PleLocation(0u, slot * embedding_words);
+}
 
-    let embed_source = locations[heads].base;
-    for (var column = lane; column < embedding_words; column += width) {
-        destination[params.destination.x + column] = source[embed_source + column];
-    }
-    for (var column = lane; column < heads * ple_words; column += width) {
-        let head = column / ple_words;
-        let within_row = column % ple_words;
-        let location = locations[head];
-        if (packed_ple()) {
-            destination[params.destination.y + column] = packed_f32_bits(location, within_row);
-        } else {
-            destination[params.destination.y + column] = ple_word(location, within_row);
-        }
-    }
+fn check_embedding_scales(lane: u32) {}
+fn embedding_scales_valid() -> bool { return true; }
+
+fn embedding_bits(location: PleLocation, column: u32) -> u32 {
+    return source[location.base + column];
 }
 )WGSL";
 
@@ -322,10 +341,6 @@ fn ple_word(location: PleLocation, offset: u32) -> u32 {
 static constexpr const char * qwen4_row_directory_resident_ple = R"WGSL(
 override ple_rows_per_shard: u32 = 1u;
 
-fn valid_ple_range(embeddings: u32) -> bool {
-    return directory.ple_rows == 0u;
-}
-
 fn find_ple_location(row: u32) -> PleLocation {
     if (row >= params.history.w) {
         return PleLocation(missing, 0u);
@@ -340,14 +355,115 @@ fn find_ple_location(row: u32) -> PleLocation {
 }
 )WGSL";
 
-static std::string qwen4_row_directory_shader(unsigned shards) {
+static constexpr const char * qwen4_row_directory_cached_embedding_only = R"WGSL(
+fn valid_ple_range(embeddings: u32) -> bool {
+    return directory.ple_rows == 0u;
+}
+)WGSL";
+
+static constexpr const char * qwen4_row_directory_resident_embedding = R"WGSL(
+override embedding_format: u32 = 0u; // 1 = Q4_K, 2 = Q8_0
+override embedding_base_words: u32 = 0u;
+override resident_ple_rows: u32 = 0u;
+override resident_generation: u32 = 1u;
+var<workgroup> invalid_embedding_scale: array<u32, 64>;
+
+fn embedding_row_words() -> u32 {
+    return select(36u * (embedding_words / 256u), 17u * (embedding_words / 64u), embedding_format == 2u);
+}
+
+fn valid_inputs() -> bool {
+    let alignment = select(256u, 64u, embedding_format == 2u);
+    let extent = embedding_extent();
+    let words = embedding_row_words();
+    return (embedding_format == 1u || embedding_format == 2u) &&
+        embedding_words % alignment == 0u && words != 0u &&
+        params.history.w == resident_ple_rows && params.selector.z == resident_generation &&
+        params.selector.w == resident_generation && embedding_base_words <= extent &&
+        params.selector.y <= (extent - embedding_base_words) / words;
+}
+
+fn find_embedding_location(token: u32) -> PleLocation {
+    if (token >= params.selector.y || !valid_inputs()) {
+        return PleLocation(missing, 0u);
+    }
+    // Only the packed tensor uses this location; its reads use the fixed last shard.
+    return PleLocation(0u, embedding_base_words + token * embedding_row_words());
+}
+
+fn embedding_byte(location: PleLocation, offset: u32) -> u32 {
+    return (embedding_word(location.base + offset / 4u) >> (8u * (offset % 4u))) & 255u;
+}
+
+fn embedding_half(location: PleLocation, offset: u32) -> u32 {
+    return embedding_byte(location, offset) | (embedding_byte(location, offset + 1u) << 8u);
+}
+
+fn embedding_half_finite(location: PleLocation, offset: u32) -> bool {
+    return (embedding_byte(location, offset + 1u) & 124u) != 124u;
+}
+
+fn check_embedding_scales(lane: u32) {
+    let location = find_embedding_location(selector.token);
+    var valid = location.shard != missing;
+    let block_width = select(256u, 32u, embedding_format == 2u);
+    let block_bytes = select(144u, 34u, embedding_format == 2u);
+    for (var block = lane; valid && block < embedding_words / block_width; block += width) {
+        let start = block * block_bytes;
+        valid = embedding_half_finite(location, start) &&
+            (embedding_format == 2u || embedding_half_finite(location, start + 2u));
+    }
+    invalid_embedding_scale[lane] = u32(!valid);
+}
+
+fn embedding_scales_valid() -> bool {
+    var invalid = 0u;
+    for (var lane = 0u; lane < width; lane++) {
+        invalid |= invalid_embedding_scale[lane];
+    }
+    return invalid == 0u;
+}
+
+fn embedding_bits(location: PleLocation, column: u32) -> u32 {
+    if (embedding_format == 2u) {
+        let block = (column / 32u) * 34u;
+        let q = embedding_byte(location, block + 2u + column % 32u);
+        return scaled_integer_f32_bits(embedding_half(location, block), i32(q) - select(0, 256, q >= 128u));
+    }
+    let block = (column / 256u) * 144u;
+    let coordinate = column % 256u;
+    let group = coordinate / 32u;
+    var scale = 0u;
+    var minimum = 0u;
+    if (group < 4u) {
+        scale = embedding_byte(location, block + 4u + group) & 63u;
+        minimum = embedding_byte(location, block + 8u + group) & 63u;
+    } else {
+        let packed = embedding_byte(location, block + 8u + group);
+        scale = (packed & 15u) | ((embedding_byte(location, block + group) >> 6u) << 4u);
+        minimum = (packed >> 4u) | ((embedding_byte(location, block + 4u + group) >> 6u) << 4u);
+    }
+    let byte = embedding_byte(location, block + 16u + (group / 2u) * 32u + coordinate % 32u);
+    let q = (byte >> ((group % 2u) * 4u)) & 15u;
+    // The two products are representable exactly. Match the CPU's final F32 subtraction.
+    let product = bitcast<f32>(scaled_integer_f32_bits(embedding_half(location, block), i32(scale * q)));
+    let correction = bitcast<f32>(scaled_integer_f32_bits(embedding_half(location, block + 2u), i32(minimum)));
+    return bitcast<u32>(product - correction);
+}
+)WGSL";
+
+static std::string qwen4_row_directory_shader(unsigned shards, bool resident_embedding = false) {
     std::string shader = qwen4_row_directory_common_shader;
+    shader += resident_embedding ? qwen4_row_directory_resident_embedding : qwen4_row_directory_cached_embedding;
     if (shards == 0) {
         shader += qwen4_row_directory_cached_ple;
         return shader;
     }
 
     shader += qwen4_row_directory_resident_ple;
+    if (!resident_embedding) {
+        shader += qwen4_row_directory_cached_embedding_only;
+    }
     std::string extent = "fn ple_shard_extent(shard: u32) -> u32 { switch shard {\n";
     std::string read = "fn ple_word(location: PleLocation, offset: u32) -> u32 { switch location.shard {\n";
     for (unsigned shard = 0; shard < shards; ++shard) {
@@ -355,7 +471,14 @@ static std::string qwen4_row_directory_shader(unsigned shards) {
         const auto name = "ple_shard_" + index;
         shader += "@group(0) @binding(" + std::to_string(7 + shard) + ") var<storage, read> " + name +
                   ": array<u32>;\n";
-        extent += "case " + index + "u: { return arrayLength(&" + name + "); }\n";
+        const auto actual_extent = "arrayLength(&" + name + ")";
+        if (resident_embedding && shard + 1 == shards) {
+            shader += "fn embedding_extent() -> u32 { return " + actual_extent + "; }\n";
+            shader += "fn embedding_word(word: u32) -> u32 { return " + name + "[word]; }\n";
+            extent += "case " + index + "u: { return min(" + actual_extent + ", embedding_base_words); }\n";
+        } else {
+            extent += "case " + index + "u: { return " + actual_extent + "; }\n";
+        }
         read += "case " + index + "u: { return " + name + "[location.base + offset]; }\n";
     }
     const char * default_case = "default: { return 0u; } } }\n";

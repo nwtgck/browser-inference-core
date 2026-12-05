@@ -351,8 +351,8 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 -    const auto gparams = graph_params(res, ubatch, mctx, gtype);
 +    auto gparams = graph_params(res, ubatch, mctx, gtype);
 +    gparams.qwen4_input_backend = input_backend;
-+    gparams.qwen4_capture_rows = exact_output.gpu_rows && !qwen4_inputs && gtype == LLM_GRAPH_TYPE_DEFAULT &&
-+        ubatch.n_tokens == 1 && ubatch.n_seqs_unq == 1 && ubatch.n_seq_id[0] == 1 &&
++    gparams.qwen4_capture_rows = exact_output.gpu_rows && !exact_output.resident_embedding && !qwen4_inputs &&
++        gtype == LLM_GRAPH_TYPE_DEFAULT && ubatch.n_tokens == 1 && ubatch.n_seqs_unq == 1 && ubatch.n_seq_id[0] == 1 &&
 +        ubatch.token && !ubatch.is_mixed() && !ubatch.embd && !ubatch.embd_row && !ubatch.embd_state &&
 +        !cparams.cb_eval && !cparams.training && loras->empty();
  
@@ -1216,7 +1216,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
  
      // reserve a graph with a dummy ubatch of the specified size
      ggml_cgraph * graph_reserve(
-@@ -345,6 +388,54 @@
+@@ -345,6 +388,56 @@
  
      const llama_model & model;
      const bool qwen4_t1_model_admitted;
@@ -1236,6 +1236,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +        bool lazy = false;
 +        bool queued = false;
 +        bool gpu_rows = false;
++        bool resident_embedding = false;
 +        bool staged_compact = false;
 +        llama_qwen4_pair_backoff pair_backoff;
 +
@@ -1253,6 +1254,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +            lazy = false;
 +            queued = false;
 +            gpu_rows = false;
++            resident_embedding = false;
 +            staged_compact = false;
 +            pair_backoff.reset();
 +            token = LLAMA_TOKEN_NULL;
@@ -1271,7 +1273,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
  
      llama_cparams cparams;
  
-@@ -524,4 +617,17 @@
+@@ -524,4 +619,17 @@
      mutable int32_t n_eval   = 0; // number of eval calls
  
      mutable int32_t n_reused = 0; // number of times the previous graph was reused

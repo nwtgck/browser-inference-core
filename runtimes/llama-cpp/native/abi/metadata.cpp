@@ -104,6 +104,7 @@ enum class BicoreRecordLayouts : uint64_t {
     BICORE_RECORD(gguf_init_params),
     BICORE_RECORD(llama_batch),
     BICORE_RECORD(llama_bicore_memory_placement_v1),
+    BICORE_RECORD(llama_bicore_memory_placement_v2),
     BICORE_RECORD(llama_chat_message),
     BICORE_RECORD(llama_context_params),
     BICORE_RECORD(llama_embd),
