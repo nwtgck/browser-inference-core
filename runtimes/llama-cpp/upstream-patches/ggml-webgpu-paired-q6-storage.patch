@@ -2,9 +2,26 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 @@ -164,2 +164,3 @@
-     bool        q6_vocabulary_few_column_matvec = false;
+     bool        q6_few_column_matvec = false;
 +    bool        paired_q6_storage = false;
      uint32_t    f32_shared_weight_k = 0;
+@@ -391,8 +391,13 @@
+     const auto * x = context.src1;
+     const auto * dst = context.dst;
++    // The paired storage is selected for the opt-in recurrent projection at model load.
++    const bool recurrent = context.paired_q6_storage && a->ne[1] == 12288;
++    const bool supported_width = context.min_subgroup_size == 32 ||
++                                 (recurrent && context.min_subgroup_size == 16);
++    const auto max_columns = recurrent ? 4 : ggml_webgpu_q6_vocabulary_column_limit;
+     return a->type == GGML_TYPE_Q6_K && x->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
+-           a->ne[0] == 2048 && a->ne[1] == 248320 && x->ne[0] == a->ne[0] && dst->ne[0] == a->ne[1] &&
+-           x->ne[1] == dst->ne[1] && dst->ne[1] >= 2 && dst->ne[1] <= ggml_webgpu_q6_vocabulary_column_limit &&
+-           context.supports_subgroups && context.min_subgroup_size == 32 && context.max_subgroup_size == 32 &&
++           a->ne[0] == 2048 && (recurrent || a->ne[1] == 248320) && x->ne[0] == a->ne[0] && dst->ne[0] == a->ne[1] &&
++           x->ne[1] == dst->ne[1] && dst->ne[1] >= 2 && dst->ne[1] <= max_columns &&
++           context.supports_subgroups && supported_width && context.min_subgroup_size == context.max_subgroup_size &&
+            context.max_wg_size >= 128 && context.mat_max_workgroup_x >= 128 &&
+            context.matvec_epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&
 @@ -2053,2 +2054,3 @@
      int       vectorized;
 +    bool      paired_q6_storage = false;
@@ -34,6 +51,13 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
          key.src0_type                            = context.src0->type;
 +        key.paired_q6_storage = context.paired_q6_storage;
          key.src1_type                            = context.src1->type;
+@@ -4530,5 +4535,5 @@
+         }
+         if (context.q6_few_column_matvec && vec4_aligned && !src_overlap && !key.use_mmvq) {
+-            key.subgroup_size = 32;
++            key.subgroup_size = context.min_subgroup_size;
+             key.workgroup_size = 128;
+             key.q6_packed_vec4 = true;
 @@ -4755,2 +4762,7 @@
                                                  wgsl_mul_mat_vec_f32_epilogue : wgsl_mul_mat_vec;
 +

@@ -18,11 +18,11 @@
          (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, dst) / ggml_type_size(dst->type));
 +    if (use_mat_vec && dst->ne[1] > 1 && !src_overlap) {
 +        const bool bf16_shape = ggml_webgpu_bf16_few_column_shape(shader_lib_ctx);
-+        const bool q6_shape = ggml_webgpu_q6_vocabulary_few_column_shape(shader_lib_ctx);
++        const bool q6_shape = ggml_webgpu_q6_few_column_shape(shader_lib_ctx);
 +        if ((bf16_shape || q6_shape) && !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, dst) &&
 +            !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst)) {
 +            shader_lib_ctx.bf16_few_column_matvec = bf16_shape;
-+            shader_lib_ctx.q6_vocabulary_few_column_matvec = q6_shape;
++            shader_lib_ctx.q6_few_column_matvec = q6_shape;
 +        }
 +    }
      // The packed Q4_K and Q6_K matvecs only vectorize the F32 activation binding.
@@ -34,7 +34,7 @@
      bool        supports_qk_paired_n128 = false;
      bool        supports_iq4_xs_paired_prefill = false;
      bool        bf16_few_column_matvec = false;
-+    bool        q6_vocabulary_few_column_matvec = false;
++    bool        q6_few_column_matvec = false;
      uint32_t    f32_shared_weight_k = 0;
      bool        dense_row_windows = false;
      uint32_t    indexed_extra_weight_bindings = 0;
@@ -50,7 +50,7 @@
 +           !ggml_get_src_scale(dst, 0) && !ggml_get_src_scale(dst, 1);
 +}
 +
-+inline bool ggml_webgpu_q6_vocabulary_few_column_shape(const ggml_webgpu_shader_lib_context & context) {
++inline bool ggml_webgpu_q6_few_column_shape(const ggml_webgpu_shader_lib_context & context) {
 +    const auto * a = context.src0;
 +    const auto * x = context.src1;
 +    const auto * dst = context.dst;
@@ -66,7 +66,7 @@
              key.subgroup_size = key.workgroup_size = 32;
              key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16;
          }
-+        if (context.q6_vocabulary_few_column_matvec && vec4_aligned && !src_overlap && !key.use_mmvq) {
++        if (context.q6_few_column_matvec && vec4_aligned && !src_overlap && !key.use_mmvq) {
 +            key.subgroup_size = 32;
 +            key.workgroup_size = 128;
 +            key.q6_packed_vec4 = true;

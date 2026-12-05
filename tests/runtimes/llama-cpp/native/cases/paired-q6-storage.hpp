@@ -109,7 +109,8 @@ static void all(const std::filesystem::path & shaders) {
         auto * stock_meta = ggml_dup_tensor(memory.get(), matrix);
         matrix->buffer = storage.get();
         stock_meta->buffer = plain.get();
-        BICORE_CHECK(upload_alignment(matrix) == 2 * paired_q6_storage::pair_bytes && upload_alignment(stock_meta) == 0);
+        BICORE_CHECK(upload_alignment(matrix) == 2 * paired_q6_storage::pair_bytes &&
+                     upload_alignment(stock_meta) == 0);
         for (const int64_t columns : {1, 4, 17, 128}) {
             auto * input = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, width, columns);
             auto * result = ggml_mul_mat(memory.get(), matrix, input);
@@ -117,8 +118,8 @@ static void all(const std::filesystem::path & shaders) {
             auto stock_context = ggml_webgpu_mat_context(gpu.context, stock_meta, input, result);
             BICORE_CHECK(packed_context.paired_q6_storage && !stock_context.paired_q6_storage);
             const bool few_vocabulary_columns = matrix == metadata && columns == 4;
-            packed_context.q6_vocabulary_few_column_matvec = few_vocabulary_columns;
-            stock_context.q6_vocabulary_few_column_matvec = few_vocabulary_columns;
+            packed_context.q6_few_column_matvec = few_vocabulary_columns;
+            stock_context.q6_few_column_matvec = few_vocabulary_columns;
             const bool recurrent_n128 = matrix == recurrent && columns == 128;
             packed_context.supports_qk_paired_n128 = recurrent_n128;
             stock_context.supports_qk_paired_n128 = recurrent_n128;

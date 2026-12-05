@@ -28,6 +28,11 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
     ctx->global_ctx->vendor = input.vendor;
     ggml_tensor tensors[]{*input.src0, *input.src1, *input.dst};
     ggml_backend_buffer buffers[3]{};
+    ggml_backend_buffer_type paired_q6{};
+    paired_q6.iface.get_name = ggml_backend_webgpu_paired_q6_name;
+    if (input.paired_q6_storage) {
+        buffers[0].buft = &paired_q6;
+    }
     std::vector<ggml_backend_webgpu_buffer_context> backing;
     backing.reserve(3);
     for (size_t i = 0; i < 3; ++i) {
@@ -434,7 +439,7 @@ int main(int argc, char ** argv) {
     bf16_few_column_matvec(argv[1]);
     hc_projection_epilogue(argv[1]);
     hc_pre_mix(argv[1]);
-    q6_vocabulary_few_columns(argv[1]);
+    q6_few_columns(argv[1]);
     export_q4_geglu_shaders(argv[1]);
     fixed_f32_projection();
     shared_f32_weight_row(argv[1]);

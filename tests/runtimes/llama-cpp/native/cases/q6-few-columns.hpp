@@ -2,7 +2,7 @@
 
 #include <set>
 
-static void q6_vocabulary_few_columns(const std::filesystem::path & output) {
+static void q6_few_columns(const std::filesystem::path & output) {
     auto backend = recording_context();
     std::unique_ptr<ggml_context, decltype(&ggml_free)> memory(ggml_init({64 * 1024, nullptr, true}), ggml_free);
     BICORE_CHECK(memory);
@@ -19,6 +19,8 @@ static void q6_vocabulary_few_columns(const std::filesystem::path & output) {
         bool explicit_accumulator = false;
         bool subgroup_matrix = false;
         bool dot_product = false;
+        bool paired_storage = false;
+        size_t dispatches = 1;
     };
     const auto run = [&](const Case & test) {
         ggml_webgpu_shader_lib_context input{};
@@ -32,6 +34,7 @@ static void q6_vocabulary_few_columns(const std::filesystem::path & output) {
         input.mat_max_workgroup_x = test.workgroup_x;
         input.wg_mem_limit_bytes = 32 * 1024;
         input.supports_dot_product = test.dot_product;
+        input.paired_q6_storage = test.paired_storage;
         if (test.dot_product) {
             input.vendor = "intel";
         }
@@ -45,18 +48,23 @@ static void q6_vocabulary_few_columns(const std::filesystem::path & output) {
 
         std::string encoded_name;
         resources.before_compute_pipeline_create = [&](const std::string & name) { encoded_name = name; };
-        const auto weight_offset = uint32_t(ggml_type_size(input.src0->type));
+        const auto weight_blocks = test.paired_storage ? 2u : 1u;
+        const auto weight_offset = uint32_t(ggml_type_size(input.src0->type)) * weight_blocks;
         const auto grid =
             production_dispatch(input, 1024, test.source_overlap, std::nullopt, weight_offset, test.activation_offset,
                                 test.workgroup_x, test.activation_padding, test.output_overlap);
         resources.before_compute_pipeline_create = {};
-        BICORE_CHECK(!encoded_name.empty() && commands.dispatches.size() == 1);
+        BICORE_CHECK(!encoded_name.empty() && commands.dispatches.size() == test.dispatches);
         if (encoded_name.ends_with("_cols" + std::to_string(test.columns))) {
-            BICORE_CHECK((grid == std::array<uint32_t, 2>{970, 16}));
+            const auto expected_grid =
+                test.paired_storage && test.rows == 12288
+                    ? std::array<uint32_t, 2>{(uint32_t(test.rows) / 4) / (128 / test.subgroup), 1}
+                    : std::array<uint32_t, 2>{970, 16};
+            BICORE_CHECK(grid == expected_grid);
             uint32_t words[16];
             BICORE_CHECK(commands.writes.size() == 1 && commands.writes.front().bytes.size() >= sizeof(words));
             std::memcpy(words, commands.writes.front().bytes.data(), sizeof(words));
-            BICORE_CHECK(words[0] == 1 && words[1] == 4 && words[2] == 0);
+            BICORE_CHECK(words[0] == weight_blocks && words[1] == 4 && words[2] == 0);
             BICORE_CHECK(words[3] == test.rows && words[4] == test.columns && words[5] == 2048);
             BICORE_CHECK(words[6] == 8 && words[7] == 2052);
         }
@@ -79,7 +87,7 @@ static void q6_vocabulary_few_columns(const std::filesystem::path & output) {
         const auto fallback = n <= 4 ? backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true)
                                      : backend->shader_lib->get_mul_mat_fast_pipeline(input, false, false);
         BICORE_CHECK(fallback.name == (n <= 4 ? "mul_mat_vec_q6_K_f32_sg_reduce" : wide_fallback));
-        input.q6_vocabulary_few_column_matvec = true;
+        input.q6_few_column_matvec = true;
         const auto selected = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
         const auto config = std::static_pointer_cast<ggml_webgpu_mul_mat_vec_shader_decisions>(selected.context);
         BICORE_CHECK(selected.name == name && config->wg_size == 128 && config->outputs_per_wg == 16);
@@ -116,4 +124,39 @@ static void q6_vocabulary_few_columns(const std::filesystem::path & output) {
     BICORE_CHECK(run({.columns = 8, .explicit_accumulator = true}).second == "mul_mat_reg_tile_q6_K_f32");
     BICORE_CHECK(run({.columns = 8, .source_overlap = true}).second == "mul_mat_reg_tile_q6_K_f32_src_overlap");
     BICORE_CHECK(run({.columns = 8, .subgroup_matrix = true}).second == "mul_mat_subgroup_matrix_q6_K_f32");
+
+    for (uint32_t subgroup : {16u, 32u}) {
+        const auto [recurrent, recurrent_name] =
+            run({.columns = 1, .rows = 12288, .subgroup = subgroup, .paired_storage = true});
+        BICORE_CHECK(recurrent_name == "mul_mat_vec_q6_paired_storage_q6_K_f32_packed_vec4_independent_sg" +
+                                           std::to_string(subgroup) + "_wg128");
+        const auto prefix = "recurrent-sg" + std::to_string(subgroup) + '-';
+        store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(recurrent, false, true), prefix + "single-1");
+        for (int64_t columns : {2, 3, 4}) {
+            auto [input, name] = run({.columns = columns, .rows = 12288, .subgroup = subgroup, .paired_storage = true});
+            BICORE_CHECK(name == recurrent_name + "_cols" + std::to_string(columns));
+            BICORE_CHECK(ggml_webgpu_q6_few_column_shape(input));
+            store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true),
+                         prefix + "stock-" + std::to_string(columns));
+            input.q6_few_column_matvec = true;
+            const auto pipeline = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
+            BICORE_CHECK(pipeline.name == name);
+            store_shader(pipeline, prefix + "candidate-" + std::to_string(columns));
+        }
+    }
+    BICORE_CHECK(run({.columns = 4, .rows = 12288, .subgroup_matrix = true, .paired_storage = true})
+                     .second.ends_with("_wg128_cols4"));
+    for (const auto & test : {
+             Case{.rows = 12288},
+             Case{.rows = 12287, .paired_storage = true},
+             Case{.rows = 12288, .minimum_subgroup = 16, .paired_storage = true},
+             Case{.rows = 12288, .activation_offset = 4, .paired_storage = true},
+             Case{.rows = 12288, .output_overlap = true, .paired_storage = true},
+             Case{.rows = 12288, .explicit_accumulator = true, .paired_storage = true},
+             Case{.rows = 12288, .dot_product = true, .paired_storage = true, .dispatches = 2},
+             Case{.columns = 5, .rows = 12288, .paired_storage = true},
+             Case{.columns = 5, .rows = 12288, .subgroup_matrix = true, .paired_storage = true},
+         }) {
+        BICORE_CHECK(run(test).second.find("_wg128_cols") == std::string::npos);
+    }
 }

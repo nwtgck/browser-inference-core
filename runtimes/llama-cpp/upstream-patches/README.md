@@ -210,6 +210,11 @@ multipliers adjacent. The buffer exposes standard Q6_K bytes to callers and
 translates uploads, readback, and copies in bounded bands. Its physical
 layout is part of the dense WebGPU pipeline keys. Supported dense paths
 share this allocation across token generation and multiple output rows.
+The merged recurrent projections can reuse the packed weights across two
+to four activation columns on fixed-width subgroup 16 and 32 devices.
+Each column retains the corresponding single-token dot and reduction order.
+Misaligned activations, non-contiguous activation rows, overlapping bindings,
+and explicit scaling or precision keep their ordinary kernel selection.
 The loader recognizes this private type through the provider's upload
 alignment hook. File reads and mapped sources upload complete block pairs in chunks
 and reserve space in the existing loader queue budget before submitting.
