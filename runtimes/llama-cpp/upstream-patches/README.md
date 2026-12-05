@@ -631,14 +631,17 @@ commit with different bytes or invent a future artifact identity.
 `ggml-alloc-unused-leaf-reuse.patch` uses the existing tensor-capacity check on
 graph leaves before reusing a reservation. Explicit graph inputs may be reserved
 without a reading node. Their size and ownership can change while the graph's
-node and leaf counts stay the same.
+node and leaf counts stay the same. Size-only reservations calculate tensor
+assignments without backing them with newly needed buffers. Allocation
+requires a real reservation before using those assignments.
 
 The check runs in all prepared profiles. Single-buffer allocation can reserve
 again automatically. The existing multi-buffer path reports that a new
 reservation is needed, preserving caller-supplied buffer assignment. The native
-fixture covers growth, reuse within capacity and externally allocated leaves
-that become allocator-owned. Remove the overlay when upstream implements the
-equivalent leaf check.
+fixture covers growth, reuse within capacity, externally allocated leaves
+that become allocator-owned, and size-only reservations before first allocation
+or after growth invalidates previously allocated buffers. Remove the overlay
+when upstream checks leaf capacity and materializes size-only plans before use.
 
 ## Destination wait for active inputs
 

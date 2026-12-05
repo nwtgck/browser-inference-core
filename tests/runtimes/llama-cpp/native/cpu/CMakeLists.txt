@@ -66,7 +66,7 @@ target_include_directories(allocator-unused-leaf PRIVATE "${CMAKE_CURRENT_LIST_D
 target_include_directories(allocator-unused-leaf SYSTEM PRIVATE "${LCB_PREPARED_SOURCE}/ggml/src")
 target_link_libraries(allocator-unused-leaf PRIVATE ggml-base)
 foreach(buffers single multiple)
-    foreach(reuse grow preallocated)
+    foreach(reuse grow preallocated size-initial size-growth)
         add_test(NAME "allocator-unused-leaf-${buffers}-${reuse}" COMMAND allocator-unused-leaf "${buffers}" "${reuse}")
     endforeach()
 endforeach()
