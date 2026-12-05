@@ -26,7 +26,7 @@ uint32_t llama_context::qwen4_window_capacity(const llama_sampler * sampler) con
     if (!qwen4_window_context_admitted(sampler)) return 0;
     auto * device = ggml_backend_get_device(exact_output.backend);
     auto * registry = device ? ggml_backend_dev_backend_reg(device) : nullptr;
-    return registry && ggml_backend_reg_get_proc_address(registry, GGML_WEBGPU_QWEN4_WINDOW_V2) ? llama_qwen4_window_depth : 0;
+    return registry && ggml_backend_reg_get_proc_address(registry, GGML_WEBGPU_QWEN4_WINDOW_V3) ? llama_qwen4_window_depth : 0;
 #else
     GGML_UNUSED(sampler);
     return 0;

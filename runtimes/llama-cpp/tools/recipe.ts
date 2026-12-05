@@ -3046,6 +3046,7 @@ export const qwen4PairSources = [
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-row-directory-wgsl.inc',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-row-directory.inc',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-adapter.inc',
+  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-capture.inc',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-contract.hpp',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-provider.hpp',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-registry.inc',

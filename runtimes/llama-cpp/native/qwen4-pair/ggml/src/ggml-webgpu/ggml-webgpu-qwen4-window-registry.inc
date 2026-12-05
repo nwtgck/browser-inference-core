@@ -22,6 +22,7 @@ struct ggml_webgpu_qwen4_window {
     void * user = nullptr;
     uint32_t scheduled = 0;
     uint32_t evaluated = 0;
+    uint32_t captured = 0;
     bool certified = false;
     bool backup_ordered = false;
     uint64_t retained = 0;
@@ -112,7 +113,7 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
                     encoder.CopyBufferToBuffer(row.buffer, row.offset, input.buffers.undo, row.undo_offset, row.bytes);
                 }
                 return true;
-            }, is_live, &snapshot);
+            }, is_live, &snapshot, buffers.logits);
     } catch (const std::exception &) {
         if (state->commands.checkpoint_ordered(id)) submitted = queue_window::submission::needs_retirement;
         else state->commands.retire(id);
@@ -127,6 +128,7 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
     state->certified = false;
     state->scheduled = request->count;
     state->evaluated = 0;
+    state->captured = 0;
     state->retained = 0;
     state->retained_buffer = {};
     if (state->backup_ordered) {
@@ -146,6 +148,7 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
                 const auto & prefix = *outcome.prefix;
                 state->certified = true;
                 state->evaluated = result->evaluated = prefix.completed;
+                state->captured = outcome.captured;
                 for (unsigned i = 0; i < prefix.completed; ++i) result->ids[i] = int32_t(prefix.inputs[i]);
                 result->ids[prefix.completed] = int32_t(prefix.next);
                 result->end = static_cast<ggml_webgpu_qwen4_window_end>(prefix.terminal);
@@ -158,6 +161,15 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
     return buffers.healthy() ? status::invalid_receipt : status::device_lost;
 }
 
+static void retire_issued(window & state) {
+    GGML_ASSERT(state.issued && state.commands.retire(*state.issued));
+    state.issued.reset();
+    state.outputs = {};
+    state.is_current = nullptr;
+    state.user = nullptr;
+    state.backup_ordered = false;
+}
+
 static settled settle_impl(window * state, uint64_t transaction, uint32_t accepted) {
     using namespace webgpu_qwen4_device_storage;
     if (!state) return settled::failed;
@@ -167,36 +179,32 @@ static settled settle_impl(window * state, uint64_t transaction, uint32_t accept
     if (!state->issued || state->issued->transaction != transaction || !state->commands.owns(*state->issued) || !buffers.healthy() ||
         (state->backup_ordered && !state->commands.checkpoint_confirmed(*state->issued)) ||
         !state->is_current(state->user, state->issued->prefix_revision) ||
-        (accepted && (!state->certified || accepted > state->evaluated))) return settled::failed;
+        (accepted && (state->retained || !state->certified || accepted > state->evaluated))) return settled::failed;
 
-    auto outcome = settled::restored;
-    if (accepted && accepted == state->scheduled) {
-        // Frozen host inputs can alias earlier logits even when a later
-        // shader was gated off. Only the final scheduled row is still
-        // known to be intact in the shared arena.
+    if (accepted && (accepted == state->captured || accepted == state->scheduled)) {
         if (!buffers.can_encode(buffers.producer) || buffers.state != storage::phase::backed_up ||
             buffers.logits.Get() == buffers.published.Get()) return settled::failed;
-        const auto & row = state->outputs[accepted - 1];
-        const auto encoder = global.device.CreateCommandEncoder();
-        if (!encoder) return settled::failed;
-        encoder.CopyBufferToBuffer(row.buffer, row.offset, buffers.logits, 0, row.bytes);
-        if (!state->commands.encode_capture_stamp(*state->issued, encoder) || !finish_copy(buffers, encoder)) return settled::failed;
-        release_rows(buffers);
-        buffers.state = storage::phase::accepted;
+        if (accepted != state->captured) {
+            // The verified final scheduled row cannot have been overwritten
+            // by another stage's frozen inputs. Keep the original fallback.
+            const auto & row = state->outputs[accepted - 1];
+            const auto encoder = global.device.CreateCommandEncoder();
+            if (!encoder) return settled::failed;
+            encoder.CopyBufferToBuffer(row.buffer, row.offset, buffers.logits, 0, row.bytes);
+            if (!state->commands.encode_capture_stamp(*state->issued, encoder) || !finish_copy(buffers, encoder))
+                return settled::failed;
+        }
+        // Retain provisionally. CPU validation and metadata publication can
+        // still fail, so keep the live checkpoint and its bindings until accept.
         state->retained = transaction;
         state->retained_buffer = buffers.logits;
-        outcome = settled::retained;
-    } else {
-        if (state->backup_ordered && !restore(&buffers, buffers.producer)) return settled::failed;
-        if (accepted) outcome = settled::replay_required;
+        return settled::retained;
     }
-    if (!state->commands.retire(*state->issued)) return settled::failed;
-    state->issued.reset();
-    state->outputs = {};
-    state->is_current = nullptr;
-    state->user = nullptr;
-    state->backup_ordered = false;
-    return outcome;
+    if (state->backup_ordered && !restore(&buffers, buffers.producer)) return settled::failed;
+    retire_issued(*state);
+    state->retained = 0;
+    state->retained_buffer = {};
+    return accepted ? settled::replay_required : settled::restored;
 }
 
 static settled settle(window * state, uint64_t transaction, uint32_t accepted) {
@@ -205,6 +213,20 @@ static settled settle(window * state, uint64_t transaction, uint32_t accepted) {
     } catch (const std::exception &) {
         return settled::failed;
     }
+}
+
+static void publish_retained(window * state, uint64_t transaction) noexcept {
+    using namespace webgpu_qwen4_device_storage;
+    GGML_ASSERT(state);
+    auto & buffers = state->buffers;
+    std::lock_guard<std::recursive_mutex> lock(buffers.context->global_ctx->mutex);
+    // The context has just published CPU metadata under its exclusive lease.
+    // No GPU work or callback into those now-advanced positions belongs here.
+    GGML_ASSERT(state->issued && state->issued->transaction == transaction && state->retained == transaction &&
+                state->retained_buffer && buffers.state == storage::phase::backed_up);
+    release_rows(buffers);
+    buffers.state = storage::phase::accepted;
+    retire_issued(*state);
 }
 
 static bool destroy(window * state) {
@@ -252,9 +274,8 @@ static bool recorded_current(ggml_backend_t producer, const ggml_cgraph * graph,
 static void release_stage(ggml_webgpu_qwen4_recorded_stage * stage) { delete stage; }
 
 static bool has_retained(const window & state, uint64_t transaction) {
-    return transaction && !state.issued && state.retained == transaction && state.retained_buffer &&
-           state.retained_buffer.Get() == state.buffers.logits.Get() && state.buffers.state == storage::phase::accepted &&
-           state.buffers.healthy() && state.exact.matches(state.owner);
+    return transaction && state.retained == transaction && state.retained_buffer &&
+           state.retained_buffer.Get() == state.buffers.logits.Get() && state.buffers.healthy() && state.exact.matches(state.owner);
 }
 
 static bool retained_span(const window * state, uint64_t transaction, ggml_webgpu_qwen4_device_logits_span * span) {
@@ -262,7 +283,9 @@ static bool retained_span(const window * state, uint64_t transaction, ggml_webgp
     *span = {};
     if (!state) return false;
     std::lock_guard<std::recursive_mutex> lock(state->buffers.context->global_ctx->mutex);
-    if (!has_retained(*state, transaction)) return false;
+    if (!has_retained(*state, transaction) || !state->issued || state->issued->transaction != transaction ||
+        state->buffers.state != storage::phase::backed_up ||
+        !state->is_current(state->user, state->issued->prefix_revision)) return false;
     *span = {state->retained_buffer.Get(), 0, state->buffers.logits_bytes};
     return true;
 }
@@ -270,18 +293,18 @@ static bool retained_span(const window * state, uint64_t transaction, ggml_webgp
 static bool read_retained(window * state, uint64_t transaction, float * dst, size_t count) {
     if (!state || !dst) return false;
     std::lock_guard<std::recursive_mutex> lock(state->buffers.context->global_ctx->mutex);
-    return has_retained(*state, transaction) &&
+    return !state->issued && state->buffers.state == storage::phase::accepted && has_retained(*state, transaction) &&
            webgpu_qwen4_device_storage::read_buffer(&state->buffers, state->retained_buffer, dst, count,
                                                     &state->commands.capture_stamp(), transaction);
 }
 
 } // namespace webgpu_qwen4_window_registry
 
-static const ggml_webgpu_qwen4_window_v2 * ggml_webgpu_qwen4_window_api() {
+static const ggml_webgpu_qwen4_window_v3 * ggml_webgpu_qwen4_window_api() {
     using namespace webgpu_qwen4_window_registry;
-    static const ggml_webgpu_qwen4_window_v2 api{
+    static const ggml_webgpu_qwen4_window_v3 api{
         create, destroy, device_epoch, submit_and_wait, settle, retained_span, read_retained,
-        record_stage, recorded_current, release_stage,
+        record_stage, recorded_current, release_stage, publish_retained,
     };
     return &api;
 }

@@ -40,13 +40,17 @@ struct plan {
     std::array<uint32_t, max_eog> eog_tokens;
 };
 
+inline constexpr uint32_t retained_row_protocol = 0x514c4301u;
+using retained_row_wire = std::array<uint32_t, 16>;
+
 struct wire {
     std::array<uint32_t, 2> seed;
     std::array<std::array<uint32_t, slot_words>, max_steps> steps;
     std::array<uint32_t, 2> terminal_transaction;
     std::array<uint32_t, 2> checkpoint_transaction;
+    retained_row_wire captured;
 };
-static_assert(sizeof(wire) == sizeof(uint32_t) * (6 + max_steps * slot_words));
+static_assert(sizeof(wire) == sizeof(uint32_t) * (22 + max_steps * slot_words));
 
 struct offered {
     std::array<uint32_t, max_steps> inputs{};
@@ -59,6 +63,7 @@ struct result {
     std::optional<uint32_t> base;
     std::optional<offered> prefix;
     bool checkpoint = false;
+    unsigned captured = 0;
 };
 
 inline bool valid_tag(uint32_t tag) {
@@ -158,6 +163,27 @@ inline result verify(const plan & p, const identity & live, const wire & observe
     accepted.next = token;
     result.prefix = accepted;
     return result;
+}
+
+// Call only with the terminal wire read from the still-owned pending window.
+// A wrong or absent retention stamp disables the copy optimization; verify()
+// remains authoritative for the validity of the offered token prefix.
+inline bool retains_offered_row(const plan & request, const identity & live, const result & verified,
+                                const retained_row_wire & captured, unsigned accepted) {
+    if (!verified.checkpoint || !verified.prefix || accepted == 0 || accepted > request.count ||
+        accepted != verified.prefix->completed || request.key != live) {
+        return false;
+    }
+    const auto & prefix = *verified.prefix;
+    const auto & phase = request.phases[accepted - 1];
+    return captured[0] == retained_row_protocol && captured[1] == accepted &&
+           join(captured[2], captured[3]) == live.transaction && join(captured[4], captured[5]) == live.device_epoch &&
+           join(captured[6], captured[7]) == live.prefix_revision &&
+           join(captured[8], captured[9]) == phase.graph_generation &&
+           captured[10] == stamp(phase.tag, prefix.inputs[accepted - 1]) &&
+           captured[11] == stamp(phase.tag, prefix.next) &&
+           captured[12] == uint32_t(is_eog(request, prefix.next) ? stop::eog : stop::complete) &&
+           captured[13] == request.vocabulary;
 }
 
 inline std::array<uint32_t, 36> parameters(const plan & p, unsigned i) {

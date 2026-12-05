@@ -11,6 +11,8 @@
 
 namespace qwen4_provider_window {
 
+#include "ggml-webgpu-qwen4-window-capture.inc"
+
 struct region {
     wgpu::Buffer buffer;
     uint64_t offset = 0, bytes = 0;
@@ -31,8 +33,19 @@ struct phase_binding {
 // ranges. This object holds bindings strongly, keeps the base selector alive,
 // and can't be rearmed until the caller has retired the physical transaction.
 class queue_window {
+    enum class capture_status { unattempted, unavailable, ready };
+
   public:
     enum class submission { rejected, pending, needs_retirement };
+
+    struct retention_resources {
+        struct scratch {
+            wgpu::Buffer params, grid, progress;
+        };
+        std::array<scratch, max_steps> attempts;
+        wgpu::ComputePipeline build, copy, finish;
+        wgpu::Buffer stamp;
+    };
 
     bool prepare(const wgpu::Device & physical, const wgpu::Limits & device_limits, const char * relay_source,
                  const char * greedy_source, uint32_t capacity) {
@@ -92,6 +105,46 @@ class queue_window {
         return initialized = true;
     }
 
+    // A recycled window keeps this decision for the life of its device lease.
+    // Rejected optional resources must not cause another checked wait on each window.
+    bool begin_capture_setup() {
+        if (capture_state != capture_status::unattempted)
+            return false;
+        capture_state = capture_status::unavailable;
+        return true;
+    }
+
+    std::unique_ptr<retention_resources> make_retention() const {
+        auto out = std::make_unique<retention_resources>();
+        const auto module = shader(retention_shader);
+        if (!module)
+            return {};
+        out->build = pipeline(module, "schedule_capture");
+        out->copy = pipeline(module, "copy_logits");
+        out->finish = pipeline(module, "finish_capture");
+        constexpr auto storage = wgpu::BufferUsage::Storage;
+        constexpr auto dst = wgpu::BufferUsage::CopyDst;
+        out->stamp =
+            allocate(sizeof(retained_row_wire), storage | dst | wgpu::BufferUsage::CopySrc, "qwen4 capture receipt");
+        if (!out->build || !out->copy || !out->finish || !out->stamp)
+            return {};
+        for (auto & attempt : out->attempts) {
+            attempt.params =
+                allocate(18 * sizeof(uint32_t), wgpu::BufferUsage::Uniform | dst, "qwen4 capture parameters");
+            attempt.grid = allocate(12, storage | dst | wgpu::BufferUsage::Indirect, "qwen4 capture grid");
+            attempt.progress = allocate(4, storage | dst, "qwen4 capture progress");
+            if (!attempt.params || !attempt.grid || !attempt.progress)
+                return {};
+        }
+        return out;
+    }
+
+    void attach_retention(std::unique_ptr<retention_resources> prepared) {
+        retention = std::move(prepared);
+        if (retention)
+            capture_state = capture_status::ready;
+    }
+
     qwen4_gpu_admission::selection_range gate_for(unsigned index) const {
         if (index >= max_steps) return {};
         const auto & step = steps[index];
@@ -103,7 +156,8 @@ class queue_window {
     // On partial failure the caller still owns ordered rollback.
     template <class Snapshot, class Dispatch, class Healthy>
     submission submit(const plan & request, const region & seed, const directory_binding & directory,
-                      std::span<const phase_binding> bindings, Snapshot snapshot, Dispatch dispatch, Healthy healthy) {
+                      std::span<const phase_binding> bindings, Snapshot snapshot, Dispatch dispatch, Healthy healthy,
+                      const wgpu::Buffer & isolated) {
         if (!initialized || pending || !healthy() || !admissible(request) || request.key.queue != queue.Get() ||
             request.key.transaction <= last_transaction || request.vocabulary > vocabulary_capacity ||
             bindings.size() != request.count || seed.bytes != 8 || !valid(seed, wgpu::BufferUsage::CopySrc))
@@ -130,11 +184,54 @@ class queue_window {
                 return submission::rejected;
         }
 
+        std::array<capture_groups, max_steps> capture;
+        bool capturing = request.count && capture_state == capture_status::ready &&
+                         valid({isolated, 0, uint64_t(request.vocabulary) * sizeof(float)});
+        for (unsigned i = 0; capturing && i < request.count; ++i) {
+            const unsigned next = i + 1 < request.count ? i + 1 : i;
+            capturing = isolated.Get() != bindings[i].logits.buffer.Get() &&
+                        isolated.Get() != bindings[i].activation.buffer.Get();
+            if (capturing) {
+                capture[i] = bind_capture(i, next, request.vocabulary, bindings[i].logits, isolated);
+                capturing = bool(capture[i]);
+            }
+        }
+
+        const auto finish_phase = [&](const auto & encode, unsigned capture_index) -> wgpu::CommandBuffer {
+            auto encoder = device.CreateCommandEncoder();
+            if (!encoder || !encode(encoder))
+                return {};
+            if (!capturing || capture_index >= request.count)
+                return encoder.Finish();
+            if (encode_capture(encoder, capture_index, capture[capture_index])) {
+                auto with_capture = encoder.Finish();
+                if (with_capture)
+                    return with_capture;
+            }
+            // This encoder was never submitted. Rebuild the required passes
+            // and leave the capture field in the terminal mailbox zero.
+            capturing = false;
+            capture_state = capture_status::unavailable;
+            encoder = nullptr;
+            if (!healthy())
+                return {};
+            encoder = device.CreateCommandEncoder();
+            return encoder && encode(encoder) ? encoder.Finish() : wgpu::CommandBuffer{};
+        };
+
         auto initial = device.CreateCommandEncoder();
         if (!initial)
             return submission::rejected;
         initial.ClearBuffer(mailbox, 0, sizeof(wire));
         initial.ClearBuffer(receipts, 0, receipts.GetSize());
+        if (capturing) {
+            initial.ClearBuffer(retention->stamp, 0, retention->stamp.GetSize());
+            for (unsigned i = 0; i < request.count; ++i) {
+                const auto & attempt = retention->attempts[i];
+                initial.ClearBuffer(attempt.grid, 0, 12);
+                initial.ClearBuffer(attempt.progress, 0, 4);
+            }
+        }
         if (request.count) {
             for (unsigned i = 0; i < request.count; ++i) {
                 const auto & step = steps[i];
@@ -166,25 +263,55 @@ class queue_window {
             const std::array<uint32_t, 4> argmax{request.vocabulary, tile_count, bindings[i].logit_word,
                                                  request.phases[i].tag};
 
-            auto encoder = device.CreateCommandEncoder();
-            if (!encoder || !dispatch_pass(encoder, advance, resource.advance) ||
-                !dispatch_pass(encoder, directory.pipeline, resource.lookup) ||
-                !dispatch_pass(encoder, qualify, resource.qualify))
-                return submission::needs_retirement;
-            const auto admission = encoder.Finish();
+            // The successor's frozen input uploads happen in dispatch(), after
+            // this submit, and can alias the preceding stage's arena logits.
+            const auto admission = finish_phase(
+                [&](const wgpu::CommandEncoder & encoder) {
+                    return dispatch_pass(encoder, advance, resource.advance) &&
+                           dispatch_pass(encoder, directory.pipeline, resource.lookup) &&
+                           dispatch_pass(encoder, qualify, resource.qualify);
+                },
+                i ? i - 1 : request.count);
             if (!admission || !healthy())
                 return submission::needs_retirement;
             queue.WriteBuffer(step.params, 0, inputs.data(), sizeof(inputs));
             queue.WriteBuffer(step.lookup_params, 0, lookup_params.data(), sizeof(lookup_params));
+            if (capturing) {
+                const auto & key = request.key;
+                const auto & phase = request.phases[i];
+                const std::array<uint32_t, 18> params{
+                    uint32_t(key.transaction),
+                    uint32_t(key.transaction >> 32),
+                    uint32_t(key.device_epoch),
+                    uint32_t(key.device_epoch >> 32),
+                    uint32_t(key.prefix_revision),
+                    uint32_t(key.prefix_revision >> 32),
+                    uint32_t(phase.graph_generation),
+                    uint32_t(phase.graph_generation >> 32),
+                    key.model_generation,
+                    key.cache_generation,
+                    i,
+                    phase.position,
+                    phase.tag,
+                    phase.batches,
+                    request.vocabulary,
+                    bindings[i].logit_word,
+                    uint32_t(i + 1 < request.count),
+                    0,
+                };
+                queue.WriteBuffer(retention->attempts[i].params, 0, params.data(), sizeof(params));
+            }
             queue.Submit(1, &admission);
             if (dispatch(i, request.phases[i], gate_for(i)) != request.phases[i].batches || !healthy())
                 return submission::needs_retirement;
 
-            encoder = device.CreateCommandEncoder();
-            if (!encoder || !dispatch_pass(encoder, tiles, resource.tiles, tile_count) ||
-                !dispatch_pass(encoder, choose, resource.choose) || !dispatch_pass(encoder, certify, resource.certify))
-                return submission::needs_retirement;
-            const auto completed = encoder.Finish();
+            const auto completed = finish_phase(
+                [&](const wgpu::CommandEncoder & encoder) {
+                    return dispatch_pass(encoder, tiles, resource.tiles, tile_count) &&
+                           dispatch_pass(encoder, choose, resource.choose) &&
+                           dispatch_pass(encoder, certify, resource.certify);
+                },
+                i + 1 == request.count ? i : request.count);
             if (!completed || !healthy())
                 return submission::needs_retirement;
             queue.WriteBuffer(step.greedy_params, 0, argmax.data(), sizeof(argmax));
@@ -199,6 +326,12 @@ class queue_window {
         terminal.CopyBufferToBuffer(marker, 0, mailbox, offsetof(wire, terminal_transaction), 8);
         if (request.count) {
             terminal.CopyBufferToBuffer(checkpoint, 0, mailbox, offsetof(wire, checkpoint_transaction), 8);
+        }
+        if (capturing) {
+            terminal.CopyBufferToBuffer(retention->stamp, 0, mailbox, offsetof(wire, captured),
+                                        sizeof(retained_row_wire));
+            // Keep the existing raw readback's independently checked transaction marker.
+            terminal.CopyBufferToBuffer(retention->stamp, 2 * sizeof(uint32_t), captured, 0, sizeof(uint64_t));
         }
         const auto copy = terminal.Finish();
         if (!copy || !healthy())
@@ -229,8 +362,11 @@ class queue_window {
         mailbox.Unmap();
         if (read != wgpu::Status::Success || !healthy())
             return {};
-        const auto certified = verify(*pending, current, observed);
+        auto certified = verify(*pending, current, observed);
         backup_confirmed = certified.checkpoint;
+        if (certified.prefix &&
+            retains_offered_row(*pending, current, certified, observed.captured, certified.prefix->completed))
+            certified.captured = certified.prefix->completed;
         return certified;
     }
 
@@ -283,6 +419,40 @@ class queue_window {
             return advance && lookup && qualify && tiles && choose && certify;
         }
     };
+
+    struct capture_groups {
+        wgpu::BindGroup build, copy, finish;
+        explicit operator bool() const {
+            return build && copy && finish;
+        }
+    };
+
+    capture_groups bind_capture(unsigned i, unsigned successor, uint32_t vocab, const region & source,
+                                const wgpu::Buffer & isolated) const {
+        const auto & attempt = retention->attempts[i];
+        return {
+            bind(retention->build,
+                 {entry(0, attempt.params), entry(1, receipts), entry(2, steps[successor].gate), entry(3, attempt.grid),
+                  entry(4, attempt.progress), entry(5, retention->stamp), entry(8, steps[successor].lookup)}),
+            bind(retention->copy, {entry(0, attempt.params), entry(4, attempt.progress), entry(6, source),
+                                   entry(7, {isolated, 0, uint64_t(vocab) * sizeof(float)})}),
+            bind(retention->finish, {entry(0, attempt.params), entry(1, receipts), entry(3, attempt.grid),
+                                     entry(4, attempt.progress), entry(5, retention->stamp)}),
+        };
+    }
+
+    bool encode_capture(const wgpu::CommandEncoder & encoder, unsigned i, const capture_groups & groups) const {
+        if (!dispatch_pass(encoder, retention->build, groups.build))
+            return false;
+        const auto pass = encoder.BeginComputePass();
+        if (!pass)
+            return false;
+        pass.SetPipeline(retention->copy);
+        pass.SetBindGroup(0, groups.copy);
+        pass.DispatchWorkgroupsIndirect(retention->attempts[i].grid, 0);
+        pass.End();
+        return dispatch_pass(encoder, retention->finish, groups.finish);
+    }
 
     static uint32_t groups(uint32_t vocab) {
         return (vocab + 1023) / 1024;
@@ -383,6 +553,8 @@ class queue_window {
     wgpu::ComputePipeline advance, qualify, certify, tiles, choose;
     wgpu::Buffer marker, checkpoint, captured, receipts, mailbox, partials;
     std::array<stage_buffers, max_steps> steps;
+    std::unique_ptr<retention_resources> retention;
+    capture_status capture_state = capture_status::unattempted;
 };
 
 } // namespace qwen4_provider_window

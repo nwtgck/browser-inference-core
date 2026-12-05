@@ -51,7 +51,7 @@ class exact_window {
     }
 
     queue_window::submission submit(plan request, uint64_t seed_generation, std::span<const graph_stage> graphs,
-                                    snapshot_fn snapshot, current_fn live, void * user) {
+                                    snapshot_fn snapshot, current_fn live, void * user, const wgpu::Buffer & isolated) {
         using status = queue_window::submission;
         auto & global = *exact.context->global_ctx;
         std::lock_guard<std::recursive_mutex> lock(global.mutex);
@@ -68,6 +68,14 @@ class exact_window {
             if (!request.phases[i].tag) request.phases[i].tag = (seed->tag + i) % ((1u << 14) - 1) + 1;
         }
         if (!admissible(request)) return status::rejected;
+
+        if (request.count && window->begin_capture_setup()) {
+            // Recoverable optional creation errors leave the stock settlement available.
+            auto attempt = ggml_webgpu_checked_create(global, [&] { return window->make_retention(); });
+            if (!matches(request.key) || !live(user, request.key)) return status::rejected;
+            if (attempt.outcome == ggml_webgpu_optional::Outcome::ready && !attempt.host_exception)
+                window->attach_retention(std::move(attempt.pipeline));
+        }
 
         directory_binding directory;
         std::array<phase_binding, max_steps> bindings{};
@@ -103,7 +111,7 @@ class exact_window {
                 return ggml_backend_webgpu_qwen4_execute_stage(exact.producer, *graph.recorded, graph.graph,
                                                                phase.graph_generation, gate);
             },
-            [&] { return matches(request.key) && live(user, request.key); });
+            [&] { return matches(request.key) && live(user, request.key); }, isolated);
         if (submitted == status::pending) queued_seed = {seed_generation, seed->tag};
         return submitted;
     }

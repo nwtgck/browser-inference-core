@@ -185,11 +185,13 @@ comparisons, when retained by tests, own their reference inputs separately.
   Retired windows reuse device pipelines and bounded control buffers.
 - **Settlement.** `llama-qwen4-context-window.patch` and
   `ggml-webgpu-qwen4-window-provider.patch` verify the terminal transaction,
-  backed-up rows, stage completions and candidate sequence. Accepting every
-  scheduled stage can publish the final state directly. A shorter prefix
-  restores the authenticated backup and runs ordinary decode on only the
-  accepted IDs. Later host input uploads can reuse earlier logits storage
-  even when those later graphs are gated off.
+  backed-up rows, stage completions and candidate sequence. Keep the last
+  evaluated row in isolated storage before a stopped successor uploads its
+  frozen inputs. An authenticated capture enables direct publication of the
+  entire evaluated prefix. Accepting fewer stages restores the authenticated
+  backup and runs ordinary decode on only the accepted IDs. This fallback
+  also handles a missing early capture. Keep the backup live until CPU
+  publication completes, so cancellation can still restore it.
   Raw logits have a separate stamp tied to the isolated row copy. If the
   transaction cannot prove safe retirement the context must be discarded.
 - **Validation and removal.** Verify real profile declarations, warmed

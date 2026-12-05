@@ -2,7 +2,7 @@
 
 #include "ggml-webgpu-qwen4-device-storage.h"
 
-#define GGML_WEBGPU_QWEN4_WINDOW_V2 "ggml_backend_webgpu_qwen4_window_v2"
+#define GGML_WEBGPU_QWEN4_WINDOW_V3 "ggml_backend_webgpu_qwen4_window_v3"
 
 struct ggml_webgpu_qwen4_window;
 struct ggml_webgpu_qwen4_recorded_stage;
@@ -58,7 +58,7 @@ struct ggml_webgpu_qwen4_window_receipt {
     ggml_webgpu_qwen4_window_end end;
 };
 
-struct ggml_webgpu_qwen4_window_v2 {
+struct ggml_webgpu_qwen4_window_v3 {
     // All three dependencies must outlive the window. The context serializes
     // the selector and sealed schedule against other operations until settle.
     ggml_webgpu_qwen4_window * (*create)(ggml_backend_t producer, ggml_webgpu_qwen4_exact_result * selector,
@@ -83,6 +83,9 @@ struct ggml_webgpu_qwen4_window_v2 {
     bool (*recorded_current)(ggml_backend_t producer, const ggml_cgraph * graph, uint64_t graph_generation,
                              const ggml_webgpu_qwen4_recorded_stage * stage);
     void (*release_stage)(ggml_webgpu_qwen4_recorded_stage * stage);
+    // Commit a provisionally retained row after the caller publishes the CPU
+    // prefix. Until this point settle(0) still restores the same checkpoint.
+    void (*publish_retained)(ggml_webgpu_qwen4_window * state, uint64_t transaction) noexcept;
 };
 
-using ggml_webgpu_get_qwen4_window_v2_t = const ggml_webgpu_qwen4_window_v2 * (*)();
+using ggml_webgpu_get_qwen4_window_v3_t = const ggml_webgpu_qwen4_window_v3 * (*)();
