@@ -219,11 +219,11 @@ static void vector_mask_dispatch(const std::filesystem::path & output) {
 enum class HeadPairRejection { none, masked_dot, both, grouped_four, grouped_eight };
 
 static void vector_head_pair_dispatch(const std::filesystem::path & output, uint32_t subgroup,
-                                      HeadPairRejection rejection = HeadPairRejection::none) {
-    constexpr int64_t dim = 256, keys = 16384, heads = 16, kv_heads = 2;
+                                      HeadPairRejection rejection = HeadPairRejection::none, uint32_t keys = 16384) {
+    constexpr int64_t dim = 256, heads = 16, kv_heads = 2;
     constexpr uint32_t shared_bytes = 5520;
     constexpr uint32_t four_head_bytes = 9872, eight_head_bytes = 18576;
-    constexpr int32_t visible_limit = int32_t(keys / 8 + 3);
+    constexpr int32_t visible_limit = 2051;
     auto ctx = recording_context();
     auto & caps = ctx->global_ctx->capabilities;
     auto & limits = caps.limits;
@@ -276,7 +276,10 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     const auto suffix = "_head_pair_sg" + std::to_string(subgroup);
     const auto save = [&](const char * suffix_name, const Dispatch & item) {
         if (output.empty()) { return; }
-        const std::string stem = "vec-head-pair-sg" + std::to_string(subgroup);
+        std::string stem = "vec-head-pair-sg" + std::to_string(subgroup);
+        if (keys < 16384) {
+            stem += "-k" + std::to_string(keys);
+        }
         std::ofstream shader_file(output / (stem + suffix_name + ".wgsl"));
         std::ofstream params_file(output / (stem + suffix_name + ".params"), std::ios::binary);
         shader_file << item.pipeline.Get()->code;
@@ -289,6 +292,7 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
         ctx->bind_group_cache.begin_graph(generation);
         ctx->active_command_encoder = ctx->global_ctx->device.CreateCommandEncoder();
         commands = {};
+        commands.validate_storage_usage = keys < 16384;
 #ifndef GGML_WEBGPU_GPU_PROFILE
         ctx->batch_compute_passes = true;
         ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
@@ -347,6 +351,52 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     const auto stock = encode(false);
     limits.maxComputeWorkgroupStorageSize = shared_bytes;
     const auto pushes_before = pushes;
+    if (keys < 16384) {
+        limits.maxComputeWorkgroupStorageSize = eight_head_bytes;
+        if (keys != 8192 && keys != 8448) {
+            ggml_set_op_params_i32(dst, 4, visible_limit);
+            BICORE_CHECK(encode(false)[1].pipeline.Get() == stock[1].pipeline.Get() && pushes == pushes_before);
+            return;
+        }
+        BICORE_CHECK(encode(false)[1].pipeline.Get() == stock[1].pipeline.Get() && pushes == pushes_before);
+        ggml_set_op_params_i32(dst, 4, visible_limit + 1);
+        BICORE_CHECK(encode(false)[1].pipeline.Get() == stock[1].pipeline.Get() && pushes == pushes_before);
+        ggml_set_op_params_i32(dst, 4, visible_limit);
+        limits.maxComputeWorkgroupStorageSize = four_head_bytes - 1;
+        BICORE_CHECK(encode(false)[1].pipeline.Get() == stock[1].pipeline.Get() && pushes == pushes_before);
+        limits.maxComputeWorkgroupStorageSize = four_head_bytes;
+
+        if (rejection == HeadPairRejection::grouped_four) {
+            inject = WGPUErrorType_Validation;
+            BICORE_CHECK(encode(false, true)[1].pipeline.Get() == stock[1].pipeline.Get());
+            BICORE_CHECK(inject == WGPUErrorType_NoError && pushes == pushes_before + 3);
+            BICORE_CHECK(encode(false)[1].pipeline.Get() == stock[1].pipeline.Get() && pushes == pushes_before + 3);
+            return;
+        }
+
+        on_wait_once = [&] { ggml_set_op_params_i32(dst, 4, visible_limit + 1); };
+        BICORE_CHECK(encode(false, true)[1].pipeline.Get() == stock[1].pipeline.Get() && !on_wait_once);
+        ggml_set_op_params_i32(dst, 4, visible_limit);
+        limits.maxComputeWorkgroupStorageSize = eight_head_bytes - 1;
+        const auto four = encode_heads(4);
+        BICORE_CHECK(four[1].pipeline.Get()->name.ends_with("_masked_dot_q4"));
+        same_bindings(stock, four);
+        limits.maxComputeWorkgroupStorageSize = eight_head_bytes;
+        if (rejection == HeadPairRejection::grouped_eight) {
+            inject = WGPUErrorType_Validation;
+            BICORE_CHECK(encode_heads(4, true)[1].pipeline.Get() == four[1].pipeline.Get());
+            BICORE_CHECK(inject == WGPUErrorType_NoError && pushes == pushes_before + 6);
+            return;
+        }
+        const auto eight = encode_heads(8, true);
+        BICORE_CHECK(eight[1].pipeline.Get()->name.ends_with("_masked_dot_q8") && pushes == pushes_before + 6);
+        same_bindings(stock, eight);
+        save("-stock", stock[1]);
+        save("-q4", four[1]);
+        save("-q8", eight[1]);
+        save("-reduce", stock[2]);
+        return;
+    }
     if (rejection == HeadPairRejection::grouped_four || rejection == HeadPairRejection::grouped_eight) {
         const bool reject_eight = rejection == HeadPairRejection::grouped_eight;
         ggml_set_op_params_i32(dst, 4, 1);
@@ -1175,6 +1225,14 @@ static void all(const std::filesystem::path & output) {
     vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_four);
     vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_eight);
     vector_head_pair_dispatch(output, 32, HeadPairRejection::grouped_eight);
+    vector_head_pair_dispatch(output, 16, HeadPairRejection::none, 7936);
+    vector_head_pair_dispatch(output, 16, HeadPairRejection::none, 8704);
+    for (const uint32_t subgroup : {16u, 32u}) {
+        vector_head_pair_dispatch(output, subgroup, HeadPairRejection::none, 8192);
+        vector_head_pair_dispatch(output, subgroup, HeadPairRejection::none, 8448);
+    }
+    vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_four, 8192);
+    vector_head_pair_dispatch(output, 32, HeadPairRejection::grouped_eight, 8448);
     vector_qk_pair_factory(output);
     vector_qk_pair_dispatch(output, 1280, true);
     vector_qk_pair_dispatch(output, 1536, false);

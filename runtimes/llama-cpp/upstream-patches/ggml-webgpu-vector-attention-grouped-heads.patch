@@ -1,10 +1,11 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -6901,15 +6901,16 @@
+@@ -6901,18 +6901,20 @@
          const auto * v = context.src2;
          const auto * mask = context.src3;
          const uint32_t subgroup = context.min_subgroup_size;
++        const bool medium_context = k->ne[1] == 8192 || k->ne[1] == 8448;
 -        // Two complete Q/O rows and two score rows. Count the declared
 -        // direct-path scale cache even for F16 and round the bitset to 16 B.
 -        constexpr size_t paired_shared_bytes =
@@ -22,8 +23,12 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +            subgroup > context.flash_vec_max_workgroup_x || context.wg_mem_limit_bytes < shared_bytes(2u) ||
              common.head_dim_qk != 256u || common.head_dim_v != 256u || k->ne[0] != 256 ||
              q->ne[1] != 1 || q->ne[2] != 16 || q->ne[3] != 1 ||
-             k->ne[1] < 16384 || k->ne[2] != 2 || k->ne[3] != 1 ||
-@@ -6929,12 +6930,15 @@
+-            k->ne[1] < 16384 || k->ne[2] != 2 || k->ne[3] != 1 ||
++            (k->ne[1] < 16384 && !(medium_context && prefer_masked_dot)) || k->ne[2] != 2 || k->ne[3] != 1 ||
+             v->ne[1] != k->ne[1] || v->ne[2] != 2 || v->ne[3] != 1 ||
+             common.q_type != GGML_TYPE_F32 || common.dst_type != GGML_TYPE_F32 ||
+             common.k_type != GGML_TYPE_F16 || common.v_type != GGML_TYPE_F16 ||
+@@ -6929,12 +6931,15 @@
  
          require_healthy_device();
          try {
@@ -41,7 +46,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
                      [&] {
                          created = true;
                          std::string variant = "flash_attn_vec";
-@@ -6946,23 +6950,42 @@
+@@ -6946,23 +6951,46 @@
                              defines.push_back(partial ? "BICORE_VEC_PARTIAL_MASKED_DOT" : "BICORE_VEC_MASKED_DOT");
                              variant += partial ? "_partial_masked_dot" : "_masked_dot";
                          }
@@ -66,7 +71,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +                const int32_t visible = ggml_get_op_params_i32(context.dst, 4);
 +                // The hint affects dispatch choice only; every score and mask
 +                // still uses the ordinary vector split and reducer layout.
-+                if (visible > 0 && visible <= k->ne[1] / 8 + 3) {
++                const int64_t visible_limit = medium_context ? 2051 : k->ne[1] / 8 + 3;
++                if (visible > 0 && visible <= visible_limit) {
 +                    for (const uint32_t heads : {8u, 4u}) {
 +                        if (context.wg_mem_limit_bytes < shared_bytes(heads)) {
 +                            continue;
@@ -76,6 +82,9 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +                            return grouped;
 +                        }
 +                    }
++                }
++                if (medium_context) {
++                    return {};
 +                }
 +                auto masked = select(true, 2u);
                  if (created || masked.pipeline) {
