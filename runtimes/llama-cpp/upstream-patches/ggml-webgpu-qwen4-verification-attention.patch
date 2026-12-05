@@ -9,15 +9,18 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  
  #include <webgpu/webgpu_cpp.h>
  
-@@ -7182,6 +7183,7 @@
+@@ -7182,6 +7183,9 @@
          const auto * mask = context.src3;
          const uint32_t subgroup = context.min_subgroup_size;
-         const bool medium_context = k->ne[1] == 8192 || k->ne[1] == 8448;
+-        const bool medium_context = k->ne[1] >= 8192 && k->ne[1] < 16384;
 +        const bool single_query = q->ne[1] == 1;
++        const bool medium_context = single_query ?
++            k->ne[1] >= 8192 && k->ne[1] < 16384 :
++            k->ne[1] == 8192 || k->ne[1] == 8448;
          // Each head has its own Q, O and score rows. Count the shared mask and
          // direct-path scale cache even for F16, and round the bitset to 16 B.
          constexpr auto shared_bytes = [](uint32_t heads) {
-@@ -7193,14 +7195,17 @@
+@@ -7193,14 +7197,17 @@
              subgroup != context.max_subgroup_size || subgroup > context.max_wg_size ||
              subgroup > context.flash_vec_max_workgroup_x || context.wg_mem_limit_bytes < shared_bytes(2u) ||
              common.head_dim_qk != 256u || common.head_dim_v != 256u || k->ne[0] != 256 ||
@@ -37,7 +40,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
              mask->ne[3] != 1 || !ggml_is_contiguous(mask) || common.has_sinks ||
              common.uses_logit_softcap || ggml_get_op_params_f32(context.dst, 1) != 0.0f ||
              context.dst->src[5] || ggml_flash_attn_ext_has_bias(context.dst) ||
-@@ -7253,7 +7258,7 @@
+@@ -7253,7 +7260,7 @@
                  const int64_t visible_limit = medium_context ? 2051 : k->ne[1] / 8 + 3;
                  if (visible > 0 && visible <= visible_limit) {
                      for (const uint32_t heads : {8u, 4u}) {
@@ -46,7 +49,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
                              continue;
                          }
                          auto grouped = select(true, heads);
-@@ -7262,7 +7267,9 @@
+@@ -7262,7 +7269,9 @@
                          }
                      }
                  }

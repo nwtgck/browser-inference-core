@@ -5,7 +5,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
          const auto * v = context.src2;
          const auto * mask = context.src3;
          const uint32_t subgroup = context.min_subgroup_size;
-+        const bool medium_context = k->ne[1] == 8192 || k->ne[1] == 8448;
++        const bool medium_context = k->ne[1] >= 8192 && k->ne[1] < 16384;
 -        // Two complete Q/O rows and two score rows. Count the declared
 -        // direct-path scale cache even for F16 and round the bitset to 16 B.
 -        constexpr size_t paired_shared_bytes =

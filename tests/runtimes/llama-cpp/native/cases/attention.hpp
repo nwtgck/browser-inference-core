@@ -427,7 +427,7 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     const auto pushes_before = pushes;
     if (keys < 16384) {
         limits.maxComputeWorkgroupStorageSize = eight_head_bytes;
-        if (keys != 8192 && keys != 8448) {
+        if (keys < 8192) {
             ggml_set_op_params_i32(dst, 4, visible_limit);
             BICORE_CHECK(encode(false)[1].pipeline.Get() == stock[1].pipeline.Get() && pushes == pushes_before);
             return;
@@ -1300,15 +1300,18 @@ static void all(const std::filesystem::path & output) {
     vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_eight);
     vector_head_pair_dispatch(output, 32, HeadPairRejection::grouped_eight);
     vector_head_pair_dispatch(output, 16, HeadPairRejection::none, 7936);
-    vector_head_pair_dispatch(output, 16, HeadPairRejection::none, 8704);
     for (const uint32_t subgroup : {16u, 32u}) {
         vector_head_pair_dispatch(output, subgroup, HeadPairRejection::none, 8192);
         vector_head_pair_dispatch(output, subgroup, HeadPairRejection::none, 8448);
     }
+    vector_head_pair_dispatch(output, 16, HeadPairRejection::none, 8704);
+    vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 12288);
+    vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 16128);
     vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_four, 8192);
     vector_head_pair_dispatch(output, 32, HeadPairRejection::grouped_eight, 8448);
+    vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_four, 8704);
 #ifdef GGML_WEBGPU_GPU_PROFILE
-    vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 8448, true);
+    vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 12288, true);
 #endif
     vector_qk_pair_factory(output);
     vector_qk_pair_dispatch(output, 1280, true);

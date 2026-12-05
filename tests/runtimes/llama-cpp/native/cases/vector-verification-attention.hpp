@@ -2,8 +2,10 @@
 
 namespace vector_verification_attention_cases {
 
+enum class GroupedExpectation { selected, rejected, ineligible };
+
 static void compare(const std::filesystem::path & output, uint32_t subgroup, uint32_t keys, uint32_t queries,
-                    bool reject_grouped = false) {
+                    GroupedExpectation expected = GroupedExpectation::selected) {
     constexpr int64_t dim = 256, heads = 16, kv_heads = 2;
     constexpr uint32_t shared_bytes = 5520;
     constexpr uint32_t eight_head_bytes = 18576;
@@ -173,7 +175,13 @@ static void compare(const std::filesystem::path & output, uint32_t subgroup, uin
     }
     ggml_set_op_params_i32(dst, 4, 2051);
     limits.maxComputeWorkgroupStorageSize = eight_head_bytes;
-    if (reject_grouped) {
+    if (expected == GroupedExpectation::ineligible) {
+        const auto fallback = encode_heads(1);
+        BICORE_CHECK(fallback[1].pipeline.Get() == stock[1].pipeline.Get() && pushes == pushes_before);
+        same_bindings(stock, fallback);
+        return;
+    }
+    if (expected == GroupedExpectation::rejected) {
         inject = WGPUErrorType_Validation;
         const auto fallback = encode_heads(1, true);
         BICORE_CHECK(fallback[1].pipeline.Get() == stock[1].pipeline.Get());
@@ -200,7 +208,8 @@ static void all(const std::filesystem::path & output) {
     compare(output, 16, 16384, 4);
     compare(output, 32, 32768, 4);
     compare(output, 32, 32768, 1);
-    compare({}, 32, 32768, 4, true);
+    compare({}, 32, 32768, 4, GroupedExpectation::rejected);
+    compare({}, 32, 12288, 4, GroupedExpectation::ineligible);
 }
 
 } // namespace vector_verification_attention_cases
