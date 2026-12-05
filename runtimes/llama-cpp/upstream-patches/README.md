@@ -1042,7 +1042,7 @@ workgroup with 1,024 lanes and 16,400 bytes of workgroup storage. The activation
 ranges must share one checked storage binding and the normalization weight
 must have a separate binding. Storage barriers protect reuse of the injection
 and residual ranges. Device limits, unrecognized layouts or graph boundaries,
-and recoverable pipeline rejection retain the existing four-dispatch path.
+and recoverable pipeline rejection leave the normalization separate.
 
 `ggml-webgpu-hc-post-rms-batched-prefill.patch` extends the fusion to batches
 of 16–128 tokens on the pinned b12973 source. One workgroup per token uses the
@@ -1058,6 +1058,25 @@ ranges, pipeline rejection, and replanning when new consumers appear during
 pipeline creation. Local software WebGPU compares both outputs against the
 four stock dispatches. Remove the patches and shader embedding when upstream
 supports an equivalent fusion.
+
+### Single-token HC POST injection
+
+`ggml-webgpu-hc-post-injection.patch` extends b12986 in normal and GPU profile
+builds. When the RMS fusion is unavailable, it can combine sigmoid, scale by
+two and the identity residual update for one token with four 2,048-element F32
+streams. It writes the same residual output and leaves normalization to its
+existing path. The operands must fit in one checked storage binding. Workgroups
+normally handle independent sections of a stream. When the residual output
+overlaps the injection coefficients, a single workgroup stages the coefficients
+before writing the output. An output overlapping the block or previous residual
+uses the original dispatches.
+
+The encoder retains the staged dispatches for observed intermediates, invalid
+bindings and optional pipeline rejection. Native provider tests exercise the
+binding ranges and selection across pipeline creation waits. The alternative is
+to keep the existing sigmoid, scale and HC POST dispatches. Remove the overlay
+when upstream combines these operations with equivalent arithmetic and storage
+ordering.
 
 ## Q8_0 short-input matvec workgroups
 
@@ -2319,6 +2338,15 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Alternative and removal** Use the separate projection and mix. Validate
   with real BF16 and Q8_0 weights and the original emitted shaders. Remove the patch
   when upstream provides an equivalent fused path.
+- **Paired coordinates** `ggml-webgpu-hc-pre-mix-paired.patch` extends the
+  single-token BF16 path on fixed SG32 devices that support 128 invocations.
+  Each subgroup shares the activation pair between adjacent coordinates
+  and computes the four gate rows per coordinate in the original order.
+  The 2,048-coordinate projection uses 256 workgroups instead of 1,024.
+  Weight layout, scratch allocations, and F32 operation order are preserved.
+  The original fused tile remains available on devices with lower limits or
+  after a pipeline rejection. Test produced shader outputs, partial subgroups,
+  and the dispatch grid. Remove when upstream has equivalent shared loads.
 
 ## Packed F32 register tiles for long-K prefill
 

@@ -165,20 +165,20 @@ static void fallbacks() {
         auto & limits = test.gpu.context->global_ctx->capabilities.limits;
         limits.maxComputeWorkgroupStorageSize = webgpu_hc_post_rms::workgroup_bytes - 1;
         const auto attempts = pushes;
-        test.run(slice, 4);
-        BICORE_CHECK(pushes == attempts);
+        test.run(slice, 2);
+        BICORE_CHECK(pushes == attempts + 3);
         limits.maxComputeWorkgroupStorageSize = 32768;
         limits.maxStorageBufferBindingSize = 65536; // each stock binding fits, the combined arena does not
         test.run(slice, 4);
-        BICORE_CHECK(pushes == attempts);
+        BICORE_CHECK(pushes == attempts + 3);
     }
     {
         Graph test(Allocation::partial);
         auto slice = test.slice();
         inject = WGPUErrorType_Validation;
-        test.run(slice, 4);
+        test.run(slice, 2);
         const auto attempts = pushes;
-        test.run(slice, 4);
+        test.run(slice, 2);
         BICORE_CHECK(pushes == attempts);
     }
     {
@@ -241,7 +241,7 @@ static void direct_reader_changes_during_pipeline_wait(int producer, uint32_t to
     ggml_build_forward_expand(test.graph, consumer);
     BICORE_CHECK(ggml_node_get_use_count(&slice, producer) == 1);
     on_wait_once = [&] { consumer->src[0] = intermediate; };
-    const unsigned dispatches = reads_rms ? 5 : 4;
+    const unsigned dispatches = reads_rms ? (tokens == 1 ? 3 : 5) : 4;
     test.run(slice, dispatches);
     BICORE_CHECK(!on_wait_once && consumer->src[0] == intermediate && ggml_node_get_use_count(&slice, producer) == 1);
     const auto attempts = pushes;
@@ -325,12 +325,104 @@ static void batched_fallbacks() {
     }
 }
 
+static void injection_without_rms(const std::filesystem::path & shader_output) {
+    for (const auto allocation : {Allocation::exact, Allocation::partial}) {
+        Graph test(allocation);
+        auto slice = ggml_graph_view(test.graph, test.start, test.start + 3);
+        const bool staged = allocation == Allocation::exact;
+        const auto attempts = pushes;
+        test.run(slice, 1);
+        auto & dispatch = commands.dispatches.front();
+        BICORE_CHECK(dispatch.x == (staged ? 1 : 128) && dispatch.y == 1 && dispatch.z == 1);
+        const auto & slots = test.gpu.context->bind_group_cache.slots;
+        const auto packet = std::find_if(slots.begin(), slots.end(), [&](const auto & slot) {
+            return slot.group && slot.group.Get()->id == dispatch.group;
+        });
+        BICORE_CHECK(packet != slots.end() && packet->bindings.size() == 2);
+        const auto * emitted = packet->pipeline.Get();
+        BICORE_CHECK(emitted->name == (staged ? "hc_post_injection_staged" : "hc_post_injection"));
+        const auto & arena = packet->bindings[0];
+        BICORE_CHECK(arena.buffer.Get() == ggml_webgpu_tensor_buf(test.raw).Get());
+        const auto & uniform = packet->bindings[1];
+        std::array<uint32_t, 4> params{};
+        std::memcpy(params.data(), uniform.buffer.Get()->bytes.data() + uniform.offset, sizeof(params));
+        const auto absolute = [&](int index) { return arena.offset + uint64_t(params[index]) * sizeof(float); };
+        BICORE_CHECK(absolute(0) == ggml_webgpu_tensor_offset(test.raw->src[0]));
+        BICORE_CHECK(absolute(1) == ggml_webgpu_tensor_offset(test.raw->src[1]));
+        BICORE_CHECK(absolute(2) == ggml_webgpu_tensor_offset(test.injection));
+        BICORE_CHECK(absolute(3) == ggml_webgpu_tensor_offset(test.raw));
+        BICORE_CHECK(absolute(3) + ggml_nbytes(test.raw) <= arena.offset + arena.size);
+        if (!shader_output.empty()) {
+            std::filesystem::create_directories(shader_output);
+            std::ofstream output(shader_output / (emitted->name + ".wgsl"));
+            output << emitted->code;
+            BICORE_CHECK(output.good());
+        }
+        test.run(slice, 1);
+        BICORE_CHECK(pushes == attempts + 3);
+    }
+    {
+        Graph test(Allocation::exact);
+        auto slice = ggml_graph_view(test.graph, test.start, test.start + 3);
+        test.raw->data = test.raw->src[1]->data;
+        const auto attempts = pushes;
+        test.run(slice, 3);
+        BICORE_CHECK(pushes == attempts);
+    }
+    {
+        Graph test(Allocation::exact);
+        auto slice = ggml_graph_view(test.graph, test.start, test.start + 3);
+        auto & limits = test.gpu.context->global_ctx->capabilities.limits;
+        const auto attempts = pushes;
+        limits.maxStorageBufferBindingSize = 65536;
+        test.run(slice, 3);
+        BICORE_CHECK(pushes == attempts);
+    }
+    {
+        Graph test(Allocation::partial);
+        auto slice = ggml_graph_view(test.graph, test.start, test.start + 3);
+        inject = WGPUErrorType_Validation;
+        const auto attempts = pushes;
+        test.run(slice, 3);
+        if (!shader_output.empty()) {
+            const std::array<const char *, 3> names{"hc_post_stock_sigmoid.wgsl", "hc_post_stock_scale.wgsl",
+                                                  "hc_post_stock_combine.wgsl"};
+            const auto & slots = test.gpu.context->bind_group_cache.slots;
+            for (size_t i = 0; i < names.size(); ++i) {
+                const auto packet = std::find_if(slots.begin(), slots.end(), [&](const auto & slot) {
+                    return slot.group && slot.group.Get()->id == commands.dispatches[i].group;
+                });
+                BICORE_CHECK(packet != slots.end());
+                std::ofstream output(shader_output / names[i]);
+                output << packet->pipeline.Get()->code;
+                BICORE_CHECK(output.good());
+            }
+        }
+        test.run(slice, 3);
+        BICORE_CHECK(pushes == attempts + 3 && inject == WGPUErrorType_NoError);
+    }
+    {
+        Graph test(Allocation::partial);
+        auto slice = ggml_graph_view(test.graph, test.start, test.start + 3);
+        auto * independent = ggml_dup_tensor(test.memory.get(), test.sigmoid);
+        auto * reader = ggml_dup(test.memory.get(), independent);
+        ggml_build_forward_expand(test.graph, reader);
+        BICORE_CHECK(ggml_node_get_use_count(&slice, 0) == 1);
+        on_wait_once = [&] { reader->src[0] = test.sigmoid; };
+        const auto attempts = pushes;
+        test.run(slice, 3);
+        test.run(slice, 3);
+        BICORE_CHECK(!on_wait_once && pushes == attempts + 3);
+    }
+}
+
 static void all(const std::filesystem::path & shader_output) {
     accepts(Allocation::exact, 1, false, shader_output);
     accepts(Allocation::partial);
     accepts(Allocation::exact, 16);
     accepts(Allocation::exact, 61, false, shader_output);
     accepts(Allocation::exact, 128, true);
+    injection_without_rms(shader_output);
     fallbacks();
     unsupported_single_token_keeps_views_lazy();
     batched_fallbacks();

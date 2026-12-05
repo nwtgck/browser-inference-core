@@ -6,23 +6,28 @@ static void hc_pre_mix(const std::filesystem::path & output) {
         ggml_type type;
         uint32_t width;
         uint32_t cols;
+        uint32_t max_workgroup_x = 256;
+        bool reject_wider = false;
     };
     constexpr Case cases[]{
         {GGML_TYPE_BF16, 16, 1}, {GGML_TYPE_BF16, 32, 1}, {GGML_TYPE_Q8_0, 16, 1}, {GGML_TYPE_Q8_0, 32, 1},
         {GGML_TYPE_BF16, 32, 2}, {GGML_TYPE_BF16, 32, 3}, {GGML_TYPE_BF16, 32, 4}, {GGML_TYPE_BF16, 16, 2},
         {GGML_TYPE_BF16, 32, 5}, {GGML_TYPE_Q8_0, 32, 2},
+        {GGML_TYPE_BF16, 32, 1, 64}, {GGML_TYPE_BF16, 32, 1, 256, true},
     };
-    for (const auto [type, width, cols] : cases) {
+    for (const auto [type, width, cols, max_workgroup_x, reject_wider] : cases) {
         const bool bf16 = type == GGML_TYPE_BF16;
         const bool fused_columns = bf16 && width == 32 && cols <= 4;
         const bool fuse = cols == 1 || fused_columns;
-        const uint32_t wg_size = bf16 ? 64 : 128;
+        const bool paired = bf16 && width == 32 && cols == 1 && max_workgroup_x >= 128 && !reject_wider;
+        const uint32_t wg_size = bf16 && !paired ? 64 : 128;
         transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
         auto & ctx = gpu.context;
         auto & caps = ctx->global_ctx->capabilities;
         caps.supports_subgroups = true;
         caps.min_subgroup_size = caps.max_subgroup_size = width;
-        caps.limits.maxComputeInvocationsPerWorkgroup = caps.limits.maxComputeWorkgroupSizeX = 256;
+        caps.limits.maxComputeInvocationsPerWorkgroup = 256;
+        caps.limits.maxComputeWorkgroupSizeX = max_workgroup_x;
         caps.limits.minStorageBufferOffsetAlignment = 256;
         caps.limits.maxStorageBufferBindingSize = caps.limits.maxBufferSize = 8 * 1024 * 1024;
         caps.limits.maxComputeWorkgroupsPerDimension = 96;
@@ -61,7 +66,8 @@ static void hc_pre_mix(const std::filesystem::path & output) {
         allocate(arena.get(), act, 256 + 16);
         allocate(arena.get(), normalized, normalized_offset + 48);
         allocate(arena.get(), gate, gate_offset + 64);
-        allocate(arena.get(), mix, mix_offset + 96);
+        const uint32_t result_prefix = paired ? 100 : 96;
+        allocate(arena.get(), mix, mix_offset + result_prefix);
         BICORE_CHECK(ggml_backend_view_init(reshaped) == GGML_STATUS_SUCCESS);
 
         ctx->param_arena.cleanup();
@@ -81,7 +87,8 @@ static void hc_pre_mix(const std::filesystem::path & output) {
         }
         BICORE_CHECK(planned && planned->params[0] == prefix / ggml_type_size(type) &&
                      planned->params[6] == input_width / ggml_blck_size(type) && planned->params[1] == 4 &&
-                     planned->params[2] == 24 && planned->params[4] == cols && planned->params[7] == input_width &&
+                     planned->params[2] == result_prefix / sizeof(float) && planned->params[4] == cols &&
+                     planned->params[7] == input_width &&
                      planned->params[9] == input_width * cols && planned->params[16] == 12);
         if (bf16 && (width == 16 || cols == 3)) {
             resources.before_compute_pipeline_create = [&](const std::string & name) {
@@ -112,10 +119,14 @@ static void hc_pre_mix(const std::filesystem::path & output) {
             BICORE_CHECK(!on_wait_once && gate->src[0] == other);
             gate->src[0] = weight;
         }
+        if (reject_wider) {
+            inject = WGPUErrorType_Validation;
+            run(2);
+        }
         run(1);
         const auto dispatch = commands.dispatches.front();
         uint32_t gx, gy;
-        compute_2d_workgroups(stream_width / (wg_size / width), 96, gx, gy);
+        compute_2d_workgroups(stream_width / (wg_size / width * (paired ? 2 : 1)), 96, gx, gy);
         BICORE_CHECK(dispatch.x == gx && dispatch.y == gy);
         run(1);
         BICORE_CHECK(commands.dispatches.front().pipeline == dispatch.pipeline);
@@ -124,8 +135,11 @@ static void hc_pre_mix(const std::filesystem::path & output) {
         bool created = false;
         const auto fused = ctx->shader_lib->get_hc_pre_mix_pipeline(mat, created);
         BICORE_CHECK(fused.pipeline && !created);
+        const auto & config = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(fused.context.get());
+        BICORE_CHECK(config.wg_size == wg_size && config.outputs_per_wg == 4 * (wg_size / width) * (paired ? 2 : 1));
         const std::string label = bf16 ? "hc-pre-mix-" : "hc-pre-mix-q8-";
-        const auto suffix = cols == 1 ? "" : "-t" + std::to_string(cols);
+        const auto suffix = reject_wider ? "-rejected" : max_workgroup_x < 128 ? "-limited" :
+                            cols == 1 ? "" : "-t" + std::to_string(cols);
         if (!output.empty()) {
             std::ofstream shader(output / (label + std::to_string(width) + suffix + ".wgsl"));
             BICORE_CHECK(bool(shader << fused.pipeline.Get()->code));
