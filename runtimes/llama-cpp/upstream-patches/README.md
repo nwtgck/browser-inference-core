@@ -133,9 +133,11 @@ comparisons, when retained by tests, own their reference inputs separately.
   directory, undo buffers and independent outputs. A valid terminal
   transfer supplies greedy results or ordered top candidates for both
   evaluations. Write suppression also prevents ranking the second output
-  on an input-row miss. Two unsuccessful proposals cause four ordinary
+  on an input-row miss. Two unsuccessful proposals switch to ordinary
   decodes so the row cache can warm without repeatedly scheduling a
-  follow-on. `llama-qwen4-guarded-continue.patch` connects repeated guarded
+  follow-on. Repeated failures increase the interval from 4 to 8 and then
+  16 tokens. A committed proposal restores the initial interval.
+  `llama-qwen4-guarded-continue.patch` connects repeated guarded
   evaluations to the existing output and rollback owners. The provider keeps
   file-backed width-128 Q5_0 PLE rows in their original representation and
   expands them during the device lookup. Its cache holds at most 65,536 rows

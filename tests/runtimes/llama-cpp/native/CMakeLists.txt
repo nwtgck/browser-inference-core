@@ -42,6 +42,11 @@ native_contract(webgpu-readback readback.cpp)
 target_compile_definitions(webgpu-readback PRIVATE __EMSCRIPTEN__)
 if(NOT LCB_NATIVE_GPU_PROFILE)
     native_contract(hc-admission hc-admission.cpp)
+    add_executable(qwen4-pair-backoff qwen4-pair-backoff.cpp)
+    target_include_directories(qwen4-pair-backoff PRIVATE
+        "${LCB_COMPILE_ROOT}/runtimes/llama-cpp/native/qwen4-pair/src"
+        "${LCB_PREPARED_SOURCE}/include" "${LCB_PREPARED_SOURCE}/ggml/include")
+    add_test(NAME qwen4-pair-backoff COMMAND qwen4-pair-backoff)
 endif()
 
 if(LCB_NATIVE_CPU_CONTRACTS)

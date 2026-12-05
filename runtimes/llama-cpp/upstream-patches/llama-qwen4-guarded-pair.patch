@@ -387,7 +387,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
      }
  
      const bool qwen4_t1 = qwen4_t1_decode && qwen4_t1_model_admitted && gtype == LLM_GRAPH_TYPE_DEFAULT &&
-@@ -1934,19 +2150,453 @@
+@@ -1934,19 +2150,447 @@
              !cparams.embeddings && !cparams.embeddings_nextn && !cparams.embeddings_nextn_dev &&
              !cparams.embeddings_layer_inp_dev && !cparams.moe_random_routing &&
              sampling.samplers.empty() && loras->empty();
@@ -763,8 +763,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +        (batch.seq_id && (!batch.n_seq_id || batch.n_seq_id[0] != 1 || !batch.seq_id[0] || batch.seq_id[0][0] != 0))) {
 +        return decode(batch, single);
 +    }
-+    if (exact_output.pair_cooldown) {
-+        --exact_output.pair_cooldown;
++    if (exact_output.pair_backoff.take_single_decode()) {
 +        return decode(batch, single);
 +    }
 +
@@ -793,12 +792,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +}
 +
 +void llama_context::qwen4_pair_rejected() {
-+    // An input-row miss or a different sampled token makes a second graph
-+    // unproductive. Keep learning rows on single decode during the cooldown.
-+    if (++exact_output.pair_rejections == 2) {
-+        exact_output.pair_cooldown = 4;
-+        exact_output.pair_rejections = 0;
-+    }
++    exact_output.pair_backoff.reject();
 +}
 +
 +int llama_context::finish_qwen4_guarded_sampling(uint64_t ticket, llama_token sampled, bool continue_generation) {
@@ -810,7 +804,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +        qwen4_pending->receipt.status == status::complete &&
 +        qwen4_pending->receipt.token == sampled && !llama_vocab_is_eog(&model.vocab, sampled)) {
 +        if (finish_qwen4_t1(ticket, sampled, true, &aborted)) {
-+            exact_output.pair_rejections = 0;
++            exact_output.pair_backoff.reset();
 +            return 1;
 +        }
 +        if (aborted) return qwen4_device_blocked ? -3 : 2;
@@ -1112,11 +1106,12 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 diff --git a/src/llama-context.h b/src/llama-context.h
 --- a/src/llama-context.h
 +++ b/src/llama-context.h
-@@ -8,6 +8,8 @@
+@@ -8,6 +8,9 @@
  #include "llama-impl.h"
  #include "llama-memory.h"
  #include "llama-moe-cache.h"
 +#include "ggml-webgpu-qwen4-exact.h"
++#include "llama-qwen4-device-t1.h"
 +#include "llama-qwen4-input-plan.h"
  
  #include "ggml-cpp.h"
@@ -1218,7 +1213,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
  
      // reserve a graph with a dummy ubatch of the specified size
      ggml_cgraph * graph_reserve(
-@@ -345,6 +388,56 @@
+@@ -345,6 +388,54 @@
  
      const llama_model & model;
      const bool qwen4_t1_model_admitted;
@@ -1239,8 +1234,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +        bool queued = false;
 +        bool gpu_rows = false;
 +        bool staged_compact = false;
-+        uint8_t pair_rejections = 0;
-+        uint8_t pair_cooldown = 0;
++        llama_qwen4_pair_backoff pair_backoff;
 +
 +        qwen4_exact_output() = default;
 +        qwen4_exact_output(const qwen4_exact_output &) = delete;
@@ -1257,8 +1251,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +            queued = false;
 +            gpu_rows = false;
 +            staged_compact = false;
-+            pair_rejections = 0;
-+            pair_cooldown = 0;
++            pair_backoff.reset();
 +            token = LLAMA_TOKEN_NULL;
 +            compact_count = 0;
 +            terminal_generation = 0;

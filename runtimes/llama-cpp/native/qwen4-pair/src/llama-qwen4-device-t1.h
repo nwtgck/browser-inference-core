@@ -4,6 +4,38 @@
 
 struct ggml_webgpu_qwen4_compact_entry;
 
+// Keep learning rows with single-token decodes between unsuccessful proposals.
+// A committed follow-on is evidence that the short retry interval works again.
+class llama_qwen4_pair_backoff {
+  public:
+    constexpr bool take_single_decode() noexcept {
+        if (!remaining) {
+            return false;
+        }
+        --remaining;
+        return true;
+    }
+
+    constexpr void reject() noexcept {
+        if (++rejections == 2) {
+            rejections = 0;
+            remaining = next_delay;
+            if (next_delay < 16) {
+                next_delay *= 2;
+            }
+        }
+    }
+
+    constexpr void reset() noexcept {
+        *this = {};
+    }
+
+  private:
+    uint8_t remaining = 0;
+    uint8_t next_delay = 4;
+    uint8_t rejections = 0;
+};
+
 enum class llama_qwen4_device_t1_status {
     pending,
     complete,

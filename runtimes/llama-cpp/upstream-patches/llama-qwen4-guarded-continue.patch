@@ -89,8 +89,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
          case status::aborted:
              return 2;
          case status::pending:
-@@ -2559,7 +2584,9 @@
-     }
+@@ -2554,6 +2579,8 @@
  }
  
 -int llama_context::finish_qwen4_guarded_sampling(uint64_t ticket, llama_token sampled, bool continue_generation) {
@@ -106,7 +105,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
          qwen4_pending->receipt.token == sampled && !llama_vocab_is_eog(&model.vocab, sampled)) {
 +        const bool same_sampler = next_sampler && qwen4_pending->guarded_sampler == next_sampler;
          if (finish_qwen4_t1(ticket, sampled, true, &aborted)) {
-             exact_output.pair_rejections = 0;
+             exact_output.pair_backoff.reset();
 +            const bool can_resume = next_ticket && same_sampler &&
 +                (llama_sampler_is_plain_host_greedy(next_sampler) ||
 +                 (exact_output.staged_compact && qwen4_has_compact_output() &&
