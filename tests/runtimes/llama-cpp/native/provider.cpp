@@ -1,6 +1,7 @@
 #include "support/webgpu-recorder.hpp"
 #include "ggml-webgpu.cpp"
 #include "support/provider-context.hpp"
+#include "cases/ranked-prefill.hpp"
 
 static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_context & input, uint32_t dimension,
                                                    bool overlap, std::optional<bool> expected_matvec = std::nullopt,
@@ -435,6 +436,10 @@ static void export_q4_geglu_shaders(const std::filesystem::path & output) {
 int main(int argc, char ** argv) {
     BICORE_CHECK(argc == 2);
     BICORE_CHECK(run_q8_short_cases(argc, argv) == 0);
+    ranked_prefill_dispatch(argv[1], 8192, 16, ranked_prefill_setup::ready);
+    ranked_prefill_dispatch(argv[1], 16384, 32, ranked_prefill_setup::ready);
+    ranked_prefill_dispatch(argv[1], 8192, 16, ranked_prefill_setup::device_oom);
+    ranked_prefill_dispatch(argv[1], 8192, 16, ranked_prefill_setup::host_exception);
     BICORE_CHECK(run_quant_matvec_cases(argc, argv) == 0);
     bf16_few_column_matvec(argv[1]);
     hc_projection_epilogue(argv[1]);

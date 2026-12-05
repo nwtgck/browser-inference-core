@@ -2935,6 +2935,30 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Removal condition:** upstream supports equivalent sparse scalar attention
   on the covered devices and passes the numerical and performance comparisons.
 
+## Mask tile selection for long scalar Flash Attention prefill
+
+- **Patches:** `ggml-webgpu-ranked-prefill-template.patch` and
+  `ggml-webgpu-ranked-prefill.patch` against llama.cpp `78ab1ed222`, in both
+  WebGPU modes after the sparse-mask and partial-subgroup overlays.
+- **Scope:** The 4-query by 54-key scalar tile with 256-wide F32 queries and
+  output, F16 K/V, 16 query heads, 2 K/V heads, and one stream. Admit 32 to
+  128 queries and 8,192 to 32,768 keys on fixed subgroup widths of 16 or 32.
+  Require checked tensor bindings and the existing sparse visibility hint.
+- **Contract:** The GPU classifies the live mask and selects the ordinary or
+  the indexed attention dispatch. The indexed route scans F16 K/V for
+  nonfinite values and retains tile order and the existing exceptional-value
+  arithmetic. Use at most 702,464 bytes of scratch and 36 bytes of indirect
+  arguments per participating backend context. Pass boundaries separate
+  writes to indirect arguments from their consumption. No host readback or
+  wait participates in the selection. Unsupported resources and layouts use
+  the existing path.
+- **Validation and removal:** Verify the five dispatches, ordinary fallback,
+  consecutive operations, and profile timestamp bounds in both providers.
+  Software WebGPU replays cover scattered masks, exceptional values and
+  partial subgroups. Confirm full-model timing and physical SG32 behavior
+  separately. Remove both patches when upstream selects equivalent work
+  directly from the mask with the same arithmetic and fallback.
+
 ## Scalar attention on partial WebGPU subgroups
 
 - **Patch:** `ggml-webgpu-flash-attn-tile-partial-subgroup.patch`.
@@ -4351,15 +4375,17 @@ transpose with equivalent precision and dispatch behavior.
   covers finite and nonfinite keys, query limits, and interleaved KV strides.
   Remove when upstream handles masked scores with equivalent semantics.
 
-## Masked dot products in partial paired vector Flash Attention
+## Masked dot products in fixed SG32 vector Flash Attention
 
 - **Patch** `ggml-webgpu-vector-attention-partial-masked-dot.patch` against
   llama.cpp b12973, after the paired masked-dot patch in normal and GPU profile
   builds.
 - **Scope** The same long single-query F16 KV path on a reported fixed SG32.
-  Use the optimization only when the query subgroup selects a contiguous
-  16-lane run from two subgroups. All other layouts use the ordinary dot
-  arithmetic. Variable-width adapters remain outside the head-pair selection.
+  Scan masked keys within the contiguous 16-lane query subgroup when the
+  workgroup has two subgroups. The eight-head grouped path selected by the
+  sparse-mask hint also scans masked keys within a full 32-lane subgroup.
+  Other layouts use the ordinary dot arithmetic. Variable-width adapters
+  remain outside the head-pair selection.
 - **Contract** A stripe leader reads the exact mask value and shuffles it
   relative to the first selected lane. Preserve the query bound, dense mixed
   tile requirement, and entire stripe's dot for any nonfinite key component.
@@ -4367,8 +4393,10 @@ transpose with equivalent precision and dispatch behavior.
   rejection uses the ordinary head-pair pipeline.
 - **Validation and removal** Use the normal and profile provider tests for
   eligibility, fallback, bindings and dispatch. Software replay exercises two
-  16-lane subgroups, nonfinite keys, and a partial KV tile. Remove when upstream
-  handles this topology with equivalent semantics.
+  16-lane subgroups, nonfinite keys, and a partial KV tile. CPU enumeration
+  checks four-lane coverage and the exponent test for the full 32-lane case.
+  A physical full-subgroup run is needed to verify its output and timing.
+  Remove when upstream handles these topologies with equivalent semantics.
 
 ## Shared key and value loads for grouped vector Flash Attention
 

@@ -103,12 +103,16 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl b/ggml/
  #else
                    if (kv_valid) {
  #endif
-@@ -877,7 +926,11 @@
+@@ -877,7 +926,15 @@
      // Give the full subgroup constant lane geometry so the compiler
      // can retain the original inner loops and specialize the reductions.
      if (num_subgroups == 1u && reported_subgroup_size == WG_SIZE) {
 +#ifdef BICORE_VEC_PARTIAL_MASKED_DOT
++#if defined(BICORE_VEC_GROUPED_HEADS) && BICORE_VEC_GROUPED_HEADS == 8
++        compute_query(wg_id, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true, true);
++#else
 +        compute_query(wg_id, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true, false);
++#endif
 +#else
          compute_query(wg_id, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true);
 +#endif

@@ -3027,6 +3027,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-ranked-prefill-template.patch',
+    target: 'llama-webgpu',
+    reason: 'Emit a tile-indexed scalar Flash Attention variant behind a separate compile define.',
+    files: [
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile_body.tmpl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
@@ -3106,6 +3117,12 @@ export const modelPatches = {
     target: 'llama-webgpu',
     reason: 'Resolve verified Qwen4 decode prefixes against the live context and sampler.',
     files: ['src/llama-context.cpp', 'src/llama-context.h', 'src/llama-sampler.cpp', 'src/llama-sampler.h'],
+  },
+  webgpuRankedPrefill: {
+    file: 'ggml-webgpu-ranked-prefill.patch',
+    target: 'llama-webgpu',
+    reason: 'Select the existing or indexed prefill attention on the GPU after reading the actual mask.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
   },
   qwen4WindowProvider: {
     file: 'ggml-webgpu-qwen4-window-provider.patch',
