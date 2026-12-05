@@ -1,0 +1,145 @@
+diff --git a/include/llama.h b/include/llama.h
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -328,6 +328,9 @@
+         ggml_backend_buffer_type_t buft;
+     };
+ 
++    // Opt in to supported architecture-specific optimizations. Defaults to zero.
++    #define LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4 (1u << 0)
++
+     struct llama_model_params {
+         // NULL-terminated list of devices to use for offloading (if NULL, all available devices are used)
+         ggml_backend_dev_t * devices;
+@@ -357,6 +360,8 @@
+ 
+         // override key-value pairs of the model meta data
+         const struct llama_model_kv_override * kv_overrides;
++
++        uint32_t bicore_arch_optimizations; // LLAMA_BICORE_ARCH_OPTIMIZATION_* flags
+ 
+         // Keep the booleans together to avoid misalignment during copy-by-value.
+         bool vocab_only;      // only load the vocabulary, no weights
+@@ -625,6 +630,8 @@
+     LLAMA_API  enum llama_pooling_type   llama_pooling_type(const struct llama_context * ctx); // TODO: rename to llama_get_pooling_type
+ 
+     LLAMA_API const struct llama_vocab * llama_model_get_vocab(const struct llama_model * model);
++    // Model-level eligibility. Individual graphs can still use the standard route.
++    LLAMA_API uint32_t llama_model_bicore_arch_optimizations(const struct llama_model * model);
+     LLAMA_API enum llama_rope_type       llama_model_rope_type(const struct llama_model * model);
+ 
+     LLAMA_API int32_t llama_model_n_ctx_train  (const struct llama_model * model);
+diff --git a/src/llama-model.h b/src/llama-model.h
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -1039,6 +1039,7 @@
+     void print_info() const;
+ 
+     ggml_backend_dev_t dev_layer(int il) const;
++    bool bicore_qwen4_attention_gate(int il) const;
+     ggml_backend_dev_t dev_output() const;
+ 
+     ggml_backend_buffer_type_t select_buft(int il) const;
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2904,6 +2904,19 @@
+     return pimpl->dev_layer.at(il).dev;
+ }
+ 
++bool llama_model::bicore_qwen4_attention_gate(int il) const {
++    if (!(params.bicore_arch_optimizations & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4) ||
++        arch != LLM_ARCH_QWEN4EXP || hparams.is_recr(il)) {
++        return false;
++    }
++    const auto * weight = layers[il].wq;
++    const auto buft = weight && weight->buffer ? ggml_backend_buffer_get_type(weight->buffer) : nullptr;
++    const auto device = dev_layer(il);
++    const auto registry = device ? ggml_backend_dev_backend_reg(device) : nullptr;
++    return buft && ggml_backend_buft_get_device(buft) == device &&
++           registry && std::strcmp(ggml_backend_reg_name(registry), "WebGPU") == 0;
++}
++
+ ggml_backend_dev_t llama_model::dev_output() const {
+     return pimpl->dev_output.dev;
+ }
+@@ -3737,6 +3750,7 @@
+         /*.progress_callback           =*/ nullptr,
+         /*.progress_callback_user_data =*/ nullptr,
+         /*.kv_overrides                =*/ nullptr,
++        /*.bicore_arch_optimizations  =*/ 0,
+         /*.vocab_only                  =*/ false,
+         /*.check_tensors               =*/ false,
+         /*.use_extra_bufts             =*/ true,
+@@ -3750,6 +3764,19 @@
+ 
+ const llama_vocab * llama_model_get_vocab(const llama_model * model) {
+     return &model->vocab;
++}
++
++uint32_t llama_model_bicore_arch_optimizations(const llama_model * model) {
++    if (!model || model->arch != LLM_ARCH_QWEN4EXP) {
++        return 0;
++    }
++    const int n_layers = std::min<int>(model->hparams.n_layer(), model->layers.size());
++    for (int il = 0; il < n_layers; ++il) {
++        if (model->bicore_qwen4_attention_gate(il)) {
++            return LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4;
++        }
++    }
++    return 0;
+ }
+ 
+ void llama_model_free(llama_model * model) {
+diff --git a/src/models/models.h b/src/models/models.h
+--- a/src/models/models.h
++++ b/src/models/models.h
+@@ -3161,6 +3161,8 @@
+     struct graph : public llm_build_delta_net_base {
+         graph(const llm_graph_params & params);
+     protected:
++        const bool bicore_attention_gate = false;
++
+         // the helpers alone, graph_mtp builds its own body
+         struct no_build {};
+         graph(const llm_graph_params & params, no_build) :
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -479,7 +479,9 @@
+ }
+ 
+ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
+-    llm_build_delta_net_base(params) {
++    llm_build_delta_net_base(params),
++    bicore_attention_gate(params.gtype == LLM_GRAPH_TYPE_DEFAULT && n_tokens == 1 && ubatch.n_seqs == 1 &&
++                          ubatch.n_seqs_unq == 1 && cparams.offload_kqv && !cparams.cb_eval && (!loras || loras->empty())) {
+     const int64_t hc = hparams.dsv4_hc_mult;
+ 
+     GGML_ASSERT(hparams.n_embd_head_v() == hparams.n_embd_head_k());
+@@ -1257,7 +1259,12 @@
+         ggml_element_size(Qcur_full) * n_embd_head * 2,
+         ggml_element_size(Qcur_full) * n_embd_head * 2 * n_head,
+         ggml_element_size(Qcur_full) * n_embd_head);
+-    gate = ggml_cont_2d(ctx0, gate, n_embd_head * n_head, n_tokens);
++    const bool strided_gate = bicore_attention_gate && gate->type == GGML_TYPE_F32 &&
++                              model.bicore_qwen4_attention_gate(il) &&
++                              ggml_backend_dev_supports_op(model.dev_layer(il), Qcur_full);
++    if (!strided_gate) {
++        gate = ggml_cont_2d(ctx0, gate, n_embd_head * n_head, n_tokens);
++    }
+     cb(gate, "gate_reshaped", il);
+ 
+     Vcur = ggml_reshape_3d(ctx0, Vcur, n_embd_head, n_head_kv, n_tokens);
+@@ -1282,6 +1289,11 @@
+     cb(cur, "attn_pregate", il);
+ 
+     ggml_tensor * gate_sigmoid = ggml_sigmoid(ctx0, gate);
++    if (strided_gate) {
++        // The WebGPU sigmoid addresses the interleaved projection by stride and
++        // writes a contiguous output, so flattening it needs no extra dispatch.
++        gate_sigmoid = ggml_reshape_2d(ctx0, gate_sigmoid, n_embd_head * n_head, n_tokens);
++    }
+     cb(gate_sigmoid, "gate_sigmoid", il);
+ 
+     cur = ggml_mul(ctx0, cur, gate_sigmoid);

@@ -35,7 +35,7 @@ async function copyInput({ source, destination }: { source: string; destination:
 
 async function copyCompanion({ source, destination }: { source: string; destination: string }): Promise<void> {
   if (await optionalStat({ path: destination })) {
-    throw new Error(`Companion header now exists upstream: ${destination}`);
+    throw new Error(`Companion file now exists upstream: ${destination}`);
   }
   await copyInput({ source, destination });
 }
@@ -128,6 +128,15 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
 }
 
 async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mode, python }: { source: string; original: string; scratch: string; patchRoot: string; runtime: string; mode: SourceMode; python: string }): Promise<{ patches: PatchReceipt[]; shaders: Record<string, Record<string, FileIdentity>> }> {
+  await copyCompanion({
+    source: join(runtime, 'native/webgpu/ggml-webgpu-shared-expert-tail.hpp'),
+    destination: join(source, webgpuBase, 'ggml-webgpu-shared-expert-tail.hpp'),
+  });
+  await copyCompanion({
+    source: join(runtime, 'native/webgpu/shared_expert_tail.wgsl'),
+    destination: join(source, shaderBase, 'shared_expert_tail.wgsl'),
+  });
+
   for (const [name, originalName] of Object.entries(derivedShaders)) {
     try {
       await lstat(join(original, shaderBase, name));
@@ -372,6 +381,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuBoundedOutputStorage }));
       }
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaCompactPool }));
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4StridedAttentionGate }));
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));
       }

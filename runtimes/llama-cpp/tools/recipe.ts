@@ -2988,9 +2988,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: [
       'ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
-      'ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
-      'ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl',
     ],
     modes: ['normal', 'profile'],
   },
@@ -3001,6 +2999,12 @@ export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
 }
 
 export const modelPatches = {
+  qwen4StridedAttentionGate: {
+    file: 'qwen4exp-strided-attention-gate.patch',
+    target: 'llama',
+    reason: 'Expose a model opt-in to remove the single-token Qwen4 WebGPU attention gate copy.',
+    files: ['include/llama.h', 'src/llama-model.h', 'src/llama-model.cpp', 'src/models/models.h', 'src/models/qwen4exp.cpp'],
+  },
   webgpuProfileLogitsTiming: {
     file: 'llama-webgpu-profile-logits-timing.patch',
     target: 'llama',

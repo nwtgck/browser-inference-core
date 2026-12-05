@@ -115,7 +115,10 @@ file(GLOB_RECURSE LCB_PREPARATION_DEPENDENCIES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/upstream-patches/*.patch"
     "${LCB_COMPILE_ROOT}/tools/abi/*.cmake"
     "${LCB_COMPILE_ROOT}/tools/abi/*.in")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${LCB_PREPARATION_DEPENDENCIES})
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${LCB_PREPARATION_DEPENDENCIES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-shared-expert-tail.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/shared_expert_tail.wgsl")
 
 # Flags affecting the ABI must also apply to the outer bridge target.
 if(EMSCRIPTEN)

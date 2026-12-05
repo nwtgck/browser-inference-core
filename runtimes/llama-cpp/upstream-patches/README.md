@@ -99,6 +99,28 @@ comparisons, when retained by tests, own their reference inputs separately.
   embed uses the patched unary shader. Remove when upstream implements an
   equivalent checked fusion.
 
+## Qwen4 WebGPU attention gate
+
+`qwen4exp-strided-attention-gate.patch` adds a model parameter bit for Qwen4
+optimizations and a synchronous model-level eligibility query. The bit is off
+by default. An eligible single-token text attention graph reads sigmoid inputs
+directly from the strided gate view of the Q projection. The existing WebGPU
+unary shader handles that stride, and its contiguous output can be reshaped
+before multiplication. This removes one copy per participating layer, while
+keeping the existing sigmoid and multiply operations.
+
+At graph construction the route requires a single sequence, a normal graph,
+a WebGPU layer with device-local Q-projection weights, an F32 projection, KV
+offload, and no evaluation callback or active LoRA. GPU profiling can still
+count the dispatches in its dedicated artifact. Model eligibility does not
+imply that a particular prefill or decode used the route. The same option and
+bindings are present in CPU builds, where eligibility is zero.
+
+The upstream pin builds this gate through an explicit contiguous copy even
+when the backend supports the interleaved input. Remove the graph override
+when upstream emits an equivalent copy-free graph. Keep the parameter only
+while another architecture optimization needs it.
+
 ## WebGPU shared-expert output
 
 `ggml-webgpu-shared-expert-tail.patch` combines the scalar sigmoid gate, the
@@ -107,6 +129,9 @@ shared expert's F32 multiply, and the routed output's add. It targets contiguous
 One storage binding covers the scheduler-provided arena. Exact routed/output
 reuse and private in-place intermediates are permitted. The encoder checks
 physical ranges and the current readers, including after a cold pipeline wait.
+The preparation step copies the owned encoder and shader from `native/webgpu/`
+before applying the WebGPU patches. The patch connects them to the upstream
+provider and shader library.
 The shader transfers the rounded product between workgroup lanes before adding
 it to the routed output. Graphs with other layouts, observed intermediates, or
 rejected pipelines use the existing three dispatches.

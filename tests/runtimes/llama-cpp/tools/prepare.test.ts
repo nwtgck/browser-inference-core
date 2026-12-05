@@ -98,6 +98,16 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     assert.deepEqual(receipt.shaders[header]?.[name], prepared);
   }
   const accumulator = 'mul_mat_vec_acc.tmpl';
+  const expertTailHeader = 'ggml-webgpu-shared-expert-tail.hpp';
+  const expertTailShader = 'shared_expert_tail.wgsl';
+  const headerOutput = receipt.outputs[`ggml/src/ggml-webgpu/${expertTailHeader}`];
+  const shaderOutput = receipt.outputs[`ggml/src/ggml-webgpu/wgsl-shaders/${expertTailShader}`];
+  assert.ok(headerOutput);
+  assert.ok(shaderOutput);
+  assert.deepEqual(headerOutput, receipt.runtimeInputs[`native/webgpu/${expertTailHeader}`]);
+  assert.deepEqual(shaderOutput, receipt.runtimeInputs[`native/webgpu/${expertTailShader}`]);
+  assert.deepEqual(receipt.shaders['ggml-webgpu-shared-expert-tail-shaders.hpp']?.[expertTailShader], shaderOutput);
+  assert.equal(receipt.shaders['ggml-webgpu-aligned-word-load-shaders.hpp']?.[expertTailShader], undefined);
   const accumulatorPath = `ggml/src/ggml-webgpu/wgsl-shaders/${accumulator}`;
   const indexedPatches = receipt.patches.filter(entry => entry.target === 'iq3s');
   assert.deepEqual(receipt.shaders['ggml-webgpu-aligned-word-load-shaders.hpp']?.[accumulator],
@@ -142,7 +152,7 @@ test('coherent source preparation preserves previous output and unchanged mtimes
   assert.notEqual(first.receipt.outputs[allocatorSource].sha256, first.receipt.inputs[allocatorSource]?.sha256);
   assert.deepEqual(first.receipt.patches.filter(entry => entry.file.startsWith('qwen4exp-')).map(entry => entry.file), [
     'qwen4exp-file-backed-rows.patch', 'qwen4exp-all-pools-selection.patch', 'qwen4exp-host-all-pools-mask.patch',
-    'qwen4exp-ple-prefix-hash.patch', 'qwen4exp-compact-qsa-pool.patch',
+    'qwen4exp-ple-prefix-hash.patch', 'qwen4exp-compact-qsa-pool.patch', 'qwen4exp-strided-attention-gate.patch',
   ]);
   const modelIdentity = first.receipt.outputs['src/models/qwen4exp.cpp'];
   assert.ok(modelIdentity);
