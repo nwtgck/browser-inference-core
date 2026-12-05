@@ -79,6 +79,10 @@ static void q6_few_columns(const std::filesystem::path & output) {
     auto [single, single_name] = run({.columns = 1});
     BICORE_CHECK(single_name == "mul_mat_vec_q6_K_f32_packed_vec4_independent_sg32_wg128");
     store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(single, false, true), "independent-1");
+    const auto [vocabulary, vocabulary_name] = run({.columns = 1, .paired_storage = true});
+    BICORE_CHECK(vocabulary_name == "mul_mat_vec_q6_paired_storage_q6_K_f32_packed_vec4_r8_independent_sg32_wg128");
+    BICORE_CHECK(commands.dispatches.front().x == 970 && commands.dispatches.front().y == 8);
+    store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(vocabulary, false, true), "vocabulary-sg32-paired-1");
     std::set<unsigned> independent_ids;
     constexpr auto wide_fallback = "mul_mat_reg_tile_q6_K_f32_half_pairs_m8_partial_n";
     for (int64_t n = 2; n <= 8; ++n) {
