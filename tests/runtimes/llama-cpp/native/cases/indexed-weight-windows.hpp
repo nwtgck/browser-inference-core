@@ -122,7 +122,9 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
         if (!tensor) {
             continue;
         }
-        const size_t size = ggml_backend_buft_get_alloc_size(&gpu.type, tensor) + alignment;
+        // Leave room for a binding-relative activation offset in the Q6_K case.
+        const size_t size = ggml_backend_buft_get_alloc_size(&gpu.type, tensor) +
+                            alignment * (tensor == input && shape.type == GGML_TYPE_Q6_K && tokens == 1 ? 2 : 1);
         auto * handle = new WGPUBufferImpl;
         handle->logical_size = size;
         handle->usage = WGPUBufferUsage_Storage;
@@ -240,13 +242,44 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
             BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
             ggml_backend_synchronize(&gpu.backend);
             BICORE_CHECK(commands.dispatches.size() == 1 && commands.dispatches.front().pipeline != split_pipeline);
-            const uint32_t unsplit_rows_per_group = independent_width ? 4 * (128 / independent_width) : 4;
+            const uint32_t unsplit_rows = q6_down_r8 ? 8 : 4;
+            const uint32_t unsplit_rows_per_group = independent_width ? unsplit_rows * (128 / independent_width) : 4;
             BICORE_CHECK(commands.dispatches.front().x == CEIL_DIV(shape.m, unsplit_rows_per_group) * shape.selected);
             const auto & unsplit = gpu.context->bind_group_cache.slots.front();
             BICORE_CHECK(unsplit.bindings.size() == 5 && unsplit.bindings.front().size == plan->total());
             BICORE_CHECK((unsplit.pipeline.Get()->name.find("_independent_sg32") != std::string::npos) == independent);
             if (shape.type == GGML_TYPE_Q6_K) {
-                BICORE_CHECK(unsplit.pipeline.Get()->name.find("_r8") == std::string::npos);
+                BICORE_CHECK((unsplit.pipeline.Get()->name.ends_with("_r8_packed")) == q6_down_r8);
+                if (q6_down_r8) {
+                    const auto packed_pipeline = commands.dispatches.front().pipeline;
+                    auto * const input_start = static_cast<uint8_t *>(input->data);
+                    const auto rows_stride = input->nb[1];
+                    const auto token_stride = input->nb[2];
+                    const auto sequence_stride = input->nb[3];
+                    for (const bool pad_rows : {false, true}) {
+                        const size_t prefix = pad_rows ? 0 : sizeof(float);
+                        input->data = input_start + prefix;
+                        input->nb[1] = rows_stride + (pad_rows ? sizeof(float) : 0);
+                        input->nb[2] = input->nb[1] * input->ne[1];
+                        input->nb[3] = input->nb[2];
+                        BICORE_CHECK(ggml_backend_dev_supports_op(&gpu.device, output));
+                        commands = {};
+                        BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
+                        ggml_backend_synchronize(&gpu.backend);
+                        BICORE_CHECK(commands.dispatches.size() == 1);
+                        const auto & scalar = commands.dispatches.front();
+                        const auto & scalar_slot = gpu.context->bind_group_cache.slots.front();
+                        BICORE_CHECK(scalar.x == CEIL_DIV(shape.m, 16) * shape.selected &&
+                                     scalar.pipeline != packed_pipeline);
+                        BICORE_CHECK(scalar_slot.pipeline.Get()->name.ends_with("_independent_sg32_wg128") &&
+                                     scalar_slot.bindings[1].offset == alignment &&
+                                     scalar_slot.bindings[1].size == ggml_nbytes(input) + prefix);
+                    }
+                    input->data = input_start;
+                    input->nb[1] = rows_stride;
+                    input->nb[2] = token_stride;
+                    input->nb[3] = sequence_stride;
+                }
             }
         }
     } else if (shape.type == GGML_TYPE_Q4_0 && shape.k == 2816 && tokens == 128) {
