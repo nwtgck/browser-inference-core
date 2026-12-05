@@ -3112,6 +3112,12 @@ export const modelPatches = {
     reason: 'Finalize guarded commands before the checkpoint and submit each batch once.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp', 'ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
   },
+  qwen4GuardedBindGroups: {
+    file: 'ggml-webgpu-qwen4-guarded-bind-groups.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse exact bind groups across guarded stages without replacing ordinary graph entries.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
   qwen4SealedWindowContext: {
     file: 'llama-qwen4-sealed-window-context.patch',
     target: 'llama-webgpu',

@@ -1,0 +1,390 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -273,6 +273,48 @@
+         }
+     };
+ 
++    static bool cacheable(const wgpu::ComputePipeline & pipeline, entry_view entries) {
++        if (!pipeline || entries.size() > max_buffer_entries) {
++            return false;
++        }
++        for (size_t i = 0; i < entries.size(); ++i) {
++            const auto & entry = entries[i];
++            if (entry.nextInChain || !entry.buffer || entry.sampler || entry.textureView) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    static bool matches(const slot & cached, const wgpu::ComputePipeline & pipeline,
++                        uint32_t group_index, entry_view entries) {
++        if (!cached.group || cached.pipeline.Get() != pipeline.Get() || cached.group_index != group_index ||
++            cached.bindings.size() != entries.size()) {
++            return false;
++        }
++        for (size_t i = 0; i < entries.size(); ++i) {
++            const auto & key = cached.bindings[i];
++            const auto & entry = entries[i];
++            if (key.binding_index != entry.binding || key.buffer.Get() != entry.buffer.Get() ||
++                key.offset != entry.offset || key.size != entry.size) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    static slot key_for(const wgpu::ComputePipeline & pipeline, uint32_t group_index, entry_view entries) {
++        slot result;
++        result.pipeline = pipeline;
++        result.group_index = group_index;
++        result.bindings.reserve(entries.size());
++        for (size_t i = 0; i < entries.size(); ++i) {
++            const auto & entry = entries[i];
++            result.bindings.push_back({entry.binding, entry.buffer, entry.offset, entry.size});
++        }
++        return result;
++    }
++
+     static wgpu::BindGroup create(wgpu::Device & device,
+                                    const wgpu::ComputePipeline & pipeline,
+                                    uint32_t group_index,
+@@ -310,50 +352,23 @@
+                          const wgpu::BindGroupEntry * uniform = nullptr) {
+         check_generation(current_generation);
+         const entry_view entries{storage, uniform};
+-        const size_t entry_count = entries.size();
+         const size_t position = cursor;
+         if (cursor < max_slots) {
+             ++cursor;
+         }
+ 
+-        bool cacheable = position < max_slots && entry_count <= max_buffer_entries && pipeline;
+-        for (size_t i = 0; i < entry_count; ++i) {
+-            const auto & entry = entries[i];
+-            if (entry.nextInChain || !entry.buffer || entry.sampler || entry.textureView) {
+-                cacheable = false;
+-                break;
+-            }
+-        }
+-        if (!cacheable) {
++        if (position >= max_slots || !cacheable(pipeline, entries)) {
+             if (position < slots.size()) {
+                 slots[position] = {};
+             }
+             return create(device, pipeline, group_index, entries, label);
+         }
+ 
+-        if (position < slots.size()) {
+-            const slot & cached = slots[position];
+-            bool matches = cached.group && cached.pipeline.Get() == pipeline.Get() &&
+-                           cached.group_index == group_index && cached.bindings.size() == entry_count;
+-            for (size_t i = 0; matches && i < entry_count; ++i) {
+-                const auto & key = cached.bindings[i];
+-                const auto & entry = entries[i];
+-                matches = key.binding_index == entry.binding && key.buffer.Get() == entry.buffer.Get() &&
+-                          key.offset == entry.offset && key.size == entry.size;
+-            }
+-            if (matches) {
+-                return cached.group;
+-            }
+-        }
+-
+-        slot replacement;
+-        replacement.pipeline = pipeline;
+-        replacement.group_index = group_index;
+-        replacement.bindings.reserve(entry_count);
+-        for (size_t i = 0; i < entry_count; ++i) {
+-            const auto & entry = entries[i];
+-            replacement.bindings.push_back({ entry.binding, entry.buffer, entry.offset, entry.size });
+-        }
++        if (position < slots.size() && matches(slots[position], pipeline, group_index, entries)) {
++            return slots[position].group;
++        }
++
++        auto replacement = key_for(pipeline, group_index, entries);
+         replacement.group = create(device, pipeline, group_index, entries, label);
+         if (!replacement.group) {
+             if (position < slots.size()) {
+@@ -368,6 +383,119 @@
+         return slots[position].group;
+     }
+ };
++
++#if defined(GGML_WEBGPU_BATCH_PARAM_UPLOADS) && !defined(GGML_WEBGPU_GPU_PROFILE) && !defined(GGML_WEBGPU_DEBUG)
++// A bounded cache shared by the guarded stages in one backend context. Their
++// graph positions are not interchangeable. The hash selects a set only; the
++// same complete binding comparison as the ordinary cache validates a hit.
++struct webgpu_guarded_bind_group_cache {
++    using base = webgpu_bind_group_cache;
++    static constexpr size_t set_count = 1024;
++    static constexpr size_t ways = 4;
++    struct entry {
++        base::slot slot;
++        uint64_t hash = 0;
++        uint64_t last_use = 0;
++    };
++
++    std::vector<std::array<entry, ways>> sets;
++    uint64_t clock = 0;
++    uint64_t buffer_generation = 0;
++    WGPUBuffer arena = nullptr;
++    const base * ordinary = nullptr;
++    size_t cursor = 0;
++    bool allocation_failed = false;
++
++    void begin_graph(uint64_t generation, WGPUBuffer current_arena, const base * ordinary_cache = nullptr) {
++        if (arena != current_arena) {
++            clear();
++            arena = current_arena;
++        }
++        check_generation(generation);
++        ordinary = ordinary_cache;
++        cursor = 0;
++    }
++
++    wgpu::BindGroup get(wgpu::Device & device, const wgpu::ComputePipeline & pipeline, uint32_t group_index,
++                         std::span<const wgpu::BindGroupEntry> storage, const char * label,
++                         uint64_t generation, const wgpu::BindGroupEntry * uniform) {
++        check_generation(generation);
++        const base::entry_view bindings{storage, uniform};
++        const size_t position = cursor++;
++        if (allocation_failed || !base::cacheable(pipeline, bindings)) {
++            return base::create(device, pipeline, group_index, bindings, label);
++        }
++        if (sets.empty()) {
++            try {
++                sets.resize(set_count);
++            } catch (const std::bad_alloc &) {
++                allocation_failed = true;
++                return base::create(device, pipeline, group_index, bindings, label);
++            }
++        }
++
++        const uint64_t hash = hash_key(pipeline, group_index, bindings);
++        auto & candidates = sets[hash & (set_count - 1)];
++        auto * oldest = &candidates.front();
++        for (auto & cached : candidates) {
++            if (cached.hash == hash && base::matches(cached.slot, pipeline, group_index, bindings)) {
++                cached.last_use = ++clock;
++                return cached.slot.group;
++            }
++            if (cached.last_use < oldest->last_use) {
++                oldest = &cached;
++            }
++        }
++
++        // Seed a cold guarded entry with an exact hit from the ordinary cache
++        // when available. Reading that slot does not change its graph cursor.
++        const bool reuse_ordinary = ordinary && ordinary->generation == generation && position < ordinary->slots.size() &&
++                                    base::matches(ordinary->slots[position], pipeline, group_index, bindings);
++        auto group = reuse_ordinary ? ordinary->slots[position].group : base::create(device, pipeline, group_index, bindings, label);
++        if (group) {
++            try {
++                auto slot = base::key_for(pipeline, group_index, bindings);
++                slot.group = group;
++                *oldest = {std::move(slot), hash, ++clock};
++            } catch (const std::bad_alloc &) {
++                // The resulting group can still be used for this capture.
++            }
++        }
++        return group;
++    }
++
++  private:
++    static uint64_t hash_key(const wgpu::ComputePipeline & pipeline, uint32_t group_index, base::entry_view entries) {
++        uint64_t hash = 14695981039346656037ull;
++        const auto add = [&](uint64_t value) { hash = (hash ^ value) * 1099511628211ull; };
++        add(reinterpret_cast<uintptr_t>(pipeline.Get()));
++        add(group_index);
++        add(entries.size());
++        for (size_t i = 0; i < entries.size(); ++i) {
++            const auto & entry = entries[i];
++            add(entry.binding);
++            add(reinterpret_cast<uintptr_t>(entry.buffer.Get()));
++            add(entry.offset);
++            add(entry.size);
++        }
++        // Mix the high bits into the bucket index even for aligned offsets.
++        return hash ^ (hash >> 32) ^ (hash >> 17);
++    }
++
++    void check_generation(uint64_t generation) {
++        if (buffer_generation != generation) {
++            clear();
++            buffer_generation = generation;
++        }
++    }
++
++    void clear() {
++        for (auto & entries : sets) entries = {};
++        clock = 0;
++        allocation_failed = false;
++    }
++};
++#endif
+ 
+ struct webgpu_capabilities {
+     wgpu::Limits limits;
+@@ -516,6 +644,7 @@
+     wgpu::Buffer             set_rows_dev_error_buf;
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+     std::optional<webgpu_qwen4_t1::plan> qwen4_t1;
++    webgpu_guarded_bind_group_cache qwen4_guarded_bind_groups;
+     webgpu_qwen4_t1::plan * qwen4_recording = nullptr;
+     bool qwen4_record_without_encoding = false;
+ #endif
+@@ -881,9 +1010,10 @@
+     }
+ };
+ 
+-template<size_t InlineCapacity = 2, class Dispatch, class Launch = webgpu_dispatch_direct>
+-static webgpu_encoded_op ggml_backend_webgpu_build_impl(webgpu_context & ctx, const Dispatch * dispatches,
+-                                                        size_t dispatch_count, const Launch & launch = {}) {
++template<size_t InlineCapacity, bool Record, class Cache, class Dispatch, class Launch>
++static webgpu_encoded_op ggml_backend_webgpu_build_dispatches(webgpu_context & ctx, Cache & cache,
++                                                              const Dispatch * dispatches, size_t dispatch_count,
++                                                              const Launch & launch) {
+     ctx->shader_lib->require_healthy_device();
+     webgpu_encoded_op result = {};
+     struct dispatch_state {
+@@ -910,10 +1040,9 @@
+         const auto & storage = dispatch.bind_group_entries;
+         const auto uniform = ggml_webgpu_make_bind_group_entry(storage.size(), ctx->param_arena.buffer, param_offset,
+                                                                ctx->param_arena.slot_size);
+-        states[i].group = ctx->bind_group_cache.get(ctx->global_ctx->device, dispatch.pipeline.pipeline, 0, storage,
+-                                                   dispatch.pipeline.name.c_str(),
+-                                                   ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed),
+-                                                   &uniform);
++        states[i].group = cache.get(ctx->global_ctx->device, dispatch.pipeline.pipeline, 0, storage,
++                                    dispatch.pipeline.name.c_str(),
++                                    ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed), &uniform);
+         states[i].offset = param_offset;
+     }
+ 
+@@ -928,28 +1057,27 @@
+     }
+ 
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+-    if (auto * recording = ctx->qwen4_recording) {
+-        if (recording->is_recording()) {
++    if constexpr (Record) {
++        auto & recording = *ctx->qwen4_recording;
++        if (recording.is_recording()) {
+             if constexpr (std::is_same_v<Launch, webgpu_dispatch_direct> ||
+                           std::is_same_v<Launch, webgpu_dispatch_indexed_indirect>) {
+                 for (size_t i = 0; i < dispatch_count; ++i) {
+                     if constexpr (std::is_same_v<Launch, webgpu_dispatch_indexed_indirect>) {
+                         if (i != 0) {
+-                            recording->add_indirect(dispatches[i].pipeline.pipeline, states[i].group,
+-                                                       launch.args, launch.offset(i));
++                            recording.add_indirect(dispatches[i].pipeline.pipeline, states[i].group,
++                                                   launch.args, launch.offset(i));
+                             continue;
+                         }
+                     }
+-                    recording->add(dispatches[i].pipeline.pipeline, states[i].group,
+-                                      dispatches[i].workgroups.first, dispatches[i].workgroups.second);
++                    recording.add(dispatches[i].pipeline.pipeline, states[i].group,
++                                  dispatches[i].workgroups.first, dispatches[i].workgroups.second);
+                 }
+             } else {
+-                recording->reject();
++                recording.reject();
+             }
+         }
+-        if (ctx->qwen4_record_without_encoding) {
+-            return result;
+-        }
++        if constexpr (std::is_same_v<Cache, webgpu_guarded_bind_group_cache>) return result;
+     }
+ #endif
+ 
+@@ -991,6 +1119,23 @@
+ #endif
+ 
+     return result;
++}
++
++template<size_t InlineCapacity = 2, class Dispatch, class Launch = webgpu_dispatch_direct>
++static webgpu_encoded_op ggml_backend_webgpu_build_impl(webgpu_context & ctx, const Dispatch * dispatches,
++                                                        size_t dispatch_count, const Launch & launch = {}) {
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++    if (ctx->qwen4_recording) {
++        if (ctx->qwen4_record_without_encoding) {
++            return ggml_backend_webgpu_build_dispatches<InlineCapacity, true>(
++                ctx, ctx->qwen4_guarded_bind_groups, dispatches, dispatch_count, launch);
++        }
++        return ggml_backend_webgpu_build_dispatches<InlineCapacity, true>(ctx, ctx->bind_group_cache, dispatches,
++                                                                         dispatch_count, launch);
++    }
++#endif
++    return ggml_backend_webgpu_build_dispatches<InlineCapacity, false>(ctx, ctx->bind_group_cache, dispatches,
++                                                                       dispatch_count, launch);
+ }
+ 
+ static webgpu_encoded_op ggml_backend_webgpu_build_multi(webgpu_context & ctx, const std::vector<webgpu_dispatch_desc> & dispatches) {
+@@ -7862,7 +8007,18 @@
+     ctx->graph_iq3s_prefill = webgpu_iq3s_prefill::snapshot(ctx);
+     ctx->graph_iq3xxs_prefill = webgpu_iq3s_prefill::snapshot(ctx, GGML_TYPE_IQ3_XXS);
+     WEBGPU_CPU_PROFILE_TOTAL_START(graph_compute);
+-    ctx->bind_group_cache.begin_graph(ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed));
++    const auto buffer_generation = ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed);
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++    if (stage) {
++        ctx->qwen4_guarded_bind_groups.begin_graph(buffer_generation, ctx->param_arena.buffer.Get(), &ctx->bind_group_cache);
++    } else
++#endif
++    {
++        ctx->bind_group_cache.begin_graph(buffer_generation);
++    }
++    const auto end_bind_group_capture = [&] {
++        if (!stage) ctx->bind_group_cache.end_graph();
++    };
+ 
+     uint32_t num_batched_kernels  = 0;
+     uint32_t num_inflight_batches = 0;
+@@ -7886,7 +8042,7 @@
+         if (!submitted) {
+             plan.reset();
+         }
+-        ctx->bind_group_cache.end_graph();
++        end_bind_group_capture();
+         WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
+         return submitted ? GGML_STATUS_SUCCESS : GGML_STATUS_FAILED;
+     };
+@@ -7896,7 +8052,7 @@
+         if (stage && *batch_count) {
+             stage->captured = current;
+         }
+-        ctx->bind_group_cache.end_graph();
++        end_bind_group_capture();
+         WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
+         return *batch_count ? GGML_STATUS_SUCCESS : GGML_STATUS_FAILED;
+     };
+@@ -7916,13 +8072,13 @@
+             if (!plan->execute(ctx.get(), ctx->global_ctx->device, ctx->global_ctx->queue,
+                                ctx->param_arena.buffer, check_device, submit_graph_batch)) {
+                 plan.reset();
+-                ctx->bind_group_cache.end_graph();
++                end_bind_group_capture();
+                 GGML_ABORT("ggml_webgpu: Qwen4 direct plan encode failed");
+             }
+             if (plan->updates_rows()) {
+                 ggml_backend_webgpu_check_set_rows(ctx, num_inflight_batches);
+             }
+-            ctx->bind_group_cache.end_graph();
++            end_bind_group_capture();
+             WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
+             return GGML_STATUS_SUCCESS;
+         }
+@@ -8065,7 +8221,7 @@
+         return submit_guarded();
+     }
+ #endif
+-    ctx->bind_group_cache.end_graph();
++    end_bind_group_capture();
+     WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
+     return GGML_STATUS_SUCCESS;
+ }
