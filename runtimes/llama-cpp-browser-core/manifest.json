@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "llama-cpp",
   "abiVersion": 3,
-  "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+  "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
   "schemaSha256": "3879c7c29abd73d624fb917b083e267f0c60530f4d7c585ddf18a5e4cd38abc4",
   "llamaCommit": "78ab1ed222410777bc1431254de47f2fae04428f",
   "licenseRoots": [
@@ -1703,12 +1703,12 @@
     },
     {
       "bytes": 317730,
-      "sha256": "096e6209fcf073d3868c3272beab97e70b10886a8044f455d9d28ed29c89f101",
+      "sha256": "ad8bf448484cf6ec46acc0d6181f528f61215cde46cbc100672cfb1b7750c96a",
       "path": "profiles/webgpu-wasm32-asyncify/browser/core.mjs"
     },
     {
-      "bytes": 20090138,
-      "sha256": "5f58ac5b631ef199dcd0cd16efa531803a40337bbf56abaf0da8d5c9e083788b",
+      "bytes": 20112857,
+      "sha256": "d6de1952c19f891d121ab1111cfd272ebe3bfdef6719efb3d4701ef8729af649",
       "path": "profiles/webgpu-wasm32-asyncify/browser/core.wasm"
     },
     {
@@ -1742,8 +1742,8 @@
       "path": "profiles/webgpu-wasm32-asyncify/test/core.mjs"
     },
     {
-      "bytes": 20346965,
-      "sha256": "8402cfa11bfd9d243589aa2089ab6de2b15ce335470901bef436330cd618b4a8",
+      "bytes": 20369752,
+      "sha256": "68d102bde8498ee481cb53ffbe62145ecfd83d3a762f213e51afd109592a2e13",
       "path": "profiles/webgpu-wasm32-asyncify/test/core.wasm"
     },
     {
@@ -1777,8 +1777,8 @@
       "path": "profiles/webgpu-wasm32-jspi/browser/core.mjs"
     },
     {
-      "bytes": 11546025,
-      "sha256": "d558fb13e6975d1759f367c648282b3f7dfeb7d69a774919393c1372f1dde16b",
+      "bytes": 11558542,
+      "sha256": "3586421c5f9d83145d073f43022842d44db241723580ae427b41af6e33653285",
       "path": "profiles/webgpu-wasm32-jspi/browser/core.wasm"
     },
     {
@@ -1812,8 +1812,8 @@
       "path": "profiles/webgpu-wasm32-jspi/test/core.mjs"
     },
     {
-      "bytes": 11739504,
-      "sha256": "89ece100bf0b5c94347f3bb12eaea1502ccb3815b3629e17d2e24465aea0cd96",
+      "bytes": 11752078,
+      "sha256": "67b95436cb1d6014d710b5ce88e85737d84c4ae4060a6bcc23c3b8076f8326a1",
       "path": "profiles/webgpu-wasm32-jspi/test/core.wasm"
     },
     {
@@ -1847,8 +1847,8 @@
       "path": "profiles/webgpu-wasm64-jspi/browser/core.mjs"
     },
     {
-      "bytes": 11942609,
-      "sha256": "1fbe57439639b27f825527c483cefe33be8115ab870e61ddcabb539aae917e26",
+      "bytes": 11955418,
+      "sha256": "9a0ae447816365e63116a78eab8e41eb554a671235644a23698a32b18bc5fcb1",
       "path": "profiles/webgpu-wasm64-jspi/browser/core.wasm"
     },
     {
@@ -1882,8 +1882,8 @@
       "path": "profiles/webgpu-wasm64-jspi/test/core.mjs"
     },
     {
-      "bytes": 12140391,
-      "sha256": "22c030fa337084e16585ce7304f6b7c75ca2b58e83e70017823b5ed13e95a708",
+      "bytes": 12152763,
+      "sha256": "9bf55bdd040b59af882d10db22c46676a849fb7546e05c548f8d9faf0fe13957",
       "path": "profiles/webgpu-wasm64-jspi/test/core.wasm"
     },
     {
@@ -1917,8 +1917,8 @@
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/browser/core.mjs"
     },
     {
-      "bytes": 12002056,
-      "sha256": "f4d66b33f0928d427bd8b1f2643d12d2ffe70361b35f4e995e272b64d50f3929",
+      "bytes": 12015255,
+      "sha256": "49064c0bec9935a2f6671276ea7bd111c4eeb6a8c34ce632edda1ff13f95b004",
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/browser/core.wasm"
     },
     {
@@ -1962,8 +1962,8 @@
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/test/core.mjs"
     },
     {
-      "bytes": 12198408,
-      "sha256": "8b3788b039f3626865b3c2db82ab1d510ac52c25ac396096db57d003e68171be",
+      "bytes": 12211682,
+      "sha256": "854706ef09a9b81981ae2e79fc155ace599c32e248a0f9e91a20100440f23d9d",
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/test/core.wasm"
     },
     {
@@ -1999,7 +1999,7 @@
           "runtime": "llama-cpp",
           "profile": "cpu-wasm32",
           "variant": "browser",
-          "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+          "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -2043,7 +2043,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+            "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -2170,8 +2170,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 377031,
-                "sha256": "76b8f279d4ea5455a0c42ac2a20703fd207a570c9bcc47026bd68eec7e528308"
+                "bytes": 378363,
+                "sha256": "a058a250b958fe3238e98bf7857b1b7697120c8fe7f1d3a8d0ca589f740fcf64"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -3210,8 +3210,8 @@
                 "sha256": "2403354b5b5423ec009ee4ddc7e3f677575833985795828819e8dfc49ff2154e"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-direct-short-batch.patch": {
-                "bytes": 13795,
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805"
+                "bytes": 14096,
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-radix-topk.patch": {
                 "bytes": 21591,
@@ -3309,6 +3309,10 @@
                 "bytes": 12171,
                 "sha256": "5f13d6c6dab34f62817c6815aff79b714549ce610f0ceb0ee21f55a2dc769ab2"
               },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-shared-expert-tail.patch": {
+                "bytes": 14076,
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53"
+              },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-short-conv-activation-prefix.patch": {
                 "bytes": 1332,
                 "sha256": "a3c85ac30da1140496aff03df9ea2aad623f4a397de1d031632121f4775444d1"
@@ -3402,8 +3406,8 @@
                 "sha256": "ba4de30b8b5d9c1179744acec6bed6529a3a3714110f8db56eca162ba4ae3c30"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-grouped-heads.patch": {
-                "bytes": 24119,
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2"
+                "bytes": 24716,
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-head-pair.patch": {
                 "bytes": 23178,
@@ -46022,7 +46026,7 @@
             "-DLCB_ASYNCIFY=OFF",
             "-DLCB_MAXIMUM_MEMORY=4294967296"
           ],
-          "builtAtUnix": 1796438845,
+          "builtAtUnix": 1796440039,
           "buildCache": {
             "identity": "7156eaacd6735e5e1cffff4f79a7987e",
             "compilerWrapper": "ccache"
@@ -46064,7 +46068,7 @@
           "runtime": "llama-cpp",
           "profile": "cpu-wasm32",
           "variant": "test",
-          "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+          "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -46108,7 +46112,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+            "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -46235,8 +46239,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 377031,
-                "sha256": "76b8f279d4ea5455a0c42ac2a20703fd207a570c9bcc47026bd68eec7e528308"
+                "bytes": 378363,
+                "sha256": "a058a250b958fe3238e98bf7857b1b7697120c8fe7f1d3a8d0ca589f740fcf64"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -47275,8 +47279,8 @@
                 "sha256": "2403354b5b5423ec009ee4ddc7e3f677575833985795828819e8dfc49ff2154e"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-direct-short-batch.patch": {
-                "bytes": 13795,
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805"
+                "bytes": 14096,
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-radix-topk.patch": {
                 "bytes": 21591,
@@ -47374,6 +47378,10 @@
                 "bytes": 12171,
                 "sha256": "5f13d6c6dab34f62817c6815aff79b714549ce610f0ceb0ee21f55a2dc769ab2"
               },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-shared-expert-tail.patch": {
+                "bytes": 14076,
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53"
+              },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-short-conv-activation-prefix.patch": {
                 "bytes": 1332,
                 "sha256": "a3c85ac30da1140496aff03df9ea2aad623f4a397de1d031632121f4775444d1"
@@ -47467,8 +47475,8 @@
                 "sha256": "ba4de30b8b5d9c1179744acec6bed6529a3a3714110f8db56eca162ba4ae3c30"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-grouped-heads.patch": {
-                "bytes": 24119,
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2"
+                "bytes": 24716,
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-head-pair.patch": {
                 "bytes": 23178,
@@ -90087,7 +90095,7 @@
             "-DLCB_ASYNCIFY=OFF",
             "-DLCB_MAXIMUM_MEMORY=4294967296"
           ],
-          "builtAtUnix": 1796438853,
+          "builtAtUnix": 1796440055,
           "buildCache": {
             "identity": "36d3e671901053d9d3df51c373a860fc",
             "compilerWrapper": "ccache"
@@ -90114,7 +90122,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "browser",
-          "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+          "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -90162,7 +90170,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+            "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -90289,8 +90297,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 377031,
-                "sha256": "76b8f279d4ea5455a0c42ac2a20703fd207a570c9bcc47026bd68eec7e528308"
+                "bytes": 378363,
+                "sha256": "a058a250b958fe3238e98bf7857b1b7697120c8fe7f1d3a8d0ca589f740fcf64"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -91329,8 +91337,8 @@
                 "sha256": "2403354b5b5423ec009ee4ddc7e3f677575833985795828819e8dfc49ff2154e"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-direct-short-batch.patch": {
-                "bytes": 13795,
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805"
+                "bytes": 14096,
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-radix-topk.patch": {
                 "bytes": 21591,
@@ -91428,6 +91436,10 @@
                 "bytes": 12171,
                 "sha256": "5f13d6c6dab34f62817c6815aff79b714549ce610f0ceb0ee21f55a2dc769ab2"
               },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-shared-expert-tail.patch": {
+                "bytes": 14076,
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53"
+              },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-short-conv-activation-prefix.patch": {
                 "bytes": 1332,
                 "sha256": "a3c85ac30da1140496aff03df9ea2aad623f4a397de1d031632121f4775444d1"
@@ -91521,8 +91533,8 @@
                 "sha256": "ba4de30b8b5d9c1179744acec6bed6529a3a3714110f8db56eca162ba4ae3c30"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-grouped-heads.patch": {
-                "bytes": 24119,
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2"
+                "bytes": 24716,
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-head-pair.patch": {
                 "bytes": 23178,
@@ -116846,12 +116858,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share pooled F16 keys across up to eight queries while preserving the single-token subgroup dot product.",
                 "mode": "apply",
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805",
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
                     "beforeSha256": "10010c235fbe80e7e958edb8aebde35826047c437c5303b21426f2fd0503a0e2",
-                    "afterSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07"
+                    "afterSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -117478,8 +117490,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
-                    "beforeSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07",
-                    "afterSha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                    "beforeSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba",
+                    "afterSha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -117603,12 +117615,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share F16 keys and values across query heads in sparse single-token vector attention.",
                 "mode": "apply",
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2",
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
                     "beforeSha256": "8341243ea1fb4d54d299f4d5cbd500fe321d4c0054856e474c2157abe0ac9d59",
-                    "afterSha256": "9cf9891e25fef49c2fb0e7422691544127543a89098661ce3653042457608128"
+                    "afterSha256": "0014d48faa97d24e2a82b04aa8b1a47449f67a483c5344ef968fddcaee8351cc"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl",
@@ -117636,8 +117648,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "9cf9891e25fef49c2fb0e7422691544127543a89098661ce3653042457608128",
-                    "afterSha256": "df8132809feecaa105bcec7ece903a3a6e548df7559ed5d96e41440a59c2e559"
+                    "beforeSha256": "0014d48faa97d24e2a82b04aa8b1a47449f67a483c5344ef968fddcaee8351cc",
+                    "afterSha256": "3ee5dcbc78ff3a853af2455cc65741475b0b244411991f1290e374d8537bb32a"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl",
@@ -117655,8 +117667,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "df8132809feecaa105bcec7ece903a3a6e548df7559ed5d96e41440a59c2e559",
-                    "afterSha256": "828f801369d1858d73c11378c4285acfcde6bd8bef0e105594f3ac2e6ca9217c"
+                    "beforeSha256": "3ee5dcbc78ff3a853af2455cc65741475b0b244411991f1290e374d8537bb32a",
+                    "afterSha256": "927bcc6f25521fe6540fba44d1c06adf466c3e129ba5fbd52df80cd7403bf71c"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl",
@@ -117684,8 +117696,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "828f801369d1858d73c11378c4285acfcde6bd8bef0e105594f3ac2e6ca9217c",
-                    "afterSha256": "1edfbab30130e92c7592c9717615bea368c1bed7d4caaba47db64b281d483d55"
+                    "beforeSha256": "927bcc6f25521fe6540fba44d1c06adf466c3e129ba5fbd52df80cd7403bf71c",
+                    "afterSha256": "59d3a93974c91d24b95bebe3e6d97a5fc61dc75658d6d6bf5e9943295528b029"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -117718,8 +117730,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1edfbab30130e92c7592c9717615bea368c1bed7d4caaba47db64b281d483d55",
-                    "afterSha256": "1973def8a195617bc5c89cba6827e9c10233ea52391c2e80815b4583c0d3b63a"
+                    "beforeSha256": "59d3a93974c91d24b95bebe3e6d97a5fc61dc75658d6d6bf5e9943295528b029",
+                    "afterSha256": "8e2e2a90bb2b4475ca8557cf0925cf921cfc9b2d00c8fc63cf17f7da196bbc42"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -117761,8 +117773,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1973def8a195617bc5c89cba6827e9c10233ea52391c2e80815b4583c0d3b63a",
-                    "afterSha256": "bc121675b42c669f95b84d2a12e8ca8fab4e591130ecc4f3f6682868bea2fede"
+                    "beforeSha256": "8e2e2a90bb2b4475ca8557cf0925cf921cfc9b2d00c8fc63cf17f7da196bbc42",
+                    "afterSha256": "96d11dfd2f2b478dcf83ce85e92aad6b5dbe419228a36ff61ad76df14a3b9c7d"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/log1p_f32.tmpl",
@@ -117794,8 +117806,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "bc121675b42c669f95b84d2a12e8ca8fab4e591130ecc4f3f6682868bea2fede",
-                    "afterSha256": "f84b1830e7fe76e2607d2a4bcbb314e68a13beaf2c864657b282f1f2fd65982c"
+                    "beforeSha256": "96d11dfd2f2b478dcf83ce85e92aad6b5dbe419228a36ff61ad76df14a3b9c7d",
+                    "afterSha256": "885634c79638df1e6cacac2fa08c8a30c804d42d3940793fd90b1e14e370d09f"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp",
@@ -117828,13 +117840,45 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "f84b1830e7fe76e2607d2a4bcbb314e68a13beaf2c864657b282f1f2fd65982c",
-                    "afterSha256": "c074839f1879d482b8c9609ffdbcf1b98f1b7b65499529aaed436d871dcde61b"
+                    "beforeSha256": "885634c79638df1e6cacac2fa08c8a30c804d42d3940793fd90b1e14e370d09f",
+                    "afterSha256": "42752623e74edd1679e21476413b5c0395c450369fc9d977760b271e73d748a8"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl",
                     "beforeSha256": "fbde1527a83599be438c096499c7e68847abff476a538799314d5f8a21f20159",
                     "afterSha256": "b8b600afe86a552da453bd8153551d656f6368d9a2f33376dc7b7b878b98dfe4"
+                  }
+                ]
+              },
+              {
+                "file": "ggml-webgpu-shared-expert-tail.patch",
+                "target": "llama-webgpu",
+                "reason": "Combine the scalar shared-expert gate and residual sum in single-token decoding.",
+                "mode": "apply",
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp",
+                    "beforeSha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a",
+                    "afterSha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "42752623e74edd1679e21476413b5c0395c450369fc9d977760b271e73d748a8",
+                    "afterSha256": "2fae9d3595253fa9d569879d8662f0854b18ccb95e5365aa3ffae5cc6bd6f16b"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp",
+                    "afterSha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
+                    "beforeSha256": "0bf559c06ab6c6365faa7b2f52c68fdb5f248aa0fc9da38ccc54c5f7bc31578b",
+                    "afterSha256": "8cc2a6cc39b52c52ab8450183747cc3b69802cc4540e4056d18bc7aa9087dee5"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl",
+                    "afterSha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                   }
                 ]
               },
@@ -118122,8 +118166,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "0bf559c06ab6c6365faa7b2f52c68fdb5f248aa0fc9da38ccc54c5f7bc31578b",
-                    "afterSha256": "3d109a9241a582a9f9a77d190a4c00b84a031077b4a02917fd8b10cf2316bc04"
+                    "beforeSha256": "8cc2a6cc39b52c52ab8450183747cc3b69802cc4540e4056d18bc7aa9087dee5",
+                    "afterSha256": "460424512e6c15d0c01e9dbfb354a5e49cc8488baa90d010af8af6e2d8bbccde"
                   }
                 ]
               },
@@ -118136,8 +118180,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "3d109a9241a582a9f9a77d190a4c00b84a031077b4a02917fd8b10cf2316bc04",
-                    "afterSha256": "40b9c1061262f73b12ecdbac563b20f6851a404957df068ea1545045f13a401b"
+                    "beforeSha256": "460424512e6c15d0c01e9dbfb354a5e49cc8488baa90d010af8af6e2d8bbccde",
+                    "afterSha256": "35aabce07a9480bba11242f486b89381c9f75f308f4003cc4a54871e1398ecb7"
                   }
                 ]
               },
@@ -118292,8 +118336,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "40b9c1061262f73b12ecdbac563b20f6851a404957df068ea1545045f13a401b",
-                    "afterSha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                    "beforeSha256": "35aabce07a9480bba11242f486b89381c9f75f308f4003cc4a54871e1398ecb7",
+                    "afterSha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
                   }
                 ]
               },
@@ -118532,6 +118576,12 @@
                 "moe_expert_sum.wgsl": {
                   "bytes": 2747,
                   "sha256": "b73d3a6e881c1be608c57d5c6186ffc94973f30337d1aea815fba28eae7b8b75"
+                }
+              },
+              "ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "shared_expert_tail.wgsl": {
+                  "bytes": 845,
+                  "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                 }
               },
               "ggml-webgpu-scale-unary-shaders.hpp": {
@@ -128337,8 +128387,8 @@
                 "sha256": "adb5c8ad5e5728c55331bd01cac0a0dbeab6982dbda3997bb30a335e165322d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp": {
-                "bytes": 15702,
-                "sha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a"
+                "bytes": 16331,
+                "sha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fwht-sign.hpp": {
                 "bytes": 8304,
@@ -128469,8 +128519,8 @@
                 "sha256": "ae10484d49671a646386765ce5384c62350dac40f9d4eafaf30401394eb11c16"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp": {
-                "bytes": 16372,
-                "sha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                "bytes": 16669,
+                "sha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-quant-half-pairs-shaders.hpp": {
                 "bytes": 140863,
@@ -128525,8 +128575,16 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 378906,
-                "sha256": "c074839f1879d482b8c9609ffdbcf1b98f1b7b65499529aaed436d871dcde61b"
+                "bytes": 380201,
+                "sha256": "2fae9d3595253fa9d569879d8662f0854b18ccb95e5365aa3ffae5cc6bd6f16b"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "bytes": 953,
+                "sha256": "7ce58f46abbac21289a0fbc1a2d7759d3f070e1bbd6ef01950be3cbd6eb657d7"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp": {
+                "bytes": 7028,
+                "sha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -128573,8 +128631,8 @@
                 "sha256": "77e6b32f98cf6d8f646ca31b4aeca3187f70c0c169021ce4fe602421a4000c71"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 534669,
-                "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                "bytes": 535086,
+                "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
               },
               "ggml/src/ggml-webgpu/pre_wgsl.hpp": {
                 "bytes": 26460,
@@ -128995,6 +129053,10 @@
               "ggml/src/ggml-webgpu/wgsl-shaders/set_tensor_n.wgsl": {
                 "bytes": 1321,
                 "sha256": "3800dd6c30ea2810b86f3bd4d7c17dd2c828ee727bce817758516b4d1180c0bf"
+              },
+              "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl": {
+                "bytes": 845,
+                "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
               },
               "ggml/src/ggml-webgpu/wgsl-shaders/short_conv_concat_state.wgsl": {
                 "bytes": 1863,
@@ -139253,8 +139315,8 @@
                 "sha256": "c3b80bca929ff1a6f7176d8c4433505dd8d0b1e3db0925bc0de2057178cd6a2a"
               },
               "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 534669,
-                "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                "bytes": 535086,
+                "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
                 "bytes": 3802,
@@ -139978,12 +140040,12 @@
               },
               "ggml-webgpu": {
                 "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                  "bytes": 534669,
-                  "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                  "bytes": 535086,
+                  "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
                 },
                 "build/llama/ggml/src/ggml-webgpu/generated/ggml-wgsl-shaders.hpp": {
-                  "bytes": 2838910,
-                  "sha256": "1337a514f03eeb46528c7268613f18fc298eefc82d91156b8d5b288db10b9850"
+                  "bytes": 2839809,
+                  "sha256": "86af1179266690c77b078a6774075ec819fd6db1caa950b436d3423f9f3996e7"
                 },
                 "prepared/ggml/include/ggml-webgpu.h": {
                   "bytes": 328,
@@ -141756,7 +141818,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796439030,
+          "builtAtUnix": 1796440151,
           "buildCache": {
             "identity": "8601efb904b323ebdd54a279943fd31b",
             "compilerWrapper": "ccache"
@@ -141772,11 +141834,11 @@
           "browserModulePreparation": {
             "input": {
               "bytes": 317712,
-              "sha256": "45b5d7815932ebef72c4652bb2cfb7935fff1405ac6f4ae4e045a60e4422c305"
+              "sha256": "1637c3c795a6c7b2efcf806bf0be5eec826c493ff4800df5865fd80018c14d3d"
             },
             "output": {
               "bytes": 317730,
-              "sha256": "096e6209fcf073d3868c3272beab97e70b10886a8044f455d9d28ed29c89f101"
+              "sha256": "ad8bf448484cf6ec46acc0d6181f528f61215cde46cbc100672cfb1b7750c96a"
             },
             "alreadyAnnotated": false
           },
@@ -141803,7 +141865,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "test",
-          "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+          "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -141851,7 +141913,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+            "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -141978,8 +142040,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 377031,
-                "sha256": "76b8f279d4ea5455a0c42ac2a20703fd207a570c9bcc47026bd68eec7e528308"
+                "bytes": 378363,
+                "sha256": "a058a250b958fe3238e98bf7857b1b7697120c8fe7f1d3a8d0ca589f740fcf64"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -143018,8 +143080,8 @@
                 "sha256": "2403354b5b5423ec009ee4ddc7e3f677575833985795828819e8dfc49ff2154e"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-direct-short-batch.patch": {
-                "bytes": 13795,
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805"
+                "bytes": 14096,
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-radix-topk.patch": {
                 "bytes": 21591,
@@ -143117,6 +143179,10 @@
                 "bytes": 12171,
                 "sha256": "5f13d6c6dab34f62817c6815aff79b714549ce610f0ceb0ee21f55a2dc769ab2"
               },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-shared-expert-tail.patch": {
+                "bytes": 14076,
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53"
+              },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-short-conv-activation-prefix.patch": {
                 "bytes": 1332,
                 "sha256": "a3c85ac30da1140496aff03df9ea2aad623f4a397de1d031632121f4775444d1"
@@ -143210,8 +143276,8 @@
                 "sha256": "ba4de30b8b5d9c1179744acec6bed6529a3a3714110f8db56eca162ba4ae3c30"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-grouped-heads.patch": {
-                "bytes": 24119,
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2"
+                "bytes": 24716,
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-head-pair.patch": {
                 "bytes": 23178,
@@ -168535,12 +168601,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share pooled F16 keys across up to eight queries while preserving the single-token subgroup dot product.",
                 "mode": "apply",
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805",
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
                     "beforeSha256": "10010c235fbe80e7e958edb8aebde35826047c437c5303b21426f2fd0503a0e2",
-                    "afterSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07"
+                    "afterSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -169167,8 +169233,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
-                    "beforeSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07",
-                    "afterSha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                    "beforeSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba",
+                    "afterSha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -169292,12 +169358,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share F16 keys and values across query heads in sparse single-token vector attention.",
                 "mode": "apply",
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2",
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
                     "beforeSha256": "8341243ea1fb4d54d299f4d5cbd500fe321d4c0054856e474c2157abe0ac9d59",
-                    "afterSha256": "9cf9891e25fef49c2fb0e7422691544127543a89098661ce3653042457608128"
+                    "afterSha256": "0014d48faa97d24e2a82b04aa8b1a47449f67a483c5344ef968fddcaee8351cc"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl",
@@ -169325,8 +169391,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "9cf9891e25fef49c2fb0e7422691544127543a89098661ce3653042457608128",
-                    "afterSha256": "df8132809feecaa105bcec7ece903a3a6e548df7559ed5d96e41440a59c2e559"
+                    "beforeSha256": "0014d48faa97d24e2a82b04aa8b1a47449f67a483c5344ef968fddcaee8351cc",
+                    "afterSha256": "3ee5dcbc78ff3a853af2455cc65741475b0b244411991f1290e374d8537bb32a"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl",
@@ -169344,8 +169410,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "df8132809feecaa105bcec7ece903a3a6e548df7559ed5d96e41440a59c2e559",
-                    "afterSha256": "828f801369d1858d73c11378c4285acfcde6bd8bef0e105594f3ac2e6ca9217c"
+                    "beforeSha256": "3ee5dcbc78ff3a853af2455cc65741475b0b244411991f1290e374d8537bb32a",
+                    "afterSha256": "927bcc6f25521fe6540fba44d1c06adf466c3e129ba5fbd52df80cd7403bf71c"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl",
@@ -169373,8 +169439,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "828f801369d1858d73c11378c4285acfcde6bd8bef0e105594f3ac2e6ca9217c",
-                    "afterSha256": "1edfbab30130e92c7592c9717615bea368c1bed7d4caaba47db64b281d483d55"
+                    "beforeSha256": "927bcc6f25521fe6540fba44d1c06adf466c3e129ba5fbd52df80cd7403bf71c",
+                    "afterSha256": "59d3a93974c91d24b95bebe3e6d97a5fc61dc75658d6d6bf5e9943295528b029"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -169407,8 +169473,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1edfbab30130e92c7592c9717615bea368c1bed7d4caaba47db64b281d483d55",
-                    "afterSha256": "1973def8a195617bc5c89cba6827e9c10233ea52391c2e80815b4583c0d3b63a"
+                    "beforeSha256": "59d3a93974c91d24b95bebe3e6d97a5fc61dc75658d6d6bf5e9943295528b029",
+                    "afterSha256": "8e2e2a90bb2b4475ca8557cf0925cf921cfc9b2d00c8fc63cf17f7da196bbc42"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -169450,8 +169516,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1973def8a195617bc5c89cba6827e9c10233ea52391c2e80815b4583c0d3b63a",
-                    "afterSha256": "bc121675b42c669f95b84d2a12e8ca8fab4e591130ecc4f3f6682868bea2fede"
+                    "beforeSha256": "8e2e2a90bb2b4475ca8557cf0925cf921cfc9b2d00c8fc63cf17f7da196bbc42",
+                    "afterSha256": "96d11dfd2f2b478dcf83ce85e92aad6b5dbe419228a36ff61ad76df14a3b9c7d"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/log1p_f32.tmpl",
@@ -169483,8 +169549,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "bc121675b42c669f95b84d2a12e8ca8fab4e591130ecc4f3f6682868bea2fede",
-                    "afterSha256": "f84b1830e7fe76e2607d2a4bcbb314e68a13beaf2c864657b282f1f2fd65982c"
+                    "beforeSha256": "96d11dfd2f2b478dcf83ce85e92aad6b5dbe419228a36ff61ad76df14a3b9c7d",
+                    "afterSha256": "885634c79638df1e6cacac2fa08c8a30c804d42d3940793fd90b1e14e370d09f"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp",
@@ -169517,13 +169583,45 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "f84b1830e7fe76e2607d2a4bcbb314e68a13beaf2c864657b282f1f2fd65982c",
-                    "afterSha256": "c074839f1879d482b8c9609ffdbcf1b98f1b7b65499529aaed436d871dcde61b"
+                    "beforeSha256": "885634c79638df1e6cacac2fa08c8a30c804d42d3940793fd90b1e14e370d09f",
+                    "afterSha256": "42752623e74edd1679e21476413b5c0395c450369fc9d977760b271e73d748a8"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl",
                     "beforeSha256": "fbde1527a83599be438c096499c7e68847abff476a538799314d5f8a21f20159",
                     "afterSha256": "b8b600afe86a552da453bd8153551d656f6368d9a2f33376dc7b7b878b98dfe4"
+                  }
+                ]
+              },
+              {
+                "file": "ggml-webgpu-shared-expert-tail.patch",
+                "target": "llama-webgpu",
+                "reason": "Combine the scalar shared-expert gate and residual sum in single-token decoding.",
+                "mode": "apply",
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp",
+                    "beforeSha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a",
+                    "afterSha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "42752623e74edd1679e21476413b5c0395c450369fc9d977760b271e73d748a8",
+                    "afterSha256": "2fae9d3595253fa9d569879d8662f0854b18ccb95e5365aa3ffae5cc6bd6f16b"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp",
+                    "afterSha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
+                    "beforeSha256": "0bf559c06ab6c6365faa7b2f52c68fdb5f248aa0fc9da38ccc54c5f7bc31578b",
+                    "afterSha256": "8cc2a6cc39b52c52ab8450183747cc3b69802cc4540e4056d18bc7aa9087dee5"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl",
+                    "afterSha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                   }
                 ]
               },
@@ -169811,8 +169909,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "0bf559c06ab6c6365faa7b2f52c68fdb5f248aa0fc9da38ccc54c5f7bc31578b",
-                    "afterSha256": "3d109a9241a582a9f9a77d190a4c00b84a031077b4a02917fd8b10cf2316bc04"
+                    "beforeSha256": "8cc2a6cc39b52c52ab8450183747cc3b69802cc4540e4056d18bc7aa9087dee5",
+                    "afterSha256": "460424512e6c15d0c01e9dbfb354a5e49cc8488baa90d010af8af6e2d8bbccde"
                   }
                 ]
               },
@@ -169825,8 +169923,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "3d109a9241a582a9f9a77d190a4c00b84a031077b4a02917fd8b10cf2316bc04",
-                    "afterSha256": "40b9c1061262f73b12ecdbac563b20f6851a404957df068ea1545045f13a401b"
+                    "beforeSha256": "460424512e6c15d0c01e9dbfb354a5e49cc8488baa90d010af8af6e2d8bbccde",
+                    "afterSha256": "35aabce07a9480bba11242f486b89381c9f75f308f4003cc4a54871e1398ecb7"
                   }
                 ]
               },
@@ -169981,8 +170079,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "40b9c1061262f73b12ecdbac563b20f6851a404957df068ea1545045f13a401b",
-                    "afterSha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                    "beforeSha256": "35aabce07a9480bba11242f486b89381c9f75f308f4003cc4a54871e1398ecb7",
+                    "afterSha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
                   }
                 ]
               },
@@ -170221,6 +170319,12 @@
                 "moe_expert_sum.wgsl": {
                   "bytes": 2747,
                   "sha256": "b73d3a6e881c1be608c57d5c6186ffc94973f30337d1aea815fba28eae7b8b75"
+                }
+              },
+              "ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "shared_expert_tail.wgsl": {
+                  "bytes": 845,
+                  "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                 }
               },
               "ggml-webgpu-scale-unary-shaders.hpp": {
@@ -180026,8 +180130,8 @@
                 "sha256": "adb5c8ad5e5728c55331bd01cac0a0dbeab6982dbda3997bb30a335e165322d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp": {
-                "bytes": 15702,
-                "sha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a"
+                "bytes": 16331,
+                "sha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fwht-sign.hpp": {
                 "bytes": 8304,
@@ -180158,8 +180262,8 @@
                 "sha256": "ae10484d49671a646386765ce5384c62350dac40f9d4eafaf30401394eb11c16"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp": {
-                "bytes": 16372,
-                "sha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                "bytes": 16669,
+                "sha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-quant-half-pairs-shaders.hpp": {
                 "bytes": 140863,
@@ -180214,8 +180318,16 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 378906,
-                "sha256": "c074839f1879d482b8c9609ffdbcf1b98f1b7b65499529aaed436d871dcde61b"
+                "bytes": 380201,
+                "sha256": "2fae9d3595253fa9d569879d8662f0854b18ccb95e5365aa3ffae5cc6bd6f16b"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "bytes": 953,
+                "sha256": "7ce58f46abbac21289a0fbc1a2d7759d3f070e1bbd6ef01950be3cbd6eb657d7"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp": {
+                "bytes": 7028,
+                "sha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -180262,8 +180374,8 @@
                 "sha256": "77e6b32f98cf6d8f646ca31b4aeca3187f70c0c169021ce4fe602421a4000c71"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 534669,
-                "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                "bytes": 535086,
+                "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
               },
               "ggml/src/ggml-webgpu/pre_wgsl.hpp": {
                 "bytes": 26460,
@@ -180684,6 +180796,10 @@
               "ggml/src/ggml-webgpu/wgsl-shaders/set_tensor_n.wgsl": {
                 "bytes": 1321,
                 "sha256": "3800dd6c30ea2810b86f3bd4d7c17dd2c828ee727bce817758516b4d1180c0bf"
+              },
+              "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl": {
+                "bytes": 845,
+                "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
               },
               "ggml/src/ggml-webgpu/wgsl-shaders/short_conv_concat_state.wgsl": {
                 "bytes": 1863,
@@ -190942,8 +191058,8 @@
                 "sha256": "c3b80bca929ff1a6f7176d8c4433505dd8d0b1e3db0925bc0de2057178cd6a2a"
               },
               "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 534669,
-                "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                "bytes": 535086,
+                "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
                 "bytes": 3754,
@@ -191667,12 +191783,12 @@
               },
               "ggml-webgpu": {
                 "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                  "bytes": 534669,
-                  "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                  "bytes": 535086,
+                  "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
                 },
                 "build/llama/ggml/src/ggml-webgpu/generated/ggml-wgsl-shaders.hpp": {
-                  "bytes": 2838910,
-                  "sha256": "1337a514f03eeb46528c7268613f18fc298eefc82d91156b8d5b288db10b9850"
+                  "bytes": 2839809,
+                  "sha256": "86af1179266690c77b078a6774075ec819fd6db1caa950b436d3423f9f3996e7"
                 },
                 "prepared/ggml/include/ggml-webgpu.h": {
                   "bytes": 328,
@@ -193445,7 +193561,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796438927,
+          "builtAtUnix": 1796440170,
           "buildCache": {
             "identity": "c2bce8968ffea7f502d20768d5be2475",
             "compilerWrapper": "ccache"
@@ -193472,7 +193588,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+          "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -193520,7 +193636,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+            "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -193647,8 +193763,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 377031,
-                "sha256": "76b8f279d4ea5455a0c42ac2a20703fd207a570c9bcc47026bd68eec7e528308"
+                "bytes": 378363,
+                "sha256": "a058a250b958fe3238e98bf7857b1b7697120c8fe7f1d3a8d0ca589f740fcf64"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -194687,8 +194803,8 @@
                 "sha256": "2403354b5b5423ec009ee4ddc7e3f677575833985795828819e8dfc49ff2154e"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-direct-short-batch.patch": {
-                "bytes": 13795,
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805"
+                "bytes": 14096,
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-radix-topk.patch": {
                 "bytes": 21591,
@@ -194786,6 +194902,10 @@
                 "bytes": 12171,
                 "sha256": "5f13d6c6dab34f62817c6815aff79b714549ce610f0ceb0ee21f55a2dc769ab2"
               },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-shared-expert-tail.patch": {
+                "bytes": 14076,
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53"
+              },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-short-conv-activation-prefix.patch": {
                 "bytes": 1332,
                 "sha256": "a3c85ac30da1140496aff03df9ea2aad623f4a397de1d031632121f4775444d1"
@@ -194879,8 +194999,8 @@
                 "sha256": "ba4de30b8b5d9c1179744acec6bed6529a3a3714110f8db56eca162ba4ae3c30"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-grouped-heads.patch": {
-                "bytes": 24119,
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2"
+                "bytes": 24716,
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-head-pair.patch": {
                 "bytes": 23178,
@@ -220204,12 +220324,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share pooled F16 keys across up to eight queries while preserving the single-token subgroup dot product.",
                 "mode": "apply",
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805",
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
                     "beforeSha256": "10010c235fbe80e7e958edb8aebde35826047c437c5303b21426f2fd0503a0e2",
-                    "afterSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07"
+                    "afterSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -220836,8 +220956,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
-                    "beforeSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07",
-                    "afterSha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                    "beforeSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba",
+                    "afterSha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -220961,12 +221081,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share F16 keys and values across query heads in sparse single-token vector attention.",
                 "mode": "apply",
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2",
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
                     "beforeSha256": "8341243ea1fb4d54d299f4d5cbd500fe321d4c0054856e474c2157abe0ac9d59",
-                    "afterSha256": "9cf9891e25fef49c2fb0e7422691544127543a89098661ce3653042457608128"
+                    "afterSha256": "0014d48faa97d24e2a82b04aa8b1a47449f67a483c5344ef968fddcaee8351cc"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl",
@@ -220994,8 +221114,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "9cf9891e25fef49c2fb0e7422691544127543a89098661ce3653042457608128",
-                    "afterSha256": "df8132809feecaa105bcec7ece903a3a6e548df7559ed5d96e41440a59c2e559"
+                    "beforeSha256": "0014d48faa97d24e2a82b04aa8b1a47449f67a483c5344ef968fddcaee8351cc",
+                    "afterSha256": "3ee5dcbc78ff3a853af2455cc65741475b0b244411991f1290e374d8537bb32a"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl",
@@ -221013,8 +221133,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "df8132809feecaa105bcec7ece903a3a6e548df7559ed5d96e41440a59c2e559",
-                    "afterSha256": "828f801369d1858d73c11378c4285acfcde6bd8bef0e105594f3ac2e6ca9217c"
+                    "beforeSha256": "3ee5dcbc78ff3a853af2455cc65741475b0b244411991f1290e374d8537bb32a",
+                    "afterSha256": "927bcc6f25521fe6540fba44d1c06adf466c3e129ba5fbd52df80cd7403bf71c"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl",
@@ -221042,8 +221162,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "828f801369d1858d73c11378c4285acfcde6bd8bef0e105594f3ac2e6ca9217c",
-                    "afterSha256": "1edfbab30130e92c7592c9717615bea368c1bed7d4caaba47db64b281d483d55"
+                    "beforeSha256": "927bcc6f25521fe6540fba44d1c06adf466c3e129ba5fbd52df80cd7403bf71c",
+                    "afterSha256": "59d3a93974c91d24b95bebe3e6d97a5fc61dc75658d6d6bf5e9943295528b029"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -221076,8 +221196,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1edfbab30130e92c7592c9717615bea368c1bed7d4caaba47db64b281d483d55",
-                    "afterSha256": "1973def8a195617bc5c89cba6827e9c10233ea52391c2e80815b4583c0d3b63a"
+                    "beforeSha256": "59d3a93974c91d24b95bebe3e6d97a5fc61dc75658d6d6bf5e9943295528b029",
+                    "afterSha256": "8e2e2a90bb2b4475ca8557cf0925cf921cfc9b2d00c8fc63cf17f7da196bbc42"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -221119,8 +221239,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1973def8a195617bc5c89cba6827e9c10233ea52391c2e80815b4583c0d3b63a",
-                    "afterSha256": "bc121675b42c669f95b84d2a12e8ca8fab4e591130ecc4f3f6682868bea2fede"
+                    "beforeSha256": "8e2e2a90bb2b4475ca8557cf0925cf921cfc9b2d00c8fc63cf17f7da196bbc42",
+                    "afterSha256": "96d11dfd2f2b478dcf83ce85e92aad6b5dbe419228a36ff61ad76df14a3b9c7d"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/log1p_f32.tmpl",
@@ -221152,8 +221272,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "bc121675b42c669f95b84d2a12e8ca8fab4e591130ecc4f3f6682868bea2fede",
-                    "afterSha256": "f84b1830e7fe76e2607d2a4bcbb314e68a13beaf2c864657b282f1f2fd65982c"
+                    "beforeSha256": "96d11dfd2f2b478dcf83ce85e92aad6b5dbe419228a36ff61ad76df14a3b9c7d",
+                    "afterSha256": "885634c79638df1e6cacac2fa08c8a30c804d42d3940793fd90b1e14e370d09f"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp",
@@ -221186,13 +221306,45 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "f84b1830e7fe76e2607d2a4bcbb314e68a13beaf2c864657b282f1f2fd65982c",
-                    "afterSha256": "c074839f1879d482b8c9609ffdbcf1b98f1b7b65499529aaed436d871dcde61b"
+                    "beforeSha256": "885634c79638df1e6cacac2fa08c8a30c804d42d3940793fd90b1e14e370d09f",
+                    "afterSha256": "42752623e74edd1679e21476413b5c0395c450369fc9d977760b271e73d748a8"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl",
                     "beforeSha256": "fbde1527a83599be438c096499c7e68847abff476a538799314d5f8a21f20159",
                     "afterSha256": "b8b600afe86a552da453bd8153551d656f6368d9a2f33376dc7b7b878b98dfe4"
+                  }
+                ]
+              },
+              {
+                "file": "ggml-webgpu-shared-expert-tail.patch",
+                "target": "llama-webgpu",
+                "reason": "Combine the scalar shared-expert gate and residual sum in single-token decoding.",
+                "mode": "apply",
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp",
+                    "beforeSha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a",
+                    "afterSha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "42752623e74edd1679e21476413b5c0395c450369fc9d977760b271e73d748a8",
+                    "afterSha256": "2fae9d3595253fa9d569879d8662f0854b18ccb95e5365aa3ffae5cc6bd6f16b"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp",
+                    "afterSha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
+                    "beforeSha256": "0bf559c06ab6c6365faa7b2f52c68fdb5f248aa0fc9da38ccc54c5f7bc31578b",
+                    "afterSha256": "8cc2a6cc39b52c52ab8450183747cc3b69802cc4540e4056d18bc7aa9087dee5"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl",
+                    "afterSha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                   }
                 ]
               },
@@ -221480,8 +221632,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "0bf559c06ab6c6365faa7b2f52c68fdb5f248aa0fc9da38ccc54c5f7bc31578b",
-                    "afterSha256": "3d109a9241a582a9f9a77d190a4c00b84a031077b4a02917fd8b10cf2316bc04"
+                    "beforeSha256": "8cc2a6cc39b52c52ab8450183747cc3b69802cc4540e4056d18bc7aa9087dee5",
+                    "afterSha256": "460424512e6c15d0c01e9dbfb354a5e49cc8488baa90d010af8af6e2d8bbccde"
                   }
                 ]
               },
@@ -221494,8 +221646,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "3d109a9241a582a9f9a77d190a4c00b84a031077b4a02917fd8b10cf2316bc04",
-                    "afterSha256": "40b9c1061262f73b12ecdbac563b20f6851a404957df068ea1545045f13a401b"
+                    "beforeSha256": "460424512e6c15d0c01e9dbfb354a5e49cc8488baa90d010af8af6e2d8bbccde",
+                    "afterSha256": "35aabce07a9480bba11242f486b89381c9f75f308f4003cc4a54871e1398ecb7"
                   }
                 ]
               },
@@ -221650,8 +221802,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "40b9c1061262f73b12ecdbac563b20f6851a404957df068ea1545045f13a401b",
-                    "afterSha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                    "beforeSha256": "35aabce07a9480bba11242f486b89381c9f75f308f4003cc4a54871e1398ecb7",
+                    "afterSha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
                   }
                 ]
               },
@@ -221890,6 +222042,12 @@
                 "moe_expert_sum.wgsl": {
                   "bytes": 2747,
                   "sha256": "b73d3a6e881c1be608c57d5c6186ffc94973f30337d1aea815fba28eae7b8b75"
+                }
+              },
+              "ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "shared_expert_tail.wgsl": {
+                  "bytes": 845,
+                  "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                 }
               },
               "ggml-webgpu-scale-unary-shaders.hpp": {
@@ -231695,8 +231853,8 @@
                 "sha256": "adb5c8ad5e5728c55331bd01cac0a0dbeab6982dbda3997bb30a335e165322d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp": {
-                "bytes": 15702,
-                "sha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a"
+                "bytes": 16331,
+                "sha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fwht-sign.hpp": {
                 "bytes": 8304,
@@ -231827,8 +231985,8 @@
                 "sha256": "ae10484d49671a646386765ce5384c62350dac40f9d4eafaf30401394eb11c16"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp": {
-                "bytes": 16372,
-                "sha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                "bytes": 16669,
+                "sha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-quant-half-pairs-shaders.hpp": {
                 "bytes": 140863,
@@ -231883,8 +232041,16 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 378906,
-                "sha256": "c074839f1879d482b8c9609ffdbcf1b98f1b7b65499529aaed436d871dcde61b"
+                "bytes": 380201,
+                "sha256": "2fae9d3595253fa9d569879d8662f0854b18ccb95e5365aa3ffae5cc6bd6f16b"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "bytes": 953,
+                "sha256": "7ce58f46abbac21289a0fbc1a2d7759d3f070e1bbd6ef01950be3cbd6eb657d7"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp": {
+                "bytes": 7028,
+                "sha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -231931,8 +232097,8 @@
                 "sha256": "77e6b32f98cf6d8f646ca31b4aeca3187f70c0c169021ce4fe602421a4000c71"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 534669,
-                "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                "bytes": 535086,
+                "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
               },
               "ggml/src/ggml-webgpu/pre_wgsl.hpp": {
                 "bytes": 26460,
@@ -232353,6 +232519,10 @@
               "ggml/src/ggml-webgpu/wgsl-shaders/set_tensor_n.wgsl": {
                 "bytes": 1321,
                 "sha256": "3800dd6c30ea2810b86f3bd4d7c17dd2c828ee727bce817758516b4d1180c0bf"
+              },
+              "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl": {
+                "bytes": 845,
+                "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
               },
               "ggml/src/ggml-webgpu/wgsl-shaders/short_conv_concat_state.wgsl": {
                 "bytes": 1863,
@@ -242611,8 +242781,8 @@
                 "sha256": "c3b80bca929ff1a6f7176d8c4433505dd8d0b1e3db0925bc0de2057178cd6a2a"
               },
               "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 534669,
-                "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                "bytes": 535086,
+                "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
                 "bytes": 3738,
@@ -243336,12 +243506,12 @@
               },
               "ggml-webgpu": {
                 "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                  "bytes": 534669,
-                  "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                  "bytes": 535086,
+                  "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
                 },
                 "build/llama/ggml/src/ggml-webgpu/generated/ggml-wgsl-shaders.hpp": {
-                  "bytes": 2838910,
-                  "sha256": "1337a514f03eeb46528c7268613f18fc298eefc82d91156b8d5b288db10b9850"
+                  "bytes": 2839809,
+                  "sha256": "86af1179266690c77b078a6774075ec819fd6db1caa950b436d3423f9f3996e7"
                 },
                 "prepared/ggml/include/ggml-webgpu.h": {
                   "bytes": 328,
@@ -245114,7 +245284,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796438924,
+          "builtAtUnix": 1796440158,
           "buildCache": {
             "identity": "acab81f2e401843b72f47ebecd15eea0",
             "compilerWrapper": "ccache"
@@ -245161,7 +245331,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+          "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -245209,7 +245379,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+            "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -245336,8 +245506,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 377031,
-                "sha256": "76b8f279d4ea5455a0c42ac2a20703fd207a570c9bcc47026bd68eec7e528308"
+                "bytes": 378363,
+                "sha256": "a058a250b958fe3238e98bf7857b1b7697120c8fe7f1d3a8d0ca589f740fcf64"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -246376,8 +246546,8 @@
                 "sha256": "2403354b5b5423ec009ee4ddc7e3f677575833985795828819e8dfc49ff2154e"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-direct-short-batch.patch": {
-                "bytes": 13795,
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805"
+                "bytes": 14096,
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-radix-topk.patch": {
                 "bytes": 21591,
@@ -246475,6 +246645,10 @@
                 "bytes": 12171,
                 "sha256": "5f13d6c6dab34f62817c6815aff79b714549ce610f0ceb0ee21f55a2dc769ab2"
               },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-shared-expert-tail.patch": {
+                "bytes": 14076,
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53"
+              },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-short-conv-activation-prefix.patch": {
                 "bytes": 1332,
                 "sha256": "a3c85ac30da1140496aff03df9ea2aad623f4a397de1d031632121f4775444d1"
@@ -246568,8 +246742,8 @@
                 "sha256": "ba4de30b8b5d9c1179744acec6bed6529a3a3714110f8db56eca162ba4ae3c30"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-grouped-heads.patch": {
-                "bytes": 24119,
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2"
+                "bytes": 24716,
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-head-pair.patch": {
                 "bytes": 23178,
@@ -271893,12 +272067,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share pooled F16 keys across up to eight queries while preserving the single-token subgroup dot product.",
                 "mode": "apply",
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805",
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
                     "beforeSha256": "10010c235fbe80e7e958edb8aebde35826047c437c5303b21426f2fd0503a0e2",
-                    "afterSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07"
+                    "afterSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -272525,8 +272699,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
-                    "beforeSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07",
-                    "afterSha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                    "beforeSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba",
+                    "afterSha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -272650,12 +272824,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share F16 keys and values across query heads in sparse single-token vector attention.",
                 "mode": "apply",
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2",
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
                     "beforeSha256": "8341243ea1fb4d54d299f4d5cbd500fe321d4c0054856e474c2157abe0ac9d59",
-                    "afterSha256": "9cf9891e25fef49c2fb0e7422691544127543a89098661ce3653042457608128"
+                    "afterSha256": "0014d48faa97d24e2a82b04aa8b1a47449f67a483c5344ef968fddcaee8351cc"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl",
@@ -272683,8 +272857,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "9cf9891e25fef49c2fb0e7422691544127543a89098661ce3653042457608128",
-                    "afterSha256": "df8132809feecaa105bcec7ece903a3a6e548df7559ed5d96e41440a59c2e559"
+                    "beforeSha256": "0014d48faa97d24e2a82b04aa8b1a47449f67a483c5344ef968fddcaee8351cc",
+                    "afterSha256": "3ee5dcbc78ff3a853af2455cc65741475b0b244411991f1290e374d8537bb32a"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl",
@@ -272702,8 +272876,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "df8132809feecaa105bcec7ece903a3a6e548df7559ed5d96e41440a59c2e559",
-                    "afterSha256": "828f801369d1858d73c11378c4285acfcde6bd8bef0e105594f3ac2e6ca9217c"
+                    "beforeSha256": "3ee5dcbc78ff3a853af2455cc65741475b0b244411991f1290e374d8537bb32a",
+                    "afterSha256": "927bcc6f25521fe6540fba44d1c06adf466c3e129ba5fbd52df80cd7403bf71c"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl",
@@ -272731,8 +272905,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "828f801369d1858d73c11378c4285acfcde6bd8bef0e105594f3ac2e6ca9217c",
-                    "afterSha256": "1edfbab30130e92c7592c9717615bea368c1bed7d4caaba47db64b281d483d55"
+                    "beforeSha256": "927bcc6f25521fe6540fba44d1c06adf466c3e129ba5fbd52df80cd7403bf71c",
+                    "afterSha256": "59d3a93974c91d24b95bebe3e6d97a5fc61dc75658d6d6bf5e9943295528b029"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -272765,8 +272939,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1edfbab30130e92c7592c9717615bea368c1bed7d4caaba47db64b281d483d55",
-                    "afterSha256": "1973def8a195617bc5c89cba6827e9c10233ea52391c2e80815b4583c0d3b63a"
+                    "beforeSha256": "59d3a93974c91d24b95bebe3e6d97a5fc61dc75658d6d6bf5e9943295528b029",
+                    "afterSha256": "8e2e2a90bb2b4475ca8557cf0925cf921cfc9b2d00c8fc63cf17f7da196bbc42"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -272808,8 +272982,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1973def8a195617bc5c89cba6827e9c10233ea52391c2e80815b4583c0d3b63a",
-                    "afterSha256": "bc121675b42c669f95b84d2a12e8ca8fab4e591130ecc4f3f6682868bea2fede"
+                    "beforeSha256": "8e2e2a90bb2b4475ca8557cf0925cf921cfc9b2d00c8fc63cf17f7da196bbc42",
+                    "afterSha256": "96d11dfd2f2b478dcf83ce85e92aad6b5dbe419228a36ff61ad76df14a3b9c7d"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/log1p_f32.tmpl",
@@ -272841,8 +273015,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "bc121675b42c669f95b84d2a12e8ca8fab4e591130ecc4f3f6682868bea2fede",
-                    "afterSha256": "f84b1830e7fe76e2607d2a4bcbb314e68a13beaf2c864657b282f1f2fd65982c"
+                    "beforeSha256": "96d11dfd2f2b478dcf83ce85e92aad6b5dbe419228a36ff61ad76df14a3b9c7d",
+                    "afterSha256": "885634c79638df1e6cacac2fa08c8a30c804d42d3940793fd90b1e14e370d09f"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp",
@@ -272875,13 +273049,45 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "f84b1830e7fe76e2607d2a4bcbb314e68a13beaf2c864657b282f1f2fd65982c",
-                    "afterSha256": "c074839f1879d482b8c9609ffdbcf1b98f1b7b65499529aaed436d871dcde61b"
+                    "beforeSha256": "885634c79638df1e6cacac2fa08c8a30c804d42d3940793fd90b1e14e370d09f",
+                    "afterSha256": "42752623e74edd1679e21476413b5c0395c450369fc9d977760b271e73d748a8"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl",
                     "beforeSha256": "fbde1527a83599be438c096499c7e68847abff476a538799314d5f8a21f20159",
                     "afterSha256": "b8b600afe86a552da453bd8153551d656f6368d9a2f33376dc7b7b878b98dfe4"
+                  }
+                ]
+              },
+              {
+                "file": "ggml-webgpu-shared-expert-tail.patch",
+                "target": "llama-webgpu",
+                "reason": "Combine the scalar shared-expert gate and residual sum in single-token decoding.",
+                "mode": "apply",
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp",
+                    "beforeSha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a",
+                    "afterSha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "42752623e74edd1679e21476413b5c0395c450369fc9d977760b271e73d748a8",
+                    "afterSha256": "2fae9d3595253fa9d569879d8662f0854b18ccb95e5365aa3ffae5cc6bd6f16b"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp",
+                    "afterSha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
+                    "beforeSha256": "0bf559c06ab6c6365faa7b2f52c68fdb5f248aa0fc9da38ccc54c5f7bc31578b",
+                    "afterSha256": "8cc2a6cc39b52c52ab8450183747cc3b69802cc4540e4056d18bc7aa9087dee5"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl",
+                    "afterSha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                   }
                 ]
               },
@@ -273169,8 +273375,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "0bf559c06ab6c6365faa7b2f52c68fdb5f248aa0fc9da38ccc54c5f7bc31578b",
-                    "afterSha256": "3d109a9241a582a9f9a77d190a4c00b84a031077b4a02917fd8b10cf2316bc04"
+                    "beforeSha256": "8cc2a6cc39b52c52ab8450183747cc3b69802cc4540e4056d18bc7aa9087dee5",
+                    "afterSha256": "460424512e6c15d0c01e9dbfb354a5e49cc8488baa90d010af8af6e2d8bbccde"
                   }
                 ]
               },
@@ -273183,8 +273389,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "3d109a9241a582a9f9a77d190a4c00b84a031077b4a02917fd8b10cf2316bc04",
-                    "afterSha256": "40b9c1061262f73b12ecdbac563b20f6851a404957df068ea1545045f13a401b"
+                    "beforeSha256": "460424512e6c15d0c01e9dbfb354a5e49cc8488baa90d010af8af6e2d8bbccde",
+                    "afterSha256": "35aabce07a9480bba11242f486b89381c9f75f308f4003cc4a54871e1398ecb7"
                   }
                 ]
               },
@@ -273339,8 +273545,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "40b9c1061262f73b12ecdbac563b20f6851a404957df068ea1545045f13a401b",
-                    "afterSha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                    "beforeSha256": "35aabce07a9480bba11242f486b89381c9f75f308f4003cc4a54871e1398ecb7",
+                    "afterSha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
                   }
                 ]
               },
@@ -273579,6 +273785,12 @@
                 "moe_expert_sum.wgsl": {
                   "bytes": 2747,
                   "sha256": "b73d3a6e881c1be608c57d5c6186ffc94973f30337d1aea815fba28eae7b8b75"
+                }
+              },
+              "ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "shared_expert_tail.wgsl": {
+                  "bytes": 845,
+                  "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                 }
               },
               "ggml-webgpu-scale-unary-shaders.hpp": {
@@ -283384,8 +283596,8 @@
                 "sha256": "adb5c8ad5e5728c55331bd01cac0a0dbeab6982dbda3997bb30a335e165322d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp": {
-                "bytes": 15702,
-                "sha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a"
+                "bytes": 16331,
+                "sha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fwht-sign.hpp": {
                 "bytes": 8304,
@@ -283516,8 +283728,8 @@
                 "sha256": "ae10484d49671a646386765ce5384c62350dac40f9d4eafaf30401394eb11c16"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp": {
-                "bytes": 16372,
-                "sha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                "bytes": 16669,
+                "sha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-quant-half-pairs-shaders.hpp": {
                 "bytes": 140863,
@@ -283572,8 +283784,16 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 378906,
-                "sha256": "c074839f1879d482b8c9609ffdbcf1b98f1b7b65499529aaed436d871dcde61b"
+                "bytes": 380201,
+                "sha256": "2fae9d3595253fa9d569879d8662f0854b18ccb95e5365aa3ffae5cc6bd6f16b"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "bytes": 953,
+                "sha256": "7ce58f46abbac21289a0fbc1a2d7759d3f070e1bbd6ef01950be3cbd6eb657d7"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp": {
+                "bytes": 7028,
+                "sha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -283620,8 +283840,8 @@
                 "sha256": "77e6b32f98cf6d8f646ca31b4aeca3187f70c0c169021ce4fe602421a4000c71"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 534669,
-                "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                "bytes": 535086,
+                "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
               },
               "ggml/src/ggml-webgpu/pre_wgsl.hpp": {
                 "bytes": 26460,
@@ -284042,6 +284262,10 @@
               "ggml/src/ggml-webgpu/wgsl-shaders/set_tensor_n.wgsl": {
                 "bytes": 1321,
                 "sha256": "3800dd6c30ea2810b86f3bd4d7c17dd2c828ee727bce817758516b4d1180c0bf"
+              },
+              "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl": {
+                "bytes": 845,
+                "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
               },
               "ggml/src/ggml-webgpu/wgsl-shaders/short_conv_concat_state.wgsl": {
                 "bytes": 1863,
@@ -294300,8 +294524,8 @@
                 "sha256": "c3b80bca929ff1a6f7176d8c4433505dd8d0b1e3db0925bc0de2057178cd6a2a"
               },
               "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 534669,
-                "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                "bytes": 535086,
+                "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
                 "bytes": 3690,
@@ -295025,12 +295249,12 @@
               },
               "ggml-webgpu": {
                 "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                  "bytes": 534669,
-                  "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                  "bytes": 535086,
+                  "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
                 },
                 "build/llama/ggml/src/ggml-webgpu/generated/ggml-wgsl-shaders.hpp": {
-                  "bytes": 2838910,
-                  "sha256": "1337a514f03eeb46528c7268613f18fc298eefc82d91156b8d5b288db10b9850"
+                  "bytes": 2839809,
+                  "sha256": "86af1179266690c77b078a6774075ec819fd6db1caa950b436d3423f9f3996e7"
                 },
                 "prepared/ggml/include/ggml-webgpu.h": {
                   "bytes": 328,
@@ -296803,7 +297027,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796438911,
+          "builtAtUnix": 1796440069,
           "buildCache": {
             "identity": "9c5a79fef05445079b222781d802ab9d",
             "compilerWrapper": "ccache"
@@ -296830,7 +297054,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "browser",
-          "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+          "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -296878,7 +297102,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+            "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -297005,8 +297229,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 377031,
-                "sha256": "76b8f279d4ea5455a0c42ac2a20703fd207a570c9bcc47026bd68eec7e528308"
+                "bytes": 378363,
+                "sha256": "a058a250b958fe3238e98bf7857b1b7697120c8fe7f1d3a8d0ca589f740fcf64"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -298045,8 +298269,8 @@
                 "sha256": "2403354b5b5423ec009ee4ddc7e3f677575833985795828819e8dfc49ff2154e"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-direct-short-batch.patch": {
-                "bytes": 13795,
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805"
+                "bytes": 14096,
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-radix-topk.patch": {
                 "bytes": 21591,
@@ -298144,6 +298368,10 @@
                 "bytes": 12171,
                 "sha256": "5f13d6c6dab34f62817c6815aff79b714549ce610f0ceb0ee21f55a2dc769ab2"
               },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-shared-expert-tail.patch": {
+                "bytes": 14076,
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53"
+              },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-short-conv-activation-prefix.patch": {
                 "bytes": 1332,
                 "sha256": "a3c85ac30da1140496aff03df9ea2aad623f4a397de1d031632121f4775444d1"
@@ -298237,8 +298465,8 @@
                 "sha256": "ba4de30b8b5d9c1179744acec6bed6529a3a3714110f8db56eca162ba4ae3c30"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-grouped-heads.patch": {
-                "bytes": 24119,
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2"
+                "bytes": 24716,
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-head-pair.patch": {
                 "bytes": 23178,
@@ -323562,12 +323790,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share pooled F16 keys across up to eight queries while preserving the single-token subgroup dot product.",
                 "mode": "apply",
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805",
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
                     "beforeSha256": "10010c235fbe80e7e958edb8aebde35826047c437c5303b21426f2fd0503a0e2",
-                    "afterSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07"
+                    "afterSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -324194,8 +324422,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
-                    "beforeSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07",
-                    "afterSha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                    "beforeSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba",
+                    "afterSha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -324319,12 +324547,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share F16 keys and values across query heads in sparse single-token vector attention.",
                 "mode": "apply",
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2",
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
                     "beforeSha256": "8341243ea1fb4d54d299f4d5cbd500fe321d4c0054856e474c2157abe0ac9d59",
-                    "afterSha256": "9cf9891e25fef49c2fb0e7422691544127543a89098661ce3653042457608128"
+                    "afterSha256": "0014d48faa97d24e2a82b04aa8b1a47449f67a483c5344ef968fddcaee8351cc"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl",
@@ -324352,8 +324580,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "9cf9891e25fef49c2fb0e7422691544127543a89098661ce3653042457608128",
-                    "afterSha256": "df8132809feecaa105bcec7ece903a3a6e548df7559ed5d96e41440a59c2e559"
+                    "beforeSha256": "0014d48faa97d24e2a82b04aa8b1a47449f67a483c5344ef968fddcaee8351cc",
+                    "afterSha256": "3ee5dcbc78ff3a853af2455cc65741475b0b244411991f1290e374d8537bb32a"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl",
@@ -324371,8 +324599,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "df8132809feecaa105bcec7ece903a3a6e548df7559ed5d96e41440a59c2e559",
-                    "afterSha256": "828f801369d1858d73c11378c4285acfcde6bd8bef0e105594f3ac2e6ca9217c"
+                    "beforeSha256": "3ee5dcbc78ff3a853af2455cc65741475b0b244411991f1290e374d8537bb32a",
+                    "afterSha256": "927bcc6f25521fe6540fba44d1c06adf466c3e129ba5fbd52df80cd7403bf71c"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl",
@@ -324400,8 +324628,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "828f801369d1858d73c11378c4285acfcde6bd8bef0e105594f3ac2e6ca9217c",
-                    "afterSha256": "1edfbab30130e92c7592c9717615bea368c1bed7d4caaba47db64b281d483d55"
+                    "beforeSha256": "927bcc6f25521fe6540fba44d1c06adf466c3e129ba5fbd52df80cd7403bf71c",
+                    "afterSha256": "59d3a93974c91d24b95bebe3e6d97a5fc61dc75658d6d6bf5e9943295528b029"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -324434,8 +324662,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1edfbab30130e92c7592c9717615bea368c1bed7d4caaba47db64b281d483d55",
-                    "afterSha256": "1973def8a195617bc5c89cba6827e9c10233ea52391c2e80815b4583c0d3b63a"
+                    "beforeSha256": "59d3a93974c91d24b95bebe3e6d97a5fc61dc75658d6d6bf5e9943295528b029",
+                    "afterSha256": "8e2e2a90bb2b4475ca8557cf0925cf921cfc9b2d00c8fc63cf17f7da196bbc42"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -324477,8 +324705,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1973def8a195617bc5c89cba6827e9c10233ea52391c2e80815b4583c0d3b63a",
-                    "afterSha256": "bc121675b42c669f95b84d2a12e8ca8fab4e591130ecc4f3f6682868bea2fede"
+                    "beforeSha256": "8e2e2a90bb2b4475ca8557cf0925cf921cfc9b2d00c8fc63cf17f7da196bbc42",
+                    "afterSha256": "96d11dfd2f2b478dcf83ce85e92aad6b5dbe419228a36ff61ad76df14a3b9c7d"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/log1p_f32.tmpl",
@@ -324510,8 +324738,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "bc121675b42c669f95b84d2a12e8ca8fab4e591130ecc4f3f6682868bea2fede",
-                    "afterSha256": "f84b1830e7fe76e2607d2a4bcbb314e68a13beaf2c864657b282f1f2fd65982c"
+                    "beforeSha256": "96d11dfd2f2b478dcf83ce85e92aad6b5dbe419228a36ff61ad76df14a3b9c7d",
+                    "afterSha256": "885634c79638df1e6cacac2fa08c8a30c804d42d3940793fd90b1e14e370d09f"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp",
@@ -324544,13 +324772,45 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "f84b1830e7fe76e2607d2a4bcbb314e68a13beaf2c864657b282f1f2fd65982c",
-                    "afterSha256": "c074839f1879d482b8c9609ffdbcf1b98f1b7b65499529aaed436d871dcde61b"
+                    "beforeSha256": "885634c79638df1e6cacac2fa08c8a30c804d42d3940793fd90b1e14e370d09f",
+                    "afterSha256": "42752623e74edd1679e21476413b5c0395c450369fc9d977760b271e73d748a8"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl",
                     "beforeSha256": "fbde1527a83599be438c096499c7e68847abff476a538799314d5f8a21f20159",
                     "afterSha256": "b8b600afe86a552da453bd8153551d656f6368d9a2f33376dc7b7b878b98dfe4"
+                  }
+                ]
+              },
+              {
+                "file": "ggml-webgpu-shared-expert-tail.patch",
+                "target": "llama-webgpu",
+                "reason": "Combine the scalar shared-expert gate and residual sum in single-token decoding.",
+                "mode": "apply",
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp",
+                    "beforeSha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a",
+                    "afterSha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "42752623e74edd1679e21476413b5c0395c450369fc9d977760b271e73d748a8",
+                    "afterSha256": "2fae9d3595253fa9d569879d8662f0854b18ccb95e5365aa3ffae5cc6bd6f16b"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp",
+                    "afterSha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
+                    "beforeSha256": "0bf559c06ab6c6365faa7b2f52c68fdb5f248aa0fc9da38ccc54c5f7bc31578b",
+                    "afterSha256": "8cc2a6cc39b52c52ab8450183747cc3b69802cc4540e4056d18bc7aa9087dee5"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl",
+                    "afterSha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                   }
                 ]
               },
@@ -324867,8 +325127,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "0bf559c06ab6c6365faa7b2f52c68fdb5f248aa0fc9da38ccc54c5f7bc31578b",
-                    "afterSha256": "3d109a9241a582a9f9a77d190a4c00b84a031077b4a02917fd8b10cf2316bc04"
+                    "beforeSha256": "8cc2a6cc39b52c52ab8450183747cc3b69802cc4540e4056d18bc7aa9087dee5",
+                    "afterSha256": "460424512e6c15d0c01e9dbfb354a5e49cc8488baa90d010af8af6e2d8bbccde"
                   }
                 ]
               },
@@ -324881,8 +325141,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "3d109a9241a582a9f9a77d190a4c00b84a031077b4a02917fd8b10cf2316bc04",
-                    "afterSha256": "40b9c1061262f73b12ecdbac563b20f6851a404957df068ea1545045f13a401b"
+                    "beforeSha256": "460424512e6c15d0c01e9dbfb354a5e49cc8488baa90d010af8af6e2d8bbccde",
+                    "afterSha256": "35aabce07a9480bba11242f486b89381c9f75f308f4003cc4a54871e1398ecb7"
                   }
                 ]
               },
@@ -325037,8 +325297,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "40b9c1061262f73b12ecdbac563b20f6851a404957df068ea1545045f13a401b",
-                    "afterSha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                    "beforeSha256": "35aabce07a9480bba11242f486b89381c9f75f308f4003cc4a54871e1398ecb7",
+                    "afterSha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
                   }
                 ]
               },
@@ -325277,6 +325537,12 @@
                 "moe_expert_sum.wgsl": {
                   "bytes": 2747,
                   "sha256": "b73d3a6e881c1be608c57d5c6186ffc94973f30337d1aea815fba28eae7b8b75"
+                }
+              },
+              "ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "shared_expert_tail.wgsl": {
+                  "bytes": 845,
+                  "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                 }
               },
               "ggml-webgpu-scale-unary-shaders.hpp": {
@@ -335082,8 +335348,8 @@
                 "sha256": "adb5c8ad5e5728c55331bd01cac0a0dbeab6982dbda3997bb30a335e165322d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp": {
-                "bytes": 15702,
-                "sha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a"
+                "bytes": 16331,
+                "sha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fwht-sign.hpp": {
                 "bytes": 8304,
@@ -335214,8 +335480,8 @@
                 "sha256": "ae10484d49671a646386765ce5384c62350dac40f9d4eafaf30401394eb11c16"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp": {
-                "bytes": 16372,
-                "sha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                "bytes": 16669,
+                "sha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-quant-half-pairs-shaders.hpp": {
                 "bytes": 140863,
@@ -335270,8 +335536,16 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 378906,
-                "sha256": "c074839f1879d482b8c9609ffdbcf1b98f1b7b65499529aaed436d871dcde61b"
+                "bytes": 380201,
+                "sha256": "2fae9d3595253fa9d569879d8662f0854b18ccb95e5365aa3ffae5cc6bd6f16b"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "bytes": 953,
+                "sha256": "7ce58f46abbac21289a0fbc1a2d7759d3f070e1bbd6ef01950be3cbd6eb657d7"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp": {
+                "bytes": 7028,
+                "sha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -335318,8 +335592,8 @@
                 "sha256": "77e6b32f98cf6d8f646ca31b4aeca3187f70c0c169021ce4fe602421a4000c71"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 534669,
-                "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                "bytes": 535086,
+                "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
               },
               "ggml/src/ggml-webgpu/pre_wgsl.hpp": {
                 "bytes": 26460,
@@ -335740,6 +336014,10 @@
               "ggml/src/ggml-webgpu/wgsl-shaders/set_tensor_n.wgsl": {
                 "bytes": 1321,
                 "sha256": "3800dd6c30ea2810b86f3bd4d7c17dd2c828ee727bce817758516b4d1180c0bf"
+              },
+              "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl": {
+                "bytes": 845,
+                "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
               },
               "ggml/src/ggml-webgpu/wgsl-shaders/short_conv_concat_state.wgsl": {
                 "bytes": 1863,
@@ -346006,8 +346284,8 @@
                 "sha256": "c3b80bca929ff1a6f7176d8c4433505dd8d0b1e3db0925bc0de2057178cd6a2a"
               },
               "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 534669,
-                "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                "bytes": 535086,
+                "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
                 "bytes": 3738,
@@ -346731,12 +347009,12 @@
               },
               "ggml-webgpu": {
                 "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                  "bytes": 534669,
-                  "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                  "bytes": 535086,
+                  "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
                 },
                 "build/llama/ggml/src/ggml-webgpu/generated/ggml-wgsl-shaders.hpp": {
-                  "bytes": 2838910,
-                  "sha256": "1337a514f03eeb46528c7268613f18fc298eefc82d91156b8d5b288db10b9850"
+                  "bytes": 2839809,
+                  "sha256": "86af1179266690c77b078a6774075ec819fd6db1caa950b436d3423f9f3996e7"
                 },
                 "prepared/ggml/include/ggml-webgpu.h": {
                   "bytes": 328,
@@ -348509,7 +348787,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796438852,
+          "builtAtUnix": 1796440092,
           "buildCache": {
             "identity": "b781b310f79ce6150d82482033e43b2a",
             "compilerWrapper": "ccache"
@@ -348556,7 +348834,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "test",
-          "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+          "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -348604,7 +348882,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+            "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -348731,8 +349009,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 377031,
-                "sha256": "76b8f279d4ea5455a0c42ac2a20703fd207a570c9bcc47026bd68eec7e528308"
+                "bytes": 378363,
+                "sha256": "a058a250b958fe3238e98bf7857b1b7697120c8fe7f1d3a8d0ca589f740fcf64"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -349771,8 +350049,8 @@
                 "sha256": "2403354b5b5423ec009ee4ddc7e3f677575833985795828819e8dfc49ff2154e"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-direct-short-batch.patch": {
-                "bytes": 13795,
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805"
+                "bytes": 14096,
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-radix-topk.patch": {
                 "bytes": 21591,
@@ -349870,6 +350148,10 @@
                 "bytes": 12171,
                 "sha256": "5f13d6c6dab34f62817c6815aff79b714549ce610f0ceb0ee21f55a2dc769ab2"
               },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-shared-expert-tail.patch": {
+                "bytes": 14076,
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53"
+              },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-short-conv-activation-prefix.patch": {
                 "bytes": 1332,
                 "sha256": "a3c85ac30da1140496aff03df9ea2aad623f4a397de1d031632121f4775444d1"
@@ -349963,8 +350245,8 @@
                 "sha256": "ba4de30b8b5d9c1179744acec6bed6529a3a3714110f8db56eca162ba4ae3c30"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-grouped-heads.patch": {
-                "bytes": 24119,
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2"
+                "bytes": 24716,
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-head-pair.patch": {
                 "bytes": 23178,
@@ -375288,12 +375570,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share pooled F16 keys across up to eight queries while preserving the single-token subgroup dot product.",
                 "mode": "apply",
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805",
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
                     "beforeSha256": "10010c235fbe80e7e958edb8aebde35826047c437c5303b21426f2fd0503a0e2",
-                    "afterSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07"
+                    "afterSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -375920,8 +376202,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
-                    "beforeSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07",
-                    "afterSha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                    "beforeSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba",
+                    "afterSha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -376045,12 +376327,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share F16 keys and values across query heads in sparse single-token vector attention.",
                 "mode": "apply",
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2",
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
                     "beforeSha256": "8341243ea1fb4d54d299f4d5cbd500fe321d4c0054856e474c2157abe0ac9d59",
-                    "afterSha256": "9cf9891e25fef49c2fb0e7422691544127543a89098661ce3653042457608128"
+                    "afterSha256": "0014d48faa97d24e2a82b04aa8b1a47449f67a483c5344ef968fddcaee8351cc"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl",
@@ -376078,8 +376360,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "9cf9891e25fef49c2fb0e7422691544127543a89098661ce3653042457608128",
-                    "afterSha256": "df8132809feecaa105bcec7ece903a3a6e548df7559ed5d96e41440a59c2e559"
+                    "beforeSha256": "0014d48faa97d24e2a82b04aa8b1a47449f67a483c5344ef968fddcaee8351cc",
+                    "afterSha256": "3ee5dcbc78ff3a853af2455cc65741475b0b244411991f1290e374d8537bb32a"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl",
@@ -376097,8 +376379,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "df8132809feecaa105bcec7ece903a3a6e548df7559ed5d96e41440a59c2e559",
-                    "afterSha256": "828f801369d1858d73c11378c4285acfcde6bd8bef0e105594f3ac2e6ca9217c"
+                    "beforeSha256": "3ee5dcbc78ff3a853af2455cc65741475b0b244411991f1290e374d8537bb32a",
+                    "afterSha256": "927bcc6f25521fe6540fba44d1c06adf466c3e129ba5fbd52df80cd7403bf71c"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl",
@@ -376126,8 +376408,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "828f801369d1858d73c11378c4285acfcde6bd8bef0e105594f3ac2e6ca9217c",
-                    "afterSha256": "1edfbab30130e92c7592c9717615bea368c1bed7d4caaba47db64b281d483d55"
+                    "beforeSha256": "927bcc6f25521fe6540fba44d1c06adf466c3e129ba5fbd52df80cd7403bf71c",
+                    "afterSha256": "59d3a93974c91d24b95bebe3e6d97a5fc61dc75658d6d6bf5e9943295528b029"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -376160,8 +376442,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1edfbab30130e92c7592c9717615bea368c1bed7d4caaba47db64b281d483d55",
-                    "afterSha256": "1973def8a195617bc5c89cba6827e9c10233ea52391c2e80815b4583c0d3b63a"
+                    "beforeSha256": "59d3a93974c91d24b95bebe3e6d97a5fc61dc75658d6d6bf5e9943295528b029",
+                    "afterSha256": "8e2e2a90bb2b4475ca8557cf0925cf921cfc9b2d00c8fc63cf17f7da196bbc42"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -376203,8 +376485,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1973def8a195617bc5c89cba6827e9c10233ea52391c2e80815b4583c0d3b63a",
-                    "afterSha256": "bc121675b42c669f95b84d2a12e8ca8fab4e591130ecc4f3f6682868bea2fede"
+                    "beforeSha256": "8e2e2a90bb2b4475ca8557cf0925cf921cfc9b2d00c8fc63cf17f7da196bbc42",
+                    "afterSha256": "96d11dfd2f2b478dcf83ce85e92aad6b5dbe419228a36ff61ad76df14a3b9c7d"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/log1p_f32.tmpl",
@@ -376236,8 +376518,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "bc121675b42c669f95b84d2a12e8ca8fab4e591130ecc4f3f6682868bea2fede",
-                    "afterSha256": "f84b1830e7fe76e2607d2a4bcbb314e68a13beaf2c864657b282f1f2fd65982c"
+                    "beforeSha256": "96d11dfd2f2b478dcf83ce85e92aad6b5dbe419228a36ff61ad76df14a3b9c7d",
+                    "afterSha256": "885634c79638df1e6cacac2fa08c8a30c804d42d3940793fd90b1e14e370d09f"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp",
@@ -376270,13 +376552,45 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "f84b1830e7fe76e2607d2a4bcbb314e68a13beaf2c864657b282f1f2fd65982c",
-                    "afterSha256": "c074839f1879d482b8c9609ffdbcf1b98f1b7b65499529aaed436d871dcde61b"
+                    "beforeSha256": "885634c79638df1e6cacac2fa08c8a30c804d42d3940793fd90b1e14e370d09f",
+                    "afterSha256": "42752623e74edd1679e21476413b5c0395c450369fc9d977760b271e73d748a8"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl",
                     "beforeSha256": "fbde1527a83599be438c096499c7e68847abff476a538799314d5f8a21f20159",
                     "afterSha256": "b8b600afe86a552da453bd8153551d656f6368d9a2f33376dc7b7b878b98dfe4"
+                  }
+                ]
+              },
+              {
+                "file": "ggml-webgpu-shared-expert-tail.patch",
+                "target": "llama-webgpu",
+                "reason": "Combine the scalar shared-expert gate and residual sum in single-token decoding.",
+                "mode": "apply",
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp",
+                    "beforeSha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a",
+                    "afterSha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "42752623e74edd1679e21476413b5c0395c450369fc9d977760b271e73d748a8",
+                    "afterSha256": "2fae9d3595253fa9d569879d8662f0854b18ccb95e5365aa3ffae5cc6bd6f16b"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp",
+                    "afterSha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
+                    "beforeSha256": "0bf559c06ab6c6365faa7b2f52c68fdb5f248aa0fc9da38ccc54c5f7bc31578b",
+                    "afterSha256": "8cc2a6cc39b52c52ab8450183747cc3b69802cc4540e4056d18bc7aa9087dee5"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl",
+                    "afterSha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                   }
                 ]
               },
@@ -376593,8 +376907,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "0bf559c06ab6c6365faa7b2f52c68fdb5f248aa0fc9da38ccc54c5f7bc31578b",
-                    "afterSha256": "3d109a9241a582a9f9a77d190a4c00b84a031077b4a02917fd8b10cf2316bc04"
+                    "beforeSha256": "8cc2a6cc39b52c52ab8450183747cc3b69802cc4540e4056d18bc7aa9087dee5",
+                    "afterSha256": "460424512e6c15d0c01e9dbfb354a5e49cc8488baa90d010af8af6e2d8bbccde"
                   }
                 ]
               },
@@ -376607,8 +376921,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "3d109a9241a582a9f9a77d190a4c00b84a031077b4a02917fd8b10cf2316bc04",
-                    "afterSha256": "40b9c1061262f73b12ecdbac563b20f6851a404957df068ea1545045f13a401b"
+                    "beforeSha256": "460424512e6c15d0c01e9dbfb354a5e49cc8488baa90d010af8af6e2d8bbccde",
+                    "afterSha256": "35aabce07a9480bba11242f486b89381c9f75f308f4003cc4a54871e1398ecb7"
                   }
                 ]
               },
@@ -376763,8 +377077,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "40b9c1061262f73b12ecdbac563b20f6851a404957df068ea1545045f13a401b",
-                    "afterSha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                    "beforeSha256": "35aabce07a9480bba11242f486b89381c9f75f308f4003cc4a54871e1398ecb7",
+                    "afterSha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
                   }
                 ]
               },
@@ -377003,6 +377317,12 @@
                 "moe_expert_sum.wgsl": {
                   "bytes": 2747,
                   "sha256": "b73d3a6e881c1be608c57d5c6186ffc94973f30337d1aea815fba28eae7b8b75"
+                }
+              },
+              "ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "shared_expert_tail.wgsl": {
+                  "bytes": 845,
+                  "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                 }
               },
               "ggml-webgpu-scale-unary-shaders.hpp": {
@@ -386808,8 +387128,8 @@
                 "sha256": "adb5c8ad5e5728c55331bd01cac0a0dbeab6982dbda3997bb30a335e165322d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp": {
-                "bytes": 15702,
-                "sha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a"
+                "bytes": 16331,
+                "sha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fwht-sign.hpp": {
                 "bytes": 8304,
@@ -386940,8 +387260,8 @@
                 "sha256": "ae10484d49671a646386765ce5384c62350dac40f9d4eafaf30401394eb11c16"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp": {
-                "bytes": 16372,
-                "sha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                "bytes": 16669,
+                "sha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-quant-half-pairs-shaders.hpp": {
                 "bytes": 140863,
@@ -386996,8 +387316,16 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 378906,
-                "sha256": "c074839f1879d482b8c9609ffdbcf1b98f1b7b65499529aaed436d871dcde61b"
+                "bytes": 380201,
+                "sha256": "2fae9d3595253fa9d569879d8662f0854b18ccb95e5365aa3ffae5cc6bd6f16b"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "bytes": 953,
+                "sha256": "7ce58f46abbac21289a0fbc1a2d7759d3f070e1bbd6ef01950be3cbd6eb657d7"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp": {
+                "bytes": 7028,
+                "sha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -387044,8 +387372,8 @@
                 "sha256": "77e6b32f98cf6d8f646ca31b4aeca3187f70c0c169021ce4fe602421a4000c71"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 534669,
-                "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                "bytes": 535086,
+                "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
               },
               "ggml/src/ggml-webgpu/pre_wgsl.hpp": {
                 "bytes": 26460,
@@ -387466,6 +387794,10 @@
               "ggml/src/ggml-webgpu/wgsl-shaders/set_tensor_n.wgsl": {
                 "bytes": 1321,
                 "sha256": "3800dd6c30ea2810b86f3bd4d7c17dd2c828ee727bce817758516b4d1180c0bf"
+              },
+              "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl": {
+                "bytes": 845,
+                "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
               },
               "ggml/src/ggml-webgpu/wgsl-shaders/short_conv_concat_state.wgsl": {
                 "bytes": 1863,
@@ -397732,8 +398064,8 @@
                 "sha256": "c3b80bca929ff1a6f7176d8c4433505dd8d0b1e3db0925bc0de2057178cd6a2a"
               },
               "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 534669,
-                "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                "bytes": 535086,
+                "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
                 "bytes": 3690,
@@ -398457,12 +398789,12 @@
               },
               "ggml-webgpu": {
                 "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                  "bytes": 534669,
-                  "sha256": "dd20697f5f420c3c30b8ee83813537ab7d366f5f3aa124520280a98246a305ce"
+                  "bytes": 535086,
+                  "sha256": "aa0bcb1cf119f358d6cdb0b2c5e6ebfd8e4f509be70ae20099b26e0e0f870ea8"
                 },
                 "build/llama/ggml/src/ggml-webgpu/generated/ggml-wgsl-shaders.hpp": {
-                  "bytes": 2838910,
-                  "sha256": "1337a514f03eeb46528c7268613f18fc298eefc82d91156b8d5b288db10b9850"
+                  "bytes": 2839809,
+                  "sha256": "86af1179266690c77b078a6774075ec819fd6db1caa950b436d3423f9f3996e7"
                 },
                 "prepared/ggml/include/ggml-webgpu.h": {
                   "bytes": 328,
@@ -400235,7 +400567,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796438914,
+          "builtAtUnix": 1796440075,
           "buildCache": {
             "identity": "6f38c21111fdd8a7b625fb6830876319",
             "compilerWrapper": "ccache"
@@ -400262,7 +400594,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi-gpu-profile",
           "variant": "browser",
-          "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+          "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -400311,7 +400643,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+            "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -400438,8 +400770,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 377031,
-                "sha256": "76b8f279d4ea5455a0c42ac2a20703fd207a570c9bcc47026bd68eec7e528308"
+                "bytes": 378363,
+                "sha256": "a058a250b958fe3238e98bf7857b1b7697120c8fe7f1d3a8d0ca589f740fcf64"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -401478,8 +401810,8 @@
                 "sha256": "2403354b5b5423ec009ee4ddc7e3f677575833985795828819e8dfc49ff2154e"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-direct-short-batch.patch": {
-                "bytes": 13795,
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805"
+                "bytes": 14096,
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-radix-topk.patch": {
                 "bytes": 21591,
@@ -401577,6 +401909,10 @@
                 "bytes": 12171,
                 "sha256": "5f13d6c6dab34f62817c6815aff79b714549ce610f0ceb0ee21f55a2dc769ab2"
               },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-shared-expert-tail.patch": {
+                "bytes": 14076,
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53"
+              },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-short-conv-activation-prefix.patch": {
                 "bytes": 1332,
                 "sha256": "a3c85ac30da1140496aff03df9ea2aad623f4a397de1d031632121f4775444d1"
@@ -401670,8 +402006,8 @@
                 "sha256": "ba4de30b8b5d9c1179744acec6bed6529a3a3714110f8db56eca162ba4ae3c30"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-grouped-heads.patch": {
-                "bytes": 24119,
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2"
+                "bytes": 24716,
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-head-pair.patch": {
                 "bytes": 23178,
@@ -427014,12 +427350,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share pooled F16 keys across up to eight queries while preserving the single-token subgroup dot product.",
                 "mode": "apply",
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805",
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
                     "beforeSha256": "10010c235fbe80e7e958edb8aebde35826047c437c5303b21426f2fd0503a0e2",
-                    "afterSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07"
+                    "afterSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -427664,8 +428000,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
-                    "beforeSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07",
-                    "afterSha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                    "beforeSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba",
+                    "afterSha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -427789,12 +428125,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share F16 keys and values across query heads in sparse single-token vector attention.",
                 "mode": "apply",
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2",
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
                     "beforeSha256": "9901a148d5d3824a89d4df4f205db6fc2ed9e78b2a17da5900f4d411777d821c",
-                    "afterSha256": "e757a6af284ac00ecdbb4466942d097a830e24d1d0c7d0671343a9447fc35ed4"
+                    "afterSha256": "8e93a1537131305764a2c2567b2a846f8119fb1e59eb7c5abe185c120ec124c2"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl",
@@ -427822,8 +428158,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "e757a6af284ac00ecdbb4466942d097a830e24d1d0c7d0671343a9447fc35ed4",
-                    "afterSha256": "019d08dcdbbb2b108f210884e7efd16add0f2f3f7a623949e7f654aa04b784e9"
+                    "beforeSha256": "8e93a1537131305764a2c2567b2a846f8119fb1e59eb7c5abe185c120ec124c2",
+                    "afterSha256": "a1606ca97b5bfdee6b7f571a8b2dab5257edfb0e4dd0e9433df40410f472509c"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl",
@@ -427841,8 +428177,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "019d08dcdbbb2b108f210884e7efd16add0f2f3f7a623949e7f654aa04b784e9",
-                    "afterSha256": "1166cccbffec14991b871f0f9f26c1614c2ceac79eda1e33ff3f22455d045ce4"
+                    "beforeSha256": "a1606ca97b5bfdee6b7f571a8b2dab5257edfb0e4dd0e9433df40410f472509c",
+                    "afterSha256": "d5ba223ccbe5fb59957217ea3a08da6fd4e227beb374b4f5e9f93b182e70f038"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl",
@@ -427870,8 +428206,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1166cccbffec14991b871f0f9f26c1614c2ceac79eda1e33ff3f22455d045ce4",
-                    "afterSha256": "af00c243d480caa0efc6ceb2f5be8de0dbc5df574ccd73830badbbb3e3c51490"
+                    "beforeSha256": "d5ba223ccbe5fb59957217ea3a08da6fd4e227beb374b4f5e9f93b182e70f038",
+                    "afterSha256": "be3625790f14a42dbbd847436b41fec4e61d20ecd91389302d210eea18526807"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -427904,8 +428240,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "af00c243d480caa0efc6ceb2f5be8de0dbc5df574ccd73830badbbb3e3c51490",
-                    "afterSha256": "6d172cbcb57ff90d078064391ddee2b40748733500041b693d8fa4cde121e38e"
+                    "beforeSha256": "be3625790f14a42dbbd847436b41fec4e61d20ecd91389302d210eea18526807",
+                    "afterSha256": "bce847f457090746067f62b36256e0ad83f8798a6e54c47e90f3d22b2b28bde3"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -427947,8 +428283,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "6d172cbcb57ff90d078064391ddee2b40748733500041b693d8fa4cde121e38e",
-                    "afterSha256": "7414d424aab2d4a2e23d3a6fdd7693145d5c76c08286592674a7a79bee213f52"
+                    "beforeSha256": "bce847f457090746067f62b36256e0ad83f8798a6e54c47e90f3d22b2b28bde3",
+                    "afterSha256": "91b35d4728a3e1eff0c20f263782a3b3266ce229b61418aa0ba22c1d1c87a88c"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/log1p_f32.tmpl",
@@ -427980,8 +428316,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "7414d424aab2d4a2e23d3a6fdd7693145d5c76c08286592674a7a79bee213f52",
-                    "afterSha256": "1468785e5f0579fc059b0c6481c10966aab7321c6cb83f9471e8acb8cf89d912"
+                    "beforeSha256": "91b35d4728a3e1eff0c20f263782a3b3266ce229b61418aa0ba22c1d1c87a88c",
+                    "afterSha256": "982dd35912332e5f45f985cba296d4c518b6499dbd3297623091639828f33387"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp",
@@ -428014,13 +428350,45 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1468785e5f0579fc059b0c6481c10966aab7321c6cb83f9471e8acb8cf89d912",
-                    "afterSha256": "2654abb546499d1bfd37356f75709d0f1c803fb9087a44ac852013988c27c8b5"
+                    "beforeSha256": "982dd35912332e5f45f985cba296d4c518b6499dbd3297623091639828f33387",
+                    "afterSha256": "499074b9feaaf100761a9a0ff661d8987ae109f85fc395c274b8d975699a55bc"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl",
                     "beforeSha256": "fbde1527a83599be438c096499c7e68847abff476a538799314d5f8a21f20159",
                     "afterSha256": "b8b600afe86a552da453bd8153551d656f6368d9a2f33376dc7b7b878b98dfe4"
+                  }
+                ]
+              },
+              {
+                "file": "ggml-webgpu-shared-expert-tail.patch",
+                "target": "llama-webgpu",
+                "reason": "Combine the scalar shared-expert gate and residual sum in single-token decoding.",
+                "mode": "apply",
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp",
+                    "beforeSha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a",
+                    "afterSha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "499074b9feaaf100761a9a0ff661d8987ae109f85fc395c274b8d975699a55bc",
+                    "afterSha256": "b6583fb3e772c675b875fffece4aae73e37fd4c9807a0c8a27f3efcb60b9ffde"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp",
+                    "afterSha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
+                    "beforeSha256": "b956a4eca352cb416a8336e368b607910bf95196699872c8e7fa0dd5df0a9188",
+                    "afterSha256": "b4e41e9001dcc52f9e7c4e272ae6849cd90134e3b75ee5727a4759fae9e02e30"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl",
+                    "afterSha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                   }
                 ]
               },
@@ -428337,8 +428705,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "b956a4eca352cb416a8336e368b607910bf95196699872c8e7fa0dd5df0a9188",
-                    "afterSha256": "a618972695d890e712260004cd076a88facd2661cc5f30828fe4f7da3e226f55"
+                    "beforeSha256": "b4e41e9001dcc52f9e7c4e272ae6849cd90134e3b75ee5727a4759fae9e02e30",
+                    "afterSha256": "1019cee30f7c048b7ae78e3124775ec3a63f004cb24c4058bd64f1c969e4d114"
                   }
                 ]
               },
@@ -428351,8 +428719,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "a618972695d890e712260004cd076a88facd2661cc5f30828fe4f7da3e226f55",
-                    "afterSha256": "68aa89b3300b26b2c2c3fb1c12c35df713bd0743e60c0ce718c4df85df33b73c"
+                    "beforeSha256": "1019cee30f7c048b7ae78e3124775ec3a63f004cb24c4058bd64f1c969e4d114",
+                    "afterSha256": "4b5811928d879287a79a36300b7671f30c045847d0372d7518fb99319c0c3591"
                   }
                 ]
               },
@@ -428521,8 +428889,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "68aa89b3300b26b2c2c3fb1c12c35df713bd0743e60c0ce718c4df85df33b73c",
-                    "afterSha256": "bf4247ec3f43c96483def9ce32c13c7196de466f7c30d02ac041b45990417a1d"
+                    "beforeSha256": "4b5811928d879287a79a36300b7671f30c045847d0372d7518fb99319c0c3591",
+                    "afterSha256": "5229aa1004478f60923e413071dff1bbf16134947d74f653fabbdff8b838e498"
                   }
                 ]
               },
@@ -428761,6 +429129,12 @@
                 "moe_expert_sum.wgsl": {
                   "bytes": 2747,
                   "sha256": "b73d3a6e881c1be608c57d5c6186ffc94973f30337d1aea815fba28eae7b8b75"
+                }
+              },
+              "ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "shared_expert_tail.wgsl": {
+                  "bytes": 845,
+                  "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                 }
               },
               "ggml-webgpu-scale-unary-shaders.hpp": {
@@ -438566,8 +438940,8 @@
                 "sha256": "adb5c8ad5e5728c55331bd01cac0a0dbeab6982dbda3997bb30a335e165322d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp": {
-                "bytes": 15702,
-                "sha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a"
+                "bytes": 16331,
+                "sha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fwht-sign.hpp": {
                 "bytes": 8304,
@@ -438710,8 +439084,8 @@
                 "sha256": "ae10484d49671a646386765ce5384c62350dac40f9d4eafaf30401394eb11c16"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp": {
-                "bytes": 16372,
-                "sha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                "bytes": 16669,
+                "sha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-quant-half-pairs-shaders.hpp": {
                 "bytes": 140863,
@@ -438766,8 +439140,16 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 381801,
-                "sha256": "2654abb546499d1bfd37356f75709d0f1c803fb9087a44ac852013988c27c8b5"
+                "bytes": 383096,
+                "sha256": "b6583fb3e772c675b875fffece4aae73e37fd4c9807a0c8a27f3efcb60b9ffde"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "bytes": 953,
+                "sha256": "7ce58f46abbac21289a0fbc1a2d7759d3f070e1bbd6ef01950be3cbd6eb657d7"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp": {
+                "bytes": 7028,
+                "sha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -438814,8 +439196,8 @@
                 "sha256": "77e6b32f98cf6d8f646ca31b4aeca3187f70c0c169021ce4fe602421a4000c71"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 550291,
-                "sha256": "bf4247ec3f43c96483def9ce32c13c7196de466f7c30d02ac041b45990417a1d"
+                "bytes": 550708,
+                "sha256": "5229aa1004478f60923e413071dff1bbf16134947d74f653fabbdff8b838e498"
               },
               "ggml/src/ggml-webgpu/pre_wgsl.hpp": {
                 "bytes": 26460,
@@ -439236,6 +439618,10 @@
               "ggml/src/ggml-webgpu/wgsl-shaders/set_tensor_n.wgsl": {
                 "bytes": 1321,
                 "sha256": "3800dd6c30ea2810b86f3bd4d7c17dd2c828ee727bce817758516b4d1180c0bf"
+              },
+              "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl": {
+                "bytes": 845,
+                "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
               },
               "ggml/src/ggml-webgpu/wgsl-shaders/short_conv_concat_state.wgsl": {
                 "bytes": 1863,
@@ -449506,8 +449892,8 @@
                 "sha256": "c3b80bca929ff1a6f7176d8c4433505dd8d0b1e3db0925bc0de2057178cd6a2a"
               },
               "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 550291,
-                "sha256": "bf4247ec3f43c96483def9ce32c13c7196de466f7c30d02ac041b45990417a1d"
+                "bytes": 550708,
+                "sha256": "5229aa1004478f60923e413071dff1bbf16134947d74f653fabbdff8b838e498"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
                 "bytes": 3930,
@@ -450235,12 +450621,12 @@
               },
               "ggml-webgpu": {
                 "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                  "bytes": 550291,
-                  "sha256": "bf4247ec3f43c96483def9ce32c13c7196de466f7c30d02ac041b45990417a1d"
+                  "bytes": 550708,
+                  "sha256": "5229aa1004478f60923e413071dff1bbf16134947d74f653fabbdff8b838e498"
                 },
                 "build/llama/ggml/src/ggml-webgpu/generated/ggml-wgsl-shaders.hpp": {
-                  "bytes": 2838910,
-                  "sha256": "1337a514f03eeb46528c7268613f18fc298eefc82d91156b8d5b288db10b9850"
+                  "bytes": 2839809,
+                  "sha256": "86af1179266690c77b078a6774075ec819fd6db1caa950b436d3423f9f3996e7"
                 },
                 "prepared/ggml/include/ggml-webgpu.h": {
                   "bytes": 328,
@@ -452013,7 +452399,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796438851,
+          "builtAtUnix": 1796440074,
           "buildCache": {
             "identity": "a1e44d762dc26aca22f7e2be77146379",
             "compilerWrapper": "ccache"
@@ -452060,7 +452446,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi-gpu-profile",
           "variant": "test",
-          "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+          "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -452109,7 +452495,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "4be4ecbc0f14d0ba8d10312959fc1aaf645abc89",
+            "sourceCommit": "b5c7b47d41d90ccc84f288016ff7a4fbc7fe0e2b",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 15262,
@@ -452236,8 +452622,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 377031,
-                "sha256": "76b8f279d4ea5455a0c42ac2a20703fd207a570c9bcc47026bd68eec7e528308"
+                "bytes": 378363,
+                "sha256": "a058a250b958fe3238e98bf7857b1b7697120c8fe7f1d3a8d0ca589f740fcf64"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -453276,8 +453662,8 @@
                 "sha256": "2403354b5b5423ec009ee4ddc7e3f677575833985795828819e8dfc49ff2154e"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-direct-short-batch.patch": {
-                "bytes": 13795,
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805"
+                "bytes": 14096,
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qsa-radix-topk.patch": {
                 "bytes": 21591,
@@ -453375,6 +453761,10 @@
                 "bytes": 12171,
                 "sha256": "5f13d6c6dab34f62817c6815aff79b714549ce610f0ceb0ee21f55a2dc769ab2"
               },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-shared-expert-tail.patch": {
+                "bytes": 14076,
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53"
+              },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-short-conv-activation-prefix.patch": {
                 "bytes": 1332,
                 "sha256": "a3c85ac30da1140496aff03df9ea2aad623f4a397de1d031632121f4775444d1"
@@ -453468,8 +453858,8 @@
                 "sha256": "ba4de30b8b5d9c1179744acec6bed6529a3a3714110f8db56eca162ba4ae3c30"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-grouped-heads.patch": {
-                "bytes": 24119,
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2"
+                "bytes": 24716,
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-vector-attention-head-pair.patch": {
                 "bytes": 23178,
@@ -478812,12 +479202,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share pooled F16 keys across up to eight queries while preserving the single-token subgroup dot product.",
                 "mode": "apply",
-                "sha256": "e1718423d97aa24013eb052c7b2af4107289b2bd000cc070ea8c0922c8341805",
+                "sha256": "8f1024e7fc188d8e0b80b06beca5d48987d4a5ae1142863b4cd23f6d91e6a7aa",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
                     "beforeSha256": "10010c235fbe80e7e958edb8aebde35826047c437c5303b21426f2fd0503a0e2",
-                    "afterSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07"
+                    "afterSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -479462,8 +479852,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp",
-                    "beforeSha256": "5e42ba80ae7de4e58b9ed071808c9d204875b8372a829d03b0af1c233d737b07",
-                    "afterSha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                    "beforeSha256": "7e9790902ec69987f5f4f5f5977a455d9304387d927c8c9f2b30d805dc0982ba",
+                    "afterSha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
@@ -479587,12 +479977,12 @@
                 "target": "llama-webgpu",
                 "reason": "Share F16 keys and values across query heads in sparse single-token vector attention.",
                 "mode": "apply",
-                "sha256": "d0a7e82c1f12cb39fe13c165442c18430a8195b1a226d0dbf4e0e170a0f851d2",
+                "sha256": "7e190efef9da47675cfa2562082bba6aaa5547e511419b9bce0bf2e767849b01",
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
                     "beforeSha256": "9901a148d5d3824a89d4df4f205db6fc2ed9e78b2a17da5900f4d411777d821c",
-                    "afterSha256": "e757a6af284ac00ecdbb4466942d097a830e24d1d0c7d0671343a9447fc35ed4"
+                    "afterSha256": "8e93a1537131305764a2c2567b2a846f8119fb1e59eb7c5abe185c120ec124c2"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl",
@@ -479620,8 +480010,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "e757a6af284ac00ecdbb4466942d097a830e24d1d0c7d0671343a9447fc35ed4",
-                    "afterSha256": "019d08dcdbbb2b108f210884e7efd16add0f2f3f7a623949e7f654aa04b784e9"
+                    "beforeSha256": "8e93a1537131305764a2c2567b2a846f8119fb1e59eb7c5abe185c120ec124c2",
+                    "afterSha256": "a1606ca97b5bfdee6b7f571a8b2dab5257edfb0e4dd0e9433df40410f472509c"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl",
@@ -479639,8 +480029,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "019d08dcdbbb2b108f210884e7efd16add0f2f3f7a623949e7f654aa04b784e9",
-                    "afterSha256": "1166cccbffec14991b871f0f9f26c1614c2ceac79eda1e33ff3f22455d045ce4"
+                    "beforeSha256": "a1606ca97b5bfdee6b7f571a8b2dab5257edfb0e4dd0e9433df40410f472509c",
+                    "afterSha256": "d5ba223ccbe5fb59957217ea3a08da6fd4e227beb374b4f5e9f93b182e70f038"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl",
@@ -479668,8 +480058,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1166cccbffec14991b871f0f9f26c1614c2ceac79eda1e33ff3f22455d045ce4",
-                    "afterSha256": "af00c243d480caa0efc6ceb2f5be8de0dbc5df574ccd73830badbbb3e3c51490"
+                    "beforeSha256": "d5ba223ccbe5fb59957217ea3a08da6fd4e227beb374b4f5e9f93b182e70f038",
+                    "afterSha256": "be3625790f14a42dbbd847436b41fec4e61d20ecd91389302d210eea18526807"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -479702,8 +480092,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "af00c243d480caa0efc6ceb2f5be8de0dbc5df574ccd73830badbbb3e3c51490",
-                    "afterSha256": "6d172cbcb57ff90d078064391ddee2b40748733500041b693d8fa4cde121e38e"
+                    "beforeSha256": "be3625790f14a42dbbd847436b41fec4e61d20ecd91389302d210eea18526807",
+                    "afterSha256": "bce847f457090746067f62b36256e0ad83f8798a6e54c47e90f3d22b2b28bde3"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
@@ -479745,8 +480135,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "6d172cbcb57ff90d078064391ddee2b40748733500041b693d8fa4cde121e38e",
-                    "afterSha256": "7414d424aab2d4a2e23d3a6fdd7693145d5c76c08286592674a7a79bee213f52"
+                    "beforeSha256": "bce847f457090746067f62b36256e0ad83f8798a6e54c47e90f3d22b2b28bde3",
+                    "afterSha256": "91b35d4728a3e1eff0c20f263782a3b3266ce229b61418aa0ba22c1d1c87a88c"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/log1p_f32.tmpl",
@@ -479778,8 +480168,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "7414d424aab2d4a2e23d3a6fdd7693145d5c76c08286592674a7a79bee213f52",
-                    "afterSha256": "1468785e5f0579fc059b0c6481c10966aab7321c6cb83f9471e8acb8cf89d912"
+                    "beforeSha256": "91b35d4728a3e1eff0c20f263782a3b3266ce229b61418aa0ba22c1d1c87a88c",
+                    "afterSha256": "982dd35912332e5f45f985cba296d4c518b6499dbd3297623091639828f33387"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp",
@@ -479812,13 +480202,45 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
-                    "beforeSha256": "1468785e5f0579fc059b0c6481c10966aab7321c6cb83f9471e8acb8cf89d912",
-                    "afterSha256": "2654abb546499d1bfd37356f75709d0f1c803fb9087a44ac852013988c27c8b5"
+                    "beforeSha256": "982dd35912332e5f45f985cba296d4c518b6499dbd3297623091639828f33387",
+                    "afterSha256": "499074b9feaaf100761a9a0ff661d8987ae109f85fc395c274b8d975699a55bc"
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl",
                     "beforeSha256": "fbde1527a83599be438c096499c7e68847abff476a538799314d5f8a21f20159",
                     "afterSha256": "b8b600afe86a552da453bd8153551d656f6368d9a2f33376dc7b7b878b98dfe4"
+                  }
+                ]
+              },
+              {
+                "file": "ggml-webgpu-shared-expert-tail.patch",
+                "target": "llama-webgpu",
+                "reason": "Combine the scalar shared-expert gate and residual sum in single-token decoding.",
+                "mode": "apply",
+                "sha256": "98b003117fec4b4c3c4417a3824375a48333db48a4f5c6032d5dfb5527219a53",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp",
+                    "beforeSha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a",
+                    "afterSha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp",
+                    "beforeSha256": "499074b9feaaf100761a9a0ff661d8987ae109f85fc395c274b8d975699a55bc",
+                    "afterSha256": "b6583fb3e772c675b875fffece4aae73e37fd4c9807a0c8a27f3efcb60b9ffde"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp",
+                    "afterSha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
+                    "beforeSha256": "b956a4eca352cb416a8336e368b607910bf95196699872c8e7fa0dd5df0a9188",
+                    "afterSha256": "b4e41e9001dcc52f9e7c4e272ae6849cd90134e3b75ee5727a4759fae9e02e30"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl",
+                    "afterSha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                   }
                 ]
               },
@@ -480135,8 +480557,8 @@
                   },
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "b956a4eca352cb416a8336e368b607910bf95196699872c8e7fa0dd5df0a9188",
-                    "afterSha256": "a618972695d890e712260004cd076a88facd2661cc5f30828fe4f7da3e226f55"
+                    "beforeSha256": "b4e41e9001dcc52f9e7c4e272ae6849cd90134e3b75ee5727a4759fae9e02e30",
+                    "afterSha256": "1019cee30f7c048b7ae78e3124775ec3a63f004cb24c4058bd64f1c969e4d114"
                   }
                 ]
               },
@@ -480149,8 +480571,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "a618972695d890e712260004cd076a88facd2661cc5f30828fe4f7da3e226f55",
-                    "afterSha256": "68aa89b3300b26b2c2c3fb1c12c35df713bd0743e60c0ce718c4df85df33b73c"
+                    "beforeSha256": "1019cee30f7c048b7ae78e3124775ec3a63f004cb24c4058bd64f1c969e4d114",
+                    "afterSha256": "4b5811928d879287a79a36300b7671f30c045847d0372d7518fb99319c0c3591"
                   }
                 ]
               },
@@ -480319,8 +480741,8 @@
                 "files": [
                   {
                     "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
-                    "beforeSha256": "68aa89b3300b26b2c2c3fb1c12c35df713bd0743e60c0ce718c4df85df33b73c",
-                    "afterSha256": "bf4247ec3f43c96483def9ce32c13c7196de466f7c30d02ac041b45990417a1d"
+                    "beforeSha256": "4b5811928d879287a79a36300b7671f30c045847d0372d7518fb99319c0c3591",
+                    "afterSha256": "5229aa1004478f60923e413071dff1bbf16134947d74f653fabbdff8b838e498"
                   }
                 ]
               },
@@ -480559,6 +480981,12 @@
                 "moe_expert_sum.wgsl": {
                   "bytes": 2747,
                   "sha256": "b73d3a6e881c1be608c57d5c6186ffc94973f30337d1aea815fba28eae7b8b75"
+                }
+              },
+              "ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "shared_expert_tail.wgsl": {
+                  "bytes": 845,
+                  "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
                 }
               },
               "ggml-webgpu-scale-unary-shaders.hpp": {
@@ -490364,8 +490792,8 @@
                 "sha256": "adb5c8ad5e5728c55331bd01cac0a0dbeab6982dbda3997bb30a335e165322d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp": {
-                "bytes": 15702,
-                "sha256": "ace1617c4902eafe847c9cf0a49fabda43d1e7e56092f5618f00374b3cf6356a"
+                "bytes": 16331,
+                "sha256": "1e0c3e9d304e57e6919508382a1d14efa4d6d5dd57e9785d12d4e7869659f297"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-fwht-sign.hpp": {
                 "bytes": 8304,
@@ -490508,8 +490936,8 @@
                 "sha256": "ae10484d49671a646386765ce5384c62350dac40f9d4eafaf30401394eb11c16"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-qsa-ranked.hpp": {
-                "bytes": 16372,
-                "sha256": "5733bf0c8918ac9e65e58d75449fd6e582c6593b4764c918b70352db2b86a8f1"
+                "bytes": 16669,
+                "sha256": "fc2a4edadb537d4f3dc846935875e6f72dab11f02d8e9cac065ff434de9a57d4"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-quant-half-pairs-shaders.hpp": {
                 "bytes": 140863,
@@ -490564,8 +490992,16 @@
                 "sha256": "a07e749f5ffcb8fe539f9ad9165cb18a6053a44fc570eae65431dfab7e17eee9"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp": {
-                "bytes": 381801,
-                "sha256": "2654abb546499d1bfd37356f75709d0f1c803fb9087a44ac852013988c27c8b5"
+                "bytes": 383096,
+                "sha256": "b6583fb3e772c675b875fffece4aae73e37fd4c9807a0c8a27f3efcb60b9ffde"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail-shaders.hpp": {
+                "bytes": 953,
+                "sha256": "7ce58f46abbac21289a0fbc1a2d7759d3f070e1bbd6ef01950be3cbd6eb657d7"
+              },
+              "ggml/src/ggml-webgpu/ggml-webgpu-shared-expert-tail.hpp": {
+                "bytes": 7028,
+                "sha256": "33687155255e254c2882fec3011934c11e88e49e3a90869fc4238aa3d33284f3"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-short-conv-dynamic-shaders.hpp": {
                 "bytes": 2031,
@@ -490612,8 +491048,8 @@
                 "sha256": "77e6b32f98cf6d8f646ca31b4aeca3187f70c0c169021ce4fe602421a4000c71"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 550291,
-                "sha256": "bf4247ec3f43c96483def9ce32c13c7196de466f7c30d02ac041b45990417a1d"
+                "bytes": 550708,
+                "sha256": "5229aa1004478f60923e413071dff1bbf16134947d74f653fabbdff8b838e498"
               },
               "ggml/src/ggml-webgpu/pre_wgsl.hpp": {
                 "bytes": 26460,
@@ -491034,6 +491470,10 @@
               "ggml/src/ggml-webgpu/wgsl-shaders/set_tensor_n.wgsl": {
                 "bytes": 1321,
                 "sha256": "3800dd6c30ea2810b86f3bd4d7c17dd2c828ee727bce817758516b4d1180c0bf"
+              },
+              "ggml/src/ggml-webgpu/wgsl-shaders/shared_expert_tail.wgsl": {
+                "bytes": 845,
+                "sha256": "5a64acbcc2fd79c66838e1e7bef934b4153aa62b9cc2f455863644a371b5674f"
               },
               "ggml/src/ggml-webgpu/wgsl-shaders/short_conv_concat_state.wgsl": {
                 "bytes": 1863,
@@ -501304,8 +501744,8 @@
                 "sha256": "c3b80bca929ff1a6f7176d8c4433505dd8d0b1e3db0925bc0de2057178cd6a2a"
               },
               "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 550291,
-                "sha256": "bf4247ec3f43c96483def9ce32c13c7196de466f7c30d02ac041b45990417a1d"
+                "bytes": 550708,
+                "sha256": "5229aa1004478f60923e413071dff1bbf16134947d74f653fabbdff8b838e498"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
                 "bytes": 3882,
@@ -502033,12 +502473,12 @@
               },
               "ggml-webgpu": {
                 "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                  "bytes": 550291,
-                  "sha256": "bf4247ec3f43c96483def9ce32c13c7196de466f7c30d02ac041b45990417a1d"
+                  "bytes": 550708,
+                  "sha256": "5229aa1004478f60923e413071dff1bbf16134947d74f653fabbdff8b838e498"
                 },
                 "build/llama/ggml/src/ggml-webgpu/generated/ggml-wgsl-shaders.hpp": {
-                  "bytes": 2838910,
-                  "sha256": "1337a514f03eeb46528c7268613f18fc298eefc82d91156b8d5b288db10b9850"
+                  "bytes": 2839809,
+                  "sha256": "86af1179266690c77b078a6774075ec819fd6db1caa950b436d3423f9f3996e7"
                 },
                 "prepared/ggml/include/ggml-webgpu.h": {
                   "bytes": 328,
@@ -503811,7 +504251,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796438846,
+          "builtAtUnix": 1796440084,
           "buildCache": {
             "identity": "ef409d2efc7a3c8629263b5ee5e1e221",
             "compilerWrapper": "ccache"
