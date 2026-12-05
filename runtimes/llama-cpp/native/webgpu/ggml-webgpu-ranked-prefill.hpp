@@ -186,7 +186,7 @@ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_
     };
     const std::array<wgpu::BindGroupEntry, 2> index_bindings{at(3, 0), scratch(1)};
     const std::array<wgpu::BindGroupEntry, 2> select_bindings{
-        scratch(0), ggml_webgpu_make_bind_group_entry(1, resources->args, 0, indirect_bytes)};
+        scratch(0), ggml_webgpu_make_bind_group_entry(1, resources->args, 0, args_bytes)};
     const std::array<wgpu::BindGroupEntry, 3> finite_bindings{at(1, 0), at(2, 1), scratch(2)};
     std::array<wgpu::BindGroupEntry, 6> indexed_bindings;
     std::copy(op.entries.begin(), op.entries.end(), indexed_bindings.begin());
@@ -199,7 +199,14 @@ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_
         {stock, p, op.entries, {g.attention_groups(), 1}},
         {resources->indexed, indexed_params, indexed_bindings, {g.attention_groups(), 1}},
     };
-    return ggml_backend_webgpu_build_impl<kernels>(ctx, dispatches, kernels, launch{resources->args});
+    auto encoded = ggml_backend_webgpu_build_impl<kernels>(ctx, dispatches, kernels, launch{resources->args});
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    // The profiled builder closes its compute passes. Capture before another
+    // eligible op on the same encoder can reuse these arguments.
+    ctx->profile_distributions.capture_qsa_prefill(ctx->active_command_encoder, ctx->profile_timestamp_host_buf,
+                                                   resources->args, p[8], p[7]);
+#endif
+    return encoded;
 }
 
 } // namespace webgpu_qsa_prefill

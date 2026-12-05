@@ -1,0 +1,131 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp
+@@ -6,6 +6,8 @@
+ #include <cstdint>
+ #include <cstdio>
+ #include <cstring>
++
++#include "ggml-webgpu-ranked-prefill-layout.hpp"
+ 
+ // These copies use the tail of the timestamp MAP_READ buffer. The graph owns
+ // sample metadata until its last existing timestamp readback.
+@@ -16,7 +18,7 @@
+     static constexpr size_t timestamp_bytes = WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES;
+     static constexpr size_t q4_bytes = (1 + 3 * (experts + (128 * 8 - experts) / 32)) * sizeof(uint32_t);
+ 
+-    enum class kind { q4, qsa };
++    enum class kind { q4, qsa, qsa_prefill };
+ 
+     struct sample {
+         kind type;
+@@ -25,6 +27,7 @@
+         uint32_t extent; // Tokens for Q4_K, KV rows for QSA.
+         uint32_t tile;
+         const ggml_tensor * ids;
++        uint32_t query_tokens = 0;
+     };
+ 
+     struct coverage {
+@@ -36,12 +39,13 @@
+         uint32_t unavailable = 0;
+     };
+ 
+-    std::array<sample, max_q4_samples + 1> samples_{};
++    std::array<sample, max_q4_samples + 2> samples_{};
+     size_t sample_count_ = 0;
+     size_t consumed_ = 0;
+     size_t tail_end_ = timestamp_bytes;
+     coverage q4_{};
+     coverage qsa_{};
++    coverage qsa_prefill_{};
+ 
+     template <typename T>
+     static T read(const uint8_t * data, size_t index) {
+@@ -131,6 +135,23 @@
+         return true;
+     }
+ 
++    static bool report_qsa_prefill(const sample & record, const uint8_t * data) {
++        const auto geometry = webgpu_qsa_prefill::plan(record.query_tokens, record.extent);
++        const uint32_t visible = read<uint32_t>(data, 0);
++        const uint32_t visited = read<uint32_t>(data, 1);
++        const uint32_t unsupported = read<uint32_t>(data, 2);
++        const uint32_t indexed = read<uint32_t>(data, 3);
++        if (!geometry || visible > visited || visited > record.extent * geometry->query_groups ||
++            unsupported > 1 || indexed > 1 ||
++            bool(indexed) != (!unsupported && visited > 0 && visible * 4 <= visited * 3)) {
++            return false;
++        }
++        std::fprintf(stderr,
++            "webgpu_distribution_v1 qsa_prefill_route kv=%u tokens=%u visible=%u visited=%u unsupported=%u indexed=%u\n",
++            record.extent, record.query_tokens, visible, visited, unsupported, indexed);
++        return true;
++    }
++
+     static void report_coverage(const char * name, const coverage & value) {
+         if (value.seen) {
+             std::fprintf(stderr,
+@@ -140,7 +161,8 @@
+     }
+ 
+ public:
+-    static constexpr size_t host_bytes = timestamp_bytes + max_q4_samples * q4_bytes + max_kv * sizeof(uint16_t);
++    static constexpr size_t host_bytes = timestamp_bytes + max_q4_samples * q4_bytes + max_kv * sizeof(uint16_t) +
++                                         webgpu_qsa_prefill::route_stats_bytes;
+ 
+     static bool is_ranked_mask(const ggml_tensor * mask) {
+         if (mask->op == GGML_OP_RESHAPE) {
+@@ -190,6 +212,19 @@
+         }
+     }
+ 
++    void capture_qsa_prefill(const wgpu::CommandEncoder & encoder, const wgpu::Buffer & host,
++                             const wgpu::Buffer & args, uint32_t kv, uint32_t tokens) {
++        ++qsa_prefill_.seen;
++        if (qsa_prefill_.copied) {
++            ++qsa_prefill_.budget;
++        } else if (copy(encoder, host, args, webgpu_qsa_prefill::indirect_bytes, webgpu_qsa_prefill::route_stats_bytes,
++                        {kind::qsa_prefill, 0, 0, kv, 0, nullptr, tokens})) {
++            ++qsa_prefill_.copied;
++        } else {
++            ++qsa_prefill_.unavailable;
++        }
++    }
++
+     size_t mapped_size(size_t used_timestamp_bytes) const {
+         return sample_count_ == consumed_ ? used_timestamp_bytes : tail_end_;
+     }
+@@ -200,8 +235,10 @@
+             const auto * data = static_cast<const uint8_t *>(mapped) + record.offset;
+             if (record.type == kind::q4) {
+                 q4_.valid += report_q4(record, data);
++            } else if (record.type == kind::qsa) {
++                qsa_.valid += report_qsa(record, data);
+             } else {
+-                qsa_.valid += report_qsa(record, data);
++                qsa_prefill_.valid += report_qsa_prefill(record, data);
+             }
+         }
+         tail_end_ = timestamp_bytes;
+@@ -210,5 +247,6 @@
+     void report_coverage() const {
+         report_coverage("q4k", q4_);
+         report_coverage("qsa_t1", qsa_);
++        report_coverage("qsa_prefill_route", qsa_prefill_);
+     }
+ };
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -8860,8 +8860,8 @@
+         webgpu_ranked_prefill_resources out;
+         ggml_webgpu_create_buffer(global.device, out.scratch, scratch_bytes, wgpu::BufferUsage::Storage,
+                                   "ranked prefill attention scratch");
+-        ggml_webgpu_create_buffer(global.device, out.args, indirect_bytes,
+-                                  wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect,
++        ggml_webgpu_create_buffer(global.device, out.args, args_bytes,
++                                  wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect | wgpu::BufferUsage::CopySrc,
+                                   "ranked prefill attention indirect arguments");
+         out.index = ggml_webgpu_create_pipeline(global.device, wgsl_flash_attn_ranked_tile_index, "flash_attn_ranked_tile_index");
+         out.select = ggml_webgpu_create_pipeline(global.device, wgsl_flash_attn_ranked_tile_select, "flash_attn_ranked_tile_select");

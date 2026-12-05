@@ -3038,6 +3038,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-ranked-prefill-profile-selector.patch',
+    target: 'llama-webgpu',
+    reason: 'Write aggregate ranked prefill selection fields only in the GPU-profile selector.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_ranked_tile_select.wgsl'],
+    modes: ['profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
@@ -3117,6 +3124,12 @@ export const modelPatches = {
     target: 'llama-webgpu',
     reason: 'Resolve verified Qwen4 decode prefixes against the live context and sampler.',
     files: ['src/llama-context.cpp', 'src/llama-context.h', 'src/llama-sampler.cpp', 'src/llama-sampler.h'],
+  },
+  webgpuRankedPrefillProfile: {
+    file: 'ggml-webgpu-ranked-prefill-profile.patch',
+    target: 'llama-webgpu',
+    reason: 'Read ranked prefill selection once per graph with an existing GPU profile map.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp', 'ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
   },
   webgpuRankedPrefill: {
     file: 'ggml-webgpu-ranked-prefill.patch',

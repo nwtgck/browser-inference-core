@@ -14,6 +14,12 @@ inline constexpr uint32_t query_heads = 16;
 inline constexpr uint32_t kernels = 5;
 inline constexpr size_t indirect_stride = 3 * sizeof(uint32_t);
 inline constexpr size_t indirect_bytes = 3 * indirect_stride;
+#ifdef GGML_WEBGPU_GPU_PROFILE
+inline constexpr size_t route_stats_bytes = 4 * sizeof(uint32_t);
+inline constexpr size_t args_bytes = indirect_bytes + route_stats_bytes;
+#else
+inline constexpr size_t args_bytes = indirect_bytes;
+#endif
 inline constexpr uint32_t indirect_first = 2;
 
 struct layout {

@@ -83,7 +83,8 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, int64_
             const auto & setup = ctx->ranked_prefill->pipeline;
             const auto args = setup.args.Get();
             const auto scratch = setup.scratch.Get();
-            BICORE_CHECK(args != scratch && args != physical && scratch != physical && args->bytes.size() == 36);
+            BICORE_CHECK(args != scratch && args != physical && scratch != physical &&
+                         args->bytes.size() == webgpu_qsa_prefill::args_bytes);
             BICORE_CHECK(commands.dispatches[1].x == 1 && commands.dispatches[2].argument_offset == 12 &&
                          commands.dispatches[3].argument_offset == 0 && commands.dispatches[4].argument_offset == 24);
             BICORE_CHECK(slots[3].pipeline.Get()->name.ends_with(
@@ -169,6 +170,10 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, int64_
         ctx->active_command_encoder = global.device.CreateCommandEncoder();
 #ifdef GGML_WEBGPU_GPU_PROFILE
         ctx->profile_timestamp_query_count = 0;
+        ctx->profile_distributions = {};
+        ggml_webgpu_create_buffer(global.device, ctx->profile_timestamp_host_buf,
+                                  webgpu_profile_distributions::host_bytes,
+                                  wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, "profile route fixture");
 #else
         ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
 #endif
@@ -207,6 +212,10 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, int64_
                                                        choose_index ? geometry.key_tiles : 0u,          1, 1,
                                                        choose_index ? geometry.attention_groups() : 0u, 1, 1};
                 std::memcpy(args->bytes.data(), dispatch.data(), sizeof(dispatch));
+#ifdef GGML_WEBGPU_GPU_PROFILE
+                const std::array<uint32_t, 4> statistics{choose_index ? 701u : 900u, 1000, 0, uint32_t(choose_index)};
+                std::memcpy(args->bytes.data() + sizeof(dispatch), statistics.data(), sizeof(statistics));
+#endif
             }
         };
         ctx->param_arena.flush(global.queue);
@@ -218,6 +227,19 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, int64_
                                                             {geometry.attention_groups(), 1, 1}, {0, 1, 1},
                                                             {geometry.attention_groups(), 1, 1}, {0, 1, 1}};
         BICORE_CHECK(commands.indirect_grids == expected && commands.submissions == 1 && classifications == 2);
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        const std::array<uint32_t, 4> first_selection{701, 1000, 0, 1};
+        const size_t used_timestamp_bytes = ctx->profile_timestamp_query_count * sizeof(uint64_t);
+        const size_t mapped_bytes = ctx->profile_distributions.mapped_size(used_timestamp_bytes);
+        BICORE_CHECK(commands.copies == 1 &&
+                     mapped_bytes == WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES + sizeof(first_selection));
+        const auto & host_bytes = ctx->profile_timestamp_host_buf.Get()->bytes;
+        BICORE_CHECK(std::memcmp(host_bytes.data() + WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES, first_selection.data(),
+                                 sizeof(first_selection)) == 0);
+        ctx->profile_distributions.consume(host_bytes.data());
+        ctx->profile_distributions.report_coverage();
+        BICORE_CHECK(ctx->profile_distributions.mapped_size(used_timestamp_bytes) == used_timestamp_bytes);
+#endif
         std::cout << "ranked prefill mixed command: " << keys << " SG" << subgroup << '\n';
     }
     BICORE_CHECK(spontaneous_scopes.empty() && waits == wait_count);

@@ -37,6 +37,10 @@ test('concrete normal/profile recipes preserve order and isolate dedicated templ
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-qwen4-attention-gate-fusion.patch')?.target, 'llama-webgpu');
   }
   assert.equal(normal.some(patch => patch.file.endsWith('-profile.patch')), false);
+  const rankedSelectorProfile = 'ggml-webgpu-ranked-prefill-profile-selector.patch';
+  assert.equal(normal.some(patch => patch.file === rankedSelectorProfile), false);
+  assert.ok(profile.findIndex(patch => patch.file === rankedSelectorProfile)
+    > profile.findIndex(patch => patch.file === 'ggml-webgpu-ranked-prefill-template.patch'));
   assert.equal(normal.some(patch => patch.file === 'llama-webgpu-profile-sample-phases.patch'), false);
   assert.ok(profile.findIndex(patch => patch.file === 'llama-webgpu-profile-sample-phases.patch')
     > profile.findIndex(patch => patch.file === 'llama-sampler-grammar-greedy.patch'));
