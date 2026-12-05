@@ -790,7 +790,7 @@ equivalent leaf check.
   existing TOP_K reservation. The sort path remains available when limits or
   optional pipeline compilation require it. Other TOP_K users retain their
   existing output behavior.
-- **Intermediate decode:** one token at 4096–8191 pools can use the cutoff
+- **Intermediate decode:** one token at 2112–8191 pools can use the cutoff
   selector when the adjacent marked fused mask in the active slice is the
   rank's only reader. The cutoff replays
   the original bitonic comparisons only for the stock tile containing a

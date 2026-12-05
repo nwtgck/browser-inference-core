@@ -87,19 +87,24 @@ enum class StockTies {
     reject_args,
     refresh,
     cold_reader,
-    long_decode
+    long_decode,
+    below_short_context,
 };
 
-static void stock_ties(StockTies test) {
+static void stock_ties(StockTies test, uint32_t short_context_width = 0) {
     const bool max_dispatches = test == StockTies::max_dispatches || test == StockTies::max_dispatches_no_room;
     const bool routed =
         test == StockTies::eligible || test == StockTies::special_scores || test == StockTies::max_dispatches;
     const bool legacy_radix = test == StockTies::long_decode;
+    const bool short_context = short_context_width != 0;
+    const bool below = test == StockTies::below_short_context;
+    const uint32_t short_slots = short_context_width == 1024 ? 13 : 15;
     auto ctx = recording_context();
     auto & limits = ctx->global_ctx->capabilities.limits;
     limits.maxBufferSize = limits.maxStorageBufferBindingSize = 20 * 1024 * 1024;
     limits.minStorageBufferOffsetAlignment = limits.minUniformBufferOffsetAlignment = 256;
-    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = max_dispatches ? 128 : 256;
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX =
+        short_context ? short_context_width : (max_dispatches ? 128 : 256);
     limits.maxComputeWorkgroupsPerDimension = 65535;
     limits.maxStorageBuffersPerShaderStage = 6;
     limits.maxUniformBuffersPerShaderStage = 1;
@@ -110,15 +115,19 @@ static void stock_ties(StockTies test) {
     const auto reserved = batch + ggml_webgpu_param_slot_safety_margin(limits);
     ctx->param_arena.init(ctx->global_ctx->device, WEBGPU_PARAMS_BUF_SIZE_BYTES, reserved, 256);
     if (test == StockTies::arena) {
-        ctx->param_arena.next_slot = ctx->param_arena.slot_count - 10;
+        ctx->param_arena.next_slot = ctx->param_arena.slot_count - (short_context ? short_slots - 1 : 10);
     } else if (test == StockTies::max_dispatches) {
         ctx->param_arena.next_slot = batch - 1;
     } else if (test == StockTies::max_dispatches_no_room) {
         ctx->param_arena.next_slot = ctx->param_arena.slot_count - 16;
+    } else if (short_context && routed) {
+        ctx->param_arena.next_slot = ctx->param_arena.slot_count - short_slots;
     }
 #ifdef GGML_WEBGPU_GPU_PROFILE
     if (test == StockTies::profile_budget) {
-        ctx->profile_timestamp_query_count = WEBGPU_MAX_PROFILE_QUERY_COUNT - 24;
+        ctx->profile_timestamp_query_count = WEBGPU_MAX_PROFILE_QUERY_COUNT - (short_context ? 2 * short_slots - 1 : 24);
+    } else if (short_context && routed) {
+        ctx->profile_timestamp_query_count = WEBGPU_MAX_PROFILE_QUERY_COUNT - 2 * short_slots;
     }
 #endif
 
@@ -134,7 +143,10 @@ static void stock_ties(StockTies test) {
     allocation.buft = &type;
     allocation.iface.get_base = ggml_backend_webgpu_buffer_get_base;
 
-    const uint32_t pools = legacy_radix ? 8256 : max_dispatches ? 8128 : 4160;
+    uint32_t pools = legacy_radix ? 8256 : max_dispatches ? 8128 : 4160;
+    if (short_context) {
+        pools = below ? 2048 : 2112;
+    }
     std::unique_ptr<ggml_context, decltype(&ggml_free)> memory(ggml_init({32 * 1024, nullptr, true}), ggml_free);
     auto * scores = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, pools, 1);
     auto * rank = ggml_top_k(memory.get(), scores, 512);
@@ -207,14 +219,19 @@ static void stock_ties(StockTies test) {
     const auto label = first.pipeline.Get()->name;
     if (routed) {
         BICORE_CHECK(label == "qsa_radix_topk_classify");
-        const uint32_t total = max_dispatches ? 16 : 15;
+        const uint32_t total = short_context ? short_slots - 1 : (max_dispatches ? 16 : 15);
         BICORE_CHECK(result->num_kernels == 1 + total && ctx->param_arena.next_slot <= ctx->param_arena.slot_count);
         BICORE_CHECK(slots[9].pipeline.Get()->name == "qsa_radix_topk_scatter_stock_ties");
         BICORE_CHECK(slots[10].pipeline.Get()->name == "argsort_order1");
-        const auto params =
+        auto params =
             max_dispatches
                 ? std::array<uint32_t, 20>{8128, 17, 9, 16, 8, 1, 8, 1, 8, 1, 8, 1, 8, 64, 32, 16, 8, 4, 2, 1}
                 : std::array<uint32_t, 20>{4160, 17, 9, 15, 5, 1, 5, 1, 5, 1, 5, 1, 5, 17, 9, 5, 3, 2, 1, 0};
+        if (short_context) {
+            params = short_context_width == 1024
+                ? std::array<uint32_t, 20>{2112, 17, 9, 12, 3, 1, 3, 1, 3, 1, 3, 1, 3, 3, 2, 1, 0, 0, 0, 0}
+                : std::array<uint32_t, 20>{2112, 17, 9, 14, 3, 1, 3, 1, 3, 1, 3, 1, 3, 9, 5, 3, 2, 1, 0, 0};
+        }
         const auto & args = first.bindings[1];
         BICORE_CHECK(args.size == ggml_webgpu_qsa_ranked_args_bytes);
         const auto args_buffer = args.buffer.Get();
@@ -244,7 +261,10 @@ static void stock_ties(StockTies test) {
         }
     } else {
         BICORE_CHECK(label == (legacy_radix ? "qsa_radix_topk_histogram" : "argsort_order1"));
-        BICORE_CHECK(result->num_kernels == (legacy_radix ? 9 : max_dispatches ? 7 : 6));
+        const auto kernels = short_context
+            ? (short_context_width == 1024 ? 3u : 5u) - uint32_t(below)
+            : (legacy_radix ? 9u : max_dispatches ? 7u : 6u);
+        BICORE_CHECK(result->num_kernels == kernels);
         ctx->param_arena.flush(ctx->global_ctx->queue);
         const auto finished = ctx->active_command_encoder.Finish();
         ctx->global_ctx->queue.Submit(1, &finished);
@@ -264,8 +284,15 @@ static void stock_ties_all() {
           StockTies::long_decode}) {
         stock_ties(test);
     }
+    for (const uint32_t width : {256u, 1024u}) {
+        for (const auto test : {StockTies::eligible, StockTies::special_scores, StockTies::arena,
+                                StockTies::below_short_context}) {
+            stock_ties(test, width);
+        }
+    }
 #ifdef GGML_WEBGPU_GPU_PROFILE
     stock_ties(StockTies::profile_budget);
+    stock_ties(StockTies::profile_budget, 1024);
 #endif
 }
 

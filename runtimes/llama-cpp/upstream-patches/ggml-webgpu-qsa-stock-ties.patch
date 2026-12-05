@@ -248,7 +248,7 @@
      const auto * src = dst->src[0];
      const int64_t pools = src->ne[0];
      const int64_t rows = src->ne[1];
-+    const bool stock_ties = rows == 1 && pools >= 4096 && pools < 8192 &&
++    const bool stock_ties = rows == 1 && pools >= 2112 && pools < 8192 &&
 +        ggml_get_op_params_i32(dst, mask_only_slot) == 1 && !(dst->flags & GGML_TENSOR_FLAG_OUTPUT) &&
 +        private_mask(ctx, graph, index, dst, views);
      // Four radix rounds are worthwhile for long decode or parallel prefill.
