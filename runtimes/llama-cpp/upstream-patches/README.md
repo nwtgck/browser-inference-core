@@ -3997,9 +3997,12 @@ transpose with equivalent precision and dispatch behavior.
 - **Scope** Two dense Q4_K K2048/M512 projections sharing one contiguous F32
   activation at N17, N35 or N128, followed by split SwiGLU. Require default
   precision, a closed subgraph and disjoint binding ranges. Keep separate
-  pipeline keys for the M32 and M64 tiles and the existing K4 specialization.
+  pipeline keys for the three tile geometries and the existing K4
+  specialization.
 - **Contract** Use the ordinary paired F16 staging and ascending-K F32
   accumulation, with two packed weight bindings and one activation panel.
+  At N128, a 32 × 64 tile covers twice as many token columns per weight
+  panel and uses 8 KiB of workgroup storage.
   Guard activation loads on partial N tiles, and revalidate the graph and
   bindings after optional pipeline creation. The source weights and graph
   allocation have the existing layout.
