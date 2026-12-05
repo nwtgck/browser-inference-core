@@ -3,7 +3,7 @@
 namespace {
 
 struct qwen4_registry_lease {
-    const ggml_webgpu_qwen4_window_v3 & api;
+    const ggml_webgpu_qwen4_window_v4 & api;
     std::shared_ptr<ggml_webgpu_qwen4_device_storage> storage;
     ggml_webgpu_qwen4_window * handle = nullptr;
 
@@ -49,7 +49,7 @@ class qwen4_registry_output final : public llama_qwen4_device_t1 {
 class qwen4_registry_device final : public llama_qwen4_window_device {
   public:
     qwen4_registry_device(llama_context & ctx, ggml_backend_t backend, ggml_webgpu_qwen4_exact_result * exact,
-                         const ggml_webgpu_qwen4_window_v3 & api,
+                         const ggml_webgpu_qwen4_window_v4 & api,
                          const ggml_webgpu_qwen4_device_storage_v1 & storage_api,
                          const std::shared_ptr<ggml_webgpu_qwen4_device_storage> & storage,
                          llama_qwen4_window_sealer seal)
@@ -63,6 +63,7 @@ class qwen4_registry_device final : public llama_qwen4_window_device {
     }
 
     ggml_backend_t producer() const noexcept override { return backend; }
+    bool supports_ranked() const noexcept override { return lease->api.supports_ranked(exact); }
     uint64_t device_epoch() const noexcept override {
         return lease->handle ? lease->api.device_epoch(lease->handle) : storage_api.device_epoch(lease->storage.get());
     }
@@ -85,11 +86,20 @@ class qwen4_registry_device final : public llama_qwen4_window_device {
             if (!lease->handle || device_epoch() != issued.stamp.epoch) return result;
             pending_output = std::make_unique<qwen4_registry_output>(lease, issued.stamp.ticket);
 
+            ggml_webgpu_qwen4_window_sampling sampling{};
+            if (issued.preview) {
+                sampling.top_p = issued.preview->top_p;
+                sampling.temperature = issued.preview->temperature;
+                for (size_t i = 0; i < sampling.draws.size(); ++i)
+                    sampling.draws[i] = static_cast<float>(issued.preview->draws[i]);
+            }
+
             const ggml_webgpu_qwen4_window_request queued{
                 issued.stamp.ticket, issued.stamp.generation, issued.stamp.ticket, issued.older, issued.previous,
                 issued.count, plan->eog.data(), static_cast<uint32_t>(plan->eog.size()),
                 plan->attention_undo.data(), plan->attention_undo.size(),
                 +[](void * user, uint64_t revision) { return static_cast<qwen4_registry_device *>(user)->live(revision); }, this,
+                issued.preview ? &sampling : nullptr,
             };
             ggml_webgpu_qwen4_window_receipt observed{};
             attempted = true;
@@ -102,11 +112,18 @@ class qwen4_registry_device final : public llama_qwen4_window_device {
             if (observed.transaction != issued.stamp.ticket || observed.seed_generation != issued.stamp.generation ||
                 observed.device_epoch != issued.stamp.epoch || !live(issued.stamp.ticket)) return result;
             result.stamp = issued.stamp;
-            result.seed = observed.ids[0];
+            result.seed = observed.base_token;
             if (status == ggml_webgpu_qwen4_window_status::ready) {
+                if (observed.evaluated > issued.count) return result;
                 result.offered = true;
                 result.evaluated = observed.evaluated;
                 std::copy_n(observed.ids, result.ids.size(), result.ids.begin());
+                if (issued.preview) {
+                    for (uint32_t i = 0; i <= observed.evaluated; ++i) {
+                        const auto & rank = observed.ranks[i];
+                        result.ranks[i] = {issued.stamp, i, rank.count, rank.entries};
+                    }
+                }
                 certified = result;
             }
         } catch (...) {
@@ -184,8 +201,8 @@ std::unique_ptr<llama_qwen4_window_device> llama_context::make_qwen4_registry_wi
     if (!seal || !exact_output.state || !exact_output.backend || !exact_output.append_storage || !exact_output.append_api) return {};
     auto * device = ggml_backend_get_device(exact_output.backend);
     auto * registry = device ? ggml_backend_dev_backend_reg(device) : nullptr;
-    const auto get = registry ? reinterpret_cast<ggml_webgpu_get_qwen4_window_v3_t>(
-        ggml_backend_reg_get_proc_address(registry, GGML_WEBGPU_QWEN4_WINDOW_V3)) : nullptr;
+    const auto get = registry ? reinterpret_cast<ggml_webgpu_get_qwen4_window_v4_t>(
+        ggml_backend_reg_get_proc_address(registry, GGML_WEBGPU_QWEN4_WINDOW_V4)) : nullptr;
     const auto * api = get ? get() : nullptr;
     if (!api || !api->create || !api->destroy || !api->device_epoch || !api->submit_and_wait || !api->settle ||
         !api->retained_span || !api->read_retained || !api->publish_retained) return {};

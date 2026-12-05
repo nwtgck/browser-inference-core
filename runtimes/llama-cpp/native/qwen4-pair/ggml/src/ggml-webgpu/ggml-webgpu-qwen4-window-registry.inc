@@ -77,6 +77,10 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
     const auto id = state->key(request->transaction, request->prefix_revision);
     const auto & selector = state->exact;
     plan schedule{id, {}, request->count, selector.vocabulary, 0, request->older, request->previous, request->n_eog, {}};
+    if (request->sampling) {
+        schedule.ranking = ranked_plan{request->seed_generation, request->sampling->top_p, request->sampling->temperature,
+                                        request->sampling->draws};
+    }
     if (request->n_eog) std::copy_n(request->eog_tokens, request->n_eog, schedule.eog_tokens.begin());
     std::array<graph_stage, max_steps> graphs{};
     std::array<storage::row_copy, max_steps> outputs{};
@@ -143,7 +147,7 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
     if (submitted == queue_window::submission::pending) {
         try {
             const auto outcome = state->commands.collect(id, is_live, &snapshot);
-            if (outcome.base) result->ids[0] = int32_t(*outcome.base);
+            if (outcome.base) result->base_token = result->ids[0] = int32_t(*outcome.base);
             if (outcome.prefix) {
                 const auto & prefix = *outcome.prefix;
                 state->certified = true;
@@ -151,6 +155,16 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
                 state->captured = outcome.captured;
                 for (unsigned i = 0; i < prefix.completed; ++i) result->ids[i] = int32_t(prefix.inputs[i]);
                 result->ids[prefix.completed] = int32_t(prefix.next);
+                if (outcome.ranks) {
+                    result->ids[prefix.completed] = -1;
+                    for (unsigned i = 0; i <= prefix.completed; ++i) {
+                        const auto & packet = (*outcome.ranks)[i];
+                        auto & row = result->ranks[i];
+                        row.count = packet[2];
+                        for (unsigned j = 0; j < row.count; ++j)
+                            row.entries[j] = {packet[4 + j * 2], packet[5 + j * 2]};
+                    }
+                }
                 result->end = static_cast<ggml_webgpu_qwen4_window_end>(prefix.terminal);
                 return status::ready;
             }
@@ -273,6 +287,10 @@ static bool recorded_current(ggml_backend_t producer, const ggml_cgraph * graph,
 
 static void release_stage(ggml_webgpu_qwen4_recorded_stage * stage) { delete stage; }
 
+static bool supports_ranked(const ggml_webgpu_qwen4_exact_result * selector) {
+    return selector && selector->output.supports_ranked_window();
+}
+
 static bool has_retained(const window & state, uint64_t transaction) {
     return transaction && state.retained == transaction && state.retained_buffer &&
            state.retained_buffer.Get() == state.buffers.logits.Get() && state.buffers.healthy() && state.exact.matches(state.owner);
@@ -300,11 +318,11 @@ static bool read_retained(window * state, uint64_t transaction, float * dst, siz
 
 } // namespace webgpu_qwen4_window_registry
 
-static const ggml_webgpu_qwen4_window_v3 * ggml_webgpu_qwen4_window_api() {
+static const ggml_webgpu_qwen4_window_v4 * ggml_webgpu_qwen4_window_api() {
     using namespace webgpu_qwen4_window_registry;
-    static const ggml_webgpu_qwen4_window_v3 api{
+    static const ggml_webgpu_qwen4_window_v4 api{
         create, destroy, device_epoch, submit_and_wait, settle, retained_span, read_retained,
-        record_stage, recorded_current, release_stage, publish_retained,
+        record_stage, recorded_current, release_stage, publish_retained, supports_ranked,
     };
     return &api;
 }

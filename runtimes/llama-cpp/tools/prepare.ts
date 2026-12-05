@@ -447,11 +447,14 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4CompactSampler }));
       }
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4WindowApi }));
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4RankedWindowApi }));
       if (guardedQwen4) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4SealedScheduler }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4CompactFrozenSplits }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4ContextWindow }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4SealedWindowContext }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4RankedWindowHost }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4RankedWindowContext }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4RecordStage }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4SealedPacket }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4WindowProvider }));

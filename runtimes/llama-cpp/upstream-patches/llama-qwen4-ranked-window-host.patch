@@ -1,0 +1,186 @@
+diff --git a/src/llama-context.h b/src/llama-context.h
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -199,7 +199,9 @@
+     int decode_qwen4_guarded_sampling(const llama_batch & batch, const llama_sampler * sampler, uint64_t & ticket);
+     int decode_qwen4_window(const llama_batch & batch, llama_sampler * sampler, uint32_t max_evaluated,
+                             llama_qwen4_window_result & result,
+-                            llama_qwen4_window_factory create = llama_make_qwen4_window_device);
++                            llama_qwen4_window_factory create = llama_make_qwen4_window_device,
++                            bool ranked = false);
++    llama_token sample_qwen4_window_candidate(uint64_t ticket, llama_sampler * sampler, uint32_t ordinal);
+     int finish_qwen4_window(uint64_t ticket, uint32_t sampled, uint32_t accepted, bool commit);
+     bool has_qwen4_window() const noexcept;
+     uint32_t qwen4_window_capacity(const llama_sampler * sampler) const;
+@@ -453,8 +455,9 @@
+     int stage_qwen4_guarded_follow_on(const llama_sampler * sampler, uint64_t & ticket);
+     void qwen4_pair_rejected();
+     bool restore_qwen4_window() noexcept;
+-    int settle_qwen4_window_base(llama_token proven);
+-    bool qwen4_window_context_admitted(const llama_sampler * sampler) const;
++    int settle_qwen4_window_base(llama_token proven, bool ranked = false);
++    bool qwen4_window_context_admitted() const;
++    bool qwen4_window_current(const llama_qwen4_window_pending & window) const;
+ 
+     llama_cparams cparams;
+ 
+diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -899,6 +899,14 @@
+     return chain->n_nodes;
+ }
+ 
++static llama_token llama_sampler_apply_and_accept(llama_sampler * sampler, llama_token_data_array & row) {
++    llama_sampler_apply(sampler, &row);
++    GGML_ASSERT(row.selected >= 0 && row.selected < static_cast<int32_t>(row.size));
++    const auto token = row.data[row.selected].id;
++    llama_sampler_accept(sampler, token);
++    return token;
++}
++
+ static llama_token llama_sampler_try_raw_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab);
+ static llama_token llama_sampler_try_grammar_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab);
+ 
+@@ -985,13 +993,7 @@
+         /* .sorted     = */ already_sorted,
+     };
+ 
+-    llama_sampler_apply(smpl, &cur_p);
+-
+-    GGML_ASSERT(cur_p.selected >= 0 && cur_p.selected < (int32_t) cur_p.size);
+-
+-    auto token = cur_p.data[cur_p.selected].id;
+-
+-    llama_sampler_accept(smpl, token);
++    const auto token = llama_sampler_apply_and_accept(smpl, cur_p);
+     ctx->record_qwen4_guarded_sample(smpl, idx, token);
+ 
+     return token;
+@@ -1260,6 +1262,11 @@
+     return sctx->get_name();
+ }
+ 
++static double llama_sampler_dist_draw(std::mt19937 & rng) {
++    std::uniform_real_distribution<double> dist(0.0, 1.0);
++    return dist(rng);
++}
++
+ static void llama_sampler_dist_apply(struct llama_sampler * smpl, llama_token_data_array * cur_p) {
+     auto * ctx = (llama_sampler_dist *) smpl->ctx;
+ 
+@@ -1271,11 +1278,9 @@
+ 
+     cur_p->selected = 0;
+ 
+-    std::uniform_real_distribution<double> dist(0.0f, 1.0f);
+-
+     if (cur_p->size == 1) {
+         // keep the RNG state aligned with backend sampling, which draws once per output
+-        (void) dist(ctx->rng);
++        (void) llama_sampler_dist_draw(ctx->rng);
+         cur_p->data[0].p = 1.0f;
+         return;
+     }
+@@ -1300,7 +1305,7 @@
+     // sample from the obtained probabilities and normalize the probs in a single pass
+     // this is ~3x faster on Mac with full gpt-oss vocab than the version below
+     //
+-    const double rnd = dist(ctx->rng);
++    const double rnd = llama_sampler_dist_draw(ctx->rng);
+ 
+           double sum_run = 0.0f;
+     const double sum_tgt = sum_cum*rnd;
+@@ -2916,6 +2921,59 @@
+            (temp->iface == &llama_sampler_temp_i || temp->iface == &llama_sampler_empty_i) &&
+            dist->iface == &llama_sampler_dist_i &&
+            !static_cast<const llama_sampler_dist *>(dist->ctx)->backend_transactional;
++}
++
++static const llama_sampler_dist * llama_sampler_qwen4_stock_dist(
++        const llama_sampler * sampler, float & top_p, float & temperature) {
++    if (!sampler || sampler->iface != &llama_sampler_chain_i) {
++        return nullptr;
++    }
++    const auto & children = static_cast<const llama_sampler_chain *>(sampler->ctx)->samplers;
++    if (children.size() != 4 || !llama_sampler_can_use_qwen4_compact(sampler)) {
++        return nullptr;
++    }
++
++    const auto * top_p_child = children[1].ptr;
++    top_p = 1.0f;
++    if (top_p_child->iface == &llama_sampler_top_p_i) {
++        const auto & config = *static_cast<const llama_sampler_top_p *>(top_p_child->ctx);
++        if (config.min_keep != 1 || !std::isfinite(config.p) || config.p < 0.0f) {
++            return nullptr;
++        }
++        top_p = config.p;
++    }
++
++    const auto * temp_child = children[2].ptr;
++    temperature = temp_child->iface == &llama_sampler_temp_i
++        ? static_cast<const llama_sampler_temp *>(temp_child->ctx)->temp : 1.0f;
++    if (!std::isfinite(temperature) || temperature <= 0.0f) {
++        return nullptr;
++    }
++    return static_cast<const llama_sampler_dist *>(children[3].ptr->ctx);
++}
++
++bool llama_sampler_qwen4_preview(const llama_sampler * sampler, llama_qwen4_sampler_preview & output) {
++    llama_qwen4_sampler_preview preview;
++    const auto * dist = llama_sampler_qwen4_stock_dist(sampler, preview.top_p, preview.temperature);
++    if (!dist) {
++        return false;
++    }
++    auto rng = dist->rng;
++    for (auto & draw : preview.draws) {
++        draw = llama_sampler_dist_draw(rng);
++    }
++    output = preview;
++    return true;
++}
++
++llama_token llama_sampler_qwen4_commit(llama_sampler * sampler, llama_token_data_array & row) {
++    float top_p;
++    float temperature;
++    if (!row.data || !row.size || row.size > GGML_WEBGPU_QWEN4_COMPACT_COUNT || !row.sorted ||
++        !llama_sampler_qwen4_stock_dist(sampler, top_p, temperature)) {
++        return LLAMA_TOKEN_NULL;
++    }
++    return llama_sampler_apply_and_accept(sampler, row);
+ }
+ 
+ static llama_token llama_sampler_try_grammar_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab) {
+diff --git a/src/llama-sampler.h b/src/llama-sampler.h
+--- a/src/llama-sampler.h
++++ b/src/llama-sampler.h
+@@ -2,6 +2,7 @@
+ 
+ #include "llama.h"
+ 
++#include <array>
+ #include <vector>
+ 
+ struct llama_vocab;
+@@ -41,6 +42,21 @@
+ bool llama_sampler_is_qwen4_window_greedy(const llama_sampler * sampler);
+ llama_token llama_sampler_qwen4_window_raw_greedy(const float * logits, uint32_t vocabulary);
+ bool llama_sampler_can_use_qwen4_compact(const llama_sampler * sampler);
++struct llama_qwen4_sampler_preview {
++    float top_p;
++    float temperature;
++    std::array<double, 3> draws;
++};
++
++// The window owns the sampler from preview through settlement. Peeking does
++// not call apply or accept and leaves the sampler unchanged.
++bool llama_sampler_qwen4_preview(const llama_sampler * sampler, llama_qwen4_sampler_preview & output);
++
++// Requires a compact row already authenticated by the Qwen4 output contract.
++// Calls the original chain's apply and accept exactly once. An inadmissible
++// chain or row returns LLAMA_TOKEN_NULL without making a draw.
++llama_token llama_sampler_qwen4_commit(llama_sampler * sampler, llama_token_data_array & row);
++
+ 
+ struct llama_sampler * llama_sampler_init_dry_testing(
+         float   dry_multiplier,

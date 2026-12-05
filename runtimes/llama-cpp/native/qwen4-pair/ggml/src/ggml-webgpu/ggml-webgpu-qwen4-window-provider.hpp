@@ -4,6 +4,7 @@
 #include <guarded-plan.hpp>
 
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
@@ -37,6 +38,14 @@ class queue_window {
 
   public:
     enum class submission { rejected, pending, needs_retirement };
+    using ranker_type = qwen4_exact_greedy::compact_ranker;
+    static_assert(ranks_per_row == ranker_type::count_limit && sizeof(compact_rank_wire) == ranker_type::packet_bytes);
+
+    struct ranked_resources {
+        wgpu::Buffer seed, packets, mailbox;
+        std::array<wgpu::Buffer, max_steps + 1> configs;
+        ranked_wire received;
+    };
 
     struct retention_resources {
         struct scratch {
@@ -145,6 +154,35 @@ class queue_window {
             capture_state = capture_status::ready;
     }
 
+    bool begin_ranked_setup() {
+        if (ranked_attempted)
+            return false;
+        ranked_attempted = true;
+        return true;
+    }
+
+    std::unique_ptr<ranked_resources> make_ranked() const {
+        constexpr auto transfer = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst;
+        auto out = std::make_unique<ranked_resources>();
+        out->seed = allocate(8, transfer | wgpu::BufferUsage::Storage, "qwen4 ranked window proposed seed");
+        out->packets = allocate(max_steps * sizeof(compact_rank_wire), transfer, "qwen4 ranked window packets");
+        out->mailbox = allocate(sizeof(ranked_wire), wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead,
+                                "qwen4 ranked window terminal mailbox");
+        if (!out->seed || !out->packets || !out->mailbox)
+            return {};
+        for (auto & config : out->configs) {
+            config = allocate(32, wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::Uniform,
+                              "qwen4 ranked proposal parameters");
+            if (!config)
+                return {};
+        }
+        return out;
+    }
+
+    void attach_ranked(std::unique_ptr<ranked_resources> prepared) {
+        ranked = std::move(prepared);
+    }
+
     qwen4_gpu_admission::selection_range gate_for(unsigned index) const {
         if (index >= max_steps) return {};
         const auto & step = steps[index];
@@ -157,11 +195,16 @@ class queue_window {
     template <class Snapshot, class Dispatch, class Healthy>
     submission submit(const plan & request, const region & seed, const directory_binding & directory,
                       std::span<const phase_binding> bindings, Snapshot snapshot, Dispatch dispatch, Healthy healthy,
-                      const wgpu::Buffer & isolated) {
+                      const wgpu::Buffer & isolated, ranker_type * ranker, const wgpu::Buffer & base_packet) {
         if (!initialized || pending || !healthy() || !admissible(request) || request.key.queue != queue.Get() ||
             request.key.transaction <= last_transaction || request.vocabulary > vocabulary_capacity ||
             bindings.size() != request.count || seed.bytes != 8 || !valid(seed, wgpu::BufferUsage::CopySrc))
             return submission::rejected;
+        const bool use_rank = request.ranking.has_value();
+        if (use_rank && (!ranker || !ranked || !base_packet || base_packet.GetSize() < sizeof(compact_rank_wire)))
+            return submission::rejected;
+        const region proposal_seed = use_rank ? region{ranked->seed, 0, 8} : seed;
+        const auto & terminal_buffer = use_rank ? ranked->mailbox : mailbox;
         if (request.count && (!directory.pipeline || !valid(directory.keys) || !valid(directory.values) ||
                               directory.keys.buffer.Get() == directory.values.buffer.Get()))
             return submission::rejected;
@@ -179,7 +222,7 @@ class queue_window {
                 params[2] != request.key.model_generation || params[3] != request.key.cache_generation ||
                 params[10] != 1)
                 return submission::rejected;
-            resources[i] = bind_stage(steps[i], seed, directory, binding);
+            resources[i] = bind_stage(steps[i], proposal_seed, directory, binding);
             if (!resources[i])
                 return submission::rejected;
         }
@@ -222,8 +265,14 @@ class queue_window {
         auto initial = device.CreateCommandEncoder();
         if (!initial)
             return submission::rejected;
-        initial.ClearBuffer(mailbox, 0, sizeof(wire));
+        initial.ClearBuffer(terminal_buffer);
         initial.ClearBuffer(receipts, 0, receipts.GetSize());
+        if (use_rank) {
+            initial.ClearBuffer(ranked->seed);
+            initial.ClearBuffer(ranked->packets);
+            if (!ranker->encode_proposal(device, initial, base_packet, {ranked->configs[0], ranked->seed}))
+                return submission::rejected;
+        }
         if (capturing) {
             initial.ClearBuffer(retention->stamp, 0, retention->stamp.GetSize());
             for (unsigned i = 0; i < request.count; ++i) {
@@ -252,8 +301,14 @@ class queue_window {
         pending = request;
         const std::array<uint32_t, 2> marker_words{uint32_t(last_transaction), uint32_t(last_transaction >> 32)};
         queue.WriteBuffer(marker, 0, marker_words.data(), sizeof(marker_words));
+        if (use_rank) {
+            write_proposal(request, 0, request.ranking->seed_generation, request.seed_tag);
+            for (unsigned i = 0; i < request.count; ++i)
+                write_proposal(request, i + 1, request.phases[i].graph_generation, request.phases[i].tag);
+        }
         backup_ordered = request.count != 0;
         queue.Submit(1, &checkpoint_command);
+        bool ranking_available = use_rank;
         for (unsigned i = 0; i < request.count; ++i) {
             const auto & step = steps[i];
             const auto & resource = resources[i];
@@ -305,30 +360,62 @@ class queue_window {
             if (dispatch(i, request.phases[i], gate_for(i)) != request.phases[i].batches || !healthy())
                 return submission::needs_retirement;
 
-            const auto completed = finish_phase(
+            size_t rank_slots = 0;
+            auto completed = finish_phase(
                 [&](const wgpu::CommandEncoder & encoder) {
+                    if (use_rank) {
+                        if (!ranking_available)
+                            return true;
+                        const auto & row = bindings[i].logits;
+                        const ranker_type::proposal proposal{ranked->configs[i + 1], step.winner};
+                        rank_slots = ranker->encode(
+                            device, encoder, row.buffer, row.offset + 4ull * bindings[i].logit_word, row.offset,
+                            request.vocabulary, request.phases[i].graph_generation, ranked->packets,
+                            i * sizeof(compact_rank_wire), true, &step.gate, request.phases[i].tag, &proposal);
+                        return rank_slots && dispatch_pass(encoder, certify, resource.certify);
+                    }
                     return dispatch_pass(encoder, tiles, resource.tiles, tile_count) &&
                            dispatch_pass(encoder, choose, resource.choose) &&
                            dispatch_pass(encoder, certify, resource.certify);
                 },
-                i + 1 == request.count ? i : request.count);
+                i + 1 == request.count && (!use_rank || ranking_available) ? i : request.count);
+            if (!completed && use_rank && ranking_available && healthy()) {
+                // No ranked encoder was submitted. Leave the phase unproved
+                // so later graphs are gated off and the owner restores the base.
+                ranking_available = false;
+                capturing = false;
+                completed = finish_phase([](const wgpu::CommandEncoder &) { return true; }, request.count);
+            }
             if (!completed || !healthy())
                 return submission::needs_retirement;
-            queue.WriteBuffer(step.greedy_params, 0, argmax.data(), sizeof(argmax));
+            if (!use_rank)
+                queue.WriteBuffer(step.greedy_params, 0, argmax.data(), sizeof(argmax));
+            else if (ranking_available)
+                ranker->upload(queue, rank_slots);
             queue.Submit(1, &completed);
         }
 
         const auto terminal = device.CreateCommandEncoder();
         if (!terminal)
             return submission::needs_retirement;
-        terminal.CopyBufferToBuffer(seed.buffer, seed.offset, mailbox, offsetof(wire, seed), 8);
-        terminal.CopyBufferToBuffer(receipts, 0, mailbox, offsetof(wire, steps), receipts.GetSize());
-        terminal.CopyBufferToBuffer(marker, 0, mailbox, offsetof(wire, terminal_transaction), 8);
+        terminal.CopyBufferToBuffer(proposal_seed.buffer, proposal_seed.offset, terminal_buffer, offsetof(wire, seed),
+                                    8);
+        terminal.CopyBufferToBuffer(receipts, 0, terminal_buffer, offsetof(wire, steps), receipts.GetSize());
+        terminal.CopyBufferToBuffer(marker, 0, terminal_buffer, offsetof(wire, terminal_transaction), 8);
         if (request.count) {
-            terminal.CopyBufferToBuffer(checkpoint, 0, mailbox, offsetof(wire, checkpoint_transaction), 8);
+            terminal.CopyBufferToBuffer(checkpoint, 0, terminal_buffer, offsetof(wire, checkpoint_transaction), 8);
+        }
+        if (use_rank) {
+            terminal.CopyBufferToBuffer(seed.buffer, seed.offset, terminal_buffer, offsetof(ranked_wire, original_seed),
+                                        8);
+            terminal.CopyBufferToBuffer(base_packet, 0, terminal_buffer, offsetof(ranked_wire, rows),
+                                        sizeof(compact_rank_wire));
+            terminal.CopyBufferToBuffer(ranked->packets, 0, terminal_buffer,
+                                        offsetof(ranked_wire, rows) + sizeof(compact_rank_wire),
+                                        ranked->packets.GetSize());
         }
         if (capturing) {
-            terminal.CopyBufferToBuffer(retention->stamp, 0, mailbox, offsetof(wire, captured),
+            terminal.CopyBufferToBuffer(retention->stamp, 0, terminal_buffer, offsetof(wire, captured),
                                         sizeof(retained_row_wire));
             // Keep the existing raw readback's independently checked transaction marker.
             terminal.CopyBufferToBuffer(retention->stamp, 2 * sizeof(uint32_t), captured, 0, sizeof(uint64_t));
@@ -346,26 +433,33 @@ class queue_window {
         if (!pending || !awaiting_map || pending->key != current || !healthy())
             return {};
         awaiting_map = false;
+        const bool use_rank = pending->ranking.has_value();
+        const auto & result_buffer = use_rank ? ranked->mailbox : mailbox;
+        const size_t result_bytes = use_rank ? sizeof(ranked_wire) : sizeof(wire);
         auto mapped = std::make_shared<std::atomic<bool>>(false);
-        const auto future = mailbox.MapAsync(wgpu::MapMode::Read, 0, sizeof(wire), wgpu::CallbackMode::AllowSpontaneous,
-                                             [mapped](wgpu::MapAsyncStatus status, wgpu::StringView) {
-                                                 mapped->store(status == wgpu::MapAsyncStatus::Success);
-                                             });
+        const auto future =
+            result_buffer.MapAsync(wgpu::MapMode::Read, 0, result_bytes, wgpu::CallbackMode::AllowSpontaneous,
+                                   [mapped](wgpu::MapAsyncStatus status, wgpu::StringView) {
+                                       mapped->store(status == wgpu::MapAsyncStatus::Success);
+                                   });
         if (instance.WaitAny(future, timeout) != wgpu::WaitStatus::Success) {
-            mailbox.Unmap();
+            result_buffer.Unmap();
             return {};
         }
         if (!mapped->load())
             return {};
         wire observed{};
-        const auto read = mailbox.ReadMappedRange(0, &observed, sizeof(observed));
-        mailbox.Unmap();
+        void * destination = use_rank ? static_cast<void *>(&ranked->received) : &observed;
+        const auto read = result_buffer.ReadMappedRange(0, destination, result_bytes);
+        result_buffer.Unmap();
         if (read != wgpu::Status::Success || !healthy())
             return {};
-        auto certified = verify(*pending, current, observed);
+        auto certified =
+            use_rank ? verify_ranked(*pending, current, ranked->received) : verify(*pending, current, observed);
         backup_confirmed = certified.checkpoint;
+        const auto & captured_row = use_rank ? ranked->received.train.captured : observed.captured;
         if (certified.prefix &&
-            retains_offered_row(*pending, current, certified, observed.captured, certified.prefix->completed))
+            retains_offered_row(*pending, current, certified, captured_row, certified.prefix->completed))
             certified.captured = certified.prefix->completed;
         return certified;
     }
@@ -410,6 +504,24 @@ class queue_window {
     }
 
   private:
+    void write_proposal(const plan & request, unsigned ordinal, uint64_t generation, uint32_t stamp_tag) const {
+        // The last rank has no successor. Its stamped argmax is only used
+        // for structural checks and never replaces the last stock sample.
+        const bool proposes_input = ordinal < request.count;
+        const auto & parameters = *request.ranking;
+        const std::array<uint32_t, 8> data{
+            uint32_t(generation),
+            uint32_t(generation >> 32),
+            request.vocabulary,
+            stamp_tag,
+            std::bit_cast<uint32_t>(proposes_input ? parameters.draws[ordinal] : 0.0f),
+            std::bit_cast<uint32_t>(proposes_input ? parameters.top_p : 0.0f),
+            std::bit_cast<uint32_t>(proposes_input ? parameters.temperature : 1.0f),
+            0,
+        };
+        queue.WriteBuffer(ranked->configs[ordinal], 0, data.data(), sizeof(data));
+    }
+
     struct stage_buffers {
         wgpu::Buffer params, lookup_params, selector, backup, lookup, gate, progress, greedy_params, winner;
     };
@@ -555,6 +667,8 @@ class queue_window {
     std::array<stage_buffers, max_steps> steps;
     std::unique_ptr<retention_resources> retention;
     capture_status capture_state = capture_status::unattempted;
+    std::unique_ptr<ranked_resources> ranked;
+    bool ranked_attempted = false;
 };
 
 } // namespace qwen4_provider_window

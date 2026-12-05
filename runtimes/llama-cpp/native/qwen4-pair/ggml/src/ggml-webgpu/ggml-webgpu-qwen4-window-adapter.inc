@@ -61,13 +61,33 @@ class exact_window {
             exact.backup_generation == seed_generation || exact.staged_generation == seed_generation ||
             exact.submitted_generation == seed_generation) return status::rejected;
         const auto seed = exact.output.after_enqueue(exact.version(seed_generation));
-        if (!seed || seed->ranked || (request.seed_tag && seed->tag != request.seed_tag) || seed->vocab != request.vocabulary)
+        if (!seed || seed->ranked != request.ranking.has_value() ||
+            (request.seed_tag && seed->tag != request.seed_tag) || seed->vocab != request.vocabulary)
             return status::rejected;
+        const auto ranked = request.ranking ? exact.output.after_ranked_enqueue(exact.version(seed_generation)) : std::nullopt;
+        if (request.ranking && (!ranked || request.ranking->seed_generation != seed_generation)) return status::rejected;
         request.seed_tag = seed->tag;
         for (unsigned i = 0; i < request.count; ++i) {
             if (!request.phases[i].tag) request.phases[i].tag = (seed->tag + i) % ((1u << 14) - 1) + 1;
         }
         if (!admissible(request)) return status::rejected;
+
+        if (ranked && window->begin_ranked_setup()) {
+            auto attempt = ggml_webgpu_checked_create(global, [&] {
+                auto storage = window->make_ranked();
+                if (!storage || !ranked->ranker->prepare_proposals(global.device))
+                    return decltype(storage){};
+                return storage;
+            });
+            if (attempt.outcome == ggml_webgpu_optional::Outcome::ready && !attempt.host_exception && attempt.pipeline) {
+                window->attach_ranked(std::move(attempt.pipeline));
+            } else {
+                ranked->ranker->discard_proposals();
+                exact.output.disable_ranked_window();
+                return status::rejected;
+            }
+            if (!matches(request.key) || !live(user, request.key)) return status::rejected;
+        }
 
         if (request.count && window->begin_capture_setup()) {
             // Recoverable optional creation errors leave the stock settlement available.
@@ -111,7 +131,8 @@ class exact_window {
                 return ggml_backend_webgpu_qwen4_execute_stage(exact.producer, *graph.recorded, graph.graph,
                                                                phase.graph_generation, gate);
             },
-            [&] { return matches(request.key) && live(user, request.key); }, isolated);
+            [&] { return matches(request.key) && live(user, request.key); }, isolated,
+            ranked ? ranked->ranker : nullptr, ranked ? ranked->packets : wgpu::Buffer{});
         if (submitted == status::pending) queued_seed = {seed_generation, seed->tag};
         return submitted;
     }

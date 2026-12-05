@@ -115,7 +115,8 @@ class output_row {
             return false;
         constexpr auto transfer = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc;
         staged_compact_buffers buffers{
-            make_buffer("qwen4 speculative ranked packets", 2 * compact_ranker::packet_bytes, transfer),
+            make_buffer("qwen4 speculative ranked packets", 2 * compact_ranker::packet_bytes,
+                        transfer | wgpu::BufferUsage::Storage),
             make_buffer("qwen4 speculative compact completion mailbox", staged_compact_words * sizeof(uint32_t),
                         wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead),
         };
@@ -246,6 +247,25 @@ class output_row {
         if (!pending || pending->version != version)
             return std::nullopt;
         return queued_token{token, pending->tag, pending->vocab, pending->ranked};
+    }
+
+    struct queued_ranks {
+        compact_ranker * ranker;
+        wgpu::Buffer packets;
+    };
+
+    bool supports_ranked_window() const {
+        return compact && staged_compact && !ranked_window_unavailable;
+    }
+
+    void disable_ranked_window() {
+        ranked_window_unavailable = true;
+    }
+
+    std::optional<queued_ranks> after_ranked_enqueue(const generation & version) {
+        if (!pending || pending->version != version || !pending->ranked || !supports_ranked_window())
+            return std::nullopt;
+        return queued_ranks{compact.get(), staged_compact->packets};
     }
 
     void clear_following() {
@@ -556,6 +576,7 @@ class output_row {
     wgpu::ComputePipeline compute_logits, compute_winner, compute_following_logits, compute_following_winner;
     std::unique_ptr<compact_ranker> compact;
     std::optional<staged_compact_buffers> staged_compact;
+    bool ranked_window_unavailable = false;
     std::optional<submission> pending;
     std::optional<generation> latest;
     uint64_t output_bytes = 0;

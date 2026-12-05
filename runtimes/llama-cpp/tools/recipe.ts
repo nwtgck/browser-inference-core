@@ -3038,6 +3038,7 @@ export const qwen4PairSources = [
   'ggml/src/ggml-webgpu-qwen4-device-storage.h',
   'ggml/src/ggml-webgpu-qwen4-window.h',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-compact-wgsl.inc',
+  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-compact-proposal-wgsl.inc',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-compact.hpp',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-device-storage.inc',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-exact-output.hpp',
@@ -3074,6 +3075,12 @@ export const modelPatches = {
     file: 'llama-bicore-qwen4-window-api.patch',
     target: 'llama',
     reason: 'Keep the optional Qwen4 decode window ABI consistent across runtime profiles.',
+    files: ['include/llama.h', 'src/llama-context.cpp'],
+  },
+  qwen4RankedWindowApi: {
+    file: 'llama-bicore-qwen4-ranked-window-api.patch',
+    target: 'llama',
+    reason: 'Expose an optional ranked window and explicit stock-sampler selection across runtime profiles.',
     files: ['include/llama.h', 'src/llama-context.cpp'],
   },
   qwen4ContextWindow: {
@@ -3123,6 +3130,18 @@ export const modelPatches = {
     target: 'llama-webgpu',
     reason: 'Seal the reserved Qwen4 contexts and connect them to the window provider.',
     files: ['src/llama-context.cpp', 'src/llama-context.h'],
+  },
+  qwen4RankedWindowHost: {
+    file: 'llama-qwen4-ranked-window-host.patch',
+    target: 'llama-webgpu',
+    reason: 'Preview and authenticate stock sampler draws without authorizing provisional GPU tokens.',
+    files: ['src/llama-context.h', 'src/llama-sampler.cpp', 'src/llama-sampler.h'],
+  },
+  qwen4RankedWindowContext: {
+    file: 'llama-qwen4-ranked-window-context.patch',
+    target: 'llama-webgpu',
+    reason: 'Check ranked context and sampler admission before issuing the optional window.',
+    files: ['src/llama-context.h', 'src/llama-sampler.cpp', 'src/llama-sampler.h'],
   },
   qwen4GuardedPair: {
     file: 'llama-qwen4-guarded-pair.patch',

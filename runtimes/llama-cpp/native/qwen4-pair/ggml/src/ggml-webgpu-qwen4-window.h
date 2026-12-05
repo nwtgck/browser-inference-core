@@ -1,11 +1,24 @@
 #pragma once
 
 #include "ggml-webgpu-qwen4-device-storage.h"
+#include "ggml-webgpu-qwen4-exact.h"
+#include <array>
 
-#define GGML_WEBGPU_QWEN4_WINDOW_V3 "ggml_backend_webgpu_qwen4_window_v3"
+#define GGML_WEBGPU_QWEN4_WINDOW_V4 "ggml_backend_webgpu_qwen4_window_v4"
 
 struct ggml_webgpu_qwen4_window;
 struct ggml_webgpu_qwen4_recorded_stage;
+
+struct ggml_webgpu_qwen4_window_sampling {
+    float top_p;
+    float temperature;
+    std::array<float, 3> draws;
+};
+
+struct ggml_webgpu_qwen4_window_rank {
+    uint32_t count = 0;
+    std::array<ggml_webgpu_qwen4_compact_entry, GGML_WEBGPU_QWEN4_COMPACT_COUNT> entries;
+};
 
 struct ggml_webgpu_qwen4_window_stage {
     ggml_cgraph * graph;
@@ -36,6 +49,7 @@ struct ggml_webgpu_qwen4_window_request {
     // The callback and user remain live through settlement or destruction.
     bool (*is_current)(void * user, uint64_t prefix_revision);
     void * user;
+    const ggml_webgpu_qwen4_window_sampling * sampling = nullptr;
 };
 
 enum class ggml_webgpu_qwen4_window_status : int32_t {
@@ -56,9 +70,11 @@ struct ggml_webgpu_qwen4_window_receipt {
     // can be valid, if the independent GPU base selector was authenticated.
     int32_t ids[4];
     ggml_webgpu_qwen4_window_end end;
+    int32_t base_token = -1;
+    std::array<ggml_webgpu_qwen4_window_rank, 4> ranks{};
 };
 
-struct ggml_webgpu_qwen4_window_v3 {
+struct ggml_webgpu_qwen4_window_v4 {
     // All three dependencies must outlive the window. The context serializes
     // the selector and sealed schedule against other operations until settle.
     ggml_webgpu_qwen4_window * (*create)(ggml_backend_t producer, ggml_webgpu_qwen4_exact_result * selector,
@@ -86,6 +102,7 @@ struct ggml_webgpu_qwen4_window_v3 {
     // Commit a provisionally retained row after the caller publishes the CPU
     // prefix. Until this point settle(0) still restores the same checkpoint.
     void (*publish_retained)(ggml_webgpu_qwen4_window * state, uint64_t transaction) noexcept;
+    bool (*supports_ranked)(const ggml_webgpu_qwen4_exact_result * selector);
 };
 
-using ggml_webgpu_get_qwen4_window_v3_t = const ggml_webgpu_qwen4_window_v3 * (*)();
+using ggml_webgpu_get_qwen4_window_v4_t = const ggml_webgpu_qwen4_window_v4 * (*)();

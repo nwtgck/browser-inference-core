@@ -33,6 +33,7 @@ test('actual compiler bridge and C declarations drive the published host type co
       exclusions: {},
       acceptedDeprecated: [],
       synchronous: ['ggml_fixture_getter'],
+      nonSuspending: ['ggml_fixture_i32'],
     },
     compileRoot,
     compilationDatabase,
@@ -41,6 +42,8 @@ test('actual compiler bridge and C declarations drive the published host type co
     output,
     runtimeDirectory: undefined,
   });
+  assert.ok(!schema.suspendingExports.includes('ggml_fixture_i32'));
+  assert.ok(!schema.callbackMetadata.getters.some(({ name }) => name === 'ggml_fixture_i32'));
   await writeFile(join(output, 'package.json'), '{"type":"module"}\n');
   const consumer = join(output, 'consumer.mts');
   await writeFile(consumer, `\

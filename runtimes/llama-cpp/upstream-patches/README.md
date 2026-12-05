@@ -164,11 +164,19 @@ comparisons, when retained by tests, own their reference inputs separately.
 ## Qwen4 multi-token decode windows
 
 - **Scope.** The optional decode window can follow up to three tokens with
-  cached embedding and PLE rows in an eligible pure-greedy Qwen4 context.
+  cached embedding and PLE rows in an eligible Qwen4 context.
   Normal WebGPU Wasm64 JSPI uses one terminal readback for the base and
   guarded evaluations. All profiles declare the same entry points through
   `llama-bicore-qwen4-window-api.patch`. An unavailable window reports zero
   capacity and the caller can use ordinary or guarded-pair decode.
+- **Stock sampling.** `llama-bicore-qwen4-ranked-window-api.patch` provides
+  separate ranked decode, capacity and sample calls. The private ranked-window
+  host and context patches restrict use to the supported stock sampler chain
+  and preview its draws without advancing the live sampler. The GPU uses
+  compact top-40 rows and the preview to propose input IDs on the same queue.
+  The caller uses the stock CPU sampler to confirm one output at a time and
+  only settles the matching evaluated prefix. The terminal readback carries
+  both the independently authenticated base and the compact ranked rows.
 - **Graph and queue.** At upstream `78ab1ed222`,
   `ggml-qwen4-sealed-scheduler.patch` freezes the backend split and mutable
   host inputs for each position over one reserved arena.

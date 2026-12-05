@@ -74,8 +74,8 @@ std::unique_ptr<llama_qwen4_window_plan> llama_context::seal_qwen4_window_graphs
     if (!memory || !memory->has_compact_pool() || !request.views[0]->can_commit_qwen4_kv_append()) return {};
     auto * device = ggml_backend_get_device(producer);
     auto * registry = device ? ggml_backend_dev_backend_reg(device) : nullptr;
-    const auto get = registry ? reinterpret_cast<ggml_webgpu_get_qwen4_window_v3_t>(
-        ggml_backend_reg_get_proc_address(registry, GGML_WEBGPU_QWEN4_WINDOW_V3)) : nullptr;
+    const auto get = registry ? reinterpret_cast<ggml_webgpu_get_qwen4_window_v4_t>(
+        ggml_backend_reg_get_proc_address(registry, GGML_WEBGPU_QWEN4_WINDOW_V4)) : nullptr;
     const auto * provider = get ? get() : nullptr;
     if (!provider || !provider->record_stage || !provider->recorded_current || !provider->release_stage) return {};
 

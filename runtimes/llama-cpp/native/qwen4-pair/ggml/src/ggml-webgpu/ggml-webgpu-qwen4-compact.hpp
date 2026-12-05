@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ggml-webgpu-qwen4-compact-proposal-wgsl.inc"
 #include "ggml-webgpu-qwen4-compact-wgsl.inc"
 
 #include <algorithm>
@@ -14,6 +15,16 @@ class compact_ranker {
     static constexpr size_t count_limit = GGML_WEBGPU_QWEN4_COMPACT_COUNT;
     static constexpr size_t packet_words = 4 + count_limit * 2;
     static constexpr size_t packet_bytes = packet_words * sizeof(uint32_t);
+    static constexpr size_t proposal_config_bytes = 8 * sizeof(uint32_t);
+    static constexpr size_t proposal_winner_bytes = 2 * sizeof(uint32_t);
+
+    struct proposal {
+        // {rank_tag_lo, rank_tag_hi, vocabulary, stamp_tag, draw_bits,
+        //  top_p_bits, temperature_bits, 0}. The caller stages this uniform.
+        wgpu::Buffer config;
+        // {token, stamp_tag << 18 | token}. The stamp is zero without a proposal.
+        wgpu::Buffer winner;
+    };
 
     bool prepare(const wgpu::Device & device, uint32_t capacity) {
         wgpu::Limits limits;
@@ -52,6 +63,8 @@ class compact_ranker {
         if (!lists[0] || !lists[1] || !invalid || !maxima || !cutoff || !params || !packet || !mailbox)
             return false;
         ordinary = create_pipelines(device, qwen4_compact_shader, false);
+        if (ordinary)
+            physical = device.Get();
         return bool(ordinary);
     }
 
@@ -71,6 +84,67 @@ class compact_ranker {
 
     void discard_following() {
         following = {};
+    }
+
+    bool prepare_proposals(const wgpu::Device & device) {
+        if (!ordinary || !device || device.Get() != physical)
+            return false;
+        if (proposals)
+            return true;
+
+        wgpu::Limits limits;
+        if (device.GetLimits(&limits) != wgpu::Status::Success || limits.maxUniformBuffersPerShaderStage < 3 ||
+            limits.maxStorageBuffersPerShaderStage < 5 || limits.maxBindingsPerBindGroup < 11 ||
+            limits.maxUniformBufferBindingSize < proposal_config_bytes) {
+            return false;
+        }
+        const std::string source =
+            std::string(qwen4_compact_shader) + qwen4_compact_following_entries + qwen4_compact_proposal_entries;
+        const auto module = create_module(device, source.c_str());
+        if (!module)
+            return false;
+
+        const proposal_pipelines candidate{
+            create_pipeline(device, module, "Qwen4 compact propose from packet", "propose_only"),
+            create_pipeline(device, module, "Qwen4 compact pack and propose", "pack_and_propose"),
+            create_pipeline(device, module, "Qwen4 compact following pack and propose", "following_pack_and_propose"),
+        };
+        if (!candidate)
+            return false;
+        proposals = candidate;
+        return true;
+    }
+
+    void discard_proposals() {
+        proposals = {};
+    }
+
+    bool encode_proposal(const wgpu::Device & device, const wgpu::CommandEncoder & encoder, const wgpu::Buffer & packet,
+                         const proposal & selection) const {
+        if (!proposals || device.Get() != physical || !encoder || !proposal_buffers_valid(selection) ||
+            !has_usage(packet, wgpu::BufferUsage::Storage) || packet.GetSize() < packet_bytes ||
+            packet.Get() == selection.config.Get() || packet.Get() == selection.winner.Get()) {
+            return false;
+        }
+
+        const std::array entries{
+            bind_entry(5, packet, 0, packet_bytes),
+            bind_entry(9, selection.config, 0, proposal_config_bytes),
+            bind_entry(10, selection.winner, 0, proposal_winner_bytes),
+        };
+        const auto group = bind(device, proposals.existing, entries.data(), entries.size());
+        if (!group)
+            return false;
+
+        encoder.ClearBuffer(selection.winner, 0, proposal_winner_bytes);
+        const auto pass = encoder.BeginComputePass();
+        if (!pass)
+            return false;
+        pass.SetPipeline(proposals.existing);
+        pass.SetBindGroup(0, group);
+        pass.DispatchWorkgroups(1);
+        pass.End();
+        return true;
     }
 
     bool submit(const wgpu::Device & device, const wgpu::Queue & queue, const wgpu::Buffer & logits, uint64_t offset,
@@ -94,11 +168,28 @@ class compact_ranker {
     size_t encode(const wgpu::Device & device, const wgpu::CommandEncoder & encoder, const wgpu::Buffer & logits,
                   uint64_t offset, uint64_t aligned_base, uint32_t vocab, uint64_t tag, const wgpu::Buffer & terminal,
                   size_t packet_offset, bool clear_packet, const wgpu::Buffer * admission = nullptr,
-                  uint32_t selector_tag = 0) {
+                  uint32_t selector_tag = 0, const proposal * selection = nullptr) {
         const auto & kernels = admission ? following : ordinary;
         if (admission && (!kernels || !*admission || !selector_tag || admission->GetSize() < 16 ||
                           (admission->GetUsage() & wgpu::BufferUsage::Uniform) == wgpu::BufferUsage::None))
             return 0;
+        if (selection) {
+            if (!proposals || device.Get() != physical || !vocab || vocab > (1u << 18) || !tag ||
+                !proposal_buffers_valid(*selection)) {
+                return 0;
+            }
+            const std::array resources{
+                logits.Get(),   terminal.Get(), admission ? admission->Get() : nullptr,
+                lists[0].Get(), lists[1].Get(), invalid.Get(),
+                maxima.Get(),   cutoff.Get(),   params.Get(),
+                packet.Get(),   mailbox.Get(),
+            };
+            if (std::any_of(resources.begin(), resources.end(), [&](WGPUBuffer resource) {
+                    return selection->config.Get() == resource || selection->winner.Get() == resource;
+                })) {
+                return 0;
+            }
+        }
         uint32_t groups = tile_count(vocab);
         const uint64_t raw_bytes = uint64_t(vocab) * sizeof(float);
         if (!groups || uint64_t(groups) * list_width * 8 > lists[0].GetSize())
@@ -114,7 +205,7 @@ class compact_ranker {
         size_t used = 0;
         const auto global_row = bind_entry(0, logits, aligned_base, local + raw_bytes);
         auto append = [&](wgpu::ComputePipeline pipeline, uint32_t workgroups,
-                          std::array<wgpu::BindGroupEntry, 7> entries, size_t count) {
+                          std::array<wgpu::BindGroupEntry, 8> entries, size_t count, const proposal * offer = nullptr) {
             if (used == steps.size())
                 return false;
             const uint64_t at = used * uniform_stride;
@@ -125,11 +216,11 @@ class compact_ranker {
             entries[count++] = bind_entry(4, params, at, sizeof(uniform));
             if (admission)
                 entries[count++] = bind_entry(8, *admission, 0, 16);
-            wgpu::BindGroupDescriptor desc;
-            desc.layout = pipeline.GetBindGroupLayout(0);
-            desc.entryCount = count;
-            desc.entries = entries.data();
-            auto group = device.CreateBindGroup(&desc);
+            if (offer) {
+                entries[count++] = bind_entry(9, offer->config, 0, proposal_config_bytes);
+                entries[count++] = bind_entry(10, offer->winner, 0, proposal_winner_bytes);
+            }
+            auto group = bind(device, pipeline, entries.data(), count);
             if (!group)
                 return false;
             steps[used++] = {pipeline, group, workgroups};
@@ -151,12 +242,15 @@ class compact_ranker {
             active = 1 - active;
             groups = next;
         }
-        if (!append(kernels.pack, 1, {global_row, whole(1, lists[active]), whole(3, invalid), whole(5, packet)}, 4))
+        const auto & pack = !selection ? kernels.pack : admission ? proposals.following_pack : proposals.pack;
+        if (!append(pack, 1, {global_row, whole(1, lists[active]), whole(3, invalid), whole(5, packet)}, 4, selection))
             return 0;
 
         // A dropped pack must not copy a previous packet into a staged receipt.
-        if (clear_packet)
+        if (clear_packet || selection)
             encoder.ClearBuffer(packet, 0, packet_bytes);
+        if (selection)
+            encoder.ClearBuffer(selection->winner, 0, proposal_winner_bytes);
         encoder.ClearBuffer(invalid, 0, 4);
         const auto pass = encoder.BeginComputePass();
         if (!pass)
@@ -187,21 +281,57 @@ class compact_ranker {
         }
     };
 
-    static pipelines create_pipelines(const wgpu::Device & device, const char * text, bool guarded) {
+    struct proposal_pipelines {
+        wgpu::ComputePipeline existing, pack, following_pack;
+        explicit operator bool() const {
+            return existing && pack && following_pack;
+        }
+    };
+
+    static bool has_usage(const wgpu::Buffer & buffer, wgpu::BufferUsage usage) {
+        return buffer && (buffer.GetUsage() & usage) == usage;
+    }
+
+    static bool proposal_buffers_valid(const proposal & selection) {
+        return has_usage(selection.config, wgpu::BufferUsage::Uniform) &&
+               selection.config.GetSize() >= proposal_config_bytes &&
+               has_usage(selection.winner, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst) &&
+               selection.winner.GetSize() >= proposal_winner_bytes && selection.config.Get() != selection.winner.Get();
+    }
+
+    static wgpu::BindGroup bind(const wgpu::Device & device, const wgpu::ComputePipeline & pipeline,
+                                const wgpu::BindGroupEntry * entries, size_t count) {
+        wgpu::BindGroupDescriptor desc;
+        desc.layout = pipeline.GetBindGroupLayout(0);
+        desc.entryCount = count;
+        desc.entries = entries;
+        return device.CreateBindGroup(&desc);
+    }
+
+    static wgpu::ShaderModule create_module(const wgpu::Device & device, const char * text) {
         wgpu::ShaderSourceWGSL code;
         code.code = text;
         wgpu::ShaderModuleDescriptor source;
         source.nextInChain = &code;
-        const auto module = device.CreateShaderModule(&source);
+        return device.CreateShaderModule(&source);
+    }
+
+    static wgpu::ComputePipeline create_pipeline(const wgpu::Device & device, const wgpu::ShaderModule & module,
+                                                 const char * label, const char * name) {
+        wgpu::ComputePipelineDescriptor desc;
+        desc.label = label;
+        desc.compute.module = module;
+        desc.compute.entryPoint = name;
+        return device.CreateComputePipeline(&desc);
+    }
+
+    static pipelines create_pipelines(const wgpu::Device & device, const char * text, bool guarded) {
+        const auto module = create_module(device, text);
         if (!module)
             return {};
 
         auto pipeline = [&device, &module](const char * label, const char * name) {
-            wgpu::ComputePipelineDescriptor desc;
-            desc.label = label;
-            desc.compute.module = module;
-            desc.compute.entryPoint = name;
-            return device.CreateComputePipeline(&desc);
+            return create_pipeline(device, module, label, name);
         };
         if (guarded) {
             return {pipeline("Qwen4 compact following tile bounds", "following_tile_bounds"),
@@ -245,8 +375,10 @@ class compact_ranker {
 
     uint64_t uniform_stride = 0;
     std::vector<uint32_t> uniforms_cpu;
+    WGPUDevice physical = nullptr;
     wgpu::Buffer lists[2], invalid, maxima, cutoff, params, packet, mailbox;
     pipelines ordinary, following;
+    proposal_pipelines proposals;
 };
 
 } // namespace qwen4_exact_greedy

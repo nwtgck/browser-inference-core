@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -31,6 +32,12 @@ struct phase {
     uint32_t position, tag, batches;
 };
 
+struct ranked_plan {
+    uint64_t seed_generation;
+    float top_p, temperature;
+    std::array<float, max_steps> draws;
+};
+
 struct plan {
     identity key;
     std::array<phase, max_steps> phases;
@@ -38,6 +45,7 @@ struct plan {
     int32_t older, previous;
     uint32_t n_eog;
     std::array<uint32_t, max_eog> eog_tokens;
+    std::optional<ranked_plan> ranking = std::nullopt;
 };
 
 inline constexpr uint32_t retained_row_protocol = 0x514c4301u;
@@ -52,6 +60,17 @@ struct wire {
 };
 static_assert(sizeof(wire) == sizeof(uint32_t) * (22 + max_steps * slot_words));
 
+inline constexpr size_t ranks_per_row = 40;
+using compact_rank_wire = std::array<uint32_t, 4 + 2 * ranks_per_row>;
+using ranked_rows = std::array<compact_rank_wire, max_steps + 1>;
+
+struct ranked_wire {
+    wire train;
+    std::array<uint32_t, 2> original_seed;
+    ranked_rows rows;
+};
+static_assert(sizeof(ranked_wire) == sizeof(wire) + 8 + sizeof(ranked_rows));
+
 struct offered {
     std::array<uint32_t, max_steps> inputs{};
     unsigned completed = 0;
@@ -64,6 +83,7 @@ struct result {
     std::optional<offered> prefix;
     bool checkpoint = false;
     unsigned captured = 0;
+    const ranked_rows * ranks = nullptr;
 };
 
 inline bool valid_tag(uint32_t tag) {
@@ -81,6 +101,11 @@ inline bool admissible(const plan & p) {
     if (!id.transaction || !id.device_epoch || !id.owner || !id.queue || !id.model_generation || !id.cache_generation ||
         p.count > max_steps || !p.vocabulary || p.vocabulary > token_mask + 1 || !valid_tag(p.seed_tag) ||
         p.n_eog > max_eog || p.older >= int64_t(p.vocabulary) || p.previous >= int64_t(p.vocabulary))
+        return false;
+    if (p.ranking && (!p.ranking->seed_generation || !std::isfinite(p.ranking->top_p) || p.ranking->top_p < 0 ||
+                      p.ranking->top_p > 1 || !(p.ranking->temperature > 0) || !std::isfinite(p.ranking->temperature) ||
+                      std::any_of(p.ranking->draws.begin(), p.ranking->draws.end(),
+                                  [](float draw) { return !std::isfinite(draw) || draw < 0 || draw > 1; })))
         return false;
     for (unsigned i = 0; i < p.n_eog; ++i) {
         const auto end = p.eog_tokens.begin() + i;
@@ -163,6 +188,36 @@ inline result verify(const plan & p, const identity & live, const wire & observe
     accepted.next = token;
     result.prefix = accepted;
     return result;
+}
+
+// Structural proof comes from the same one-map record as greedy windows.
+// Bind the compact packets to the issued graph generations before exposing
+// them to the CPU sampler. The independent original seed remains usable even
+// if a ranking command was skipped or the proposed input train was invalid.
+inline result verify_ranked(const plan & p, const identity & live, const ranked_wire & observed) {
+    auto checked = verify(p, live, observed.train);
+    checked.base.reset();
+    if (!p.ranking || p.key != live || !admissible(p) ||
+        join(observed.train.terminal_transaction[0], observed.train.terminal_transaction[1]) != live.transaction ||
+        observed.original_seed[0] >= p.vocabulary ||
+        observed.original_seed[1] != stamp(p.seed_tag, observed.original_seed[0])) {
+        checked.prefix.reset();
+        return checked;
+    }
+    checked.base = observed.original_seed[0];
+    if (!checked.prefix)
+        return checked;
+    for (unsigned i = 0; i <= checked.prefix->completed; ++i) {
+        const auto generation = i == 0 ? p.ranking->seed_generation : p.phases[i - 1].graph_generation;
+        const auto & row = observed.rows[i];
+        if (join(row[0], row[1]) != generation || row[2] != std::min<uint32_t>(p.vocabulary, ranks_per_row) ||
+            row[3] != 1 || (i == 0 && row[4] != *checked.base)) {
+            checked.prefix.reset();
+            return checked;
+        }
+    }
+    checked.ranks = &observed.rows;
+    return checked;
 }
 
 // Call only with the terminal wire read from the still-owned pending window.
