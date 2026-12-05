@@ -89,6 +89,23 @@ comparisons, when retained by tests, own their reference inputs separately.
   embed uses the patched unary shader. Remove when upstream implements an
   equivalent checked fusion.
 
+## WebGPU GDN beta/alpha projection
+
+`ggml-webgpu-gdn-projection.patch` combines the single-token BF16 2,048-by-64
+projection with its two 32-row coefficient outputs. It preserves the existing
+256-invocation subgroup matvec and F32 accumulation on fixed SG16 or SG32
+devices. Beta uses the existing sigmoid expression. Alpha uses the bias,
+softplus and multiplier in the existing order, with a shared WGSL `log1p`
+implementation. Each output has its own checked storage binding, disjoint from
+the other bindings. The planner rechecks the active graph after scoped
+compilation and falls back to the existing dispatches for observed
+intermediates, unsupported storage, or optional pipeline rejection.
+
+The native contract covers graph closure, bindings, device limits and cold
+pipeline revalidation. The original matvec, sigmoid and decay gate remain the
+alternative. Remove the overlay when upstream provides equivalent fusion
+without changing the coefficient arithmetic or the stock reduction.
+
 ## Compact CPU expert routes
 
 - `ggml-cpu-moe-compact-routes.patch` changes the CPU `MUL_MAT_ID` scratch
@@ -963,16 +980,18 @@ distribution samples become available from upstream or are no longer needed.
   The 64-row tile also covers 128-token Q5_K and Q6_K
   down projections with one or two ranges, using the original packed blocks
   and the same half-precision accumulation order. The Q4_K gate and up
-  projections also use this tile at 17 tokens when the maximum workgroup
-  dimension permits a single row of 1,088 workgroups. The Q4_K split uses the
-  same two disjoint ranges and packed data as the existing split path.
+  projections also use this tile at 17 and 35 tokens when the maximum workgroup
+  dimension permits a single row of 1,088 or 2,048 workgroups, respectively.
+  The Q4_K split uses the same two disjoint ranges and packed data as the
+  existing split path.
   Other batches and explicit precision modes retain their existing dispatch.
 - **Validation:** both providers exercise checked loader admission, binding
   offsets, independent and cooperative dispatch, the Q4_K tile geometry and
   fallback. Software WebGPU compares all six expert bank layouts and the
   split Q6_K eight-row tile with independent references. Tests of the 64-row
-  prefill tile cover both token bounds and both weight binding layouts,
-  full E256/T128 output parity and single-range timing comparisons at 61, 80
+  prefill tile cover the short gate and up shapes, both token bounds, and both
+  weight binding layouts. They cover full E256/T128 output parity and
+  single-range timing comparisons at 61, 80
   and 128 tokens. The Q5_K and Q6_K down fixtures also cover two weight
   bindings at E256/T128, activation alignment and the shared-memory limit.
   The single-range Q4_K and Q6_K decode fixture verifies dispatch geometry and
@@ -2347,6 +2366,17 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   The original fused tile remains available on devices with lower limits or
   after a pipeline rejection. Test produced shader outputs, partial subgroups,
   and the dispatch grid. Remove when upstream has equivalent shared loads.
+- **Prefill fusion** `ggml-webgpu-hc-prefill-mix.patch` covers 16–128 input
+  columns for the same BF16 projection and stream mix, with default
+  projection precision and disjoint aligned bindings. Map each four-row
+  accumulator to one coordinate across the four streams. Keep the packed
+  prefill kernel's F16 staging and ordered F32 accumulation. Write the
+  mixed result directly and retain the existing graph allocations.
+  Use a K128/N16 tile with 12 KiB of workgroup storage for 33–48 columns and
+  a K256/N32 tile with 32 KiB for the other admitted widths. Device limits,
+  external readers, subgroup matrices and a rejected pipeline retain the
+  separate projection and mix. Validate the emitted shaders against
+  both operations and remove this patch when upstream provides equivalent fusion.
 
 ## Packed F32 register tiles for long-K prefill
 
@@ -3572,6 +3602,27 @@ transpose with equivalent precision and dispatch behavior.
   kernels on the complete synthetic projection. Target-device and end-to-end
   prefill performance require separate measurement. Remove when upstream
   provides equivalent checked fusion or retain the separate upstream kernels.
+
+### Compact Q4_K SwiGLU prefill projections
+
+- **Patch** `ggml-webgpu-q4-shared-prefill-swiglu.patch` against llama.cpp
+  `78ab1ed`, after the Q4_K prefill SwiGLU overlay.
+- **Scope** Two dense Q4_K K2048/M512 projections sharing one contiguous F32
+  activation at N17, N35 or N128, followed by split SwiGLU. Require default
+  precision, a closed subgraph and disjoint binding ranges. Keep separate
+  pipeline keys for the M32 and M64 tiles and the existing K4 specialization.
+- **Contract** Use the ordinary paired F16 staging and ascending-K F32
+  accumulation, with two packed weight bindings and one activation panel.
+  Guard activation loads on partial N tiles, and revalidate the graph and
+  bindings after optional pipeline creation. The source weights and graph
+  allocation have the existing layout.
+- **Validation** Cover the admitted tiles, binding offsets, profile records,
+  limits, rejection and cold graph changes through the provider. Software
+  WebGPU replay with two pairs of real shared expert weights matched all
+  outputs and measured a shorter isolated projection group. Physical-device
+  and full-model prefill performance require separate measurement.
+- **Removal** Use the two stock matmuls and split SwiGLU until upstream can
+  fuse them with the same numerical and layout contract.
 
 ## Dense Q4_K SwiGLU projection fusion
 

@@ -8,28 +8,59 @@ static void hc_pre_mix(const std::filesystem::path & output) {
         uint32_t cols;
         uint32_t max_workgroup_x = 256;
         bool reject_wider = false;
+        uint32_t max_storage = 32 * 1024;
+        bool subgroup_matrix = false;
+        bool reject_prefill = false;
     };
     constexpr Case cases[]{
-        {GGML_TYPE_BF16, 16, 1}, {GGML_TYPE_BF16, 32, 1}, {GGML_TYPE_Q8_0, 16, 1}, {GGML_TYPE_Q8_0, 32, 1},
-        {GGML_TYPE_BF16, 32, 2}, {GGML_TYPE_BF16, 32, 3}, {GGML_TYPE_BF16, 32, 4}, {GGML_TYPE_BF16, 16, 2},
-        {GGML_TYPE_BF16, 32, 5}, {GGML_TYPE_Q8_0, 32, 2},
-        {GGML_TYPE_BF16, 32, 1, 64}, {GGML_TYPE_BF16, 32, 1, 256, true},
+        {GGML_TYPE_BF16, 16, 1},
+        {GGML_TYPE_BF16, 32, 1},
+        {GGML_TYPE_Q8_0, 16, 1},
+        {GGML_TYPE_Q8_0, 32, 1},
+        {GGML_TYPE_BF16, 32, 2},
+        {GGML_TYPE_BF16, 32, 3},
+        {GGML_TYPE_BF16, 32, 4},
+        {GGML_TYPE_BF16, 16, 2},
+        {GGML_TYPE_BF16, 32, 5},
+        {GGML_TYPE_Q8_0, 32, 2},
+        {GGML_TYPE_BF16, 32, 1, 64},
+        {GGML_TYPE_BF16, 32, 1, 256, true},
+        {GGML_TYPE_BF16, 32, 15},
+        {GGML_TYPE_BF16, 0, 16},
+        {GGML_TYPE_BF16, 32, 17},
+        {GGML_TYPE_BF16, 32, 35, 32, false, 12 * 1024},
+        {GGML_TYPE_BF16, 32, 35, 32, false, 12 * 1024 - 1},
+        {GGML_TYPE_BF16, 32, 61, 256, false, 32 * 1024, true},
+        {GGML_TYPE_BF16, 32, 128},
+        {GGML_TYPE_BF16, 32, 129},
+        {GGML_TYPE_Q8_0, 32, 17},
+        {GGML_TYPE_BF16, 32, 17, 256, false, 32 * 1024, false, true},
     };
-    for (const auto [type, width, cols, max_workgroup_x, reject_wider] : cases) {
+    for (const auto [type, width, cols, max_workgroup_x, reject_wider, max_storage, subgroup_matrix, reject_prefill] :
+         cases) {
         const bool bf16 = type == GGML_TYPE_BF16;
         const bool fused_columns = bf16 && width == 32 && cols <= 4;
-        const bool fuse = cols == 1 || fused_columns;
+        const uint32_t tile_columns = cols >= 33 && cols <= 48 ? 16u : 32u;
+        const bool prefill = bf16 && cols >= 16 && cols <= 128 && !subgroup_matrix &&
+                             max_storage >= (tile_columns == 16 ? 12u : 32u) * 1024u;
+        const bool fuse = cols == 1 || fused_columns || prefill;
         const bool paired = bf16 && width == 32 && cols == 1 && max_workgroup_x >= 128 && !reject_wider;
         const uint32_t wg_size = bf16 && !paired ? 64 : 128;
         transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
         auto & ctx = gpu.context;
         auto & caps = ctx->global_ctx->capabilities;
-        caps.supports_subgroups = true;
+        caps.supports_subgroups = width != 0;
         caps.min_subgroup_size = caps.max_subgroup_size = width;
+        caps.supports_subgroup_matrix = subgroup_matrix;
+        if (subgroup_matrix) {
+            caps.sg_mat_m = caps.sg_mat_n = caps.sg_mat_k = 16;
+        }
         caps.limits.maxComputeInvocationsPerWorkgroup = 256;
         caps.limits.maxComputeWorkgroupSizeX = max_workgroup_x;
         caps.limits.minStorageBufferOffsetAlignment = 256;
-        caps.limits.maxStorageBufferBindingSize = caps.limits.maxBufferSize = 8 * 1024 * 1024;
+        caps.limits.maxComputeWorkgroupStorageSize = max_storage;
+        caps.limits.maxStorageBufferBindingSize = 8 * 1024 * 1024;
+        caps.limits.maxBufferSize = 32 * 1024 * 1024;
         caps.limits.maxComputeWorkgroupsPerDimension = 96;
         ctx->global_ctx->vendor = "apple";
 
@@ -53,7 +84,7 @@ static void hc_pre_mix(const std::filesystem::path & output) {
         const uint32_t prefix = bf16 ? 0 : 2 * ggml_type_size(type);
         transfer_cases::Buffer weights(ggml_backend_buft_alloc_buffer(&gpu.type, ggml_nbytes(weight) + 256 + prefix),
                                        ggml_backend_buffer_free);
-        const uint64_t normalized_offset = 8192;
+        const uint64_t normalized_offset = std::max<uint64_t>(8192, GGML_PAD(256 + 16 + ggml_nbytes(act), 256));
         const uint64_t gate_offset = normalized_offset + ggml_nbytes(normalized) + 8192;
         const uint64_t mix_offset = gate_offset + ggml_nbytes(gate) + 8192;
         transfer_cases::Buffer arena(ggml_backend_buft_alloc_buffer(&gpu.type, mix_offset + ggml_nbytes(mix) + 256),
@@ -66,7 +97,7 @@ static void hc_pre_mix(const std::filesystem::path & output) {
         allocate(arena.get(), act, 256 + 16);
         allocate(arena.get(), normalized, normalized_offset + 48);
         allocate(arena.get(), gate, gate_offset + 64);
-        const uint32_t result_prefix = paired ? 100 : 96;
+        const uint32_t result_prefix = paired || prefill ? 100 : 96;
         allocate(arena.get(), mix, mix_offset + result_prefix);
         BICORE_CHECK(ggml_backend_view_init(reshaped) == GGML_STATUS_SUCCESS);
 
@@ -85,14 +116,15 @@ static void hc_pre_mix(const std::filesystem::path & output) {
             run(2);
             continue;
         }
+        BICORE_CHECK(planned && planned->prefill_columns == (prefill ? tile_columns : 0));
         BICORE_CHECK(planned && planned->params[0] == prefix / ggml_type_size(type) &&
                      planned->params[6] == input_width / ggml_blck_size(type) && planned->params[1] == 4 &&
                      planned->params[2] == result_prefix / sizeof(float) && planned->params[4] == cols &&
-                     planned->params[7] == input_width &&
-                     planned->params[9] == input_width * cols && planned->params[16] == 12);
-        if (bf16 && (width == 16 || cols == 3)) {
+                     planned->params[7] == input_width && planned->params[9] == input_width * cols &&
+                     planned->params[16] == 12);
+        if (bf16 && (width == 16 || cols == 3 || (prefill && cols == 17 && !reject_prefill))) {
             resources.before_compute_pipeline_create = [&](const std::string & name) {
-                if (name.find("_hc_pre_mix") != std::string::npos) {
+                if (name.find("hc_pre_mix") != std::string::npos) {
                     on_wait_once = [&] { outside->src[0] = reshaped; };
                 }
             };
@@ -123,25 +155,43 @@ static void hc_pre_mix(const std::filesystem::path & output) {
             inject = WGPUErrorType_Validation;
             run(2);
         }
+        if (reject_prefill) {
+            inject = WGPUErrorType_Validation;
+            run(2);
+            const auto scopes = pushes;
+            run(2);
+            BICORE_CHECK(pushes == scopes);
+            continue;
+        }
         run(1);
         const auto dispatch = commands.dispatches.front();
         uint32_t gx, gy;
-        compute_2d_workgroups(stream_width / (wg_size / width * (paired ? 2 : 1)), 96, gx, gy);
+        const uint32_t groups = prefill ? gate_rows / 32 * CEIL_DIV(cols, tile_columns)
+                                        : stream_width / (wg_size / width * (paired ? 2 : 1));
+        compute_2d_workgroups(groups, 96, gx, gy);
         BICORE_CHECK(dispatch.x == gx && dispatch.y == gy);
         run(1);
         BICORE_CHECK(commands.dispatches.front().pipeline == dispatch.pipeline);
 
         const auto mat = ggml_webgpu_mat_context(ctx, weight, act, gate);
         bool created = false;
-        const auto fused = ctx->shader_lib->get_hc_pre_mix_pipeline(mat, created);
+        const auto fused = prefill ? ctx->shader_lib->get_hc_pre_mix_prefill_pipeline(tile_columns, created)
+                                   : ctx->shader_lib->get_hc_pre_mix_pipeline(mat, created);
         BICORE_CHECK(fused.pipeline && !created);
-        const auto & config = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(fused.context.get());
-        BICORE_CHECK(config.wg_size == wg_size && config.outputs_per_wg == 4 * (wg_size / width) * (paired ? 2 : 1));
+        if (!prefill) {
+            const auto & config = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(fused.context.get());
+            BICORE_CHECK(config.wg_size == wg_size &&
+                         config.outputs_per_wg == 4 * (wg_size / width) * (paired ? 2 : 1));
+        }
         const std::string label = bf16 ? "hc-pre-mix-" : "hc-pre-mix-q8-";
-        const auto suffix = reject_wider ? "-rejected" : max_workgroup_x < 128 ? "-limited" :
-                            cols == 1 ? "" : "-t" + std::to_string(cols);
+        const auto suffix = reject_wider            ? "-rejected"
+                            : max_workgroup_x < 128 ? "-limited"
+                            : cols == 1             ? ""
+                                                    : "-t" + std::to_string(cols);
         if (!output.empty()) {
-            std::ofstream shader(output / (label + std::to_string(width) + suffix + ".wgsl"));
+            const auto filename = prefill ? "hc-pre-mix-prefill-n" + std::to_string(tile_columns)
+                                          : label + std::to_string(width) + suffix;
+            std::ofstream shader(output / (filename + ".wgsl"));
             BICORE_CHECK(bool(shader << fused.pipeline.Get()->code));
         }
 

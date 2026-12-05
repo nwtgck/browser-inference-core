@@ -27,6 +27,7 @@
 #include "cases/dense-q4-swiglu.hpp"
 #include "cases/q4-geglu.hpp"
 #include "cases/q4-prefill-geglu.hpp"
+#include "cases/q4-shared-prefill-swiglu.hpp"
 #include "cases/relative-bias.hpp"
 #include "cases/qsa-direct-indexer.hpp"
 #include "cases/router-sigmoid-bias-sort.hpp"
@@ -34,6 +35,7 @@
 #include "cases/rms-scale-mul.hpp"
 #include "cases/rms-mul-add.hpp"
 #include "cases/hc-post-rms.hpp"
+#include "cases/gdn-projection.hpp"
 #include "cases/q8-sigmoid-mul.hpp"
 #include "cases/fwht-1024.hpp"
 #include "cases/fwht-sign.hpp"
@@ -67,6 +69,7 @@ int main(int argc, char ** argv) {
     dense_q4_swiglu_cases::all();
     q4_geglu_cases::all();
     q4_prefill_geglu_cases::all();
+    q4_shared_prefill_swiglu_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
     relative_bias_cases::all();
     qsa_direct_indexer_cases::all();
     router_sigmoid_bias_sort_cases::all();
@@ -74,6 +77,7 @@ int main(int argc, char ** argv) {
     rms_scale_mul_cases::all();
     rms_mul_add_cases::all({});
     hc_post_rms_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
+    gdn_projection_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
     q8_sigmoid_mul_cases::all();
     fwht_1024_cases::all();
     fwht_sign_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});

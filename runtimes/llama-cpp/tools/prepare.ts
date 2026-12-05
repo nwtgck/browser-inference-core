@@ -176,6 +176,7 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   canonical['argsort_merge.wgsl'] = join(source, shaderBase, 'argsort_merge.wgsl');
   canonical['row_norm.wgsl'] = join(source, shaderBase, 'row_norm.wgsl');
   canonical['unary.wgsl'] = join(source, shaderBase, 'unary.wgsl');
+  canonical['log1p_f32.tmpl'] = join(source, shaderBase, 'log1p_f32.tmpl');
   canonical['rms_norm_mul.wgsl'] = join(source, shaderBase, 'rms_norm_mul.wgsl');
   headers['ggml-webgpu-aligned-word-load-shaders.hpp'] = canonical;
 

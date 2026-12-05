@@ -35,6 +35,14 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
         {17, 136, shared_bytes - 1, 16, 0, false},
         {17, 136, shared_bytes, 4, 0, false},
         {18, 144, shared_bytes, 16, 0, false},
+        {33, 256, shared_bytes, 16, 0, false},
+        {34, 256, shared_bytes, 16, 0, false},
+        {35, 256, shared_bytes, 16, 0, true, 2048, true},
+        {35, 256, shared_bytes, 16, 0, false, 2047},
+        {35, 256, shared_bytes - 1, 16, 0, false},
+        {35, 256, shared_bytes, 4, 0, false},
+        {35, 256, shared_bytes, 16, 4, false},
+        {36, 257, shared_bytes, 16, 0, false},
     };
     for (const auto shape : {Shape{2048, 512, 1}, Shape{512, 2048, 8}}) {
         auto ctx = recording_context();
@@ -124,8 +132,8 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
             const auto grid_y = (groups + arm.max_groups - 1) / arm.max_groups;
             const auto grid_x = (groups + grid_y - 1) / grid_y;
             BICORE_CHECK(matrix.x == grid_x && matrix.y == grid_y && matrix.z == 1 && !matrix.arguments);
-            if (arm.tokens == 17 && transposed) {
-                BICORE_CHECK(matrix.x == 1088 && matrix.y == 1);
+            if (arm.gate_only && transposed) {
+                BICORE_CHECK(matrix.x == arm.max_groups && matrix.y == 1);
             }
             const auto & ubo = commands.writes.front().bytes;
             BICORE_CHECK(ubo.size() == 512);
@@ -190,7 +198,7 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
                 BICORE_CHECK(!shared_pipeline || shared_pipeline == matrix.pipeline);
                 BICORE_CHECK(code.find("#ifdef") == std::string::npos && code.find("#include") == std::string::npos);
                 shared_pipeline = matrix.pipeline;
-                const std::string stem = arm.tokens == 17 ? "-q4-k-m64-t17" : "-q4-k-m64";
+                const std::string stem = arm.gate_only ? "-q4-k-m64-t" + std::to_string(arm.tokens) : "-q4-k-m64";
                 const std::string ending = split ? "-split.wgsl" : ".wgsl";
                 std::ofstream shader(output / (std::to_string(shape.k) + stem + ending));
                 shader << code;
@@ -200,7 +208,7 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
                 shader << code;
                 BICORE_CHECK(bool(shader));
             }
-            if (arm.tokens == 61 || (arm.tokens == 17 && transposed)) {
+            if (arm.tokens == 61 || (arm.gate_only && transposed)) {
                 const auto select = [&] { return ctx->shader_lib->get_mul_mat_id_pipeline(selection, false); };
                 BICORE_CHECK(ggml_prec_set_acc(dst, GGML_PREC_F32));
                 BICORE_CHECK(select().name == "mul_mat_id_q4_K_f32_tk64_paired" + suffix);

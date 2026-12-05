@@ -15,11 +15,11 @@
              key.tile_m = wide_tile_m;
          }
 -        const bool transposed_q4_shape = paired_q4_k_shape && key.n_experts == 256 && tokens >= 61 && tokens <= 128 &&
-+        // With 17 tokens and eight routes, the gather emits at most 136 descriptors.
-+        // Keep the short gate grid one-dimensional so its descriptor loads stay in range.
-+        constexpr uint32_t short_gate_tokens = 17;
-+        constexpr uint32_t short_gate_groups = (512u / wide_rows) * short_gate_tokens * 8u;
-+        const bool short_q4_gate = k == 2048 && m == 512 && tokens == short_gate_tokens &&
++        // With eight routes, the 17- and 35-token batches reserve 136 and 256 descriptors.
++        // Keep each gate grid one-dimensional so its descriptor loads stay in range.
++        const bool short_gate_width = tokens == 17 || tokens == 35;
++        const uint32_t short_gate_groups = (512u / wide_rows) * (tokens == 17 ? 136u : 256u);
++        const bool short_q4_gate = k == 2048 && m == 512 && short_gate_width &&
 +                                   context.max_workgroups_per_dim >= short_gate_groups;
 +        const bool transposed_q4_shape = paired_q4_k_shape && key.n_experts == 256 &&
 +                                         ((tokens >= 61 && tokens <= 128) || short_q4_gate) &&
