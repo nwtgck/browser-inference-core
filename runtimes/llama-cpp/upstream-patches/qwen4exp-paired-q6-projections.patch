@@ -5,16 +5,18 @@ diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
  #include "llama-model-loader.h"
 +#include "ggml-webgpu-paired-q6-buft.h"
  
-@@ -1468,2 +1469,23 @@
+@@ -1468,2 +1469,25 @@
  
 +        // Only the existing architecture opt-in may select a distinct physical
-+        // layout, for an independent, non-overridden GGUF output projection.
++        // layout for the independent output and merged recurrent projections.
 +        // Shared tensor names can have an unknown architecture tag.
-+        if ((flags & TENSOR_PAIRED_Q6_OUTPUT) && !files.empty() && !placement_overridden && !load_mtp &&
-+                get_arch() == LLM_ARCH_QWEN4EXP && tn.tensor == LLM_TENSOR_OUTPUT &&
++        if ((flags & TENSOR_PAIRED_Q6) && !files.empty() && !placement_overridden && !load_mtp &&
++                get_arch() == LLM_ARCH_QWEN4EXP &&
 +                is_matmul_weight && op == GGML_OP_MUL_MAT &&
 +                !(flags & (TENSOR_DUPLICATED | TENSOR_ALLOW_RESHAPE)) && !scale_meta &&
-+                t_meta->type == GGML_TYPE_Q6_K && t_meta->ne[0] == 2048 && t_meta->ne[1] == 248320) {
++                t_meta->type == GGML_TYPE_Q6_K && t_meta->ne[0] == 2048 &&
++                ((tn.tensor == LLM_TENSOR_OUTPUT && t_meta->ne[1] == 248320) ||
++                 (tn.tensor == LLM_TENSOR_ATTN_QKV_GATE && t_meta->ne[1] == 12288))) {
 +            auto * dev = ggml_backend_buft_get_device(buft);
 +            auto * registry = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
 +            if (registry) {
@@ -35,16 +37,22 @@ diff --git a/src/llama-model-loader.h b/src/llama-model-loader.h
 @@ -75,2 +75,4 @@
      static const int TENSOR_NO_SCALE        = 1 << 6; // this weight takes no dequantization scale
 +
-+    static const int TENSOR_PAIRED_Q6_OUTPUT = 1 << 7;
++    static const int TENSOR_PAIRED_Q6       = 1 << 7;
  
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
-@@ -196,3 +196,6 @@
+@@ -196,3 +196,5 @@
  
 -    output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), { n_embd, n_vocab }, TENSOR_NOT_REQUIRED);
-+    const int output_flags = TENSOR_NOT_REQUIRED |
-+        ((params.bicore_arch_optimizations & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4)
-+            ? llama_model_loader::TENSOR_PAIRED_Q6_OUTPUT : 0);
-+    output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), { n_embd, n_vocab }, output_flags);
++    const int paired_q6 = (params.bicore_arch_optimizations & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4)
++        ? llama_model_loader::TENSOR_PAIRED_Q6 : 0;
++    output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), { n_embd, n_vocab }, TENSOR_NOT_REQUIRED | paired_q6);
      if (output == NULL) {
+@@ -271,3 +273,5 @@
+             }
+-            merged = create_tensor(tn(t_merged, "weight", il), { n_in, n_a + n_b }, flags | TENSOR_NOT_REQUIRED | TENSOR_SKIP_IF_VIRTUAL);
++            const int merged_flags = flags | TENSOR_NOT_REQUIRED | TENSOR_SKIP_IF_VIRTUAL |
++                (t_merged == LLM_TENSOR_ATTN_QKV_GATE ? paired_q6 : 0);
++            merged = create_tensor(tn(t_merged, "weight", il), { n_in, n_a + n_b }, merged_flags);
+             if (!merged) {

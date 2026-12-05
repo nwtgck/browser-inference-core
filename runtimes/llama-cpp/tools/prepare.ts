@@ -406,7 +406,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       if (webgpu) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4AttentionGateFusionHint }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuPairedQ6Buffer }));
-        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4PairedQ6Output }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4PairedQ6Projections }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));

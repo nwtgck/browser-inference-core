@@ -125,7 +125,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
   }
   assert.ok(receipt.patches.some(entry => entry.file === 'qwen4exp-attention-gate-fusion-hint.patch'));
   const pairedBuffer = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-paired-q6-buffer.patch');
-  const pairedModel = receipt.patches.findIndex(entry => entry.file === 'qwen4exp-paired-q6-output.patch');
+  const pairedModel = receipt.patches.findIndex(entry => entry.file === 'qwen4exp-paired-q6-projections.patch');
   assert.ok(pairedBuffer >= 0 && pairedModel > pairedBuffer);
   const accumulatorPath = `ggml/src/ggml-webgpu/wgsl-shaders/${accumulator}`;
   const indexedPatches = receipt.patches.filter(entry => entry.target === 'iq3s');

@@ -134,10 +134,11 @@ upstream also eliminates the sigmoid intermediate with equivalent arithmetic
 and alias checks. Keep the parameter only while another architecture
 optimization needs it.
 
-## WebGPU paired Q6_K output weights
+## WebGPU paired Q6_K projection weights
 
 The Qwen4 optimization flag can select a private WebGPU buffer type for the
-independent Q6_K 2,048-by-248,320 GGUF output matrix. The loader retains normal
+independent Q6_K 2,048-by-248,320 GGUF output matrix and the Q6_K
+2,048-by-12,288 merged recurrent input matrices. The loader retains normal
 placement checks and explicit overrides. Two 210-byte Q6_K blocks fit in the
 same 420 bytes with both 208-byte payloads aligned to u32 and their two
 multipliers adjacent. The buffer exposes standard Q6_K bytes to callers and

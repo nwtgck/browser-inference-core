@@ -3041,10 +3041,10 @@ export const modelPatches = {
     reason: 'Mark the opt-in strided Qwen4 sigmoid for checked WebGPU graph fusion.',
     files: ['src/models/qwen4exp.cpp'],
   },
-  qwen4PairedQ6Output: {
-    file: 'qwen4exp-paired-q6-output.patch',
+  qwen4PairedQ6Projections: {
+    file: 'qwen4exp-paired-q6-projections.patch',
     target: 'llama',
-    reason: 'Select checked paired Q6_K WebGPU storage for the independent Qwen4 output projection.',
+    reason: 'Select checked paired Q6_K WebGPU storage for the Qwen4 output and merged recurrent projections.',
     files: ['src/llama-model-loader.cpp', 'src/llama-model-loader.h', 'src/models/qwen4exp.cpp'],
   },
   webgpuProfileLogitsTiming: {
