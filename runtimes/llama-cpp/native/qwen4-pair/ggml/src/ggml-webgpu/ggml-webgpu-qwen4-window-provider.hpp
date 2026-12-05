@@ -19,9 +19,12 @@ struct region {
     uint64_t offset = 0, bytes = 0;
 };
 
+inline constexpr unsigned max_ple_shards = 6;
+
 struct directory_binding {
     wgpu::ComputePipeline pipeline;
     region keys, values;
+    std::span<const wgpu::Buffer> ple_shards{};
 };
 
 struct phase_binding {
@@ -616,13 +619,30 @@ class queue_window {
         return entry(slot, {buffer, 0, buffer.GetSize()});
     }
 
-    wgpu::BindGroup bind(const wgpu::ComputePipeline & pipeline,
-                         std::initializer_list<wgpu::BindGroupEntry> entries) const {
+    wgpu::BindGroup bind_entries(const wgpu::ComputePipeline & pipeline,
+                                 std::span<const wgpu::BindGroupEntry> entries) const {
         wgpu::BindGroupDescriptor desc{};
         desc.layout = pipeline.GetBindGroupLayout(0);
         desc.entryCount = entries.size();
-        desc.entries = entries.begin();
+        desc.entries = entries.data();
         return device.CreateBindGroup(&desc);
+    }
+
+    wgpu::BindGroup bind(const wgpu::ComputePipeline & pipeline,
+                         std::initializer_list<wgpu::BindGroupEntry> entries) const {
+        return bind_entries(pipeline, {entries.begin(), entries.size()});
+    }
+
+    wgpu::BindGroup bind_directory(const stage_buffers & step, const directory_binding & directory,
+                                   const region & activation) const {
+        std::array<wgpu::BindGroupEntry, 7 + max_ple_shards> entries{
+            entry(0, step.selector),      entry(1, directory.keys), entry(2, directory.values), entry(3, activation),
+            entry(4, step.lookup_params), entry(5, step.lookup),    entry(6, step.backup),
+        };
+        for (size_t i = 0; i < directory.ple_shards.size(); ++i) {
+            entries[7 + i] = entry(7 + i, directory.ple_shards[i]);
+        }
+        return bind_entries(directory.pipeline, {entries.data(), 7 + directory.ple_shards.size()});
     }
 
     stage_groups bind_stage(const stage_buffers & step, const region & base, const directory_binding & directory,
@@ -630,9 +650,11 @@ class queue_window {
         return {
             bind(advance, {entry(0, step.params), entry(1, base), entry(2, receipts), entry(3, checkpoint),
                            entry(4, step.lookup_params), entry(5, step.selector), entry(6, step.backup)}),
-            bind(directory.pipeline, {entry(0, step.selector), entry(1, directory.keys), entry(2, directory.values),
-                                      entry(3, binding.activation), entry(4, step.lookup_params), entry(5, step.lookup),
-                                      entry(6, step.backup)}),
+            directory.ple_shards.empty()
+                ? bind(directory.pipeline, {entry(0, step.selector), entry(1, directory.keys),
+                                            entry(2, directory.values), entry(3, binding.activation),
+                                            entry(4, step.lookup_params), entry(5, step.lookup), entry(6, step.backup)})
+                : bind_directory(step, directory, binding.activation),
             bind(qualify, {entry(0, step.params), entry(5, step.selector), entry(7, step.lookup), entry(8, step.gate)}),
             bind(tiles,
                  {entry(0, binding.logits), entry(1, partials), entry(3, step.greedy_params), entry(4, step.gate)}),

@@ -1,0 +1,14 @@
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -235,6 +235,10 @@
+             file_backed_ple = std::make_shared<lcb_file_backed_rows>(
+                 file->file_id(), file->size(), ple_w->offs,
+                 ple_w->tensor->type, hparams.ple_head_dim, ple_rows);
++            record_bicore_ple_placement(LLAMA_BICORE_PLE_PLACEMENT_FILE_BACKED,
++                bicore_memory_policy() == LLAMA_BICORE_MEMORY_POLICY_PREFER_SPEED
++                    ? LLAMA_BICORE_MEMORY_PLACEMENT_REASON_UNSUPPORTED
++                    : LLAMA_BICORE_MEMORY_PLACEMENT_REASON_NONE, 0);
+             LLAMA_LOG_INFO("qwen4exp_file_rows: enabled shard=%u row_bytes=%zu rows=%" PRId64 "\n",
+                            ple_w->idx, ggml_row_size(ple_w->tensor->type, hparams.ple_head_dim), ple_rows);
+         } else {

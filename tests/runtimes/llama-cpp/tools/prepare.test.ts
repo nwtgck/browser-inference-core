@@ -180,7 +180,10 @@ test('coherent source preparation preserves previous output and unchanged mtimes
   assert.deepEqual(first.receipt.patches.filter(entry => entry.file.startsWith('qwen4exp-')).map(entry => entry.file), [
     'qwen4exp-file-backed-rows.patch', 'qwen4exp-all-pools-selection.patch', 'qwen4exp-host-all-pools-mask.patch',
     'qwen4exp-ple-prefix-hash.patch', 'qwen4exp-compact-qsa-pool.patch', 'qwen4exp-strided-attention-gate.patch',
+    'qwen4exp-report-file-backed-rows.patch',
   ]);
+  assert.ok(first.receipt.patches.some(entry => entry.file === 'llama-bicore-memory-placement.patch'));
+  assert.ok(!first.receipt.patches.some(entry => entry.file === 'llama-qwen4-resident-ple.patch'));
   const modelIdentity = first.receipt.outputs['src/models/qwen4exp.cpp'];
   assert.ok(modelIdentity);
   await verifyPreparedSources({ prepared: { ...first, receipt: { ...first.receipt, outputs: { ...first.receipt.outputs, 'src/models/qwen4exp.cpp': { ...modelIdentity, note: 'unrelated future metadata' } } } } });

@@ -85,6 +85,21 @@ class lcb_file_backed_rows {
     bool can_capture_q5_0() const {
         return type_ == GGML_TYPE_Q5_0 && columns_ == 128 && row_bytes_ == q5_0_row_bytes;
     }
+    bool can_upload_q8_0() const {
+        return type_ == GGML_TYPE_Q8_0 && columns_ == 128 && row_bytes_ == 136;
+    }
+
+    // Reuse the immutable descriptor for bounded sequential staging. This
+    // deliberately leaves the small random-access row cache untouched.
+    bool read_packed_rows(uint64_t first, void * destination, size_t bytes) const {
+        if (!destination || !bytes || bytes > max_staging_bytes || bytes % row_bytes_ != 0 ||
+            first >= uint64_t(rows_) || bytes / row_bytes_ > uint64_t(rows_) - first) {
+            return false;
+        }
+        read_exact(offset_ + first * row_bytes_, destination, bytes);
+        return true;
+    }
+
     bool source_valid() const {
         struct stat status;
         return fstat(fd_, &status) == 0 && status.st_size >= 0 && uint64_t(status.st_size) == file_bytes_;

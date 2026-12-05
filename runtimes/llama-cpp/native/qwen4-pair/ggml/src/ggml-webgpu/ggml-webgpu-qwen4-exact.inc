@@ -5,6 +5,22 @@
 #include "ggml-webgpu-qwen4-exact-wgsl.inc"
 #include "ggml-webgpu-qwen4-window-provider.hpp"
 
+struct ggml_webgpu_qwen4_resident_ple {
+    wgpu::Device device;
+    uint64_t epoch = 0;
+    uint32_t rows = 0, rows_per_shard = 0, shard_count = 0;
+    ggml_webgpu_qwen4_ple_storage storage = ggml_webgpu_qwen4_ple_storage::f32;
+    std::array<wgpu::Buffer, qwen4_provider_window::max_ple_shards> buffers;
+
+    ~ggml_webgpu_qwen4_resident_ple() {
+        for (auto & buffer : buffers) {
+            if (buffer) {
+                buffer.Destroy();
+            }
+        }
+    }
+};
+
 struct ggml_webgpu_qwen4_row_directory {
     struct row {
         uint32_t key = UINT32_MAX;
@@ -28,6 +44,7 @@ struct ggml_webgpu_qwen4_row_directory {
     uint64_t clock = 0;
     ggml_backend_t embedding_producer = nullptr;
     std::vector<row> rows;
+    std::shared_ptr<const ggml_webgpu_qwen4_resident_ple> resident;
     wgpu::ComputePipeline pipeline;
     wgpu::Buffer directory, payload, uniform, key_upload;
 };
@@ -412,6 +429,7 @@ static const ggml_webgpu_qwen4_exact_v1 * ggml_webgpu_qwen4_exact() {
         ggml_webgpu_qwen4_exact_completed,
         ggml_webgpu_qwen4_exact_prepare_staged_compact,
         ggml_webgpu_qwen4_exact_enqueue_staged_compact,
+        ggml_webgpu_qwen4_upload_ple,
     };
     return &functions;
 }

@@ -196,7 +196,8 @@ bool llama_context::prepare_qwen4_gpu_rows() {
     if (!exact_output.append_storage || exact_output.queued || qwen4_pending)
         return false;
     const auto & hp = model.hparams;
-    const auto & reader = static_cast<const llama_model_qwen4exp &>(model).file_backed_ple;
+    const auto & qwen4 = static_cast<const llama_model_qwen4exp &>(model);
+    const auto & reader = qwen4.file_backed_ple;
     if (!reader || !reader->source_valid() || reader->rows() > UINT32_MAX || hp.ple_ngram_size != 3 ||
         hp.ple_heads_per_ngram > 8 || hp.ple_n_heads != 2 * hp.ple_heads_per_ngram || hp.n_embd_inp() != hp.n_embd ||
         hp.f_embedding_scale || !model.hdmd.inv.empty() || !model.hdmd.rot.empty())
@@ -213,7 +214,57 @@ bool llama_context::prepare_qwen4_gpu_rows() {
         config.offset[i] = uint32_t(hp.ple_head_offsets[i]);
         config.modulus[i] = uint32_t(hp.ple_head_vocab_sizes[i]);
     }
-    exact_output.gpu_rows = exact_output.api->configure_rows(exact_output.state, this, config);
+    const auto configure = [&](const std::shared_ptr<const ggml_webgpu_qwen4_resident_ple> & resident) {
+        return exact_output.api->configure_rows(exact_output.state, this, config, resident, abort_callback,
+                                                abort_callback_data);
+    };
+    if (model.bicore_memory_policy() == LLAMA_BICORE_MEMORY_POLICY_PREFER_SPEED) {
+        using storage = ggml_webgpu_qwen4_ple_storage;
+        using setup = ggml_webgpu_qwen4_ple_setup;
+        const auto resident = std::atomic_load(&qwen4.bicore_resident_ple);
+        if (resident) {
+            exact_output.gpu_rows = configure(resident);
+            if (exact_output.gpu_rows)
+                return true;
+        } else if (!qwen4.bicore_resident_ple_attempted.exchange(true)) {
+            const auto packed = reader->can_capture_q5_0()  ? storage::q5_0_128
+                                : reader->can_upload_q8_0() ? storage::q8_0_128
+                                                            : storage::f32;
+            const ggml_webgpu_qwen4_ple_source source{
+                reader.get(),
+                +[](void * user, uint32_t first, void * destination, size_t bytes) {
+                    const auto & rows = *static_cast<const lcb_file_backed_rows *>(user);
+                    return rows.read_packed_rows(first, destination, bytes);
+                },
+                abort_callback,
+                abort_callback_data,
+            };
+            auto upload = exact_output.api->upload_ple(exact_output.state, this, config, packed, source);
+            if (upload.status == setup::cancelled) {
+                qwen4.bicore_resident_ple_attempted.store(false);
+                return false;
+            }
+            if (upload.resource && reader->source_valid() && configure(upload.resource)) {
+                std::atomic_store(&qwen4.bicore_resident_ple, std::move(upload.resource));
+                model.record_bicore_ple_placement(LLAMA_BICORE_PLE_PLACEMENT_GPU_RESIDENT,
+                                                  LLAMA_BICORE_MEMORY_PLACEMENT_REASON_NONE, upload.bytes);
+                exact_output.gpu_rows = true;
+                return true;
+            }
+            if (abort_callback && abort_callback(abort_callback_data)) {
+                // Checked pipeline creation can suspend after upload completes.
+                qwen4.bicore_resident_ple_attempted.store(false);
+                return false;
+            }
+            uint32_t reason = LLAMA_BICORE_MEMORY_PLACEMENT_REASON_ALLOCATION_FAILURE;
+            if (upload.status == setup::unsupported)
+                reason = LLAMA_BICORE_MEMORY_PLACEMENT_REASON_UNSUPPORTED;
+            if (upload.status == setup::device_limits)
+                reason = LLAMA_BICORE_MEMORY_PLACEMENT_REASON_DEVICE_LIMITS;
+            model.record_bicore_ple_placement(LLAMA_BICORE_PLE_PLACEMENT_FILE_BACKED, reason, 0);
+        }
+    }
+    exact_output.gpu_rows = configure({});
     return exact_output.gpu_rows;
 }
 

@@ -142,6 +142,15 @@ static void compare_rows(ggml_type type, int64_t columns, uint64_t offset) {
     check(lseek(file.fd(), 0, SEEK_CUR) == 13, "pread changed cursor");
     std::fclose(file.value);
     file.value = nullptr;
+    std::vector<uint8_t> upload(2 * row_bytes);
+    check(reader.read_packed_rows(3, upload.data(), upload.size()), "read exact final packed rows");
+    check(std::memcmp(upload.data(), reinterpret_cast<const uint8_t *>(packed.data()) + 3 * row_bytes, upload.size()) ==
+              0,
+          "packed upload differs");
+    check(!reader.read_packed_rows(4, upload.data(), upload.size()), "packed read crosses final row");
+    check(!reader.read_packed_rows(UINT64_MAX, upload.data(), row_bytes), "packed read crosses file offset");
+    check(!reader.read_packed_rows(0, upload.data(), row_bytes - 1), "packed read of partial row");
+    check(!reader.read_packed_rows(0, nullptr, row_bytes), "packed read without destination");
     std::vector<float> again;
     reader.gather(ids.data(), ids.size(), again);
     check(actual == again, "descriptor lifetime");

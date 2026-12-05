@@ -1,0 +1,151 @@
+diff --git a/include/llama.h b/include/llama.h
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -331,6 +331,33 @@
+     // Opt in to supported architecture-specific optimizations. Defaults to zero.
+     #define LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4 (1u << 0)
+ 
++    // Model-load policy IDs are shared across model architectures.
++    enum llama_bicore_memory_policy {
++        LLAMA_BICORE_MEMORY_POLICY_BALANCED     = 0,
++        LLAMA_BICORE_MEMORY_POLICY_SAVE_MEMORY  = 1,
++        LLAMA_BICORE_MEMORY_POLICY_PREFER_SPEED = 2,
++    };
++
++    enum llama_bicore_ple_placement {
++        LLAMA_BICORE_PLE_PLACEMENT_UNCHANGED    = 0,
++        LLAMA_BICORE_PLE_PLACEMENT_FILE_BACKED  = 1,
++        LLAMA_BICORE_PLE_PLACEMENT_GPU_RESIDENT = 2,
++    };
++
++    enum llama_bicore_memory_placement_reason {
++        LLAMA_BICORE_MEMORY_PLACEMENT_REASON_NONE               = 0,
++        LLAMA_BICORE_MEMORY_PLACEMENT_REASON_UNSUPPORTED        = 1,
++        LLAMA_BICORE_MEMORY_PLACEMENT_REASON_DEVICE_LIMITS      = 2,
++        LLAMA_BICORE_MEMORY_PLACEMENT_REASON_ALLOCATION_FAILURE = 3,
++    };
++
++    struct llama_bicore_memory_placement_v1 {
++        uint32_t requested_policy;
++        uint32_t ple_placement;
++        uint32_t reason;
++        uint64_t ple_bytes;
++    };
++
+     struct llama_model_params {
+         // NULL-terminated list of devices to use for offloading (if NULL, all available devices are used)
+         ggml_backend_dev_t * devices;
+@@ -362,6 +389,7 @@
+         const struct llama_model_kv_override * kv_overrides;
+ 
+         uint32_t bicore_arch_optimizations; // LLAMA_BICORE_ARCH_OPTIMIZATION_* flags
++        uint32_t bicore_memory_policy;     // LLAMA_BICORE_MEMORY_POLICY_* ID
+ 
+         // Keep the booleans together to avoid misalignment during copy-by-value.
+         bool vocab_only;      // only load the vocabulary, no weights
+@@ -633,6 +661,10 @@
+     LLAMA_API const struct llama_vocab * llama_model_get_vocab(const struct llama_model * model);
+     // Model-level eligibility. Individual graphs can still use the standard route.
+     LLAMA_API uint32_t llama_model_bicore_arch_optimizations(const struct llama_model * model);
++    // Copy the model's placement decision. Generic models retain their existing
++    // placement. No device work or allocation is performed by this query.
++    LLAMA_API bool llama_model_get_bicore_memory_placement_v1(
++            const struct llama_model * model, struct llama_bicore_memory_placement_v1 * result);
+     LLAMA_API enum llama_rope_type       llama_model_rope_type(const struct llama_model * model);
+ 
+     LLAMA_API int32_t llama_model_n_ctx_train  (const struct llama_model * model);
+diff --git a/src/llama-model.h b/src/llama-model.h
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -1015,6 +1015,11 @@
+     explicit llama_model(const llama_model_params & params);
+     virtual ~llama_model();
+ 
++    uint32_t bicore_memory_policy() const;
++    llama_bicore_memory_placement_v1 bicore_memory_placement() const;
++    // Publish only the model-wide decision, after resource setup has finished.
++    void record_bicore_ple_placement(uint32_t placement, uint32_t reason, uint64_t bytes) const;
++
+     std::string arch_name() const;
+     std::string type_name() const;
+ 
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -34,6 +34,7 @@
+ #include <cmath>
+ #include <functional>
+ #include <map>
++#include <mutex>
+ #include <numeric>
+ #include <regex>
+ #include <sstream>
+@@ -1448,6 +1449,9 @@
+     impl() = default;
+     ~impl() = default;
+ 
++    std::mutex bicore_memory_placement_mutex;
++    llama_bicore_memory_placement_v1 bicore_memory_placement{};
++
+     uint64_t n_elements = 0;
+ 
+     size_t n_bytes = 0;
+@@ -1546,6 +1550,13 @@
+ }
+ 
+ llama_model::llama_model(const llama_model_params & params) : params(params), pimpl(std::make_unique<impl>()) {
++    pimpl->bicore_memory_placement = {
++        params.bicore_memory_policy,
++        LLAMA_BICORE_PLE_PLACEMENT_UNCHANGED,
++        params.bicore_memory_policy == LLAMA_BICORE_MEMORY_POLICY_BALANCED
++            ? LLAMA_BICORE_MEMORY_PLACEMENT_REASON_NONE : LLAMA_BICORE_MEMORY_PLACEMENT_REASON_UNSUPPORTED,
++        0,
++    };
+     if (params.tensor_split != nullptr) {
+         // llama_model_params stores tensor_split as a borrowed pointer, but the model
+         // may need it later for tensor-parallel KV-cache split metadata.
+@@ -1559,6 +1570,20 @@
+     for (auto * lora : loras) {
+         delete lora;
+     }
++}
++
++uint32_t llama_model::bicore_memory_policy() const {
++    return params.bicore_memory_policy;
++}
++
++llama_bicore_memory_placement_v1 llama_model::bicore_memory_placement() const {
++    const std::lock_guard<std::mutex> lock(pimpl->bicore_memory_placement_mutex);
++    return pimpl->bicore_memory_placement;
++}
++
++void llama_model::record_bicore_ple_placement(uint32_t placement, uint32_t reason, uint64_t bytes) const {
++    const std::lock_guard<std::mutex> lock(pimpl->bicore_memory_placement_mutex);
++    pimpl->bicore_memory_placement = {bicore_memory_policy(), placement, reason, bytes};
+ }
+ 
+ void llama_model_base::load_stats(llama_model_loader & ml) {
+@@ -3758,6 +3783,7 @@
+         /*.progress_callback_user_data =*/ nullptr,
+         /*.kv_overrides                =*/ nullptr,
+         /*.bicore_arch_optimizations  =*/ 0,
++        /*.bicore_memory_policy         =*/ LLAMA_BICORE_MEMORY_POLICY_BALANCED,
+         /*.vocab_only                  =*/ false,
+         /*.check_tensors               =*/ false,
+         /*.use_extra_bufts             =*/ true,
+@@ -3784,6 +3810,15 @@
+         }
+     }
+     return 0;
++}
++
++bool llama_model_get_bicore_memory_placement_v1(
++        const llama_model * model, llama_bicore_memory_placement_v1 * result) {
++    if (!model || !result) {
++        return false;
++    }
++    *result = model->bicore_memory_placement();
++    return true;
+ }
+ 
+ void llama_model_free(llama_model * model) {

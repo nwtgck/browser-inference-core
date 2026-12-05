@@ -1,0 +1,28 @@
+diff --git a/src/models/models.h b/src/models/models.h
+--- a/src/models/models.h
++++ b/src/models/models.h
+@@ -5,6 +5,7 @@
+ #include "llama-model-loader.h"
+ 
+ // note: almost all graphs require at least sqrtf, so include cmath globally
++#include <atomic>
+ #include <cmath>
+ #include <map>
+ 
+@@ -3145,11 +3146,16 @@
+ };
+ 
+ class lcb_file_backed_rows;
++struct ggml_webgpu_qwen4_resident_ple;
+ extern "C" int32_t lcb_qwen4exp_file_backed_shard(const llama_model * model);
+ 
+ struct llama_model_qwen4exp : public llama_model_base {
+     // Shared only to allow an incomplete type here; the model owns the reader.
+     std::shared_ptr<lcb_file_backed_rows> file_backed_ple;
++    // Contexts on the same device share one immutable upload owned by this load.
++    // Keep the publication independent of JSPI suspension and context lifetime.
++    mutable std::atomic<bool> bicore_resident_ple_attempted{false};
++    mutable std::shared_ptr<const ggml_webgpu_qwen4_resident_ple> bicore_resident_ple;
+     llama_model_qwen4exp(const struct llama_model_params & params) : llama_model_base(params) {}
+ 
+     class llm_graph_input_kpool;

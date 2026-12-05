@@ -460,6 +460,13 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4WindowProvider }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4GuardedBindGroups }));
       }
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.modelMemoryPlacement }));
+      if (fileRows) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.reportFileRows }));
+      }
+      if (guardedQwen4) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4ResidentPle }));
+      }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));
       }

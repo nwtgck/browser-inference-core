@@ -3065,6 +3065,24 @@ export const qwen4PairSources = [
 ] as const;
 
 export const modelPatches = {
+  modelMemoryPlacement: {
+    file: 'llama-bicore-memory-placement.patch',
+    target: 'llama',
+    reason: 'Carry a model-load memory policy and report the model-owned placement decision.',
+    files: ['include/llama.h', 'src/llama-model.cpp', 'src/llama-model.h'],
+  },
+  qwen4ResidentPle: {
+    file: 'llama-qwen4-resident-ple.patch',
+    target: 'llama',
+    reason: 'Keep a checked packed PLE upload owned by the Qwen4 model across context lifetimes.',
+    files: ['src/models/models.h'],
+  },
+  reportFileRows: {
+    file: 'qwen4exp-report-file-backed-rows.patch',
+    target: 'llama',
+    reason: 'Report existing file-backed PLE placement before optional GPU preparation.',
+    files: ['src/models/qwen4exp.cpp'],
+  },
   samplingDecodeApi: {
     file: 'llama-bicore-sampling-decode-api.patch',
     target: 'llama',

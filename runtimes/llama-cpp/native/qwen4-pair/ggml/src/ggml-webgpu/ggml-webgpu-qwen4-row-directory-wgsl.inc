@@ -1,4 +1,4 @@
-static constexpr const char * qwen4_row_directory_shader = R"WGSL(
+static constexpr const char * qwen4_row_directory_common_shader = R"WGSL(
 // Single-stream Qwen4 T1 input admission. Embeddings are always raw F32 words.
 struct Selector {
     token: u32,
@@ -39,6 +39,11 @@ struct Params {
     moduli: array<vec4<u32>, 4>,
 }
 
+struct PleLocation {
+    shard: u32,
+    base: u32,
+}
+
 struct U64 {
     lo: u32,
     hi: u32,
@@ -51,10 +56,12 @@ const ways = 4u;
 override embedding_words: u32 = 2048u;
 override ple_words: u32 = 128u;
 override ple_q5_0: u32 = 0u;
+override ple_q8_0: u32 = 0u;
 const token_mask = 0x3ffffu;
 const width = 64u;
 const q5_row_words = 22u;
 const q5_block_bytes = 22u;
+const q8_block_bytes = 34u;
 
 @group(0) @binding(0) var<storage, read> selector: Selector;
 @group(0) @binding(1) var<storage, read> directory: Directory;
@@ -63,20 +70,24 @@ const q5_block_bytes = 22u;
 @group(0) @binding(4) var<uniform> params: Params;
 @group(0) @binding(5) var<storage, read_write> receipt: Receipt;
 @group(0) @binding(6) var<storage, read> progress: array<u32>;
-var<workgroup> slots: array<u32, 17>;
+var<workgroup> locations: array<PleLocation, 17>;
 var<workgroup> ready: u32;
 
 fn ple_payload_words() -> u32 {
+    if (ple_q8_0 != 0u) {
+        return q8_block_bytes;
+    }
     return select(ple_words, q5_row_words, ple_q5_0 != 0u);
 }
 
-fn q5_byte(row_word: u32, offset: u32) -> u32 {
-    return (source[row_word + offset / 4u] >> (8u * (offset % 4u))) & 255u;
+fn packed_byte(location: PleLocation, offset: u32) -> u32 {
+    return (ple_word(location, offset / 4u) >> (8u * (offset % 4u))) & 255u;
 }
 
-fn q5_row_is_finite(row_word: u32) -> bool {
+fn packed_row_is_finite(location: PleLocation) -> bool {
+    let block_bytes = select(q5_block_bytes, q8_block_bytes, ple_q8_0 != 0u);
     for (var block = 0u; block < 4u; block++) {
-        let exponent = q5_byte(row_word, block * q5_block_bytes + 1u) & 0x7cu;
+        let exponent = packed_byte(location, block * block_bytes + 1u) & 0x7cu;
         if (exponent == 0x7cu) {
             return false;
         }
@@ -84,18 +95,9 @@ fn q5_row_is_finite(row_word: u32) -> bool {
     return true;
 }
 
-// All finite fp16 scales times a signed Q5 integer are representable exactly
+// Finite fp16 scales times a signed Q5 or Q8 integer are exactly representable
 // as F32. Construct the bits to preserve subnormal scales and signed zero.
-fn q5_f32_bits(row_word: u32, column: u32) -> u32 {
-    let base = (column / 32u) * q5_block_bytes;
-    let index = column % 32u;
-    let scale = q5_byte(row_word, base) | (q5_byte(row_word, base + 1u) << 8u);
-    let low_byte = q5_byte(row_word, base + 6u + index % 16u);
-    let low = (low_byte >> select(0u, 4u, index >= 16u)) & 15u;
-    let high_byte = q5_byte(row_word, base + 2u + index / 8u);
-    let high = (high_byte >> (index % 8u)) & 1u;
-    let quant = i32(low | (high << 4u)) - 16;
-
+fn scaled_integer_f32_bits(scale: u32, quant: i32) -> u32 {
     let sign = ((scale & 0x8000u) << 16u) ^ select(0u, 0x80000000u, quant < 0);
     let exponent = (scale >> 10u) & 31u;
     let mantissa = (scale & 1023u) | select(0u, 1024u, exponent != 0u);
@@ -107,6 +109,21 @@ fn q5_f32_bits(row_word: u32, column: u32) -> u32 {
     let result_exponent = max(1u, exponent) + 102u + leading;
     let fraction = (product << (23u - leading)) & 0x7fffffu;
     return sign | (result_exponent << 23u) | fraction;
+}
+
+fn packed_f32_bits(location: PleLocation, column: u32) -> u32 {
+    let base = (column / 32u) * select(q5_block_bytes, q8_block_bytes, ple_q8_0 != 0u);
+    let index = column % 32u;
+    let scale = packed_byte(location, base) | (packed_byte(location, base + 1u) << 8u);
+    if (ple_q8_0 != 0u) {
+        let value = packed_byte(location, base + 2u + index);
+        return scaled_integer_f32_bits(scale, i32(value) - select(0, 256, value >= 128u));
+    }
+    let low_byte = packed_byte(location, base + 6u + index % 16u);
+    let low = (low_byte >> select(0u, 4u, index >= 16u)) & 15u;
+    let high_byte = packed_byte(location, base + 2u + index / 8u);
+    let high = (high_byte >> (index % 8u)) & 1u;
+    return scaled_integer_f32_bits(scale, i32(low | (high << 4u)) - 16);
 }
 
 fn mul_words(value: u32, multiplier: U64) -> U64 {
@@ -203,16 +220,12 @@ fn admitted() -> bool {
         return false;
     }
     let emb = directory.embeddings;
-    let ple = directory.ple_rows;
-    let entries = arrayLength(&directory.entries);
-    let payload = arrayLength(&source);
     let output = arrayLength(&destination);
     let emb_dst = params.destination.x;
     let ple_dst = params.destination.y;
     let ple_count = heads * ple_words;
-    if (!valid_capacity(emb) || !valid_capacity(ple) ||
-        emb > entries || ple > entries - emb || emb > payload / embedding_words ||
-        ple > (payload - emb * embedding_words) / ple_payload_words() ||
+    if (!valid_capacity(emb) || emb > arrayLength(&directory.entries) ||
+        emb > arrayLength(&source) / embedding_words || !valid_ple_range(emb) ||
         !fits_range(emb_dst, embedding_words, output) || !fits_range(ple_dst, ple_count, output)) {
         return false;
     }
@@ -222,27 +235,28 @@ fn admitted() -> bool {
 @compute @workgroup_size(width)
 fn main(@builtin(local_invocation_index) lane: u32) {
     if (lane <= heads) {
-        var slot = missing;
+        var location = PleLocation(missing, 0u);
         if (admitted()) {
             if (lane == heads) {
-                slot = lookup(selector.token, 0u, directory.embeddings);
+                let slot = lookup(selector.token, 0u, directory.embeddings);
+                if (slot != missing) {
+                    location = PleLocation(0u, slot * embedding_words);
+                }
             } else {
-                slot = lookup(ple_row(selector.token, lane), directory.embeddings, directory.ple_rows);
-                if (ple_q5_0 != 0u && slot != missing) {
-                    let row = directory.embeddings * embedding_words + slot * q5_row_words;
-                    if (!q5_row_is_finite(row)) {
-                        slot = missing;
-                    }
+                location = find_ple_location(ple_row(selector.token, lane));
+                if ((ple_q5_0 != 0u || ple_q8_0 != 0u) && location.shard != missing &&
+                    !packed_row_is_finite(location)) {
+                    location.shard = missing;
                 }
             }
         }
-        slots[lane] = slot;
+        locations[lane] = location;
     }
     workgroupBarrier();
     if (lane == 0u) {
         var hit = true;
         for (var i = 0u; i <= heads; i++) {
-            hit = hit && slots[i] != missing;
+            hit = hit && locations[i].shard != missing;
         }
         ready = u32(hit);
         receipt = Receipt(selector.token, selector.stamp, ready, ready);
@@ -252,20 +266,84 @@ fn main(@builtin(local_invocation_index) lane: u32) {
         return;
     }
 
-    let embed_source = slots[heads] * embedding_words;
-    let ple_source = directory.embeddings * embedding_words;
+    let embed_source = locations[heads].base;
     for (var column = lane; column < embedding_words; column += width) {
         destination[params.destination.x + column] = source[embed_source + column];
     }
     for (var column = lane; column < heads * ple_words; column += width) {
         let head = column / ple_words;
         let within_row = column % ple_words;
-        let base = ple_source + slots[head] * ple_payload_words();
-        if (ple_q5_0 != 0u) {
-            destination[params.destination.y + column] = q5_f32_bits(base, within_row);
+        let location = locations[head];
+        if (ple_q5_0 != 0u || ple_q8_0 != 0u) {
+            destination[params.destination.y + column] = packed_f32_bits(location, within_row);
         } else {
-            destination[params.destination.y + column] = source[base + within_row];
+            destination[params.destination.y + column] = ple_word(location, within_row);
         }
     }
 }
 )WGSL";
+
+static constexpr const char * qwen4_row_directory_cached_ple = R"WGSL(
+fn valid_ple_range(embeddings: u32) -> bool {
+    let ple = directory.ple_rows;
+    return valid_capacity(ple) && ple <= arrayLength(&directory.entries) - embeddings &&
+        ple <= (arrayLength(&source) - embeddings * embedding_words) / ple_payload_words();
+}
+
+fn find_ple_location(row: u32) -> PleLocation {
+    let slot = lookup(row, directory.embeddings, directory.ple_rows);
+    if (slot == missing) {
+        return PleLocation(missing, 0u);
+    }
+    return PleLocation(0u, directory.embeddings * embedding_words + slot * ple_payload_words());
+}
+
+fn ple_word(location: PleLocation, offset: u32) -> u32 {
+    return source[location.base + offset];
+}
+)WGSL";
+
+static constexpr const char * qwen4_row_directory_resident_ple = R"WGSL(
+override ple_rows_per_shard: u32 = 1u;
+
+fn valid_ple_range(embeddings: u32) -> bool {
+    return directory.ple_rows == 0u;
+}
+
+fn find_ple_location(row: u32) -> PleLocation {
+    if (row >= params.history.w) {
+        return PleLocation(missing, 0u);
+    }
+    let shard = row / ple_rows_per_shard;
+    let local_row = row % ple_rows_per_shard;
+    let row_words = ple_payload_words();
+    if (local_row >= ple_shard_extent(shard) / row_words) {
+        return PleLocation(missing, 0u);
+    }
+    return PleLocation(shard, local_row * row_words);
+}
+)WGSL";
+
+static std::string qwen4_row_directory_shader(unsigned shards) {
+    std::string shader = qwen4_row_directory_common_shader;
+    if (shards == 0) {
+        shader += qwen4_row_directory_cached_ple;
+        return shader;
+    }
+
+    shader += qwen4_row_directory_resident_ple;
+    std::string extent = "fn ple_shard_extent(shard: u32) -> u32 { switch shard {\n";
+    std::string read = "fn ple_word(location: PleLocation, offset: u32) -> u32 { switch location.shard {\n";
+    for (unsigned shard = 0; shard < shards; ++shard) {
+        const auto index = std::to_string(shard);
+        const auto name = "ple_shard_" + index;
+        shader += "@group(0) @binding(" + std::to_string(7 + shard) + ") var<storage, read> " + name +
+                  ": array<u32>;\n";
+        extent += "case " + index + "u: { return arrayLength(&" + name + "); }\n";
+        read += "case " + index + "u: { return " + name + "[location.base + offset]; }\n";
+    }
+    const char * default_case = "default: { return 0u; } } }\n";
+    shader += extent + default_case;
+    shader += read + default_case;
+    return shader;
+}
