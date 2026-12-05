@@ -1,0 +1,199 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7319,6 +7319,53 @@
+ 
+ #include "ggml-webgpu-qsa-radix-topk.hpp"
+ 
++static std::optional<webgpu_encoded_op> ggml_webgpu_qwen4_q4_verification_projection(
++        webgpu_context & ctx, ggml_tensor * dst, bool & created) {
++    using namespace webgpu_checked_tensor_binding;
++    constexpr uint32_t inner = 4096, rows = 2048, columns = 4, groups = 64;
++    auto * weight = dst->src[0];
++    auto * input = dst->src[1];
++    const auto & caps = ctx->global_ctx->capabilities;
++    const auto & limits = caps.limits;
++    if (!caps.supports_subgroups || caps.min_subgroup_size != 32 || caps.max_subgroup_size != 32 ||
++        limits.maxComputeInvocationsPerWorkgroup < 128 || limits.maxComputeWorkgroupSizeX < 128 ||
++        limits.maxComputeWorkgroupsPerDimension < groups || limits.maxStorageBuffersPerShaderStage < 3 ||
++        limits.maxBindingsPerBindGroup < 4 || limits.maxUniformBuffersPerShaderStage == 0 ||
++        limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES ||
++        !shape(weight, GGML_TYPE_Q4_K, inner, rows) || !shape(input, GGML_TYPE_F32, inner, columns) ||
++        !shape(dst, GGML_TYPE_F32, rows, columns) || ggml_prec_get_acc(dst) != GGML_PREC_UNDEFINED ||
++        ggml_prec_get_src(dst, 1) != GGML_PREC_UNDEFINED || ggml_get_src_scale(dst, 0) || ggml_get_src_scale(dst, 1) ||
++        ggml_webgpu_can_use_mmvq(weight, input, columns, caps.supports_dot_product, ctx->global_ctx->vendor)) {
++        return {};
++    }
++    std::array<buffer_facts, 3> facts{};
++    binding w, x, out;
++    if (!get_binding(ctx, weight, facts, w) || !get_binding(ctx, input, facts, x) ||
++        !get_binding(ctx, dst, facts, out) || x.element_offset % 4 ||
++        bindings_overlap(w, x) || bindings_overlap(w, out) || bindings_overlap(x, out)) {
++        return {};
++    }
++    const auto pipeline = ctx->shader_lib->get_qwen4_q4_verification_pipeline(
++        ggml_webgpu_mat_context(ctx, weight, input, dst), created);
++    // A cold optional pipeline can suspend. The caller re-reads the node
++    // and its bindings before encoding anything against the cached result.
++    if (created || !pipeline.pipeline) { return {}; }
++    const auto stride = [](const ggml_tensor * t, int axis) {
++        return static_cast<uint32_t>(t->nb[axis] / ggml_type_size(t->type));
++    };
++    const std::array<uint32_t, 16> params{
++        w.element_offset, x.element_offset, out.element_offset, rows, columns, inner,
++        stride(weight, 1), stride(input, 1), stride(weight, 2), stride(input, 2),
++        stride(weight, 3), stride(input, 3), 1, 1, 1, 1,
++    };
++    const std::array entries{
++        ggml_webgpu_make_bind_group_entry(0, w.buffer, w.offset, w.size),
++        ggml_webgpu_make_bind_group_entry(1, x.buffer, x.offset, x.size),
++        ggml_webgpu_make_bind_group_entry(2, out.buffer, out.offset, out.size),
++    };
++    return ggml_backend_webgpu_build(ctx, pipeline, params, entries, groups);
++}
++
+ // Returns the encoded command, or std::nullopt if the operation is a no-op
+ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
+                                                            ggml_cgraph *  cgraph,
+@@ -7506,6 +7553,17 @@
+             if (auto fused = ggml_webgpu_router_tail(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+             return ggml_webgpu_get_rows(ctx, src0, src1, node);
+         case GGML_OP_MUL_MAT:
++            if (node->ne[1] == 4 && webgpu_qwen4_verification::is_verifier_projection(*node)) {
++                bool projection_created = false;
++                if (auto projection = ggml_webgpu_qwen4_q4_verification_projection(ctx, node, projection_created)) {
++                    return projection;
++                }
++                if (projection_created) {
++                    fusion_views.invalidate();
++                    if (!refresh_after_pipeline()) { return std::nullopt; }
++                    return ggml_webgpu_encode(ctx, cgraph, node_idx, fusion_views, num_encoded_ops, allow_iq4_binned);
++                }
++            }
+             if (const auto & limits = ctx->global_ctx->capabilities.limits;
+                 ggml_webgpu_dense_q2_windows_needed(node, limits)) {
+                 const auto plan = ggml_webgpu_dense_q2_row_plan(node, limits);
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4611,6 +4611,29 @@
+         return owned_pipeline;
+     }
+ 
++    webgpu_pipeline get_qwen4_q4_verification_pipeline(const ggml_webgpu_shader_lib_context & context, bool & created) {
++        using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
++        require_healthy_device();
++        auto key = make_mul_mat_vec_key(context, false, true, false);
++        // Keep the Q4_K K4096/M2048 single-token packed accumulator and lane layout.
++        key.subgroup_size = 32;
++        key.workgroup_size = 128;
++        key.subgroup_mode = mode::packed_q4_k;
++        if (auto it = mul_mat_vec_pipelines.find(key); it != mul_mat_vec_pipelines.end()) {
++            return it->second;
++        }
++        try {
++            return optional_matvec->select(key, true, [&]() {
++                created = true;
++                ggml_webgpu_optional::Attempt<webgpu_pipeline> attempt;
++                prepare_mul_mat_vec_pipeline_impl(context, key, &attempt);
++                return attempt;
++            }, [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional Qwen4 Q4_K verification pipeline is terminal: %s", error.what());
++        }
++    }
++
+     webgpu_pipeline get_gdn_projection_pipeline(const ggml_webgpu_shader_lib_context & context, bool & created) {
+         using post_op = ggml_webgpu_shader_lib_context::matvec_post_op;
+         using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
+@@ -4948,7 +4971,7 @@
+                 variant += "_requested" + std::to_string(key.requested_subgroup_size);
+             }
+             variant += "_independent_sg" + std::to_string(logical_subgroup_size) + "_wg" + std::to_string(wg_size);
+-            if (key.q6_packed_vec4 && key.num_cols > 1) {
++            if ((packed_q4_k || key.q6_packed_vec4) && key.num_cols > 1) {
+                 variant += "_cols" + std::to_string(key.num_cols);
+             }
+             // The accumulator macro describes rows per subgroup; dispatch decisions
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -4,6 +4,7 @@
+ #include "llama-memory-hybrid-idx.h"
+ #include "llama-memory-recurrent.h"
+ #include "ggml-webgpu-qwen4-attention-gate-hint.h"
++#include "ggml-webgpu-qwen4-verification-hint.h"
+ 
+ #include <algorithm>
+ #include <cinttypes>
+@@ -1230,6 +1231,18 @@
+     return cur;
+ }
+ 
++static ggml_tensor * qwen4exp_verification_projection(
++        const llm_graph_context & graph, ggml_tensor * weight, ggml_tensor * input) {
++    auto * dst = graph.build_lora_mm(weight, input);
++    if (weight->type == GGML_TYPE_Q4_K &&
++        llm_is_qwen4_short_projection_batch(graph.cparams, graph.ubatch, graph.n_outputs) &&
++        dst->op == GGML_OP_MUL_MAT && dst->src[0] == weight && dst->src[1] == input &&
++        (llama_model_bicore_arch_optimizations(&graph.model) & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4)) {
++        webgpu_qwen4_verification::mark_projection(*dst);
++    }
++    return dst;
++}
++
+ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
+         llm_graph_input_attn_kv * inp,
+         const llama_memory_hybrid_idx_context * mctx_hyb,
+@@ -1320,7 +1333,7 @@
+     }
+     cb(cur, "attn_gated", il);
+ 
+-    cur = build_lora_mm(model.layers[il].wo, cur);
++    cur = qwen4exp_verification_projection(*this, model.layers[il].wo, cur);
+     cb(cur, "attn_output", il);
+ 
+     return cur;
+@@ -1452,7 +1465,7 @@
+     ggml_tensor * final_output = ggml_reshape_2d(ctx0, attn_out_norm, head_v_dim * num_v_heads, n_seq_tokens * n_seqs);
+     cb(final_output, "final_output", il);
+ 
+-    cur = build_lora_mm(model.layers[il].ssm_out, final_output);
++    cur = qwen4exp_verification_projection(*this, model.layers[il].ssm_out, final_output);
+     cb(cur, "linear_attn_out", il);
+ 
+     return cur;
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -877,6 +877,17 @@
+ using llm_graph_cb = std::function<void(const llama_ubatch & ubatch, ggml_tensor * cur, const char * name, int il)>;
+ 
+ class llm_graph_result;
++
++// Keep the projection marker in sync with this graph's reuse decision.
++inline bool llm_is_qwen4_short_projection_batch(
++        const llama_cparams & cparams, const llama_ubatch & ubatch, int64_t n_outputs) {
++    return n_outputs == 4 && cparams.n_outputs_max == 4 && cparams.n_rs_seq >= 3 && ubatch.n_tokens == 4 &&
++        cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT && cparams.causal_attn && cparams.offload_kqv &&
++        !cparams.cb_eval && !cparams.training && !cparams.embeddings && !cparams.embeddings_nextn &&
++        !cparams.embeddings_nextn_dev && !cparams.embeddings_layer_inp_dev &&
++        ubatch.token && !ubatch.is_mixed() && !ubatch.embd && !ubatch.embd_row && !ubatch.embd_state &&
++        !ubatch.span && !ubatch.attn_scope && ubatch.n_seqs == 1 && ubatch.n_seqs_unq == 1;
++}
+ 
+ struct llm_graph_params {
+     const llama_model * model = nullptr;
+@@ -963,6 +974,12 @@
+         }
+ 
+         if (n_outputs != other.n_outputs) {
++            return false;
++        }
++
++        if (n_outputs == 4 &&
++            llm_is_qwen4_short_projection_batch(cparams, ubatch, n_outputs) !=
++                llm_is_qwen4_short_projection_batch(other.cparams, other.ubatch, other.n_outputs)) {
+             return false;
+         }
+ 

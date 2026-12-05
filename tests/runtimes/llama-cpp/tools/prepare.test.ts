@@ -146,6 +146,9 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
   }
   assert.ok(receipt.patches.some(entry => entry.file === 'qwen4exp-attention-gate-fusion-hint.patch'));
   assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-qwen4-verification-attention.patch'));
+  assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-qwen4-q4-verifier-template.patch'));
+  assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-qwen4-q4-verifier.patch'));
+  assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-bf16-k2048-four-rows.patch'));
   const pairedBuffer = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-paired-q6-buffer.patch');
   const pairedModel = receipt.patches.findIndex(entry => entry.file === 'qwen4exp-paired-q6-projections.patch');
   assert.ok(pairedBuffer >= 0 && pairedModel > pairedBuffer);

@@ -82,6 +82,7 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
 #include "cases/hc-projection-epilogue.hpp"
 #include "cases/hc-pre-mix.hpp"
 #include "cases/q6-few-columns.hpp"
+#include "cases/q4-verification-projection.hpp"
 
 static void fixed_f32_projection() {
     auto backend = recording_context();
@@ -444,6 +445,7 @@ int main(int argc, char ** argv) {
     ranked_prefill_dispatch(argv[1], 8192, 16, ranked_prefill_setup::invalid_future);
     ranked_prefill_dispatch(argv[1], 8192, 16, ranked_prefill_setup::device_lost);
     BICORE_CHECK(run_quant_matvec_cases(argc, argv) == 0);
+    bf16_four_row_matvec(argv[1]);
     bf16_few_column_matvec(argv[1]);
     hc_projection_epilogue(argv[1]);
     hc_pre_mix(argv[1]);
@@ -477,6 +479,7 @@ int main(int argc, char ** argv) {
     expert_cases::all(argv[1]);
     attention_cases::all(argv[1]);
     vector_verification_attention_cases::all(argv[1]);
+    q4_verification_projection_cases::all();
     profile_distribution_cases::indexed_q4();
     qsa_ranked_cases::admission();
     qsa_ranked_cases::stock_ties_all();

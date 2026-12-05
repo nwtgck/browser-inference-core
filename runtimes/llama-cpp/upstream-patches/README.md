@@ -2659,6 +2659,21 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   independently. Remove when the upstream paired kernel provides equivalent
   loop scheduling for this shape.
 
+## Four-row BF16 K2048 decode accumulator
+
+- **Patch** `ggml-webgpu-bf16-k2048-four-rows.patch` against llama.cpp b12986.
+  Apply after the common matvec templates in both WebGPU recipes.
+- **Scope** K2048/M12288, one contiguous F32 column and output, ordinary
+  row-major BF16 weights, WG256 and a fixed reported subgroup width of 32.
+  Explicit precision, input scaling, and overlapping source ranges use the
+  existing kernel.
+- **Contract** The four F32 accumulators use the original sequence of K
+  terms and the ordinary subgroup reduction. The BF16 payload, bindings,
+  uniform layout and dispatch geometry are preserved.
+- **Validation and removal** Compare the emitted WGSL with real BF16
+  weights and confirm the speed on physical devices. Remove the overlay
+  when upstream offers equivalent row accumulation.
+
 ## Fused narrow HC projection, scale and SiLU
 
 - **Patch** `ggml-webgpu-hc-projection-epilogue.patch` against llama.cpp b12986.
@@ -4428,6 +4443,28 @@ transpose with equivalent precision and dispatch behavior.
   command order, and collector bounds in the native provider. Remove when
   the same GPU Profile information is available upstream or the observation
   is retired.
+
+## Packed Q4_K output projections for four-token Qwen4 verification
+
+- **Patches** `ggml-webgpu-qwen4-q4-verifier-template.patch` before shader
+  embedding and `ggml-webgpu-qwen4-q4-verifier.patch` after the verification
+  attention overlay. Both WebGPU profiles use the same projection shader.
+- **Scope** The optimized Qwen4 graph marks its own Q4_K attention and
+  recurrent output projections in a single-sequence token verifier with four
+  reserved output rows and at least three rollback slots. The backend also
+  checks the 4096×2048 packed layout, fixed SG32, ordinary precision, physical
+  storage bindings, and device limits. Other matmuls and MMVQ retain their
+  existing selection.
+- **Contract** Each column keeps the packed single-token dot order. The shader
+  decodes a Q4_K block once for the four activation columns. Pipeline rejection
+  selects the previous four-column path. A cold attempt refreshes the graph
+  node and binding checks before recording any work. A change in eligibility
+  rebuilds the graph so its projection markers match the current batch.
+- **Validation and removal** Compare the exact projection to four sequential
+  launches with real Q4_K rows and keep the negative dispatch tests for layout
+  and optional-pipeline failure. Full-model verification also requires the
+  preceding activations and cache state to agree. Remove when upstream provides the equivalent short-batch
+  kernel and eligibility behavior.
 
 ## Shared key and value loads for grouped vector Flash Attention
 

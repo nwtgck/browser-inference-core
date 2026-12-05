@@ -47,6 +47,10 @@ if(NOT LCB_NATIVE_GPU_PROFILE)
         "${LCB_COMPILE_ROOT}/runtimes/llama-cpp/native/qwen4-pair/src"
         "${LCB_PREPARED_SOURCE}/include" "${LCB_PREPARED_SOURCE}/ggml/include")
     add_test(NAME qwen4-pair-backoff COMMAND qwen4-pair-backoff)
+    add_executable(qwen4-projection-reuse qwen4-projection-reuse.cpp)
+    target_include_directories(qwen4-projection-reuse PRIVATE
+        "${LCB_PREPARED_SOURCE}/src" "${LCB_PREPARED_SOURCE}/include" "${LCB_PREPARED_SOURCE}/ggml/include")
+    add_test(NAME qwen4-projection-reuse COMMAND qwen4-projection-reuse)
 endif()
 
 if(LCB_NATIVE_CPU_CONTRACTS)

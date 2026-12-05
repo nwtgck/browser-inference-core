@@ -482,6 +482,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       }
       if (webgpu) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4VerificationAttention }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4VerificationProjection }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefill }));
         if (gpuProfile) {
           const topology = 'ggml-webgpu-qsa-topology-profile.hpp';

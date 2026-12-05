@@ -3039,6 +3039,23 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-qwen4-q4-verifier-template.patch',
+    target: 'llama-webgpu',
+    reason: 'Share packed Q4_K weights across four verification columns in single-token dot order.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl'],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-bf16-k2048-four-rows.patch',
+    target: 'llama-webgpu',
+    reason: 'Accumulate four BF16 output rows together in the original single-token dot order.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-ranked-prefill-profile-selector.patch',
     target: 'llama-webgpu',
     reason: 'Write aggregate ranked prefill selection fields only in the GPU-profile selector.',
@@ -3093,6 +3110,12 @@ export const qwen4PairSources = [
 ] as const;
 
 export const modelPatches = {
+  webgpuQwen4VerificationProjection: {
+    file: 'ggml-webgpu-qwen4-q4-verifier.patch',
+    target: 'llama-webgpu',
+    reason: 'Use the packed four-column projection for admitted Qwen4 short verification graphs.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'src/models/qwen4exp.cpp', 'src/llama-graph.h'],
+  },
   webgpuQwen4VerificationAttention: {
     file: 'ggml-webgpu-qwen4-verification-attention.patch',
     target: 'llama-webgpu',

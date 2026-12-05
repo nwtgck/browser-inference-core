@@ -1,0 +1,70 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -953,6 +953,31 @@
+ 
+     for (var block = block_group; block < num_blocks; block += num_block_groups) {
+ #ifdef Q4_PACKED_VEC4
++#if NUM_COLS > 1
++        let x_base = src1_idx_base + block * BLOCK_SIZE + y_offset;
++        var x_x: array<vec4<f32>, NUM_COLS>;
++        var x_y: array<vec4<f32>, NUM_COLS>;
++        var x_z: array<vec4<f32>, NUM_COLS>;
++        var x_w: array<vec4<f32>, NUM_COLS>;
++        var sumx: array<vec4<f32>, NUM_COLS>;
++        for (var col = 0u; col < NUM_COLS; col++) {
++            let x_word = (x_base + col * params.stride_11) / 4u;
++            let x0 = src1[x_word];
++            let x1 = src1[x_word + 8u];
++            let x2 = src1[x_word + 32u];
++            let x3 = src1[x_word + 40u];
++            x_x[col] = vec4<f32>(x0.x, x1.x, x2.x, x3.x);
++            x_y[col] = vec4<f32>(x0.y, x1.y, x2.y, x3.y);
++            x_z[col] = vec4<f32>(x0.z, x1.z, x2.z, x3.z);
++            x_w[col] = vec4<f32>(x0.w, x1.w, x2.w, x3.w);
++            var sum = vec4<f32>(0.0);
++            sum += x_x[col];
++            sum += x_y[col];
++            sum += x_z[col];
++            sum += x_w[col];
++            sumx[col] = sum;
++        }
++#else
+         let x_word = (src1_idx_base + block * BLOCK_SIZE + y_offset) / 4u;
+         let x0 = src1[x_word];
+         let x1 = src1[x_word + 8u];
+@@ -967,6 +992,7 @@
+         sumx += x_y;
+         sumx += x_z;
+         sumx += x_w;
++#endif
+ #else
+         let x_base = src1_idx_base + block * BLOCK_SIZE + y_offset;
+         var x_block: array<array<f32, 16>, NUM_COLS>;
+@@ -1028,6 +1054,18 @@
+                 let q1 = vec4<f32>(unpack4xU8((q1_u32 >> 4u) & 0x0f0f0f0fu));
+                 let q2 = vec4<f32>(unpack4xU8(q2_u32 & 0x0f0f0f0fu));
+                 let q3 = vec4<f32>(unpack4xU8((q2_u32 >> 4u) & 0x0f0f0f0fu));
++#if NUM_COLS > 1
++                for (var col = 0u; col < NUM_COLS; col++) {
++                    var dot = vec4<f32>(0.0);
++                    dot += x_x[col] * vec4<f32>(q0.x, q1.x, q2.x, q3.x);
++                    dot += x_y[col] * vec4<f32>(q0.y, q1.y, q2.y, q3.y);
++                    dot += x_z[col] * vec4<f32>(q0.z, q1.z, q2.z, q3.z);
++                    dot += x_w[col] * vec4<f32>(q0.w, q1.w, q2.w, q3.w);
++                    let sum = sumx[col];
++                    acc[col][row] += d * (dot[0] * scale0 + dot[1] * scale1 + dot[2] * scale2 + dot[3] * scale3)
++                              - dmin * (sum[0] * min0 + sum[1] * min1 + sum[2] * min2 + sum[3] * min3);
++                }
++#else
+                 var dot = vec4<f32>(0.0);
+                 dot += x_x * vec4<f32>(q0.x, q1.x, q2.x, q3.x);
+                 dot += x_y * vec4<f32>(q0.y, q1.y, q2.y, q3.y);
+@@ -1035,6 +1073,7 @@
+                 dot += x_w * vec4<f32>(q0.w, q1.w, q2.w, q3.w);
+                 acc[0][row] += d * (dot[0] * scale0 + dot[1] * scale1 + dot[2] * scale2 + dot[3] * scale3)
+                           - dmin * (sumx[0] * min0 + sumx[1] * min1 + sumx[2] * min2 + sumx[3] * min3);
++#endif
+ #else
+                 for (var col = 0u;col < NUM_COLS;col += 1) {
+                     var dot = vec4<f32>(0.0, 0.0, 0.0, 0.0);

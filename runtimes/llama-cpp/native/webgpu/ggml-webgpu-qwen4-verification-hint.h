@@ -31,4 +31,16 @@ inline bool is_verifier_attention(const ggml_tensor & dst) {
     return dst.op_params[attention_hint_slot] == attention_hint;
 }
 
+// MUL_MAT reserves slots 0 and 3 for precision and slot 1 for the upstream hint.
+inline constexpr unsigned projection_hint_slot = 6;
+inline constexpr int32_t projection_hint = 0x51563450;
+
+inline void mark_projection(ggml_tensor & dst) {
+    dst.op_params[projection_hint_slot] = projection_hint;
+}
+
+inline bool is_verifier_projection(const ggml_tensor & dst) {
+    return dst.op == GGML_OP_MUL_MAT && dst.op_params[projection_hint_slot] == projection_hint;
+}
+
 } // namespace webgpu_qwen4_verification
