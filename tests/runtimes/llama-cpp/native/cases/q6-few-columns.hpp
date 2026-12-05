@@ -83,6 +83,14 @@ static void q6_few_columns(const std::filesystem::path & output) {
     BICORE_CHECK(vocabulary_name == "mul_mat_vec_q6_paired_storage_q6_K_f32_packed_vec4_r8_independent_sg32_wg128");
     BICORE_CHECK(commands.dispatches.front().x == 970 && commands.dispatches.front().y == 8);
     store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(vocabulary, false, true), "vocabulary-sg32-paired-1");
+    auto [vocabulary_four, vocabulary_four_name] = run({.columns = 4, .paired_storage = true});
+    BICORE_CHECK(vocabulary_four_name ==
+                 "mul_mat_vec_q6_paired_storage_q6_K_f32_packed_vec4_independent_sg32_wg128_cols4");
+    BICORE_CHECK(ggml_webgpu_q6_few_column_shape(vocabulary_four));
+    vocabulary_four.q6_few_column_matvec = true;
+    const auto vocabulary_four_pipeline = backend->shader_lib->get_mul_mat_vec_pipeline(vocabulary_four, false, true);
+    BICORE_CHECK(vocabulary_four_pipeline.name == vocabulary_four_name);
+    store_shader(vocabulary_four_pipeline, "vocabulary-sg32-paired-4");
     std::set<unsigned> independent_ids;
     constexpr auto wide_fallback = "mul_mat_reg_tile_q6_K_f32_half_pairs_m8_partial_n";
     for (int64_t n = 2; n <= 8; ++n) {
