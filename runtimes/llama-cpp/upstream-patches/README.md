@@ -3954,6 +3954,27 @@ transpose with equivalent precision and dispatch behavior.
   16-lane subgroups, nonfinite keys, and a partial KV tile. Remove when upstream
   handles this topology with equivalent semantics.
 
+## Shared key and value loads for grouped vector Flash Attention
+
+- **Patch** `ggml-webgpu-vector-attention-grouped-heads.patch` against llama.cpp
+  b12986. Applies after the paired masked-dot patches in normal and GPU profile
+  builds. The paired path reloads each key and value for every two query heads.
+- **Scope** The admitted 16-query-head, two-KV-head, D256 single-token vector
+  path with F16 KV, at least 16,384 key rows and fixed subgroup limits of 16
+  or 32. A positive visible-row upper bound of at most `keyRows / 8 + 3`
+  selects grouped loads. Use up to eight query heads with 18,576 bytes of
+  workgroup storage, or four with 9,872 bytes. Retain the paired and generic
+  pipelines as fallbacks.
+- **Contract** The hint changes dispatch geometry only. Each head keeps its
+  original reductions, nonfinite handling and scratch layout. The classifier,
+  reducer and GPU buffers stay the same. Scoped creation may suspend, so the
+  encoder checks the current operands and hint again afterwards.
+- **Validation and removal** The provider test checks the two subgroup widths,
+  storage limits, validation fallback and unchanged bindings. Software WebGPU
+  replay compares split scratch and output bits. Measure the cold pipeline
+  creation and steady decode separately on physical adapters. Remove this
+  patch when upstream shares the loads with the same numerical contract.
+
 ## Wider tiles for long BF16 prefill projections
 
 - **Patch** `ggml-webgpu-bf16-prefill-wide-columns.patch` against llama.cpp
