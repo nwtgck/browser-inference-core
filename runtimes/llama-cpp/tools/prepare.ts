@@ -422,12 +422,14 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuPrivateUploads }));
       }
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.samplingDecodeApi }));
-      if (webgpu && !gpuProfile && target === 'wasm' && fileRows && qsa) {
+      const guardedQwen4 = webgpu && !gpuProfile && target === 'wasm' && fileRows && qsa;
+      if (guardedQwen4) {
         for (const path of qwen4PairSources) {
           await copyCompanion({ source: join(owned, 'native/qwen4-pair', path), destination: join(root, path) });
         }
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4GuardedPair }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4GuardedContinue }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4GuardedSuffixView }));
       } else if (webgpu && !gpuProfile && target === 'wasm') {
         const provider = 'ggml-webgpu-qwen4-sampling';
         await copyCompanion({
@@ -443,6 +445,15 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         }
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4SamplingProvider }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4CompactSampler }));
+      }
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4WindowApi }));
+      if (guardedQwen4) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4SealedScheduler }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4CompactFrozenSplits }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4ContextWindow }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4SealedWindowContext }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4RecordStage }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4WindowProvider }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));

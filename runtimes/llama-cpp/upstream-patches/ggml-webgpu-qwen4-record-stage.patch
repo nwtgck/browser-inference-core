@@ -1,0 +1,139 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp
+@@ -55,6 +55,9 @@
+     }
+     bool is_ready() const {
+         return state == phase::ready;
++    }
++    uint32_t prepared_batches(const epoch & current) const {
++        return is_ready() && matches(current) ? static_cast<uint32_t>(batches.size()) : 0;
+     }
+     bool updates_rows() const {
+         return set_rows;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7781,31 +7781,33 @@
+ 
+ static ggml_status ggml_backend_webgpu_graph_compute_impl(
+         ggml_backend_t backend, struct ggml_cgraph * cgraph,
+-        const qwen4_gpu_admission::selection_range * selection, uint64_t expected_generation, uint32_t * batch_count) {
++        const qwen4_gpu_admission::selection_range * selection, uint64_t expected_generation, uint32_t * batch_count,
++        bool record_only = false) {
+     WEBGPU_LOG_DEBUG("ggml_backend_webgpu_graph_compute(" << cgraph->n_nodes << " nodes)");
+ 
+     ggml_backend_webgpu_context * backend_ctx = (ggml_backend_webgpu_context *) backend->context;
+     webgpu_context                ctx         = backend_ctx->webgpu_ctx;
++    const bool guarded_recording = selection || record_only;
+ 
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+     const bool can_prepare = cgraph->bicore_qwen4_t1_generation != 0 && ctx->batch_compute_passes &&
+                              ctx->global_ctx->optional_device && ctx->param_arena.next_slot == 0 &&
+                              !ctx->recheck_conv_reader_counts;
+-    if (selection && (!can_prepare || expected_generation != cgraph->bicore_qwen4_t1_generation ||
+-                      selection->owner != ctx->global_ctx->device.Get())) {
++    if (guarded_recording && (!can_prepare || expected_generation != cgraph->bicore_qwen4_t1_generation ||
++                              (selection && selection->owner != ctx->global_ctx->device.Get()))) {
+         return GGML_STATUS_FAILED;
+     }
+ #else
+     GGML_UNUSED(expected_generation);
+     GGML_UNUSED(batch_count);
+-    if (selection) {
++    if (guarded_recording) {
+         return GGML_STATUS_FAILED;
+     }
+ #endif
+ 
+     ctx->graph_indexed_live_grid_args = ggml_webgpu_snapshot_indexed_live_grid_args(
+         *ctx->global_ctx, ctx->graph_may_issue_indexed_live_grid);
+-    if (selection) {
++    if (guarded_recording) {
+         // Use an existing live-grid buffer when available. A guarded cold graph
+         // must not trigger new optional backing during its fixed-epoch capture.
+         ctx->graph_may_issue_indexed_live_grid = false;
+@@ -7852,12 +7854,21 @@
+         WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
+         return submitted ? GGML_STATUS_SUCCESS : GGML_STATUS_FAILED;
+     };
++    const auto finish_recording = [&] {
++        *batch_count = ctx->qwen4_t1->prepared_batches(plan_epoch());
++        ctx->bind_group_cache.end_graph();
++        WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
++        return *batch_count ? GGML_STATUS_SUCCESS : GGML_STATUS_FAILED;
++    };
+     if (can_prepare) {
+         const auto current = plan_epoch();
+         if (!ctx->qwen4_t1 || !ctx->qwen4_t1->matches(current)) {
+             ctx->qwen4_t1.emplace(current);
+         }
+         if (ctx->qwen4_t1->is_ready()) {
++            if (record_only) {
++                return finish_recording();
++            }
+             if (selection) {
+                 return submit_guarded();
+             }
+@@ -7921,7 +7932,7 @@
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+             record_batch();
+ #endif
+-            if (!selection) {
++            if (!guarded_recording) {
+                 wgpu::CommandBuffer batch_commands = ctx->active_command_encoder.Finish();
+ #ifdef GGML_WEBGPU_BATCH_PARAM_UPLOADS
+                 ctx->param_arena.flush(ctx->global_ctx->queue);
+@@ -7961,7 +7972,7 @@
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+         record_batch();
+ #endif
+-        if (!selection) {
++        if (!guarded_recording) {
+             wgpu::CommandBuffer batch_commands = ctx->active_command_encoder.Finish();
+ #ifdef GGML_WEBGPU_BATCH_PARAM_UPLOADS
+             ctx->param_arena.flush(ctx->global_ctx->queue);
+@@ -7976,7 +7987,7 @@
+     ggml_backend_webgpu_collect_profile_results(ctx, profile_pipeline_names, num_inflight_batches);
+ #endif
+ 
+-    if (contains_set_rows && !selection) {
++    if (contains_set_rows && !guarded_recording) {
+         ggml_backend_webgpu_check_set_rows(ctx, num_inflight_batches);
+     }
+ 
+@@ -7984,10 +7995,13 @@
+     if (ctx->qwen4_t1 && ctx->qwen4_t1->is_recording()) {
+         ctx->qwen4_t1->finish(plan_epoch(), contains_set_rows);
+ #ifdef GGML_WEBGPU_QWEN4_T1_BULK
+-        if (!selection) {
++        if (!guarded_recording) {
+             ctx->qwen4_t1->prepare_bulk(ctx.get(), ctx->global_ctx->device);
+         }
+ #endif
++    }
++    if (record_only) {
++        return finish_recording();
+     }
+     if (selection) {
+         // A cold guarded request records the same launches but discards each
+@@ -8010,6 +8024,19 @@
+         const qwen4_gpu_admission::selection_range & selection, uint64_t expected_generation,
+         uint32_t * batch_count = nullptr) {
+     return ggml_backend_webgpu_graph_compute_impl(backend, cgraph, &selection, expected_generation, batch_count);
++}
++
++static uint32_t ggml_backend_webgpu_qwen4_record_stage(
++        ggml_backend_t backend, struct ggml_cgraph * graph, uint64_t generation) {
++    if (!backend || backend->iface.get_name != ggml_backend_webgpu_name || !graph || !generation) {
++        return 0;
++    }
++    uint32_t count = 0;
++    if (ggml_backend_webgpu_graph_compute_impl(backend, graph, nullptr, generation, &count,
++                                                /* record_only = */ true) != GGML_STATUS_SUCCESS) {
++        return 0;
++    }
++    return count;
+ }
+ #endif
+ 

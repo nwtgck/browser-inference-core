@@ -1,0 +1,79 @@
+diff --git a/include/llama.h b/include/llama.h
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1091,6 +1091,41 @@
+       const struct llama_sampler * sampler,
+                          uint64_t * next_ticket);
+ 
++    struct llama_qwen4_window_result {
++        uint64_t ticket;
++        uint32_t evaluated;
++        llama_token ids[4];
++    };
++
++    // Call before entering the stream. Zero means this context/sampler pair
++    // has no window provider. Individual windows can still miss.
++    LLAMA_API uint32_t llama_bicore_qwen4_window_capacity(
++      const struct llama_context * ctx,
++      const struct llama_sampler * sampler);
++
++    // Decode the base batch. Status 0 with a nonzero ticket offers evaluated
++    // input IDs followed by one selected ID. Other profiles use ordinary
++    // decode and leave ticket zero. Hold the sampler and exclusive context
++    // ownership through settlement. The offer does not advance the sampler.
++    LLAMA_API int32_t llama_decode_bicore_qwen4_window(
++            struct llama_context * ctx,
++        const struct llama_batch * batch,
++            struct llama_sampler * sampler,
++                        uint32_t   max_evaluated,
++ struct llama_qwen4_window_result * result);
++
++    // Settle exactly once. Consumed samples are accepted in order. Commit
++    // returns the number of published input evaluations. Discard requires
++    // zero counts and retires a cancelled context. A confirmed interruption
++    // during commit returns -2. Other negative results indicate an error.
++    // The caller must stop using the context for this generation on either.
++    LLAMA_API int32_t llama_finish_bicore_qwen4_window(
++            struct llama_context * ctx,
++                         uint64_t   ticket,
++                         uint32_t   sampled,
++                         uint32_t   accepted,
++                             bool   commit);
++
+     //
+     // Extended batch API
+     //
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -6192,6 +6192,30 @@
+     ctx->perf_reset();
+ }
+ 
++uint32_t llama_bicore_qwen4_window_capacity(const llama_context * ctx, const llama_sampler * sampler) {
++    GGML_UNUSED(ctx);
++    GGML_UNUSED(sampler);
++    return 0;
++}
++
++int32_t llama_decode_bicore_qwen4_window(
++        llama_context * ctx, const llama_batch * batch, llama_sampler * sampler, uint32_t max_evaluated,
++        llama_qwen4_window_result * result) {
++    if (!result) return -1;
++    *result = {};
++    if (!max_evaluated || max_evaluated > 3) return -1;
++    return llama_decode_bicore_with_sampler(ctx, batch, sampler);
++}
++
++int32_t llama_finish_bicore_qwen4_window(llama_context * ctx, uint64_t ticket, uint32_t sampled, uint32_t accepted, bool commit) {
++    GGML_UNUSED(ctx);
++    GGML_UNUSED(ticket);
++    GGML_UNUSED(sampled);
++    GGML_UNUSED(accepted);
++    GGML_UNUSED(commit);
++    return -3;
++}
++
+ //
+ // training
+ //

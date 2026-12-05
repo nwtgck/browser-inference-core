@@ -14,6 +14,8 @@ if(EMSCRIPTEN AND LCB_MEMORY64 AND LCB_JSPI AND NOT LCB_NATIVE_CHECK AND NOT GGM
     target_compile_definitions(ggml-webgpu PRIVATE GGML_WEBGPU_QWEN4_T1_BULK)
     if(EXISTS "${LCB_LLAMA_SOURCE}/ggml/include/ggml-webgpu-qwen4-exact.h")
         target_compile_definitions(ggml-webgpu PRIVATE GGML_WEBGPU_QWEN4_EXACT_GREEDY=1)
+        target_compile_definitions(llama PRIVATE
+            LCB_QWEN4_WINDOW_REGISTRY=1 LCB_QWEN4_WINDOW_PROVIDER=1 LCB_QWEN4_WINDOW_SEALED_SCHEDULER=1)
     endif()
 endif()
 target_include_directories(ggml-webgpu PRIVATE "${LCB_WEBGPU_HEADERS}")

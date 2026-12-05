@@ -1,0 +1,34 @@
+diff --git a/src/llama-context.h b/src/llama-context.h
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -205,6 +205,8 @@
+     uint32_t qwen4_window_capacity(const llama_sampler * sampler) const;
+ #if defined(LCB_QWEN4_WINDOW_REGISTRY)
+     std::unique_ptr<llama_qwen4_window_device> make_qwen4_registry_window(llama_qwen4_window_sealer seal);
++    std::unique_ptr<llama_qwen4_window_plan> seal_qwen4_window_graphs(
++            ggml_backend_t producer, const llama_qwen4_window_request & request);
+ #endif
+     // A finish returns 1 for a committed row, 0 for a retry using the sampled ID,
+     // 2 for a stopped generation, or a negative error if the context is unusable.
+@@ -646,4 +648,8 @@
+     bool qwen4_t1_reserved = false;
+     bool qwen4_device_blocked = false;
+     uint64_t qwen4_window_generation = 0;
++#if defined(LCB_QWEN4_WINDOW_SEALED_SCHEDULER)
++    std::vector<uint32_t> qwen4_window_eog_ids;
++    bool qwen4_window_eog_ready = false;
++#endif
+ };
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -2650,6 +2650,9 @@
+ #include "llama-qwen4-window.inc"
+ #if defined(LCB_QWEN4_WINDOW_REGISTRY)
+ #include "llama-qwen4-window-webgpu.inc"
++#if defined(LCB_QWEN4_WINDOW_SEALED_SCHEDULER)
++#include "llama-qwen4-window-sealed.inc"
++#endif
+ #endif
+ 
+ int llama_context::encode(const llama_batch_ext & batch_inp) {

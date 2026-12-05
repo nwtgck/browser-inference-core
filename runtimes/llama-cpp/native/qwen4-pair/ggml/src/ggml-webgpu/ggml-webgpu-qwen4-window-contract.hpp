@@ -1,0 +1,189 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <optional>
+
+namespace qwen4_provider_window {
+
+inline constexpr unsigned max_steps = 3;
+inline constexpr unsigned max_eog = 16;
+inline constexpr unsigned progress_words = 67;
+inline constexpr unsigned header_words = 16;
+inline constexpr unsigned slot_words = header_words + progress_words;
+inline constexpr uint32_t token_mask = (1u << 18) - 1;
+inline constexpr uint32_t no_token = UINT32_MAX;
+
+enum class stop : uint32_t { complete = 1, missing_row = 2, eog = 3 };
+
+struct identity {
+    uint64_t transaction, device_epoch, prefix_revision;
+    const void * owner;
+    const void * queue;
+    uint32_t model_generation, cache_generation;
+    bool operator==(const identity &) const = default;
+};
+
+struct phase {
+    uint64_t graph_generation;
+    uint32_t position, tag, batches;
+};
+
+struct plan {
+    identity key;
+    std::array<phase, max_steps> phases;
+    uint32_t count, vocabulary, seed_tag;
+    int32_t older, previous;
+    uint32_t n_eog;
+    std::array<uint32_t, max_eog> eog_tokens;
+};
+
+struct wire {
+    std::array<uint32_t, 2> seed;
+    std::array<std::array<uint32_t, slot_words>, max_steps> steps;
+    std::array<uint32_t, 2> terminal_transaction;
+    std::array<uint32_t, 2> checkpoint_transaction;
+};
+static_assert(sizeof(wire) == sizeof(uint32_t) * (6 + max_steps * slot_words));
+
+struct offered {
+    std::array<uint32_t, max_steps> inputs{};
+    unsigned completed = 0;
+    uint32_t next = no_token;
+    stop terminal = stop::complete;
+};
+
+struct result {
+    std::optional<uint32_t> base;
+    std::optional<offered> prefix;
+    bool checkpoint = false;
+};
+
+inline bool valid_tag(uint32_t tag) {
+    return tag && tag < (1u << 14);
+}
+inline uint32_t stamp(uint32_t tag, uint32_t token) {
+    return tag << 18 | token;
+}
+inline uint64_t join(uint32_t low, uint32_t high) {
+    return low | uint64_t(high) << 32;
+}
+
+inline bool admissible(const plan & p) {
+    const auto & id = p.key;
+    if (!id.transaction || !id.device_epoch || !id.owner || !id.queue || !id.model_generation || !id.cache_generation ||
+        p.count > max_steps || !p.vocabulary || p.vocabulary > token_mask + 1 || !valid_tag(p.seed_tag) ||
+        p.n_eog > max_eog || p.older >= int64_t(p.vocabulary) || p.previous >= int64_t(p.vocabulary))
+        return false;
+    for (unsigned i = 0; i < p.n_eog; ++i) {
+        const auto end = p.eog_tokens.begin() + i;
+        if (p.eog_tokens[i] >= p.vocabulary || std::find(p.eog_tokens.begin(), end, p.eog_tokens[i]) != end)
+            return false;
+    }
+    for (unsigned i = 0; i < p.count; ++i) {
+        const auto & item = p.phases[i];
+        if (!item.graph_generation || item.position > uint32_t(std::numeric_limits<int32_t>::max()) ||
+            !valid_tag(item.tag) || item.tag == p.seed_tag || !item.batches || item.batches > progress_words ||
+            (i && item.position != p.phases[i - 1].position + 1))
+            return false;
+        for (unsigned prior = 0; prior < i; ++prior)
+            if (p.phases[prior].tag == item.tag)
+                return false;
+    }
+    return true;
+}
+
+inline bool is_eog(const plan & p, uint32_t token) {
+    const auto end = p.eog_tokens.begin() + p.n_eog;
+    return std::find(p.eog_tokens.begin(), end, token) != end;
+}
+
+// A malformed speculative receipt cannot authorize any prefix. A separately
+// authenticated base selector remains available for the caller's ordinary retry.
+inline result verify(const plan & p, const identity & live, const wire & observed) {
+    if (p.key != live || !admissible(p) ||
+        join(observed.terminal_transaction[0], observed.terminal_transaction[1]) != live.transaction)
+        return {};
+
+    result result{};
+    result.checkpoint =
+        p.count && join(observed.checkpoint_transaction[0], observed.checkpoint_transaction[1]) == live.transaction;
+    if (observed.seed[0] >= p.vocabulary || observed.seed[1] != stamp(p.seed_tag, observed.seed[0]))
+        return result;
+    result.base = observed.seed[0];
+    if (p.count && !result.checkpoint)
+        return result;
+
+    offered accepted{};
+    auto token = observed.seed[0];
+    bool stopped = is_eog(p, token);
+    if (stopped)
+        accepted.terminal = stop::eog;
+    for (unsigned i = 0; i < max_steps; ++i) {
+        const auto & row = observed.steps[i];
+        if (stopped || i >= p.count) {
+            if (std::any_of(row.begin(), row.end(), [](uint32_t word) { return word != 0; }))
+                return result;
+            continue;
+        }
+        const auto & phase = p.phases[i];
+        const auto expected = stamp(phase.tag, token);
+        if (join(row[0], row[1]) != live.transaction || join(row[2], row[3]) != live.device_epoch ||
+            join(row[4], row[5]) != phase.graph_generation || row[6] != live.model_generation ||
+            row[7] != live.cache_generation || row[8] != i || row[9] != phase.position || row[10] != expected ||
+            row[14] || row[15])
+            return result;
+        const auto state = static_cast<stop>(row[12]);
+        if (state == stop::missing_row) {
+            if (row[13] || row[11] != no_token)
+                return result;
+            stopped = true;
+        } else {
+            if ((state != stop::complete && state != stop::eog) || row[13] != phase.batches ||
+                row[11] >> 18 != phase.tag)
+                return result;
+            accepted.inputs[accepted.completed++] = token;
+            token = row[11] & token_mask;
+            if (token >= p.vocabulary || ((state == stop::eog) != is_eog(p, token)))
+                return result;
+            stopped = state == stop::eog;
+        }
+        for (unsigned j = 0; j < progress_words; ++j)
+            if (row[header_words + j] != (j < row[13] ? expected : 0))
+                return result;
+        accepted.terminal = state;
+    }
+    accepted.next = token;
+    result.prefix = accepted;
+    return result;
+}
+
+inline std::array<uint32_t, 36> parameters(const plan & p, unsigned i) {
+    const auto & key = p.key;
+    const auto & phase = p.phases[i];
+    std::array<uint32_t, 36> words{
+        uint32_t(key.transaction),
+        uint32_t(key.transaction >> 32),
+        uint32_t(key.device_epoch),
+        uint32_t(key.device_epoch >> 32),
+        uint32_t(phase.graph_generation),
+        uint32_t(phase.graph_generation >> 32),
+        key.model_generation,
+        key.cache_generation,
+        i,
+        phase.position,
+        phase.tag,
+        i ? p.phases[i - 1].tag : p.seed_tag,
+        phase.batches,
+        p.vocabulary,
+        uint32_t(p.older),
+        uint32_t(p.previous),
+        p.n_eog,
+    };
+    std::copy_n(p.eog_tokens.begin(), p.n_eog, words.begin() + 17);
+    return words;
+}
+
+} // namespace qwen4_provider_window

@@ -116,6 +116,7 @@ enum class BicoreRecordLayouts : uint64_t {
     BICORE_RECORD(llama_opt_params),
     BICORE_RECORD(llama_perf_context_data),
     BICORE_RECORD(llama_perf_sampler_data),
+    BICORE_RECORD(llama_qwen4_window_result),
     BICORE_RECORD(llama_sampler),
     BICORE_RECORD(llama_sampler_chain_params),
     BICORE_RECORD(llama_sampler_data),

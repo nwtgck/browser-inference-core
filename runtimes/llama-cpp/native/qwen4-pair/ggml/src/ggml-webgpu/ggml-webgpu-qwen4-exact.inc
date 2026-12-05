@@ -3,6 +3,7 @@
 #include "ggml-webgpu-qwen4-exact.h"
 #include "ggml-webgpu-qwen4-exact-output.hpp"
 #include "ggml-webgpu-qwen4-exact-wgsl.inc"
+#include "ggml-webgpu-qwen4-window-provider.hpp"
 
 struct ggml_webgpu_qwen4_row_directory {
     struct row {
@@ -53,6 +54,8 @@ struct ggml_webgpu_qwen4_exact_result {
     bool staged_compact_attempted = false;
     bool staged_compact_ready = false;
     std::unique_ptr<ggml_webgpu_qwen4_row_directory> rows{};
+    std::unique_ptr<qwen4_provider_window::queue_window> idle_window;
+    const void * window_owner = nullptr;
 
     bool matches(const void * candidate) const {
         const auto & global = *context->global_ctx;
@@ -388,6 +391,7 @@ static bool ggml_webgpu_qwen4_exact_completed(ggml_webgpu_qwen4_exact_result * s
 }
 
 #include "ggml-webgpu-qwen4-row-directory.inc"
+#include "ggml-webgpu-qwen4-window-adapter.inc"
 
 static const ggml_webgpu_qwen4_exact_v1 * ggml_webgpu_qwen4_exact() {
     static const ggml_webgpu_qwen4_exact_v1 functions{

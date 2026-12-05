@@ -3,6 +3,8 @@
 struct ggml_webgpu_qwen4_device_storage {
     static constexpr size_t max_rows = 64;
     static constexpr size_t max_undo_bytes = 64 * 1024;
+    static constexpr size_t max_window_rows = qwen4_provider_window::max_steps * max_rows;
+    static constexpr size_t max_window_undo_bytes = qwen4_provider_window::max_steps * max_undo_bytes;
     static constexpr size_t max_vocab = 248320;
 
     enum class phase { empty, backed_up, captured, restored, accepted };
@@ -22,7 +24,7 @@ struct ggml_webgpu_qwen4_device_storage {
     wgpu::Buffer logits;
     wgpu::Buffer undo;
     wgpu::Buffer read_marker;
-    std::array<row_copy, max_rows> rows{};
+    std::array<row_copy, max_window_rows> rows{};
     size_t row_count = 0;
     phase state = phase::empty;
     uint64_t read_sequence = 0;
@@ -30,6 +32,7 @@ struct ggml_webgpu_qwen4_device_storage {
     uint64_t published_generation = 0;
     bool captured_ranked = false;
     bool published_ranked = false;
+    const void * window_owner = nullptr;
 
     bool healthy() const {
         const auto & global = *context->global_ctx;
@@ -139,17 +142,9 @@ static bool finish_copy(storage & state, wgpu::CommandEncoder commands) {
     return true;
 }
 
-static bool snapshot(storage * state, ggml_backend_t producer, const ggml_webgpu_qwen4_kv_row * rows, size_t count,
-                     ggml_webgpu_qwen4_exact_result * selector, const void * owner, uint64_t generation) {
-    if (!state || !rows || !count || count > storage::max_rows) {
-        return false;
-    }
-    auto & global = *state->context->global_ctx;
-    std::lock_guard<std::recursive_mutex> lock(global.mutex);
-    if (!state->can_encode(producer) || state->state != storage::phase::empty) {
-        return false;
-    }
-    std::array<storage::row_copy, storage::max_rows> checked{};
+static bool check_snapshot_rows(const storage * state, const ggml_webgpu_qwen4_kv_row * rows, size_t count,
+                                std::span<storage::row_copy> checked, size_t max_bytes) {
+    if (!state || !rows || !count || count > checked.size()) return false;
     size_t used = 0;
     for (size_t i = 0; i < count; ++i) {
         const auto & request = rows[i];
@@ -157,7 +152,7 @@ static bool snapshot(storage * state, ggml_backend_t producer, const ggml_webgpu
         auto & row = checked[i];
         if (!tensor || tensor->type != GGML_TYPE_F16 || tensor->ne[2] != 1 || tensor->ne[3] != 1 ||
             !request.bytes || request.bytes != tensor->nb[1] || request.offset % request.bytes != 0 ||
-            request.bytes > storage::max_undo_bytes - used ||
+            request.bytes > max_bytes - used ||
             !get_range(*state, tensor, request.offset, request.bytes, copy_both, row) ||
             row.buffer.Get() == state->undo.Get() || row.buffer.Get() == state->logits.Get()) {
             return false;
@@ -172,6 +167,35 @@ static bool snapshot(storage * state, ggml_backend_t producer, const ggml_webgpu
         used += row.bytes;
     }
 
+    return true;
+}
+
+static bool ensure_window_undo(storage & state, size_t bytes) {
+    if (bytes <= state.undo.GetSize()) return true;
+    auto & global = *state.context->global_ctx;
+    if (state.state != storage::phase::empty || !state.can_encode(state.producer) ||
+        bytes > std::min<uint64_t>(storage::max_window_undo_bytes, global.capabilities.limits.maxBufferSize)) return false;
+    auto attempt = ggml_webgpu_checked_create(global, [&] {
+        return allocate(global.device, "qwen4 window row backup", bytes, copy_both);
+    });
+    if (attempt.outcome != ggml_webgpu_optional::Outcome::ready || attempt.host_exception || !attempt.pipeline ||
+        !state.healthy()) return false;
+    state.undo = std::move(attempt.pipeline);
+    return true;
+}
+
+static bool snapshot(storage * state, ggml_backend_t producer, const ggml_webgpu_qwen4_kv_row * rows, size_t count,
+                     ggml_webgpu_qwen4_exact_result * selector, const void * owner, uint64_t generation) {
+    if (!state || !rows || !count || count > storage::max_rows) {
+        return false;
+    }
+    auto & global = *state->context->global_ctx;
+    std::lock_guard<std::recursive_mutex> lock(global.mutex);
+    if (!state->can_encode(producer) || state->state != storage::phase::empty) {
+        return false;
+    }
+    std::array<storage::row_copy, storage::max_rows> checked{};
+    if (!check_snapshot_rows(state, rows, count, checked, storage::max_undo_bytes)) return false;
     const auto encoder = global.device.CreateCommandEncoder();
     if (!encoder) return false;
     for (size_t i = 0; i < count; ++i) {
@@ -193,7 +217,7 @@ static bool snapshot(storage * state, ggml_backend_t producer, const ggml_webgpu
     }
     if (!finish_copy(*state, encoder)) return false;
     if (selector) selector->backup_generation = generation;
-    state->rows = std::move(checked);
+    std::move(checked.begin(), checked.begin() + count, state->rows.begin());
     state->row_count = count;
     state->state = storage::phase::backed_up;
     return true;
@@ -237,7 +261,7 @@ static bool capture_logits(storage * state, ggml_backend_t producer, const ggml_
 static void release_rows(storage & state) {
     // Submitted commands retain their resources. Do not Destroy() a buffer
     // that an ordered copy can still be using.
-    state.rows = {};
+    std::fill_n(state.rows.begin(), state.row_count, storage::row_copy{});
     state.row_count = 0;
 }
 
@@ -308,14 +332,16 @@ static bool resume_published(storage * state, ggml_webgpu_qwen4_exact_result * s
         selector->output.resume_snapshot(selector->version(next_generation), state->published, state->published_ranked);
 }
 
-static bool read_buffer(storage * state, const wgpu::Buffer & source, float * dst, size_t count) {
+static bool read_buffer(storage * state, const wgpu::Buffer & source, float * dst, size_t count,
+                        const wgpu::Buffer * capture_marker = nullptr, uint64_t transaction = 0) {
     auto & global = *state->context->global_ctx;
     if (!source || !dst || count != state->logits_bytes / sizeof(float) ||
         !state->can_encode(state->producer) || state->read_sequence == UINT64_MAX) return false;
     try {
         const auto bytes = state->logits_bytes;
         const size_t marker_offset = (bytes + 7) & ~size_t(7);
-        const size_t transfer_bytes = marker_offset + sizeof(uint64_t);
+        const size_t marker_bytes = (capture_marker ? 2 : 1) * sizeof(uint64_t);
+        const size_t transfer_bytes = marker_offset + marker_bytes;
         auto attempt = ggml_webgpu_checked_create(global, [&] {
             return allocate(global.device, "qwen4 isolated logits readback", transfer_bytes,
                             wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead);
@@ -328,6 +354,9 @@ static bool read_buffer(storage * state, const wgpu::Buffer & source, float * ds
         if (!encoder) return false;
         encoder.CopyBufferToBuffer(source, 0, staging, 0, bytes);
         encoder.CopyBufferToBuffer(state->read_marker, 0, staging, marker_offset, sizeof(uint64_t));
+        if (capture_marker) {
+            encoder.CopyBufferToBuffer(*capture_marker, 0, staging, marker_offset + sizeof(uint64_t), sizeof(uint64_t));
+        }
         const uint64_t stamp = ++state->read_sequence;
         global.queue.WriteBuffer(state->read_marker, 0, &stamp, sizeof(stamp));
         if (!finish_copy(*state, encoder)) return false;
@@ -339,10 +368,11 @@ static bool read_buffer(storage * state, const wgpu::Buffer & source, float * ds
             return false;
         }
         if (*mapped != wgpu::MapAsyncStatus::Success) return false;
-        uint64_t actual = 0;
+        std::array<uint64_t, 2> actual{};
         const bool ok = state->healthy() &&
-            staging.ReadMappedRange(marker_offset, &actual, sizeof(actual)) == wgpu::Status::Success &&
-            actual == stamp && staging.ReadMappedRange(0, dst, bytes) == wgpu::Status::Success;
+            staging.ReadMappedRange(marker_offset, actual.data(), marker_bytes) == wgpu::Status::Success &&
+            actual[0] == stamp && (!capture_marker || actual[1] == transaction) &&
+            staging.ReadMappedRange(0, dst, bytes) == wgpu::Status::Success;
         staging.Unmap();
         return ok;
     } catch (...) {
@@ -394,3 +424,5 @@ static const ggml_webgpu_qwen4_device_storage_v1 * ggml_webgpu_qwen4_device_stor
     };
     return &functions;
 }
+
+#include "ggml-webgpu-qwen4-window-registry.inc"

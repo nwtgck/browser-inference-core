@@ -1,0 +1,813 @@
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -1317,10 +1317,10 @@
+ }
+ 
+ uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo) const {
+-    return get_n_kv(sinfo, false);
+-}
+-
+-uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo, bool include_append) const {
++    return get_n_kv(sinfo, 0);
++}
++
++uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo, uint32_t appended) const {
+     uint32_t result = 0;
+ 
+     // pad the n_kv value so that the graph remains constant across batches and can be reused
+@@ -1330,7 +1330,7 @@
+     for (uint32_t s = 0; s < sinfo.n_stream(); ++s) {
+         const auto & cells = v_cells[sinfo.strm[s]];
+ 
+-        const uint32_t populated = cells.used_max_p1() + (include_append ? 1u : 0u);
++        const uint32_t populated = cells.used_max_p1() + appended;
+         result = std::max(std::min(cells.size(), std::max(n_pad, GGML_PAD(populated, n_pad))), result);
+     }
+ 
+@@ -3270,6 +3270,9 @@
+     assert(status == LLAMA_MEMORY_STATUS_SUCCESS);
+     GGML_ASSERT(!append_staged);
+ 
++    if (qwen4_suffix_first != UINT32_MAX) {
++        return false;
++    }
+     if (++i_cur >= ubatches.size()) {
+         return false;
+     }
+@@ -3280,6 +3283,9 @@
+ bool llama_kv_cache_context::apply() {
+     assert(!llama_memory_status_is_fail(status));
+ 
++    if (qwen4_suffix_first != UINT32_MAX) {
++        return false;
++    }
+     if (append_staged) {
+         return can_stage_append();
+     }
+@@ -3299,7 +3305,8 @@
+ }
+ 
+ bool llama_kv_cache_context::can_stage_append() const {
+-    return status == LLAMA_MEMORY_STATUS_SUCCESS && i_cur == 0 && ubatches.size() == 1 && sinfos.size() == 1 &&
++    return qwen4_suffix_first == UINT32_MAX && status == LLAMA_MEMORY_STATUS_SUCCESS &&
++           i_cur == 0 && ubatches.size() == 1 && sinfos.size() == 1 &&
+            kv->can_stage_append(sinfos[0], ubatches[0]) && (!append_staged || kv->v_cells[0].can_publish_append(append_nodes));
+ }
+ 
+@@ -3313,7 +3320,7 @@
+         return false;
+     }
+     append_nodes = std::move(nodes);
+-    n_kv = kv->get_n_kv(sinfos[0], true);
++    n_kv = kv->get_n_kv(sinfos[0], 1);
+     // The sole sequence occupies the entire live prefix, without SWA or holes.
+     n_kv_rows = n_kv;
+     append_staged = true;
+@@ -3334,6 +3341,52 @@
+     append_staged = false;
+ }
+ 
++bool llama_kv_cache_context::reserve_qwen4_suffix(uint32_t count, llama_kv_cells::append_suffix & suffix) const {
++    return append_staged && can_stage_append() && kv->v_cells[0].reserve_append_suffix(append_nodes, count, suffix);
++}
++
++bool llama_kv_cache_context::can_commit_qwen4_suffix(uint32_t count,
++                                                    const llama_kv_cells::append_suffix & suffix) const noexcept {
++    return append_staged && can_stage_append() && kv->v_cells[0].can_publish_append_suffix(append_nodes, count, suffix);
++}
++
++void llama_kv_cache_context::commit_qwen4_suffix(const llama_token * tokens, uint32_t count,
++                                                llama_kv_cells::append_suffix & suffix) noexcept {
++    GGML_ASSERT(!append_staged && tokens && count < llama_kv_cells::qwen4_append_limit);
++    auto & cells = kv->v_cells[0];
++    for (uint32_t i = 0; i < count; ++i) {
++        llama_kv_cell_ext accepted;
++        // Qwen4 text suffix positions have equal textual and spatial coordinates.
++        accepted.x = accepted.y = ubatches[0].pos[0] + static_cast<llama_pos>(i + 1);
++        accepted.tok = tokens[i];
++        cells.publish_append(std::move(suffix[i]), accepted);
++    }
++    kv->v_heads[0] = sinfos[0].head() + count + 1;
++}
++
++bool llama_kv_cache_context::set_qwen4_suffix(uint32_t first) noexcept {
++    if (append_staged || qwen4_suffix_first != UINT32_MAX || status != LLAMA_MEMORY_STATUS_SUCCESS ||
++        i_cur != 0 || ubatches.size() != 1 || sinfos.size() != 1 || sinfos[0].n_stream() != 1 ||
++        sinfos[0].size() != 1 || sinfos[0].strm[0] != 0) {
++        return false;
++    }
++    const auto & cells = kv->v_cells[0];
++    const uint32_t last = sinfos[0].head();
++    if (first != cells.used_max_p1() || last <= first || last >= cells.size() ||
++        last - first >= llama_kv_cells::qwen4_append_limit) {
++        return false;
++    }
++    for (uint32_t row = first; row <= last; ++row) {
++        if (!cells.is_empty(row)) {
++            return false;
++        }
++    }
++    n_kv = kv->get_n_kv(sinfos[0], last - first + 1);
++    n_kv_rows = n_kv;
++    qwen4_suffix_first = first;
++    return true;
++}
++
+ llama_memory_status llama_kv_cache_context::get_status() const {
+     return status;
+ }
+@@ -3414,21 +3467,26 @@
+ 
+ void llama_kv_cache_context::set_input_attn_mask(const llm_attn_mask & attn_mask, const llama_ubatch * ubatch, bool causal_attn) const {
+     kv->set_input_attn_mask(attn_mask, ubatch, causal_attn);
+-    if (!append_staged) {
++    if (!append_staged && qwen4_suffix_first == UINT32_MAX) {
+         return;
+     }
+-    const uint32_t slot = sinfos[0].head();
++    const uint32_t last = sinfos[0].head();
++    const uint32_t first = append_staged ? last : qwen4_suffix_first;
+     if (attn_mask.rows && attn_mask.rows->buffer) {
+-        GGML_ASSERT(slot < attn_mask.rows->ne[0]);
+-        static_cast<int32_t *>(attn_mask.rows->data)[slot] = slot;
++        GGML_ASSERT(last < attn_mask.rows->ne[0]);
++        auto * rows = static_cast<int32_t *>(attn_mask.rows->data);
++        for (uint32_t row = first; row <= last; ++row) {
++            rows[row] = row;
++        }
+     }
+     if (auto * raw = attn_mask.raw; raw && raw->buffer) {
+-        GGML_ASSERT(slot < raw->ne[0]);
++        GGML_ASSERT(last < raw->ne[0]);
++        const auto count = last - first + 1;
+         if (raw->type == GGML_TYPE_F16) {
+-            static_cast<ggml_fp16_t *>(raw->data)[slot] = llama_cast<ggml_fp16_t>(0.0f);
++            std::fill_n(static_cast<ggml_fp16_t *>(raw->data) + first, count, llama_cast<ggml_fp16_t>(0.0f));
+         } else {
+             GGML_ASSERT(raw->type == GGML_TYPE_F32);
+-            static_cast<float *>(raw->data)[slot] = 0.0f;
++            std::fill_n(static_cast<float *>(raw->data) + first, count, 0.0f);
+         }
+     }
+ }
+diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
+--- a/src/llama-kv-cache.h
++++ b/src/llama-kv-cache.h
+@@ -276,7 +276,7 @@
+ private:
+     friend class llama_kv_cache_context;
+ 
+-    uint32_t get_n_kv(const slot_info & sinfo, bool include_append) const;
++    uint32_t get_n_kv(const slot_info & sinfo, uint32_t appended) const;
+     bool can_stage_append(const slot_info & sinfo, const llama_ubatch & ubatch) const;
+ 
+     const llama_model & model;
+@@ -442,6 +442,14 @@
+     bool can_stage_append() const;
+     bool stage_append();
+     void commit_append(llama_token token) noexcept;
++
++    bool reserve_qwen4_suffix(uint32_t count, llama_kv_cells::append_suffix & suffix) const;
++    bool can_commit_qwen4_suffix(uint32_t count, const llama_kv_cells::append_suffix & suffix) const noexcept;
++    // Called after the head has committed, with the preflighted suffix nodes.
++    void commit_qwen4_suffix(const llama_token * tokens, uint32_t count, llama_kv_cells::append_suffix & suffix) noexcept;
++
++    // Set the graph widths and visible rows of a read-only future suffix.
++    bool set_qwen4_suffix(uint32_t first) noexcept;
+ 
+     ggml_type type_k() const;
+     ggml_type type_v() const;
+@@ -524,4 +532,5 @@
+ 
+     llama_kv_cells::append_reservation append_nodes;
+     bool append_staged = false;
++    uint32_t qwen4_suffix_first = UINT32_MAX;
+ };
+diff --git a/src/llama-kv-cells.h b/src/llama-kv-cells.h
+--- a/src/llama-kv-cells.h
++++ b/src/llama-kv-cells.h
+@@ -4,6 +4,7 @@
+ #include "llama-cparams.h"
+ 
+ #include <algorithm>
++#include <array>
+ #include <bitset>
+ #include <cassert>
+ #include <cstdint>
+@@ -77,6 +78,7 @@
+ class llama_kv_cells {
+ public:
+     using seq_set_t = std::bitset<LLAMA_MAX_SEQ>;
++    static constexpr uint32_t qwen4_append_limit = 3;
+ 
+     class append_reservation {
+         friend class llama_kv_cells;
+@@ -84,6 +86,7 @@
+         std::set<uint32_t>::node_type used_node;
+         std::set<std::pair<llama_pos, uint32_t>>::node_type seq_node;
+     };
++    using append_suffix = std::array<append_reservation, qwen4_append_limit - 1>;
+ 
+     // This narrow reservation is for a clean, nonempty seq0 prefix. It
+     // prepares both nodes without publishing occupancy or sequence state.
+@@ -91,12 +94,37 @@
+         if (!can_append(slot, position)) {
+             return {};
+         }
+-        std::set<uint32_t> new_used{slot};
+-        std::set<std::pair<llama_pos, uint32_t>> new_seq{{position, slot}};
+-        append_reservation reserved;
+-        reserved.used_node = new_used.extract(new_used.begin());
+-        reserved.seq_node = new_seq.extract(new_seq.begin());
+-        return reserved;
++        return make_append_nodes(slot, position);
++    }
++
++    // Guarded future cells must be contiguous with the already reserved head.
++    bool reserve_append_suffix(const append_reservation & first, uint32_t count, append_suffix & suffix) const {
++        if (!can_append_suffix(first, count)) {
++            return false;
++        }
++        auto result = append_suffix{};
++        const auto [position, slot] = first.seq_node.value();
++        for (uint32_t i = 1; i <= count; ++i) {
++            result[i - 1] = make_append_nodes(slot + i, position + static_cast<llama_pos>(i));
++        }
++        suffix = std::move(result);
++        return true;
++    }
++
++    bool can_publish_append_suffix(const append_reservation & first, uint32_t count, const append_suffix & suffix) const noexcept {
++        if (!can_append_suffix(first, count)) {
++            return false;
++        }
++        const auto [position, slot] = first.seq_node.value();
++        for (uint32_t i = 1; i <= count; ++i) {
++            const auto & reserved = suffix[i - 1];
++            const auto next = std::make_pair(position + static_cast<llama_pos>(i), slot + i);
++            if (reserved.used_node.empty() || reserved.seq_node.empty() ||
++                reserved.used_node.value() != next.second || reserved.seq_node.value() != next) {
++                return false;
++            }
++        }
++        return true;
+     }
+ 
+     bool can_publish_append(const append_reservation & reserved) const noexcept {
+@@ -759,6 +787,32 @@
+     }
+ 
+ private:
++    static append_reservation make_append_nodes(uint32_t slot, llama_pos position) {
++        std::set<uint32_t> new_used{slot};
++        std::set<std::pair<llama_pos, uint32_t>> new_seq{{position, slot}};
++        append_reservation reserved;
++        reserved.used_node = new_used.extract(new_used.begin());
++        reserved.seq_node = new_seq.extract(new_seq.begin());
++        return reserved;
++    }
++
++    bool can_append_suffix(const append_reservation & first, uint32_t count) const noexcept {
++        if (count >= qwen4_append_limit || !can_publish_append(first)) {
++            return false;
++        }
++        const auto [position, slot] = first.seq_node.value();
++        if (uint64_t(slot) + count >= size() || int64_t(position) + count > std::numeric_limits<llama_pos>::max()) {
++            return false;
++        }
++        for (uint32_t i = 1; i <= count; ++i) {
++            const auto row = slot + i;
++            if (pos[row] != -1 || shift[row] || seq[row].any() || seq_bits[0].size() <= row / 64) {
++                return false;
++            }
++        }
++        return true;
++    }
++
+     bool can_append(uint32_t slot, llama_pos position) const noexcept {
+         return !has_shift && slot < size() && slot == used_max_p1() && pos[slot] == -1 &&
+                shift[slot] == 0 && seq[slot].none() && slot != 0 && seq_pos[0].size() == slot &&
+diff --git a/src/llama-memory-hybrid-idx.cpp b/src/llama-memory-hybrid-idx.cpp
+--- a/src/llama-memory-hybrid-idx.cpp
++++ b/src/llama-memory-hybrid-idx.cpp
+@@ -118,15 +118,15 @@
+     return compact_pool_capacity() + compact_ubatch / get_kpool() + 1;
+ }
+ 
+-std::unique_ptr<llama_memory_hybrid_idx_context> llama_memory_hybrid_idx::init_qwen4_kv_append(const llama_ubatch & ubatch) {
+-    if (!has_compact_pool() || ubatch.n_tokens != 1 || ubatch.n_seqs != 1 || ubatch.n_seqs_unq != 1 ||
+-        !ubatch.n_seq_id || ubatch.n_seq_id[0] != 1 || !ubatch.seq_id || !ubatch.seq_id[0] ||
+-        ubatch.seq_id[0][0] != 0 || !ubatch.token || ubatch.token[0] < 0 || !ubatch.pos || ubatch.pos[0] <= 0 ||
+-        ubatch.n_pos != 4 || !ubatch.output || !ubatch.output[0] ||
+-        ubatch.is_mixed() || ubatch.embd || ubatch.embd_row || ubatch.embd_state || ubatch.span || ubatch.attn_scope) {
+-        return nullptr;
+-    }
+-
++static bool qwen4_append_input(const llama_ubatch & ubatch) {
++    return ubatch.n_tokens == 1 && ubatch.n_seqs == 1 && ubatch.n_seqs_unq == 1 &&
++        ubatch.n_seq_id && ubatch.n_seq_id[0] == 1 && ubatch.seq_id && ubatch.seq_id[0] &&
++        ubatch.seq_id[0][0] == 0 && ubatch.token && ubatch.token[0] >= 0 && ubatch.pos && ubatch.pos[0] > 0 &&
++        ubatch.n_pos == 4 && ubatch.output && ubatch.output[0] &&
++        !ubatch.is_mixed() && !ubatch.embd && !ubatch.embd_row && !ubatch.embd_state && !ubatch.span && !ubatch.attn_scope;
++}
++
++static llama_ubatch qwen4_owned_append_input(const llama_ubatch & ubatch) {
+     // Each prepared graph owns its input ID and every position plane.
+     auto owned = llama_batch_allocr::make_token_ubatch(ubatch.n_pos, 1, 1);
+     owned.token[0] = ubatch.token[0];
+@@ -134,7 +134,14 @@
+     owned.seq_id[0] = owned.seq_id_unq;
+     owned.n_seq_id[0] = 1;
+     owned.output[0] = 1;
+-
++    return owned;
++}
++
++std::unique_ptr<llama_memory_hybrid_idx_context> llama_memory_hybrid_idx::init_qwen4_kv_append(const llama_ubatch & ubatch) {
++    if (!has_compact_pool() || !qwen4_append_input(ubatch)) {
++        return nullptr;
++    }
++    auto owned = qwen4_owned_append_input(ubatch);
+     // For one ubatch find_slot is sufficient. prepare temporarily writes cell metadata
+     // to permit finding non-overlapping slots for later ubatches.
+     auto slot = get_mem_attn()->find_slot(owned, false);
+@@ -453,6 +460,43 @@
+     uint32_t n_new       = 0;
+     uint32_t n_new_g     = 1; // graph size of the new pool list, stable across decode steps
+ };
++
++std::unique_ptr<llama_memory_hybrid_idx_context> llama_memory_hybrid_idx::init_qwen4_kv_suffix(
++        const llama_memory_hybrid_idx_context & first, const llama_ubatch & ubatch) {
++    if (first.mem != this || !first.qwen4_device_armed || !first.qwen4_window || !first.can_commit_qwen4_kv_append() ||
++        !first.get_recr()->can_commit_t1() || !qwen4_append_input(ubatch) || get_kpool() != 4 || !get_kpool_by_order()) {
++        return nullptr;
++    }
++    const llama_pos pos = ubatch.pos[0];
++    const int64_t offset = int64_t(pos) - first.get_ubatch().pos[0];
++    if (offset < 1 || offset >= first.qwen4_window->count || ubatch.pos[1] != pos || ubatch.pos[2] != pos || ubatch.pos[3] != 0) {
++        return nullptr;
++    }
++    auto slots = first.sinfos_kpool[0];
++    const uint32_t base = slots.head();
++    const uint64_t slot = uint64_t(base) + offset;
++    if (slot >= get_mem_attn()->get_size() || slot >= get_mem_idx()->get_size()) {
++        return nullptr;
++    }
++    slots.idxs[0][0] = static_cast<uint32_t>(slot);
++    auto suffix = std::make_unique<llama_memory_hybrid_idx_context>(this,
++            llama_kv_cache::slot_info_vec_t{slots}, llama_kv_cache::slot_info_vec_t{slots},
++            std::vector<llama_ubatch>{qwen4_owned_append_input(ubatch)});
++    auto * attention = suffix->get_attn_mut();
++    auto * indexer = static_cast<llama_kv_cache_context *>(suffix->ctx_idx.get());
++    if (!attention->set_qwen4_suffix(base) || !indexer->set_qwen4_suffix(base) ||
++        attention->get_n_kv() != indexer->get_n_kv() || !suffix->get_recr_mut()->set_qwen4_suffix(*first.get_recr())) {
++        return nullptr;
++    }
++    auto state = std::make_unique<llama_memory_hybrid_idx_context::kpool_state>();
++    const auto visible = static_cast<uint32_t>(slot) + 1;
++    state->n_pool_real = state->n_pool_ub = visible / get_kpool();
++    state->n_new = visible % get_kpool() == 0 ? 1 : 0;
++    suffix->kpool_st = std::move(state);
++    suffix->i_kpool = 0;
++    suffix->qwen4_suffix_count = static_cast<uint32_t>(offset) + 1;
++    return suffix;
++}
+ 
+ namespace {
+ 
+@@ -630,7 +674,7 @@
+ llama_memory_hybrid_idx_context::~llama_memory_hybrid_idx_context() = default;
+ 
+ bool llama_memory_hybrid_idx_context::next() {
+-    if (qwen4_kv_staged) {
++    if (qwen4_kv_staged || qwen4_suffix_count) {
+         return false;
+     }
+     // Clear only after a successful ubatch.
+@@ -648,6 +692,9 @@
+ }
+ 
+ bool llama_memory_hybrid_idx_context::apply() {
++    if (qwen4_suffix_count) {
++        return false;
++    }
+     if (qwen4_input_token >= 0 && (!(qwen4_executing || qwen4_device_armed) || !can_commit_qwen4_kv_append() ||
+         !get_recr()->can_commit_t1())) {
+         return false;
+@@ -744,7 +791,7 @@
+ }
+ 
+ bool llama_memory_hybrid_idx_context::commit_qwen4_device_append(llama_token token) noexcept {
+-    if (!qwen4_device_armed || qwen4_submitted || token < 0 ||
++    if (qwen4_window || !qwen4_device_armed || qwen4_submitted || token < 0 ||
+         !can_commit_qwen4_kv_append() || !get_recr()->can_commit_t1()) {
+         return false;
+     }
+@@ -762,29 +809,103 @@
+ }
+ 
+ bool llama_memory_hybrid_idx_context::commit_qwen4_append(llama_token token) noexcept {
+-    auto * recurrent = get_recr_mut();
+-    if (!qwen4_completed || token != qwen4_input_token || !can_commit_qwen4_kv_append() ||
+-        !recurrent->can_commit_t1()) {
+-        return false;
+-    }
++    if (qwen4_window || !qwen4_completed || token != qwen4_input_token || !can_commit_qwen4_kv_append() ||
++        !get_recr()->can_commit_t1()) {
++        return false;
++    }
++    publish_qwen4_append(&token, 1);
++    return true;
++}
++
++bool llama_memory_hybrid_idx_context::reserve_qwen4_device_window(uint32_t count) noexcept {
++    if (qwen4_window || !qwen4_device_armed || qwen4_submitted || count < 2 || count > llama_kv_cells::qwen4_append_limit ||
++        !can_commit_qwen4_kv_append() || !get_recr()->can_commit_t1(count)) {
++        return false;
++    }
++    const auto & batch = get_ubatch();
++    if (batch.pos[1] != batch.pos[0] || batch.pos[2] != batch.pos[0] || batch.pos[3] != 0) {
++        return false;
++    }
++    try {
++        auto window = std::make_unique<qwen4_window_reservation>();
++        if (!get_attn()->reserve_qwen4_suffix(count - 1, window->attention) ||
++            !get_idx()->reserve_qwen4_suffix(count - 1, window->indexer)) {
++            return false;
++        }
++        auto & seq = mem->kpool_lay->seqs[0];
++        const size_t required = seq.cells.size() + count;
++        const size_t capacity = mem->get_mem_idx()->get_size();
++        const auto pool = mem->get_kpool();
++        const auto reserve = [](auto & entries, size_t needed, size_t limit) {
++            if (entries.capacity() < needed) {
++                entries.reserve(needed + std::min(needed, limit - needed));
++            }
++        };
++        reserve(seq.cells, required, capacity);
++        reserve(seq.pools, required / pool, capacity / pool);
++        window->count = count;
++        qwen4_window = std::move(window);
++        return true;
++    } catch (const std::bad_alloc &) {
++        return false;
++    } catch (const std::length_error &) {
++        return false;
++    }
++}
++
++bool llama_memory_hybrid_idx_context::commit_qwen4_device_window(
++        const llama_token * tokens, uint32_t accepted, uint32_t retained) noexcept {
++    if (!qwen4_window || !qwen4_device_armed || qwen4_submitted || !tokens ||
++        !accepted || accepted > qwen4_window->count || accepted != retained ||
++        !can_commit_qwen4_kv_append() || !get_recr()->can_commit_t1(accepted) ||
++        !get_attn()->can_commit_qwen4_suffix(accepted - 1, qwen4_window->attention) ||
++        !get_idx()->can_commit_qwen4_suffix(accepted - 1, qwen4_window->indexer) ||
++        std::any_of(tokens, tokens + accepted, [](llama_token token) { return token < 0; })) {
++        return false;
++    }
++    const auto & seq = mem->kpool_lay->seqs[0];
++    const auto required = seq.cells.size() + accepted;
++    if (seq.cells.capacity() < required || seq.pools.capacity() < required / mem->get_kpool()) {
++        return false;
++    }
++    // All metadata is validated before the first publication and the caller
++    // owns the live prefix exclusively. A short retained prefix uses the
++    // same reserved recurrent row as the full window.
++    get_ubatch().token[0] = qwen4_input_token = tokens[0];
++    qwen4_completed = true;
++    publish_qwen4_append(tokens, accepted);
++    qwen4_device_armed = false;
++    return true;
++}
++
++void llama_memory_hybrid_idx_context::publish_qwen4_append(const llama_token * tokens, uint32_t count) noexcept {
+     auto & layout = *mem->kpool_lay;
+     auto & committed = layout.seqs[0];
+     const auto slot = sinfos_kpool[0].head();
+     const auto pos = get_ubatch().pos[0];
++    auto * attention = get_attn_mut();
++    auto * indexer = static_cast<llama_kv_cache_context *>(ctx_idx.get());
+     // Both KV trees already own their append nodes and both vectors have
+     // capacity. None of these mutations needs to allocate.
+-    get_attn_mut()->commit_append(token);
+-    static_cast<llama_kv_cache_context *>(ctx_idx.get())->commit_append(token);
+-    committed.cells.emplace_back(pos, slot);
+-    if (kpool_st->n_new) {
+-        committed.pools.push_back(static_cast<uint32_t>(committed.j_next));
+-        committed.j_next += mem->get_kpool();
+-        ++layout.n_pool_real;
++    attention->commit_append(tokens[0]);
++    indexer->commit_append(tokens[0]);
++    if (count > 1) {
++        attention->commit_qwen4_suffix(tokens + 1, count - 1, qwen4_window->attention);
++        indexer->commit_qwen4_suffix(tokens + 1, count - 1, qwen4_window->indexer);
++    }
++    const auto pool = mem->get_kpool();
++    for (uint32_t i = 0; i < count; ++i) {
++        committed.cells.emplace_back(pos + static_cast<llama_pos>(i), slot + i);
++        if ((slot + i + 1) % pool == 0) {
++            committed.pools.push_back(static_cast<uint32_t>(committed.j_next));
++            committed.j_next += pool;
++            ++layout.n_pool_real;
++        }
+     }
+     qwen4_kv_staged = false;
+     i_kpool = SIZE_MAX;
+-    GGML_ASSERT(recurrent->commit_t1());
+-    return true;
++    GGML_ASSERT(get_recr_mut()->commit_t1(count));
++    qwen4_window.reset();
+ }
+ 
+ bool llama_memory_hybrid_idx_context::kpool_track() const {
+@@ -994,16 +1115,19 @@
+     const uint32_t n_new_g  = st.n_new_g;
+ 
+     const bool by_order = mem->get_kpool_by_order();
+-    const bool staged = qwen4_kv_staged;
+-    const std::pair<llama_pos, uint32_t> candidate = staged ?
+-        std::make_pair(get_ubatch().pos[0], sinfos_kpool[0].head()) : std::pair<llama_pos, uint32_t>{};
++    const auto append_count = qwen4_kv_staged ? 1u : qwen4_suffix_count;
++    const bool staged = append_count != 0;
++    const uint32_t candidate = staged ? sinfos_kpool[0].head() : 0;
+     const auto pool_count = [&](llama_seq_id s) {
+-        return lay.seqs[s].pools.size() + (staged && s == 0 ? st.n_new : 0u);
++        return staged && s == 0 ? st.n_pool_real : lay.seqs[s].pools.size();
+     };
+-    const auto cell_at = [&](llama_seq_id s, size_t i) -> const std::pair<llama_pos, uint32_t> & {
++    const auto cell_at = [&](llama_seq_id s, size_t i) -> std::pair<llama_pos, uint32_t> {
+         const auto & cells = lay.seqs[s].cells;
+-        if (staged && s == 0 && i == cells.size()) {
+-            return candidate;
++        if (staged && s == 0 && i >= cells.size()) {
++            const auto offset = static_cast<uint32_t>(i - cells.size());
++            GGML_ASSERT(offset < append_count);
++            const auto back = append_count - offset - 1;
++            return {get_ubatch().pos[0] - static_cast<llama_pos>(back), candidate - back};
+         }
+         return cells[i];
+     };
+@@ -1041,7 +1165,7 @@
+     // a cell of this ubatch, written before any read, so the padded pools read a finite K row
+     int64_t dummy_cell = 0;
+     if (staged) {
+-        dummy_cell = candidate.second;
++        dummy_cell = candidate;
+     } else {
+         const llama_seq_id s = ubatch->seq_id[0][0];
+         const auto & sq = lay.seqs[s];
+@@ -1053,7 +1177,7 @@
+     // in order mode a token sees the pools and the tail up to its own rank in the sequence, which its cell pins down
+     std::vector<int64_t> rank;
+     if (staged) {
+-        rank.push_back(lay.seqs[0].cells.size());
++        rank.push_back(lay.seqs[0].cells.size() + append_count - 1);
+     } else if (by_order) {
+         const auto &   sinfo = sinfos_kpool[i_cur];
+         const uint32_t n_tps = (uint32_t) sinfo.size();
+@@ -1110,8 +1234,8 @@
+         seq_pool_start[s] = (uint32_t) pool_end.size();
+ 
+         for (size_t pi = 0; pi < pool_count(s); ++pi, ++ip_all) {
+-            const bool candidate_pool = staged && pi == sq.pools.size();
+-            const uint32_t j = candidate_pool ? (uint32_t) (sq.cells.size() + 1 - kpool) : sq.pools[pi];
++            const bool candidate_pool = staged && s == 0 && pi >= sq.pools.size();
++            const uint32_t j = candidate_pool ? static_cast<uint32_t>(pi * kpool) : sq.pools[pi];
+ 
+             // The pooled key lives in the last member's row.
+             const uint32_t rep = cell_at(s, j + kpool - 1).second;
+@@ -1123,7 +1247,9 @@
+                 is_rep[gcell(sq, rep)] = 1;
+             }
+ 
+-            if (staged ? candidate_pool : st.is_new[ip_all] == st.generation) {
++            const bool fresh = staged ? candidate_pool && n_new && pi + 1 == pool_count(s)
++                                      : st.is_new[ip_all] == st.generation;
++            if (fresh) {
+                 GGML_ASSERT(i_new < n_new);
+                 for (uint32_t k = 0; k < kpool; ++k) {
+                     nidx[(size_t) i_new*kpool + k] = (int32_t) gcell(sq, cell_at(s, j + k).second);
+diff --git a/src/llama-memory-hybrid-idx.h b/src/llama-memory-hybrid-idx.h
+--- a/src/llama-memory-hybrid-idx.h
++++ b/src/llama-memory-hybrid-idx.h
+@@ -82,6 +82,10 @@
+     bool has_compact_pool() const { return compact_ubatch != 0; }
+     bool accepts_compact_batch(const llama_batch_allocr & batch) const;
+     std::unique_ptr<class llama_memory_hybrid_idx_context> init_qwen4_kv_append(const llama_ubatch & ubatch);
++    // Build a graph-only view of a reserved position after the first append.
++    // The caller retains first and keeps the live prefix unchanged through all set_inputs calls.
++    std::unique_ptr<class llama_memory_hybrid_idx_context> init_qwen4_kv_suffix(
++            const llama_memory_hybrid_idx_context & first, const llama_ubatch & ubatch);
+     ggml_tensor * get_compact_pool(int32_t il) const;
+     uint32_t compact_pool_capacity() const;
+     uint32_t compact_zero_row() const;
+@@ -203,6 +207,11 @@
+     // The caller keeps the memory exclusive until commit or abandonment.
+     bool can_commit_qwen4_kv_append() const;
+     bool commit_qwen4_append(llama_token token) noexcept;
++
++    // Reserve before submitting any stage. The device owner certifies that its
++    // retained state is exactly the accepted prefix, including after a replay.
++    bool reserve_qwen4_device_window(uint32_t count) noexcept;
++    bool commit_qwen4_device_window(const llama_token * tokens, uint32_t accepted, uint32_t retained) noexcept;
+ 
+     // streams in the current slot info, the `ns` of get_k/get_v; 1 if unified
+     uint32_t get_n_stream() const;
+@@ -226,6 +235,7 @@
+     bool stage_qwen4_recurrent();
+     bool arm_qwen4_device_append() noexcept;
+     bool commit_qwen4_device_append(llama_token token) noexcept;
++    void publish_qwen4_append(const llama_token * tokens, uint32_t count) noexcept;
+     llama_token qwen4_input_token = -1;
+     std::array<llama_pos, 4> qwen4_input_pos{};
+     bool qwen4_submitted = false;
+@@ -262,6 +272,13 @@
+     size_t i_kpool = SIZE_MAX;
+ 
+     bool qwen4_kv_staged = false;
++    uint32_t qwen4_suffix_count = 0;
++    struct qwen4_window_reservation {
++        uint32_t count = 0;
++        llama_kv_cells::append_suffix attention;
++        llama_kv_cells::append_suffix indexer;
++    };
++    std::unique_ptr<qwen4_window_reservation> qwen4_window;
+ 
+     // Whether this context tracks k-pool states.
+     bool kpool_track() const;
+diff --git a/src/llama-memory-recurrent.cpp b/src/llama-memory-recurrent.cpp
+--- a/src/llama-memory-recurrent.cpp
++++ b/src/llama-memory-recurrent.cpp
+@@ -1429,6 +1429,9 @@
+ bool llama_memory_recurrent_context::next() {
+     assert(status == LLAMA_MEMORY_STATUS_SUCCESS);
+ 
++    if (qwen4_suffix_row >= 0) {
++        return false;
++    }
+     if (++i_next >= ubatches.size()) {
+         return false;
+     }
+@@ -1438,6 +1441,9 @@
+ 
+ bool llama_memory_recurrent_context::apply() {
+     assert(!llama_memory_status_is_fail(status));
++    if (qwen4_suffix_row >= 0) {
++        return false;
++    }
+     if (pending) {
+         return can_commit_t1();
+     }
+@@ -1466,7 +1472,7 @@
+ }
+ 
+ uint32_t llama_memory_recurrent_context::get_n_rs() const {
+-    if (pending) {
++    if (pending || qwen4_suffix_row >= 0) {
+         return 1;
+     }
+     return is_full ? mem->size : mem->n;
+@@ -1476,17 +1482,23 @@
+     if (pending) {
+         return pending->destination;
+     }
++    if (qwen4_suffix_row >= 0) {
++        return qwen4_suffix_row;
++    }
+     return is_full ? 0 : mem->head;
+ }
+ 
+ int32_t llama_memory_recurrent_context::get_rs_z() const {
+-    if (pending) {
++    if (pending || qwen4_suffix_row >= 0) {
+         return -1;
+     }
+     return is_full ? 0 : mem->rs_z;
+ }
+ 
+ bool llama_memory_recurrent_context::get_rs_in_place() const {
++    if (qwen4_suffix_row >= 0) {
++        return true;
++    }
+     // rollback snapshots, zeroed states and extra states go through the gather
+     if (pending || is_full || get_rs_snapshots() || mem->rs_z >= 0 || mem->n != get_ubatch().n_seqs) {
+         return false;
+@@ -1506,7 +1518,7 @@
+     if (pending) {
+         return pending->source;
+     }
+-    if (is_full || mem->n_rs_seq != 0 || mem->n != 1 || get_ubatch().n_tokens != 1) {
++    if (qwen4_suffix_row >= 0 || is_full || mem->n_rs_seq != 0 || mem->n != 1 || get_ubatch().n_tokens != 1) {
+         return -1;
+     }
+     const auto source = mem->cells[mem->head].src0;
+@@ -1519,7 +1531,7 @@
+ }
+ 
+ bool llama_memory_recurrent_context::stage_t1() {
+-    if (status != LLAMA_MEMORY_STATUS_SUCCESS || is_full || ubatches.size() != 1 || mem->staged_owner ||
++    if (qwen4_suffix_row >= 0 || status != LLAMA_MEMORY_STATUS_SUCCESS || is_full || ubatches.size() != 1 || mem->staged_owner ||
+         mem->n_rs_seq != 0 || mem->used != 1 || mem->size < 2) {
+         return false;
+     }
+@@ -1553,8 +1565,10 @@
+     return false;
+ }
+ 
+-bool llama_memory_recurrent_context::can_commit_t1() const {
+-    if (!pending || mem->staged_owner != this || mem->state_generation != pending->generation || mem->used != 1) {
++bool llama_memory_recurrent_context::can_commit_t1(uint32_t count) const noexcept {
++    if (!pending || !count || mem->staged_owner != this || mem->state_generation != pending->generation || mem->used != 1 ||
++        int64_t(pending->position) + count - 1 > std::numeric_limits<llama_pos>::max() ||
++        mem->state_generation > std::numeric_limits<uint64_t>::max() - count) {
+         return false;
+     }
+     const auto & plan = *pending;
+@@ -1565,15 +1579,15 @@
+            destination.is_empty() && destination.src < 0;
+ }
+ 
+-bool llama_memory_recurrent_context::commit_t1() noexcept {
+-    if (!can_commit_t1()) {
++bool llama_memory_recurrent_context::commit_t1(uint32_t count) noexcept {
++    if (!can_commit_t1(count)) {
+         return false;
+     }
+     const auto plan = *pending;
+     auto & source = mem->cells[plan.source];
+     auto & destination = mem->cells[plan.destination];
+     destination.seq_id.swap(source.seq_id);
+-    destination.pos = plan.position;
++    destination.pos = static_cast<llama_pos>(int64_t(plan.position) + count - 1);
+     destination.src = destination.src0 = plan.destination;
+     destination.rs_max = destination.rs_pend = destination.rs_rep = 0;
+     source.pos = source.src = source.src0 = -1;
+@@ -1582,12 +1596,21 @@
+     mem->head = plan.destination;
+     mem->n = 1;
+     mem->rs_z = -1;
+-    ++mem->state_generation;
++    mem->state_generation += count;
+     mem->staged_owner = nullptr;
+     pending.reset();
+     return true;
+ }
+ 
++bool llama_memory_recurrent_context::set_qwen4_suffix(const llama_memory_recurrent_context & first) noexcept {
++    if (qwen4_suffix_row >= 0 || pending || is_full || status != LLAMA_MEMORY_STATUS_SUCCESS ||
++        ubatches.size() != 1 || mem != first.mem || !first.can_commit_t1()) {
++        return false;
++    }
++    qwen4_suffix_row = first.pending->destination;
++    return true;
++}
++
+ uint32_t llama_memory_recurrent_context::get_size() const {
+     return mem->size;
+ }
+@@ -1626,13 +1649,17 @@
+ }
+ 
+ uint32_t llama_memory_recurrent_context::get_rs_rep(int i) const {
+-    return is_full ? 0 : mem->cells[i + mem->head].rs_rep;
++    return is_full || qwen4_suffix_row >= 0 ? 0 : mem->cells[i + mem->head].rs_rep;
+ }
+ 
+ int32_t llama_memory_recurrent_context::s_copy(int i) const {
+     if (pending) {
+         GGML_ASSERT(i == 0);
+         return pending->source;
++    }
++    if (qwen4_suffix_row >= 0) {
++        GGML_ASSERT(i == 0);
++        return qwen4_suffix_row;
+     }
+     const uint32_t cell_idx = i + mem->head;
+     const int32_t  src0     = mem->cells[cell_idx].src0;
+diff --git a/src/llama-memory-recurrent.h b/src/llama-memory-recurrent.h
+--- a/src/llama-memory-recurrent.h
++++ b/src/llama-memory-recurrent.h
+@@ -211,8 +211,11 @@
+     // The caller owns the context exclusively until commit or abandonment.
+     // A discarded destination must stay unused until queued work has retired.
+     bool stage_t1();
+-    bool can_commit_t1() const;
+-    bool commit_t1() noexcept;
++    bool can_commit_t1(uint32_t count = 1) const noexcept;
++    bool commit_t1(uint32_t count = 1) noexcept;
++
++    // Later graphs read and write the first graph's reserved destination.
++    bool set_qwen4_suffix(const llama_memory_recurrent_context & first) noexcept;
+ 
+     ggml_tensor * get_r_l(int32_t il) const;
+     ggml_tensor * get_s_l(int32_t il) const;
+@@ -241,6 +244,7 @@
+     };
+ 
+     std::optional<staged_t1> pending;
++    int32_t qwen4_suffix_row = -1;
+ 
+     size_t i_next = 0;
+ 

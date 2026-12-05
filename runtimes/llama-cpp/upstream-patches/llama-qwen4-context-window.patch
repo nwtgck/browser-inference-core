@@ -1,0 +1,345 @@
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -13,6 +13,9 @@
+ #include "llama-mmap.h"
+ #include "llama-model.h"
+ #include "llama-qwen4-device-t1.h"
++#if defined(LCB_QWEN4_WINDOW_REGISTRY)
++#include "llama-qwen4-window-webgpu.h"
++#endif
+ #include "llama-qwen4-t1-transaction.h"
+ #include "llama-moe-cache.h"
+ #include "llama-ext.h"
+@@ -181,6 +184,7 @@
+     uint64_t ticket = 0;
+     bool executing = false;
+     std::unique_ptr<llama_qwen4_device_t1> device;
++    std::unique_ptr<llama_qwen4_window_pending> window;
+     uint64_t selector_generation = 0;
+     uint64_t device_epoch = 0;
+     llama_qwen4_device_t1_receipt receipt;
+@@ -683,7 +687,7 @@
+ }
+ 
+ llama_context::~llama_context() {
+-    if (qwen4_pending && qwen4_pending->device) {
++    if (qwen4_pending && (qwen4_pending->device || qwen4_pending->window)) {
+         discard_qwen4_t1();
+     }
+     // wait for any pending asynchronous copies into the output buffers before they are freed
+@@ -1067,6 +1071,11 @@
+     // read. The built-in CPU backend returns only after its split completes.
+     for (const auto & backend : backends) {
+         if (backend.get() != exact_output.backend && !ggml_backend_is_cpu(backend.get())) return false;
++    }
++    if (!qwen4_pending && qwen4_window_generation && qwen4_window_generation == exact_output.generation) {
++        return !qwen4_device_blocked && (qwen4_published_device_logits ?
++            qwen4_published_device_logits->device_epoch() == qwen4_device_epoch :
++            exact_output.lazy && exact_output.api->completed(exact_output.state, this, exact_output.generation));
+     }
+     if (qwen4_published_device_logits) {
+         // While the next evaluation is pending, its terminal packet covers
+@@ -1263,6 +1272,7 @@
+ 
+ bool llama_context::prepare_qwen4_exact_output(ggml_backend_t backend, uint32_t vocab) {
+     if (exact_output.backend != backend) {
++        qwen4_window_generation = 0;
+         exact_output.reset();
+         exact_output.backend = backend;
+         auto * device = ggml_backend_get_device(backend);
+@@ -1309,6 +1319,7 @@
+ }
+ 
+ float * llama_context::get_logits() {
++    if (has_qwen4_window() || qwen4_device_blocked) return nullptr;
+     output_reorder();
+     materialize_qwen4_logits();
+     return materialize_qwen4_t1_logits() ? logits.data : nullptr;
+@@ -1344,6 +1355,7 @@
+ }
+ 
+ float * llama_context::get_logits_ith(int32_t i) {
++    if (has_qwen4_window() || qwen4_device_blocked) return nullptr;
+     output_reorder();
+ 
+     try {
+@@ -2224,6 +2236,13 @@
+         return false;
+     }
+ 
++    if (qwen4_pending->window) {
++        const auto restored = restore_qwen4_window();
++        qwen4_pending.reset();
++        qwen4_device_blocked |= !restored;
++        return restored;
++    }
++
+     if (qwen4_pending->device) {
+         // The adapter is attached before the first possible write. This also
+         // covers admission failure or cancellation before a receipt exists.
+@@ -2300,7 +2319,7 @@
+ 
+ int llama_context::supply_qwen4_t1(uint64_t ticket, llama_token token, bool hit) {
+     if (!ticket || !qwen4_pending || qwen4_pending->executing || qwen4_pending->ticket != ticket ||
+-        qwen4_pending->owner->qwen4_submitted || qwen4_pending->device) {
++        qwen4_pending->owner->qwen4_submitted || qwen4_pending->device || qwen4_pending->window) {
+         return LCB_QWEN4_T1_UNSUPPORTED;
+     }
+     if (abort_callback && abort_callback(abort_callback_data)) {
+@@ -2375,7 +2394,7 @@
+ 
+ llama_memory_hybrid_idx_context * llama_context::get_qwen4_t1_device_plan(uint64_t ticket) {
+     if (!ticket || !qwen4_pending || qwen4_pending->ticket != ticket || qwen4_pending->executing ||
+-        qwen4_pending->owner->qwen4_submitted || !qwen4_pending->owner->can_commit_qwen4_kv_append() ||
++        qwen4_pending->owner->qwen4_submitted || qwen4_pending->window || !qwen4_pending->owner->can_commit_qwen4_kv_append() ||
+         !qwen4_pending->owner->get_recr()->can_commit_t1()) {
+         return nullptr;
+     }
+@@ -2481,7 +2500,7 @@
+ }
+ 
+ bool llama_context::finish_qwen4_t1(uint64_t ticket, llama_token token, bool accept, bool * aborted) {
+-    if (!ticket || !qwen4_pending || qwen4_pending->executing || qwen4_pending->ticket != ticket) {
++    if (!ticket || !qwen4_pending || qwen4_pending->executing || qwen4_pending->ticket != ticket || qwen4_pending->window) {
+         return false;
+     }
+     const bool interrupted = accept && abort_callback && abort_callback(abort_callback_data);
+@@ -2628,8 +2647,13 @@
+     }
+ }
+ 
++#include "llama-qwen4-window.inc"
++#if defined(LCB_QWEN4_WINDOW_REGISTRY)
++#include "llama-qwen4-window-webgpu.inc"
++#endif
++
+ int llama_context::encode(const llama_batch_ext & batch_inp) {
+-    if (qwen4_device_blocked || (qwen4_pending && !discard_qwen4_t1())) {
++    if (qwen4_device_blocked || has_qwen4_window() || (qwen4_pending && !discard_qwen4_t1())) {
+         return -3;
+     }
+     if (batch_inp.tokens.empty()) {
+@@ -2897,8 +2921,10 @@
+ 
+ int llama_context::decode(const llama_batch_ext & batch_inp, llama_qwen4_pick exact_greedy,
+                           const llama_qwen4_input_plan * qwen4_inputs) {
++    if (has_qwen4_window()) return -3;
+     exact_output.compact_count = 0;
+     exact_output.terminal_generation = 0;
++    qwen4_window_generation = 0;
+     if (qwen4_device_blocked || (qwen4_pending && !discard_qwen4_t1())) {
+         return -3;
+     }
+@@ -3438,6 +3464,7 @@
+ uint32_t llama_context::output_reserve(int32_t n_outputs) {
+     exact_output.compact_count = 0;
+     exact_output.terminal_generation = 0;
++    qwen4_window_generation = 0;
+     qwen4_published_device_logits.reset();
+     qwen4_published_device_token = LLAMA_TOKEN_NULL;
+     qwen4_published_graph = nullptr;
+@@ -4708,6 +4735,7 @@
+ };
+ 
+ size_t llama_context::state_get_size() {
++    if (has_qwen4_window() || qwen4_device_blocked) return 0;
+     llama_io_write_dummy io(false);
+     try {
+         return state_write_data(io);
+@@ -4718,6 +4746,7 @@
+ }
+ 
+ size_t llama_context::state_get_data(uint8_t * dst, size_t size) {
++    if (has_qwen4_window() || qwen4_device_blocked) return 0;
+     llama_io_write_host io(dst, size);
+     try {
+         const size_t written = state_write_data(io);
+@@ -4730,6 +4759,7 @@
+ }
+ 
+ size_t llama_context::state_set_data(const uint8_t * src, size_t size) {
++    if (has_qwen4_window() || qwen4_device_blocked) return 0;
+     llama_io_read_host io(src, size);
+     try {
+         return state_read_data(io);
+@@ -4743,6 +4773,7 @@
+ static constexpr uint32_t io_magic = 0xaf143cd8;
+ 
+ size_t llama_context::state_seq_get_size(llama_seq_id seq_id, llama_state_seq_flags flags) {
++    if (has_qwen4_window() || qwen4_device_blocked) return 0;
+     llama_io_write_dummy io(flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE);
+     try {
+         io.write(&io_magic, sizeof(io_magic));
+@@ -4756,6 +4787,7 @@
+ }
+ 
+ size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, size_t size, llama_state_seq_flags flags) {
++    if (has_qwen4_window() || qwen4_device_blocked) return 0;
+     std::unique_ptr<llama_io_write_i> io;
+     llama_io_write_host * host_io = nullptr;
+     if (flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE) {
+@@ -4782,6 +4814,7 @@
+ }
+ 
+ size_t llama_context::state_seq_set_data(llama_seq_id seq_id, const uint8_t * src, size_t size, llama_state_seq_flags flags) {
++    if (has_qwen4_window() || qwen4_device_blocked) return 0;
+     std::unique_ptr<llama_io_read_i> io = std::make_unique<llama_io_read_host>(src, size);
+ 
+     try {
+@@ -4865,6 +4898,7 @@
+ }
+ 
+ bool llama_context::state_save_file(const char * filepath, const llama_token * tokens, size_t n_token_count) {
++    if (has_qwen4_window() || qwen4_device_blocked) return false;
+     llama_file file(filepath, "wb");
+ 
+     file.write_u32(LLAMA_SESSION_MAGIC);
+@@ -4936,6 +4970,7 @@
+ }
+ 
+ size_t llama_context::state_seq_save_file(llama_seq_id seq_id, const char * filepath, const llama_token * tokens, size_t n_token_count) {
++    if (has_qwen4_window() || qwen4_device_blocked) return 0;
+     llama_file file(filepath, "wb");
+ 
+     file.write_u32(LLAMA_STATE_SEQ_MAGIC);
+@@ -6152,6 +6187,22 @@
+     return ctx ? ctx->finish_qwen4_guarded_sampling(ticket, sampled, true, sampler, next_ticket) : -3;
+ }
+ 
++int32_t llama_decode_bicore_qwen4_window(
++        llama_context * ctx, const llama_batch * batch, llama_sampler * sampler, uint32_t max_evaluated,
++        llama_qwen4_window_result * result) {
++    if (!result) return -1;
++    *result = {};
++    return ctx && batch ? ctx->decode_qwen4_window(*batch, sampler, max_evaluated, *result) : -1;
++}
++
++uint32_t llama_bicore_qwen4_window_capacity(const llama_context * ctx, const llama_sampler * sampler) {
++    return ctx ? ctx->qwen4_window_capacity(sampler) : 0;
++}
++
++int32_t llama_finish_bicore_qwen4_window(llama_context * ctx, uint64_t ticket, uint32_t sampled, uint32_t accepted, bool commit) {
++    return ctx ? ctx->finish_qwen4_window(ticket, sampled, accepted, commit) : -3;
++}
++
+ int32_t llama_decode_qwen4_test_device_inputs(
+         llama_context * ctx, llama_batch batch, const llama_qwen4_input_plan & inputs) {
+     return ctx->decode(batch, llama_qwen4_pick::ordinary, &inputs);
+@@ -6190,30 +6241,6 @@
+ 
+ void llama_perf_context_reset(llama_context * ctx) {
+     ctx->perf_reset();
+-}
+-
+-uint32_t llama_bicore_qwen4_window_capacity(const llama_context * ctx, const llama_sampler * sampler) {
+-    GGML_UNUSED(ctx);
+-    GGML_UNUSED(sampler);
+-    return 0;
+-}
+-
+-int32_t llama_decode_bicore_qwen4_window(
+-        llama_context * ctx, const llama_batch * batch, llama_sampler * sampler, uint32_t max_evaluated,
+-        llama_qwen4_window_result * result) {
+-    if (!result) return -1;
+-    *result = {};
+-    if (!max_evaluated || max_evaluated > 3) return -1;
+-    return llama_decode_bicore_with_sampler(ctx, batch, sampler);
+-}
+-
+-int32_t llama_finish_bicore_qwen4_window(llama_context * ctx, uint64_t ticket, uint32_t sampled, uint32_t accepted, bool commit) {
+-    GGML_UNUSED(ctx);
+-    GGML_UNUSED(ticket);
+-    GGML_UNUSED(sampled);
+-    GGML_UNUSED(accepted);
+-    GGML_UNUSED(commit);
+-    return -3;
+ }
+ 
+ //
+diff --git a/src/llama-context.h b/src/llama-context.h
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -10,6 +10,7 @@
+ #include "llama-moe-cache.h"
+ #include "ggml-webgpu-qwen4-exact.h"
+ #include "llama-qwen4-device-t1.h"
++#include "llama-qwen4-window.h"
+ #include "llama-qwen4-input-plan.h"
+ 
+ #include "ggml-cpp.h"
+@@ -196,6 +197,15 @@
+     bool prepare_qwen4_gpu_rows();
+     bool prepare_qwen4_guarded_sampling();
+     int decode_qwen4_guarded_sampling(const llama_batch & batch, const llama_sampler * sampler, uint64_t & ticket);
++    int decode_qwen4_window(const llama_batch & batch, llama_sampler * sampler, uint32_t max_evaluated,
++                            llama_qwen4_window_result & result,
++                            llama_qwen4_window_factory create = llama_make_qwen4_window_device);
++    int finish_qwen4_window(uint64_t ticket, uint32_t sampled, uint32_t accepted, bool commit);
++    bool has_qwen4_window() const noexcept;
++    uint32_t qwen4_window_capacity(const llama_sampler * sampler) const;
++#if defined(LCB_QWEN4_WINDOW_REGISTRY)
++    std::unique_ptr<llama_qwen4_window_device> make_qwen4_registry_window(llama_qwen4_window_sealer seal);
++#endif
+     // A finish returns 1 for a committed row, 0 for a retry using the sampled ID,
+     // 2 for a stopped generation, or a negative error if the context is unusable.
+     int finish_qwen4_guarded_sampling(uint64_t ticket, llama_token sampled, bool continue_generation,
+@@ -440,6 +450,9 @@
+     void account_evaluation();
+     int stage_qwen4_guarded_follow_on(const llama_sampler * sampler, uint64_t & ticket);
+     void qwen4_pair_rejected();
++    bool restore_qwen4_window() noexcept;
++    int settle_qwen4_window_base(llama_token proven);
++    bool qwen4_window_context_admitted(const llama_sampler * sampler) const;
+ 
+     llama_cparams cparams;
+ 
+@@ -632,4 +645,5 @@
+     uint64_t qwen4_device_epoch = 0;
+     bool qwen4_t1_reserved = false;
+     bool qwen4_device_blocked = false;
++    uint64_t qwen4_window_generation = 0;
+ };
+diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -903,6 +903,7 @@
+ static llama_token llama_sampler_try_grammar_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab);
+ 
+ llama_token llama_sampler_sample(struct llama_sampler * smpl, struct llama_context * ctx, int32_t idx) {
++    if (ctx->has_qwen4_window()) return LLAMA_TOKEN_NULL;
+     const llama_token exact = ctx->qwen4_exact_token_ith(idx);
+     const bool use_greedy = exact != LLAMA_TOKEN_NULL && llama_sampler_is_plain_host_greedy(smpl);
+     const bool use_compact = ctx->qwen4_has_compact_output() && llama_sampler_can_use_qwen4_compact(smpl);
+@@ -2897,6 +2898,19 @@
+     if (!chain || chain->samplers.size() != 1) return false;
+     const auto & entry = chain->samplers.front();
+     return entry.ptr->iface == &llama_sampler_greedy_i && !(chain->is_init && entry.is_backend);
++}
++
++bool llama_sampler_is_qwen4_window_greedy(const llama_sampler * sampler) {
++    if (!sampler) return false;
++    if (sampler->iface == &llama_sampler_greedy_i) return true;
++    if (sampler->iface != &llama_sampler_chain_i) return false;
++    const auto * chain = static_cast<const llama_sampler_chain *>(sampler->ctx);
++    return !chain->is_init && chain->samplers.size() == 1 &&
++           chain->samplers.front().ptr->iface == &llama_sampler_greedy_i;
++}
++
++llama_token llama_sampler_qwen4_window_raw_greedy(const float * logits, uint32_t vocabulary) {
++    return logits && vocabulary ? llama_sampler_greedy_raw(logits, vocabulary) : LLAMA_TOKEN_NULL;
+ }
+ 
+ bool llama_sampler_can_use_qwen4_compact(const llama_sampler * sampler) {
+diff --git a/src/llama-sampler.h b/src/llama-sampler.h
+--- a/src/llama-sampler.h
++++ b/src/llama-sampler.h
+@@ -38,6 +38,8 @@
+ uint32_t llama_sampler_backend_n_nodes(const llama_sampler * sampler);
+ void llama_sampler_backend_begin(llama_sampler * sampler);
+ bool llama_sampler_is_plain_host_greedy(const llama_sampler * sampler);
++bool llama_sampler_is_qwen4_window_greedy(const llama_sampler * sampler);
++llama_token llama_sampler_qwen4_window_raw_greedy(const float * logits, uint32_t vocabulary);
+ bool llama_sampler_can_use_qwen4_compact(const llama_sampler * sampler);
+ 
+ struct llama_sampler * llama_sampler_init_dry_testing(

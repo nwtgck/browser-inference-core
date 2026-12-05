@@ -151,9 +151,49 @@ comparisons, when retained by tests, own their reference inputs separately.
   samples, cancellation, stale commands, raw logits, and the same seeded
   sampler sequence. Timing and the proposal acceptance rate depend on the
   device and input.
+- **Graph input view.** `llama-qwen4-guarded-suffix-view.patch` supplies
+  up to two later graph inputs over the clean single-sequence prefix. The
+  views share live KV and the first reserved recurrent destination. The first
+  owner preallocates the append nodes and QSA capacity before queue submission.
+  It publishes the accepted prefix only when the transaction certifies that the
+  retained state has that exact length.
 - **Removal.** Remove the provider and transaction hooks together when
   upstream has a same-queue mechanism with equivalent state and sampler
   guarantees. A caller may leave the context option disabled.
+
+## Qwen4 multi-token decode windows
+
+- **Scope.** The optional decode window can follow up to three tokens with
+  cached embedding and PLE rows in an eligible pure-greedy Qwen4 context.
+  Normal WebGPU Wasm64 JSPI uses one terminal readback for the base and
+  guarded evaluations. All profiles declare the same entry points through
+  `llama-bicore-qwen4-window-api.patch`. An unavailable window reports zero
+  capacity and the caller can use ordinary or guarded-pair decode.
+- **Graph and queue.** At upstream `78ab1ed222`,
+  `ggml-qwen4-sealed-scheduler.patch` freezes the backend split and mutable
+  host inputs for each position over one reserved arena.
+  `ggml-qwen4-compact-frozen-splits.patch` admits one producer and one split
+  and bounds its metadata by the supported copy inputs.
+  `ggml-webgpu-qwen4-record-stage.patch` counts the actual guarded batches
+  before submission. `llama-qwen4-sealed-window-context.patch` supplies
+  position-specific inputs and physical undo ranges. The provider queues the
+  frozen host inputs after device row selection, then dispatches the graph.
+  Retired windows reuse device pipelines and bounded control buffers.
+- **Settlement.** `llama-qwen4-context-window.patch` and
+  `ggml-webgpu-qwen4-window-provider.patch` verify the terminal transaction,
+  backed-up rows, stage completions and candidate sequence. Accepting every
+  scheduled stage can publish the final state directly. A shorter prefix
+  restores the authenticated backup and runs ordinary decode on only the
+  accepted IDs. Later host input uploads can reuse earlier logits storage
+  even when those later graphs are gated off.
+  Raw logits have a separate stamp tied to the isolated row copy. If the
+  transaction cannot prove safe retirement the context must be discarded.
+- **Validation and removal.** Verify real profile declarations, warmed
+  successive windows, missing rows, partial settlement, stale or dropped
+  commands, sampler accept counts and raw logits against ordinary decode.
+  Physical throughput depends on row reuse, graph preparation and the device.
+  Remove the provider, sealed graph and public hooks together when upstream
+  offers equivalent device selection, rollback and sampler guarantees.
 
 ## Qwen4 BF16 hyper-connection weights
 

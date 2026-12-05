@@ -1,0 +1,14 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -10445,6 +10445,10 @@
+         ggml_webgpu_get_qwen4_device_storage_v1_t get = ggml_webgpu_qwen4_device_storage_api;
+         return reinterpret_cast<void *>(get);
+     }
++    if (name && strcmp(name, GGML_WEBGPU_QWEN4_WINDOW_V1) == 0) {
++        ggml_webgpu_get_qwen4_window_v1_t get = ggml_webgpu_qwen4_window_api;
++        return reinterpret_cast<void *>(get);
++    }
+ #endif
+     GGML_UNUSED(reg);
+     if (name && strcmp(name, GGML_WEBGPU_CONTEXT_STORAGE_V1) == 0) {

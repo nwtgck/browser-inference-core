@@ -1,0 +1,114 @@
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -1187,6 +1187,8 @@
+ #define GGML_SCHED_MAX_COPIES 4
+ #endif
+ 
++static constexpr int ggml_qwen4_frozen_max_inputs = 256;
++
+ struct ggml_backend_sched_split {
+     int backend_id;
+     int i_start;
+@@ -1511,7 +1513,8 @@
+ }
+ 
+ // assigns backends to ops and splits the graph into subgraphs that can be computed on the same backend
+-void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
++static bool ggml_backend_sched_split_graph_impl(ggml_backend_sched_t sched, struct ggml_cgraph * graph,
++                                                 int compact_backend) {
+     // reset splits
+     sched->bicore_qwen4_t1_allocated_graph = nullptr;
+     ggml_backend_sched_reset_qwen4_t1(sched);
+@@ -1757,6 +1760,9 @@
+                 break;
+             }
+         }
++        if (compact_backend >= 0 && (i == graph->n_nodes || split->backend_id != compact_backend)) {
++            return false;
++        }
+         split->i_start = 0;
+         split->n_inputs = 0;
+         int cur_backend_id = split->backend_id;
+@@ -1794,6 +1800,9 @@
+             }
+ 
+             if (node_backend_id != cur_backend_id || need_new_split) {
++                if (compact_backend >= 0) {
++                    return false;
++                }
+                 split->i_end = i;
+                 i_split++;
+                 if (i_split >= sched->splits_capacity) {
+@@ -1828,6 +1837,9 @@
+                 if (src_backend_id != cur_backend_id && !ggml_backend_sched_buffer_supported(sched, src, cur_backend_id)) {
+                     // create a copy of the input in the split's backend
+                     if (tensor_id_copy(src_id, cur_backend_id, 0) == NULL) {
++                        if (compact_backend >= 0 && split->n_inputs == ggml_qwen4_frozen_max_inputs) {
++                            return false;
++                        }
+                         ggml_backend_t backend = sched->backends[cur_backend_id];
+                         for (int c = 0; c < sched->n_copies; c++) {
+                             struct ggml_tensor * tensor_copy = ggml_dup_tensor_layout(sched->ctx, src);
+@@ -2105,6 +2117,11 @@
+     for (int i = 0; i < sched->n_splits; ++i) {
+         sched->splits[i].graph.uid = ggml_graph_next_uid();
+     }
++    return true;
++}
++
++void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
++    GGML_ASSERT(ggml_backend_sched_split_graph_impl(sched, graph, -1));
+ }
+ 
+ static bool ggml_backend_sched_alloc_splits(ggml_backend_sched_t sched, bool allow_existing_replan = false) {
+@@ -2790,7 +2807,10 @@
+     sched->cur_copy = sched->next_copy;
+     sched->next_copy = (sched->next_copy + 1) % sched->n_copies;
+ 
+-    ggml_backend_sched_split_graph(sched, graph);
++    const int compact_backend = sched->bicore_qwen4_freezing ? ggml_backend_sched_backend_id(sched, following_producer) : -1;
++    if (!ggml_backend_sched_split_graph_impl(sched, graph, compact_backend)) {
++        return false;
++    }
+ 
+     if ((following_producer && !ggml_backend_sched_can_follow_qwen4_t1(sched, following_producer)) ||
+         !ggml_backend_sched_alloc_splits(sched, following_producer != nullptr)) {
+@@ -2883,28 +2903,34 @@
+         return nullptr;
+     }
+     const int producer_id = ggml_backend_sched_backend_id(sched, producer);
+-    if (producer_id < 0 || !sched->host_input_snapshot[producer_id]) {
++    if (producer_id < 0 || !sched->host_input_snapshot[producer_id] || producer->iface.graph_optimize) {
+         return nullptr;
+     }
+     try {
+         auto stage = std::make_unique<ggml_backend_qwen4_frozen_stage>();
+-        stage->metadata_buffer.reset(new char[sched->context_buffer_size]);
++        // A single split with one copy and no graph optimizer creates one
++        // destination and one allocation dependency per cross-backend input.
++        const size_t metadata_bytes = 2 * ggml_qwen4_frozen_max_inputs * ggml_tensor_overhead();
++        stage->metadata_buffer.reset(new char[metadata_bytes]);
+         {
+             struct split_context {
+                 ggml_backend_sched_t sched;
+                 ggml_backend_qwen4_frozen_stage & stage;
+                 ggml_context * previous_ctx;
+                 char * previous_buffer;
++                size_t previous_buffer_size;
+ 
+                 ~split_context() {
+                     stage.metadata.reset(sched->ctx);
+                     sched->ctx = previous_ctx;
+                     sched->context_buffer = previous_buffer;
++                    sched->context_buffer_size = previous_buffer_size;
+                     sched->bicore_qwen4_freezing = false;
+                 }
+-            } restore{sched, *stage, sched->ctx, sched->context_buffer};
++            } restore{sched, *stage, sched->ctx, sched->context_buffer, sched->context_buffer_size};
+             sched->ctx = nullptr;
+             sched->context_buffer = stage->metadata_buffer.get();
++            sched->context_buffer_size = metadata_bytes;
+             sched->bicore_qwen4_freezing = true;
+             if (!ggml_backend_sched_alloc_qwen4_following(sched, graph, producer)) {
+                 ggml_backend_sched_reset(sched);
