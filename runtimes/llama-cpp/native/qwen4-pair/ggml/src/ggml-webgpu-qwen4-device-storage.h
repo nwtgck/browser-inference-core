@@ -46,10 +46,15 @@ struct ggml_webgpu_qwen4_device_storage_v1 {
                                    const ggml_tensor * logits, ggml_webgpu_qwen4_exact_result * selector,
                                    const void * owner, uint64_t generation);
 
-    // The context must hold the only reference before beginning a new use.
+    // The owning context serializes pending uses. Published logits are held separately from the writable row.
     bool (*begin_use)(ggml_webgpu_qwen4_device_storage * state, ggml_backend_t producer);
     // A valid terminal receipt proved that the guarded graph had no writes.
     bool (*retire_suppressed)(ggml_webgpu_qwen4_device_storage * state, ggml_backend_t producer);
+    void (*publish_logits)(ggml_webgpu_qwen4_device_storage * state, ggml_webgpu_qwen4_exact_result * selector,
+                           uint64_t generation);
+    bool (*read_published)(ggml_webgpu_qwen4_device_storage * state, uint64_t generation, float * dst, size_t count);
+    bool (*resume_published)(ggml_webgpu_qwen4_device_storage * state, ggml_webgpu_qwen4_exact_result * selector,
+                             const void * owner, uint64_t generation, uint64_t next_generation);
 };
 
 using ggml_webgpu_get_qwen4_device_storage_v1_t = const ggml_webgpu_qwen4_device_storage_v1 * (*)();

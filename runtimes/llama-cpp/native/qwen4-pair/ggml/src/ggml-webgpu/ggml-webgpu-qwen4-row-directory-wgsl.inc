@@ -1,5 +1,5 @@
 static constexpr const char * qwen4_row_directory_shader = R"WGSL(
-// Single-stream Qwen4 T1 input admission. Values hold floats as raw words.
+// Single-stream Qwen4 T1 input admission. Embeddings are always raw F32 words.
 struct Selector {
     token: u32,
     stamp: u32,
@@ -50,8 +50,11 @@ override heads_per_ngram: u32 = 8u;
 const ways = 4u;
 override embedding_words: u32 = 2048u;
 override ple_words: u32 = 128u;
+override ple_q5_0: u32 = 0u;
 const token_mask = 0x3ffffu;
 const width = 64u;
+const q5_row_words = 22u;
+const q5_block_bytes = 22u;
 
 @group(0) @binding(0) var<storage, read> selector: Selector;
 @group(0) @binding(1) var<storage, read> directory: Directory;
@@ -62,6 +65,49 @@ const width = 64u;
 @group(0) @binding(6) var<storage, read> progress: array<u32>;
 var<workgroup> slots: array<u32, 17>;
 var<workgroup> ready: u32;
+
+fn ple_payload_words() -> u32 {
+    return select(ple_words, q5_row_words, ple_q5_0 != 0u);
+}
+
+fn q5_byte(row_word: u32, offset: u32) -> u32 {
+    return (source[row_word + offset / 4u] >> (8u * (offset % 4u))) & 255u;
+}
+
+fn q5_row_is_finite(row_word: u32) -> bool {
+    for (var block = 0u; block < 4u; block++) {
+        let exponent = q5_byte(row_word, block * q5_block_bytes + 1u) & 0x7cu;
+        if (exponent == 0x7cu) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// All finite fp16 scales times a signed Q5 integer are representable exactly
+// as F32. Construct the bits to preserve subnormal scales and signed zero.
+fn q5_f32_bits(row_word: u32, column: u32) -> u32 {
+    let base = (column / 32u) * q5_block_bytes;
+    let index = column % 32u;
+    let scale = q5_byte(row_word, base) | (q5_byte(row_word, base + 1u) << 8u);
+    let low_byte = q5_byte(row_word, base + 6u + index % 16u);
+    let low = (low_byte >> select(0u, 4u, index >= 16u)) & 15u;
+    let high_byte = q5_byte(row_word, base + 2u + index / 8u);
+    let high = (high_byte >> (index % 8u)) & 1u;
+    let quant = i32(low | (high << 4u)) - 16;
+
+    let sign = ((scale & 0x8000u) << 16u) ^ select(0u, 0x80000000u, quant < 0);
+    let exponent = (scale >> 10u) & 31u;
+    let mantissa = (scale & 1023u) | select(0u, 1024u, exponent != 0u);
+    let product = mantissa * u32(abs(quant));
+    if (product == 0u) {
+        return sign;
+    }
+    let leading = 31u - countLeadingZeros(product);
+    let result_exponent = max(1u, exponent) + 102u + leading;
+    let fraction = (product << (23u - leading)) & 0x7fffffu;
+    return sign | (result_exponent << 23u) | fraction;
+}
 
 fn mul_words(value: u32, multiplier: U64) -> U64 {
     let mask = 65535u;
@@ -166,7 +212,7 @@ fn admitted() -> bool {
     let ple_count = heads * ple_words;
     if (!valid_capacity(emb) || !valid_capacity(ple) ||
         emb > entries || ple > entries - emb || emb > payload / embedding_words ||
-        ple > (payload - emb * embedding_words) / ple_words ||
+        ple > (payload - emb * embedding_words) / ple_payload_words() ||
         !fits_range(emb_dst, embedding_words, output) || !fits_range(ple_dst, ple_count, output)) {
         return false;
     }
@@ -182,6 +228,12 @@ fn main(@builtin(local_invocation_index) lane: u32) {
                 slot = lookup(selector.token, 0u, directory.embeddings);
             } else {
                 slot = lookup(ple_row(selector.token, lane), directory.embeddings, directory.ple_rows);
+                if (ple_q5_0 != 0u && slot != missing) {
+                    let row = directory.embeddings * embedding_words + slot * q5_row_words;
+                    if (!q5_row_is_finite(row)) {
+                        slot = missing;
+                    }
+                }
             }
         }
         slots[lane] = slot;
@@ -208,7 +260,12 @@ fn main(@builtin(local_invocation_index) lane: u32) {
     for (var column = lane; column < heads * ple_words; column += width) {
         let head = column / ple_words;
         let within_row = column % ple_words;
-        destination[params.destination.y + column] = source[ple_source + slots[head] * ple_words + within_row];
+        let base = ple_source + slots[head] * ple_payload_words();
+        if (ple_q5_0 != 0u) {
+            destination[params.destination.y + column] = q5_f32_bits(base, within_row);
+        } else {
+            destination[params.destination.y + column] = source[base + within_row];
+        }
     }
 }
 )WGSL";

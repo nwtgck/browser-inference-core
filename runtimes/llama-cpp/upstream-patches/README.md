@@ -116,7 +116,11 @@ comparisons, when retained by tests, own their reference inputs separately.
   use cached embedding and PLE rows to evaluate a follow-on on the same
   queue as the base token. The public decode returns a ticket only for a
   transaction the caller must retire. Other profiles return the ordinary
-  decode result with an empty ticket.
+  decode result with an empty ticket. `llama_finish_bicore_qwen4_pair_and_continue`
+  can return another held evaluation after a commit when the same supported
+  greedy or compact-compatible sampler and the next input rows are available.
+  All source profiles declare the same function. Unsupported profiles clear
+  the output ticket and return `-3`.
 - **Ownership.** `llama_sampler_sample` applies and accepts the real host
   sampler once. A native sample record binds the first output generation,
   sampler, row and ID to the ticket. The follow-on is committed only after
@@ -131,7 +135,11 @@ comparisons, when retained by tests, own their reference inputs separately.
   evaluations. Write suppression also prevents ranking the second output
   on an input-row miss. Two unsuccessful proposals cause four ordinary
   decodes so the row cache can warm without repeatedly scheduling a
-  follow-on.
+  follow-on. `llama-qwen4-guarded-continue.patch` connects repeated guarded
+  evaluations to the existing output and rollback owners. The provider keeps
+  file-backed width-128 Q5_0 PLE rows in their original representation and
+  expands them during the device lookup. Its cache holds at most 65,536 rows
+  within a 16 MiB allocation budget. Unselected formats retain the F32 cache.
 - **Validation.** Verify the fallback signatures in ordinary profiles and
   both transaction outcomes against sequential decode. Include wrong
   samples, cancellation, stale commands, raw logits, and the same seeded

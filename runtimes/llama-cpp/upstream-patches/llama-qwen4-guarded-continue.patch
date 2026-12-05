@@ -1,0 +1,284 @@
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -184,6 +184,8 @@
+     uint64_t selector_generation = 0;
+     uint64_t device_epoch = 0;
+     llama_qwen4_device_t1_receipt receipt;
++    const ggml_cgraph * terminal_graph = nullptr;
++    uint64_t terminal_graph_generation = 0;
+     const llama_sampler * guarded_sampler = nullptr;
+     llama_token sampled = LLAMA_TOKEN_NULL;
+     uint8_t sample_count = 0;
+@@ -1067,10 +1069,19 @@
+         if (backend.get() != exact_output.backend && !ggml_backend_is_cpu(backend.get())) return false;
+     }
+     if (qwen4_published_device_logits) {
++        // While the next evaluation is pending, its terminal packet covers
++        // the current queue. The previous graph may already have been reused.
++        const auto * next = qwen4_pending.get();
++        const bool next_graph_retired = next && next->terminal_graph_generation && gf_res_prev_active &&
++            exact_output.generation == next->selector_generation &&
++            exact_output.generation == exact_output.terminal_generation &&
++            gf_res_prev_active->get_gf() == next->terminal_graph &&
++            ggml_backend_sched_qwen4_graph_generation(sched.get(), next->terminal_graph) == next->terminal_graph_generation;
+         if (qwen4_device_blocked || (qwen4_published_device_token == LLAMA_TOKEN_NULL && !exact_output.compact_count) ||
+             !qwen4_published_generation ||
+             qwen4_published_device_logits->device_epoch() != qwen4_device_epoch ||
+-            ggml_backend_sched_qwen4_graph_generation(sched.get(), qwen4_published_graph) != qwen4_published_generation) {
++            (next ? !next_graph_retired :
++             ggml_backend_sched_qwen4_graph_generation(sched.get(), qwen4_published_graph) != qwen4_published_generation)) {
+             return false;
+         }
+     } else if (!exact_output.lazy || !exact_output.generation || exact_output.generation != exact_output.terminal_generation ||
+@@ -2418,6 +2429,8 @@
+         return receipt.status;
+     }
+ 
++    const auto * terminal_graph = gf_res_prev_active ? gf_res_prev_active->get_gf() : nullptr;
++    const auto terminal_graph_generation = ggml_backend_sched_qwen4_graph_generation(sched.get(), terminal_graph);
+     next.executing = true;
+     const auto candidate = next.device->completion();
+     next.executing = false;
+@@ -2439,6 +2452,12 @@
+     }
+     // The terminal map covers both queued graphs. Charge the elapsed interval
+     // once here if the first decode was waiting. Count the second on acceptance.
++    if (candidate.status == status::complete && terminal_graph_generation && gf_res_prev_active &&
++        gf_res_prev_active->get_gf() == terminal_graph &&
++        ggml_backend_sched_qwen4_graph_generation(sched.get(), terminal_graph) == terminal_graph_generation) {
++        next.terminal_graph = terminal_graph;
++        next.terminal_graph_generation = terminal_graph_generation;
++    }
+     if (next.begin_us) next.independent_eval_us = ggml_time_us() - next.begin_us;
+     account_evaluation();
+     receipt = next.receipt = candidate;
+@@ -2510,7 +2529,6 @@
+ }
+ 
+ int llama_context::decode_qwen4_guarded_sampling(const llama_batch & batch, const llama_sampler * sampler, uint64_t & ticket) {
+-    using status = llama_qwen4_device_t1_status;
+     ticket = 0;
+     const auto greedy = llama_sampler_is_plain_host_greedy(sampler);
+     const auto compact = llama_sampler_can_use_qwen4_compact(sampler);
+@@ -2528,6 +2546,11 @@
+ 
+     const auto code = decode(batch, greedy ? llama_qwen4_pick::queued : llama_qwen4_pick::queued_compact);
+     if (code != 0 || !exact_output.queued) return code;
++    return stage_qwen4_guarded_follow_on(sampler, ticket);
++}
++
++int llama_context::stage_qwen4_guarded_follow_on(const llama_sampler * sampler, uint64_t & ticket) {
++    using status = llama_qwen4_device_t1_status;
+     const auto last = llama_memory_seq_pos_max(get_memory(), 0);
+     const auto position = last < std::numeric_limits<llama_pos>::max() ? last + 1 : -1;
+     llama_qwen4_device_t1_receipt receipt;
+@@ -2536,11 +2559,13 @@
+             qwen4_pending->guarded_sampler = sampler;
+             return 0;
+         case status::miss:
+-        case status::eog:
+-            if (ticket && !finish_qwen4_t1(ticket, LLAMA_TOKEN_NULL, false)) return -3;
++        case status::eog: {
++            const auto discarded = ticket;
+             ticket = 0;
++            if (discarded && !finish_qwen4_t1(discarded, LLAMA_TOKEN_NULL, false)) return -3;
+             qwen4_pair_rejected();
+             return 0;
++        }
+         case status::aborted:
+             return 2;
+         case status::pending:
+@@ -2559,7 +2584,9 @@
+     }
+ }
+ 
+-int llama_context::finish_qwen4_guarded_sampling(uint64_t ticket, llama_token sampled, bool continue_generation) {
++int llama_context::finish_qwen4_guarded_sampling(uint64_t ticket, llama_token sampled, bool continue_generation,
++                                                const llama_sampler * next_sampler,
++                                                uint64_t * next_ticket) {
+     using status = llama_qwen4_device_t1_status;
+     if (!ticket || !qwen4_pending || qwen4_pending->ticket != ticket || !qwen4_pending->device) return -3;
+     if (!continue_generation) return finish_qwen4_t1(ticket, sampled, false) ? 2 : -3;
+@@ -2567,8 +2594,22 @@
+     if (qwen4_pending->sample_count == 1 && qwen4_pending->sampled == sampled &&
+         qwen4_pending->receipt.status == status::complete &&
+         qwen4_pending->receipt.token == sampled && !llama_vocab_is_eog(&model.vocab, sampled)) {
++        const bool same_sampler = next_sampler && qwen4_pending->guarded_sampler == next_sampler;
+         if (finish_qwen4_t1(ticket, sampled, true, &aborted)) {
+             exact_output.pair_rejections = 0;
++            const bool can_resume = next_ticket && same_sampler &&
++                (llama_sampler_is_plain_host_greedy(next_sampler) ||
++                 (exact_output.staged_compact && qwen4_has_compact_output() &&
++                  llama_sampler_can_use_qwen4_compact(next_sampler)));
++            if (can_resume && qwen4_published_device_logits &&
++                qwen4_published_device_token != LLAMA_TOKEN_NULL &&
++                !llama_vocab_is_eog(&model.vocab, qwen4_published_device_token) &&
++                (!abort_callback || !abort_callback(abort_callback_data))) {
++                const auto staged = stage_qwen4_guarded_follow_on(next_sampler, *next_ticket);
++                // Cancellation during staging leaves this input committed. Its
++                // owner will observe cancellation before using the output.
++                if (staged < 0) return staged;
++            }
+             return 1;
+         }
+         if (aborted) return qwen4_device_blocked ? -3 : 2;
+@@ -6107,6 +6148,13 @@
+     return ctx ? ctx->finish_qwen4_guarded_sampling(ticket, sampled, continue_generation) : -3;
+ }
+ 
++int32_t llama_finish_bicore_qwen4_pair_and_continue(
++        llama_context * ctx, uint64_t ticket, llama_token sampled, const llama_sampler * sampler, uint64_t * next_ticket) {
++    if (!next_ticket) return -3;
++    *next_ticket = 0;
++    return ctx ? ctx->finish_qwen4_guarded_sampling(ticket, sampled, true, sampler, next_ticket) : -3;
++}
++
+ int32_t llama_decode_qwen4_test_device_inputs(
+         llama_context * ctx, llama_batch batch, const llama_qwen4_input_plan & inputs) {
+     return ctx->decode(batch, llama_qwen4_pick::ordinary, &inputs);
+@@ -6197,13 +6245,3 @@
+ llama_context * llama_get_ctx_other(struct llama_context * ctx) {
+     return ctx->get_cparams().ctx_other;
+ }
+-
+-int32_t llama_finish_bicore_qwen4_pair_and_continue(
+-        llama_context * ctx, uint64_t ticket, llama_token sampled, const llama_sampler * sampler, uint64_t * next_ticket) {
+-    GGML_UNUSED(ctx);
+-    GGML_UNUSED(ticket);
+-    GGML_UNUSED(sampled);
+-    GGML_UNUSED(sampler);
+-    if (next_ticket) *next_ticket = 0;
+-    return -3;
+-}
+diff --git a/src/llama-context.h b/src/llama-context.h
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -197,7 +197,9 @@
+     int decode_qwen4_guarded_sampling(const llama_batch & batch, const llama_sampler * sampler, uint64_t & ticket);
+     // A finish returns 1 for a committed row, 0 for a retry using the sampled ID,
+     // 2 for a stopped generation, or a negative error if the context is unusable.
+-    int finish_qwen4_guarded_sampling(uint64_t ticket, llama_token sampled, bool continue_generation);
++    int finish_qwen4_guarded_sampling(uint64_t ticket, llama_token sampled, bool continue_generation,
++                                    const llama_sampler * next_sampler = nullptr,
++                                    uint64_t * next_ticket = nullptr);
+     void record_qwen4_guarded_sample(const llama_sampler * sampler, int32_t row, llama_token token) {
+         if (qwen4_pending) record_qwen4_guarded_sample_impl(sampler, row, token);
+     }
+@@ -437,6 +439,7 @@
+     bool select_qwen4_exact(ggml_backend_t backend, const ggml_tensor * logits, uint32_t vocab, llama_qwen4_pick policy);
+     void materialize_qwen4_logits();
+     void account_evaluation();
++    int stage_qwen4_guarded_follow_on(const llama_sampler * sampler, uint64_t & ticket);
+     void qwen4_pair_rejected();
+ 
+     llama_cparams cparams;
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -1643,7 +1643,7 @@
+     t_inp_embd    = nullptr;
+     t_qwen4_device_ple = nullptr;
+     qwen4_ple_keys.clear();
+-    qwen4_ple_values = nullptr;
++    qwen4_ple_refill = nullptr;
+     t_logits      = nullptr;
+     t_embd        = nullptr;
+     t_embd_pooled = nullptr;
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -22,6 +22,12 @@
+ struct llama_model;
+ struct llama_prec_policy;
+ struct llama_hadamard;
++
++// Borrowed until the owning graph inputs are reused or destroyed.
++struct llm_graph_qwen4_ple_refill {
++    const std::vector<float> * f32 = nullptr;
++    const std::vector<uint8_t> * packed = nullptr;
++};
+ 
+ class llama_moe_cache;
+ struct llama_weight_scales;
+@@ -1071,7 +1077,7 @@
+     ggml_tensor * t_inp_embd    = nullptr; // [n_embd_inp, n_tokens]
+     ggml_tensor * t_qwen4_device_ple = nullptr;
+     std::vector<int32_t> qwen4_ple_keys;
+-    const std::vector<float> * qwen4_ple_values = nullptr;
++    const llm_graph_qwen4_ple_refill * qwen4_ple_refill = nullptr;
+     ggml_tensor * t_logits      = nullptr;
+     ggml_tensor * t_embd        = nullptr;
+     ggml_tensor * t_embd_pooled = nullptr;
+diff --git a/src/llama-memory-recurrent.h b/src/llama-memory-recurrent.h
+--- a/src/llama-memory-recurrent.h
++++ b/src/llama-memory-recurrent.h
+@@ -33,6 +33,8 @@
+ 
+     ~llama_memory_recurrent() = default;
+ 
++    uint64_t get_state_generation() const { return state_generation; }
++
+     //
+     // llama_memory_i
+     //
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -1544,6 +1544,9 @@
+     ggml_tensor * staged_rows = nullptr; // F32 [ple_head_dim, ple_n_heads * n_tokens]
+     std::vector<float> staging;
+     llm_graph_result * refill = nullptr;
++    bool capture_q5_0 = false;
++    std::vector<uint8_t> packed_staging;
++    llm_graph_qwen4_ple_refill refill_data;
+ 
+     const llama_model & model;
+ 
+@@ -1610,8 +1613,23 @@
+     }
+ 
+     if (staged_rows) {
++        const auto & reader = *static_cast<const llama_model_qwen4exp &>(model).file_backed_ple;
++        if (capture_q5_0) {
++            packed_staging.clear();
++            if (idx.size() <= lcb_file_backed_rows::max_q5_0_capture_rows) {
++                try {
++                    packed_staging.resize(idx.size() * lcb_file_backed_rows::q5_0_row_bytes);
++                } catch (const std::bad_alloc &) {
++                    // Learning a device row is optional. Keep the ordinary F32 upload.
++                }
++            }
++        }
+         try {
+-            static_cast<const llama_model_qwen4exp &>(model).file_backed_ple->gather(idx.data(), idx.size(), staging);
++            if (!packed_staging.empty()) {
++                reader.gather_q5_0(idx.data(), idx.size(), staging, packed_staging.data(), packed_staging.size());
++            } else {
++                reader.gather(idx.data(), idx.size(), staging);
++            }
+         } catch (...) {
+             LLAMA_LOG_ERROR("qwen4exp_file_rows: gather failed\n");
+             throw;
+@@ -1619,7 +1637,8 @@
+         ggml_backend_tensor_set(staged_rows, staging.data(), 0, staging.size() * sizeof(float));
+         if (refill) {
+             refill->qwen4_ple_keys.swap(idx);
+-            refill->qwen4_ple_values = &staging;
++            refill_data = {capture_q5_0 ? nullptr : &staging, packed_staging.empty() ? nullptr : &packed_staging};
++            refill->qwen4_ple_refill = &refill_data;
+         }
+         return;
+     }
+@@ -1692,7 +1711,10 @@
+         reader->elements(size_t(n_heads) * size_t(n_tokens)); // validate before graph allocation
+         ple_inp->staged_rows = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hparams.ple_head_dim, n_heads * n_tokens);
+         ggml_set_input(ple_inp->staged_rows);
+-        if (capture_rows) ple_inp->refill = res;
++        if (capture_rows) {
++            ple_inp->refill = res;
++            ple_inp->capture_q5_0 = reader->can_capture_q5_0();
++        }
+         emb = ple_inp->staged_rows;
+     } else {
+         ple_inp->rows = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_heads * n_tokens);

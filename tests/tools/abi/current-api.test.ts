@@ -80,6 +80,7 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   for (const [name, parameters] of [
     ['llama_decode_bicore_qwen4_pair', ['struct llama_context *', 'const struct llama_batch *', 'const struct llama_sampler *', 'uint64_t *']],
     ['llama_finish_bicore_qwen4_pair', ['struct llama_context *', 'uint64_t', 'llama_token', 'bool']],
+    ['llama_finish_bicore_qwen4_pair_and_continue', ['struct llama_context *', 'uint64_t', 'llama_token', 'const struct llama_sampler *', 'uint64_t *']],
   ] as const) {
     const contract = functions.get(name);
     assert.ok(contract, name);

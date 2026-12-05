@@ -427,6 +427,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
           await copyCompanion({ source: join(owned, 'native/qwen4-pair', path), destination: join(root, path) });
         }
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4GuardedPair }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4GuardedContinue }));
       } else if (webgpu && !gpuProfile && target === 'wasm') {
         const provider = 'ggml-webgpu-qwen4-sampling';
         await copyCompanion({

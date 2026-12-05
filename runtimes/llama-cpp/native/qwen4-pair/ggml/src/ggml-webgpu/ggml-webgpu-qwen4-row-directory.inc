@@ -7,6 +7,8 @@ static bool ggml_webgpu_qwen4_configure_rows(ggml_webgpu_qwen4_exact_result * st
     auto & global = *state->context->global_ctx;
     std::lock_guard<std::recursive_mutex> lock(global.mutex);
     if (!state->matches(owner) || state->rows) return false;
+    const bool q5_0 = config.ple_storage == ggml_webgpu_qwen4_ple_storage::q5_0_128;
+    if (q5_0 ? config.ple_words != 128 : config.ple_storage != ggml_webgpu_qwen4_ple_storage::f32) return false;
     const uint32_t heads = 2 * config.heads_per_ngram;
     for (uint32_t i = 0; i < heads; ++i) {
         if (!config.modulus[i] || config.modulus[i] > 0x1000000 || config.offset[i] >= config.physical_ple_rows ||
@@ -17,12 +19,15 @@ static bool ggml_webgpu_qwen4_configure_rows(ggml_webgpu_qwen4_exact_result * st
     const uint32_t embeddings = state->vocabulary <= 128 ?
         cache_type::embedding_slots_small : cache_type::embedding_slots;
     const uint32_t ple = config.physical_ple_rows <= 512 ?
-        cache_type::ple_slots_small : cache_type::ple_slots;
+        cache_type::ple_slots_small : (q5_0 ? cache_type::ple_slots_q5_0 : cache_type::ple_slots);
+    const uint32_t ple_payload_words = q5_0 ? GGML_WEBGPU_QWEN4_PLE_Q5_0_ROW_BYTES / 4 : config.ple_words;
     const uint64_t keys_bytes = cache_type::directory_header + uint64_t(embeddings + ple) * cache_type::directory_entry;
-    const uint64_t values_bytes = (uint64_t(embeddings) * config.embedding_words + uint64_t(ple) * config.ple_words) * 4;
+    const uint64_t values_bytes = (uint64_t(embeddings) * config.embedding_words + uint64_t(ple) * ple_payload_words) * 4;
+    const uint64_t total_bytes = keys_bytes + values_bytes + uint64_t(embeddings + ple) * sizeof(cache_type::row) +
+                                 cache_type::uniform_bytes + cache_type::directory_entry;
     const auto & limits = global.capabilities.limits;
-    if (keys_bytes + values_bytes + uint64_t(embeddings + ple) * sizeof(cache_type::row) > cache_type::max_bytes ||
-        keys_bytes > limits.maxStorageBufferBindingSize || values_bytes > limits.maxStorageBufferBindingSize ||
+    const auto storage_limit = std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
+    if (total_bytes > cache_type::max_bytes || keys_bytes > storage_limit || values_bytes > storage_limit ||
         limits.maxBindingsPerBindGroup < 7 || limits.maxStorageBuffersPerShaderStage < 6 ||
         limits.maxUniformBufferBindingSize < cache_type::uniform_bytes || limits.maxComputeWorkgroupSizeX < 64 ||
         limits.maxComputeInvocationsPerWorkgroup < 64) return false;
@@ -33,12 +38,14 @@ static bool ggml_webgpu_qwen4_configure_rows(ggml_webgpu_qwen4_exact_result * st
         result->vocabulary = state->vocabulary;
         result->embeddings = embeddings;
         result->ple = ple;
+        result->ple_payload_words = ple_payload_words;
         result->rows.resize(embeddings + ple);
         const std::vector<wgpu::ConstantEntry> constants{
             {{}, "heads", double(heads)},
             {{}, "heads_per_ngram", double(config.heads_per_ngram)},
             {{}, "embedding_words", double(config.embedding_words)},
             {{}, "ple_words", double(config.ple_words)},
+            {{}, "ple_q5_0", q5_0 ? 1.0 : 0.0},
         };
         result->pipeline = ggml_webgpu_create_pipeline(global.device, qwen4_row_directory_shader,
                                                       "qwen4 GPU row directory", constants).pipeline;
@@ -62,7 +69,7 @@ static bool ggml_webgpu_qwen4_configure_rows(ggml_webgpu_qwen4_exact_result * st
 
 template<class Upload>
 static bool ggml_webgpu_qwen4_refill_row(ggml_webgpu_qwen4_row_directory & cache, wgpu::Queue & queue,
-                                        bool ple, uint32_t key, size_t count, bool refresh, Upload upload) {
+                                        bool ple, uint32_t key, bool refresh, Upload upload) {
     using cache_type = ggml_webgpu_qwen4_row_directory;
     uint32_t hash = (key ^ (key >> 16)) * 0x7feb352du;
     hash = (hash ^ (hash >> 15)) * 0x846ca68bu;
@@ -82,7 +89,7 @@ static bool ggml_webgpu_qwen4_refill_row(ggml_webgpu_qwen4_row_directory & cache
     entry.last_fill = ++cache.clock;
     if (entry.key == key && !refresh) return true;
     const uint64_t words = (ple ? uint64_t(cache.embeddings) * cache.config.embedding_words : 0) +
-                           uint64_t(selected - first_slot) * count;
+                           uint64_t(selected - first_slot) * (ple ? cache.ple_payload_words : cache.config.embedding_words);
     const std::array<uint32_t, 3> metadata{key, cache_type::generation, cache_type::generation};
     const auto key_offset = cache_type::directory_header + uint64_t(selected) * cache_type::directory_entry;
     if (entry.key != UINT32_MAX) {
@@ -104,15 +111,20 @@ static bool ggml_webgpu_qwen4_refill_rows(ggml_webgpu_qwen4_exact_result * state
     auto & cache = *state->rows;
     for (size_t i = 0; i < count; ++i) {
         const auto & row = refills[i];
-        if (!row.values || row.count != (row.ple ? cache.config.ple_words : cache.config.embedding_words) ||
-            row.key >= (row.ple ? cache.config.physical_ple_rows : cache.vocabulary)) return false;
+        const bool packed = row.ple && cache.config.ple_storage == ggml_webgpu_qwen4_ple_storage::q5_0_128;
+        if (row.key >= (row.ple ? cache.config.physical_ple_rows : cache.vocabulary)) return false;
+        if (packed ? (!row.packed || row.packed_bytes != cache.ple_payload_words * sizeof(uint32_t) || row.values || row.count)
+                   : (!row.values || row.count != (row.ple ? cache.config.ple_words : cache.config.embedding_words) ||
+                      row.packed || row.packed_bytes)) return false;
     }
 
     for (size_t i = 0; i < count; ++i) {
         const auto & row = refills[i];
-        ggml_webgpu_qwen4_refill_row(cache, global.queue, row.ple, row.key, row.count, false,
+        const void * values = row.packed ? static_cast<const void *>(row.packed) : row.values;
+        const size_t bytes = row.packed ? row.packed_bytes : row.count * sizeof(float);
+        ggml_webgpu_qwen4_refill_row(cache, global.queue, row.ple, row.key, false,
             [&](uint64_t offset, uint64_t key_offset, const std::array<uint32_t, 3> & metadata) {
-                global.queue.WriteBuffer(cache.payload, offset, row.values, row.count * sizeof(float));
+                global.queue.WriteBuffer(cache.payload, offset, values, bytes);
                 global.queue.WriteBuffer(cache.directory, key_offset, metadata.data(), sizeof(metadata));
                 return true;
             });
@@ -141,7 +153,7 @@ static bool ggml_webgpu_qwen4_refill_embedding(ggml_webgpu_qwen4_exact_result * 
     if (!host && (producer != state->producer || !get_binding(state->context, embedding, facts, source) ||
                   !(source.buffer.GetUsage() & wgpu::BufferUsage::CopySrc))) return false;
     const bool published = ggml_webgpu_qwen4_refill_row(
-        cache, global.queue, false, key, cache.config.embedding_words, refresh,
+        cache, global.queue, false, key, refresh,
         [&](uint64_t offset, uint64_t key_offset, const std::array<uint32_t, 3> & metadata) {
             if (host) {
                 global.queue.WriteBuffer(cache.payload, offset, embedding->data, ggml_nbytes(embedding));

@@ -23,6 +23,9 @@ struct ggml_webgpu_qwen4_staged_selection {
     ggml_webgpu_qwen4_compact_entry next_compact[GGML_WEBGPU_QWEN4_COMPACT_COUNT]{};
 };
 
+enum class ggml_webgpu_qwen4_ple_storage : uint8_t { f32, q5_0_128 };
+inline constexpr size_t GGML_WEBGPU_QWEN4_PLE_Q5_0_ROW_BYTES = 88;
+
 struct ggml_webgpu_qwen4_row_config {
     uint32_t embedding_words;
     uint32_t ple_words;
@@ -32,6 +35,7 @@ struct ggml_webgpu_qwen4_row_config {
     uint64_t multiplier[3];
     uint32_t offset[16];
     uint32_t modulus[16];
+    ggml_webgpu_qwen4_ple_storage ple_storage = ggml_webgpu_qwen4_ple_storage::f32;
 };
 
 // PLE keys are physical row indices. Embedding keys are vocabulary indices.
@@ -40,6 +44,8 @@ struct ggml_webgpu_qwen4_row_refill {
     uint32_t key;
     const float * values;
     size_t count;
+    const uint8_t * packed = nullptr;
+    size_t packed_bytes = 0;
 };
 
 struct ggml_webgpu_qwen4_exact_v1 {

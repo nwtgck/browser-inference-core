@@ -18,18 +18,20 @@ class webgpu_append final : public llama_qwen4_device_t1 {
     webgpu_append(ggml_backend_t backend, const ggml_webgpu_qwen4_device_storage_v1 & api,
                   const std::shared_ptr<ggml_webgpu_qwen4_device_storage> & storage,
                   const ggml_webgpu_qwen4_exact_v1 & selector_api, ggml_webgpu_qwen4_exact_result * selector,
-                  const llama_context * context, uint64_t generation, uint64_t ticket, llama_pos position)
+                  const llama_context * context, const llama_memory_recurrent * recurrent, uint64_t generation,
+                  uint64_t ticket, llama_pos position)
         : backend(backend), api(api), storage(storage), selector_api(selector_api), selector(selector),
-          context(context), generation(generation), ticket(ticket), position(position) {}
+          context(context), recurrent(recurrent), generation(generation), ticket(ticket), position(position) {
+        api.logits_span(storage.get(), &output_span);
+    }
 
     uint64_t device_epoch() const noexcept override {
         return api.device_epoch(storage.get());
     }
 
     llama_qwen4_device_logits_span logits_span() const noexcept override {
-        ggml_webgpu_qwen4_device_logits_span span{};
-        return api.logits_span(storage.get(), &span)
-                   ? llama_qwen4_device_logits_span{span.buffer, span.offset, span.bytes}
+        return device_epoch()
+                   ? llama_qwen4_device_logits_span{output_span.buffer, output_span.offset, output_span.bytes}
                    : llama_qwen4_device_logits_span{};
     }
 
@@ -70,6 +72,7 @@ class webgpu_append final : public llama_qwen4_device_t1 {
         if (!captured || !epoch)
             return {};
         if (!selector_api.collect_staged(selector, context, generation, &selection)) {
+            completion_read_failed = true;
             return {ticket, generation, epoch, position, LLAMA_TOKEN_NULL, status::failed};
         }
         observed_token = llama_token(selection.token);
@@ -89,6 +92,10 @@ class webgpu_append final : public llama_qwen4_device_t1 {
         return observed_token;
     }
 
+    bool failed_completion_read() const noexcept {
+        return completion_read_failed;
+    }
+
     bool rollback() noexcept override {
         if (!device_epoch())
             return false;
@@ -97,10 +104,24 @@ class webgpu_append final : public llama_qwen4_device_t1 {
         return suppressed ? api.retire_suppressed(storage.get(), backend) : api.restore(storage.get(), backend);
     }
     void accept() noexcept override {
-        api.release_undo(storage.get());
+        api.publish_logits(storage.get(), selector, generation);
+        accepted_state_generation = recurrent->get_state_generation();
     }
     bool read_logits(float * dst, size_t count) noexcept override {
-        return api.read_logits(storage.get(), dst, count);
+        return api.read_published(storage.get(), generation, dst, count);
+    }
+    bool matches_committed_state(const llama_memory_recurrent * current) const noexcept {
+        return current && current == recurrent && accepted_state_generation == current->get_state_generation();
+    }
+
+    bool resume(const llama_memory_recurrent * current, uint64_t next_generation) {
+        if (!matches_committed_state(current))
+            return false;
+        try {
+            return api.resume_published(storage.get(), selector, context, generation, next_generation);
+        } catch (const std::exception &) {
+            return false;
+        }
     }
     size_t read_compact(ggml_webgpu_qwen4_compact_entry * dst, size_t capacity) const noexcept override {
         return copy_compact(selection.next_compact, selection.next_compact_count, dst, capacity);
@@ -124,11 +145,15 @@ class webgpu_append final : public llama_qwen4_device_t1 {
     const ggml_webgpu_qwen4_exact_v1 & selector_api;
     ggml_webgpu_qwen4_exact_result * selector;
     const llama_context * context;
+    const llama_memory_recurrent * recurrent;
     uint64_t generation;
     uint64_t ticket;
     llama_pos position;
+    ggml_webgpu_qwen4_device_logits_span output_span{};
+    uint64_t accepted_state_generation = 0;
     bool backed_up = false;
     bool captured = false;
+    bool completion_read_failed = false;
     bool suppressed = false;
     llama_token observed_token = LLAMA_TOKEN_NULL;
     ggml_webgpu_qwen4_staged_selection selection{};
@@ -178,6 +203,9 @@ bool llama_context::prepare_qwen4_gpu_rows() {
         return false;
     ggml_webgpu_qwen4_row_config config{
         hp.n_embd, hp.ple_head_dim, hp.ple_heads_per_ngram, hp.ple_eos_token_id, uint32_t(reader->rows()), {}, {}, {}};
+    if (reader->can_capture_q5_0()) {
+        config.ple_storage = ggml_webgpu_qwen4_ple_storage::q5_0_128;
+    }
     std::copy_n(hp.ple_layer_multipliers.begin(), 3, config.multiplier);
     for (uint32_t i = 0; i < hp.ple_n_heads; ++i) {
         if (hp.ple_head_offsets[i] > UINT32_MAX || hp.ple_head_vocab_sizes[i] > UINT32_MAX)
@@ -205,14 +233,26 @@ bool llama_context::refill_qwen4_gpu_rows(const ggml_webgpu_qwen4_row_refill * r
 
 void llama_context::learn_qwen4_gpu_rows(llama_token token, const llm_graph_result & result) {
     const auto & keys = result.qwen4_ple_keys;
-    const auto * values = result.qwen4_ple_values;
     const size_t width = model.hparams.ple_head_dim;
     auto * embedding = result.t_inp_embd;
-    if (token < 0 || !embedding || !values || keys.empty() || keys.size() > 16 || values->size() != keys.size() * width)
+    if (token < 0 || !embedding || !result.qwen4_ple_refill || keys.empty() || keys.size() > 16)
+        return;
+    const auto * values = result.qwen4_ple_refill->f32;
+    const auto * packed = result.qwen4_ple_refill->packed;
+    constexpr auto packed_bytes = GGML_WEBGPU_QWEN4_PLE_Q5_0_ROW_BYTES;
+    static_assert(packed_bytes == lcb_file_backed_rows::q5_0_row_bytes);
+    if (packed ? (values || packed->size() != keys.size() * packed_bytes)
+               : (!values || values->size() != keys.size() * width))
         return;
     std::array<ggml_webgpu_qwen4_row_refill, 16> rows;
     for (size_t i = 0; i < keys.size(); ++i) {
-        rows[i] = {true, uint32_t(keys[i]), values->data() + i * width, width};
+        rows[i] = packed ? ggml_webgpu_qwen4_row_refill{true,
+                                                        uint32_t(keys[i]),
+                                                        nullptr,
+                                                        0,
+                                                        packed->data() + i * packed_bytes,
+                                                        packed_bytes}
+                         : ggml_webgpu_qwen4_row_refill{true, uint32_t(keys[i]), values->data() + i * width, width};
     }
     auto producer = ggml_backend_sched_get_tensor_backend(sched.get(), embedding);
     const bool refresh = exact_output.refresh_embedding == token;
@@ -231,28 +271,65 @@ llama_qwen4_device_t1_status llama_context::begin_qwen4_gpu_append(llama_pos pos
     using status = llama_qwen4_device_t1_status;
     receipt = {};
     ticket = 0;
-    if (!exact_output.queued || qwen4_pending || qwen4_device_blocked)
+    if (qwen4_pending || qwen4_device_blocked)
+        return receipt.status = status::failed;
+    if (!exact_output.queued && !qwen4_published_device_logits)
         return receipt.status = status::failed;
 
-    const auto fallback = [&](status reason = status::miss, llama_token observed = LLAMA_TOKEN_NULL) {
+    const webgpu_append * rearmed_output = nullptr;
+    llama_qwen4_device_logits_span rearmed_span{};
+    uint64_t rearmed_epoch = 0;
+    const auto fallback = [&](status reason = status::miss, llama_token observed = LLAMA_TOKEN_NULL,
+                              bool failed_completion_read = false) {
+        if (!ticket && !exact_output.queued && qwen4_published_device_logits) {
+            receipt.token = reason == status::aborted ? LLAMA_TOKEN_NULL : qwen4_published_device_token;
+            return receipt.status = reason;
+        }
         const bool retired = !ticket || finish_qwen4_t1(ticket, LLAMA_TOKEN_NULL, false);
         ticket = 0;
-        const auto token = observed == LLAMA_TOKEN_NULL ? qwen4_collect_queued_selection() : observed;
+        auto token = observed;
+        if (retired && token == LLAMA_TOKEN_NULL) {
+            try {
+                token = qwen4_collect_queued_selection();
+            } catch (const std::exception &) {
+                token = LLAMA_TOKEN_NULL;
+            }
+        }
         exact_output.queued = false;
-        if (!retired || token == LLAMA_TOKEN_NULL) {
+        if (!retired || (rearmed_output && (qwen4_published_device_logits.get() != rearmed_output || !rearmed_epoch ||
+                                            rearmed_output->device_epoch() != rearmed_epoch))) {
             qwen4_device_blocked = true;
             return receipt.status = status::failed;
         }
-        exact_output.lazy = true;
+        if (token == LLAMA_TOKEN_NULL) {
+            // When continuing from a committed row, its logits and sampler
+            // result predate this selector. A failed read cannot revoke that
+            // publication once every speculative write has been restored.
+            const auto * hybrid = dynamic_cast<const llama_memory_hybrid_idx *>(memory.get());
+            if (!failed_completion_read || !rearmed_output || !hybrid || rearmed_epoch != qwen4_device_epoch ||
+                memory->seq_pos_max(0) != position - 1 ||
+                !rearmed_output->matches_committed_state(hybrid->get_mem_recr())) {
+                qwen4_device_blocked = true;
+                return receipt.status = status::failed;
+            }
+            const auto current = rearmed_output->logits_span();
+            if (!current.buffer || current.buffer != rearmed_span.buffer || current.offset != rearmed_span.offset ||
+                current.size != rearmed_span.size) {
+                qwen4_device_blocked = true;
+                return receipt.status = status::failed;
+            }
+            token = qwen4_published_device_token;
+        }
+        exact_output.lazy = !qwen4_published_device_logits;
         exact_output.token = token;
         receipt.token = reason == status::aborted ? LLAMA_TOKEN_NULL : token;
         return receipt.status = reason;
     };
     const auto & hp = model.hparams;
-    if (!exact_output.append_storage || exact_output.append_storage.use_count() != 1 || !qwen4_t1_model_admitted ||
-        hp.ple_ngram_size != 3 || !hp.ple_n_heads || model.per_layer_tok_embd || hp.n_embd_inp() != hp.n_embd ||
-        hp.f_embedding_scale || !model.hdmd.inv.empty() || !model.hdmd.rot.empty() || !cparams.causal_attn ||
-        !cparams.offload_kqv || cparams.cb_eval || cparams.embeddings_layer_inp_dev) {
+    if (!exact_output.append_storage || !qwen4_t1_model_admitted || hp.ple_ngram_size != 3 || !hp.ple_n_heads ||
+        model.per_layer_tok_embd || hp.n_embd_inp() != hp.n_embd || hp.f_embedding_scale || !model.hdmd.inv.empty() ||
+        !model.hdmd.rot.empty() || !cparams.causal_attn || !cparams.offload_kqv || cparams.cb_eval ||
+        cparams.embeddings_layer_inp_dev) {
         return fallback();
     }
     if (cached) {
@@ -263,6 +340,25 @@ llama_qwen4_device_t1_status llama_context::begin_qwen4_gpu_append(llama_pos pos
         const auto & reader = static_cast<const llama_model_qwen4exp &>(model).file_backed_ple;
         if (!exact_output.gpu_rows || !reader || !reader->source_valid())
             return fallback();
+    }
+    const auto * owner_memory = dynamic_cast<const llama_memory_hybrid_idx *>(memory.get());
+    if (!owner_memory)
+        return fallback();
+    const auto * recurrent = owner_memory->get_mem_recr();
+    // Rearm only after admission checks. The published adapter retains its
+    // immutable row while the selector consumes it and the next row is written.
+    if (!exact_output.queued) {
+        auto * published = dynamic_cast<webgpu_append *>(qwen4_published_device_logits.get());
+        if (!published || sched_need_reserve || !loras->empty() || !sampling.samplers.empty() || cparams.training ||
+            position <= 0 || memory->seq_pos_max(0) != position - 1 || exact_output.generation == UINT64_MAX ||
+            !published->resume(recurrent, exact_output.generation + 1)) {
+            return receipt.status = status::miss;
+        }
+        rearmed_output = published;
+        rearmed_span = published->logits_span();
+        rearmed_epoch = published->device_epoch();
+        ++exact_output.generation;
+        exact_output.queued = true;
     }
     const auto prepared = prepare_qwen4_t1(position, ticket);
     if (prepared != LCB_QWEN4_T1_READY) {
@@ -286,11 +382,11 @@ llama_qwen4_device_t1_status llama_context::begin_qwen4_gpu_append(llama_pos pos
         if (!device || !api.begin_use(storage.get(), consumer))
             return fallback();
         auto adapter = std::make_unique<webgpu_append>(consumer, api, storage, *exact_output.api, exact_output.state,
-                                                       this, exact_output.generation, ticket, position);
+                                                       this, recurrent, exact_output.generation, ticket, position);
         auto * append = adapter.get();
         if (!attach_qwen4_t1_device(ticket, exact_output.generation, std::move(adapter)))
             return fallback();
-        if (!append->backup(*static_cast<const llama_memory_hybrid_idx *>(memory.get()), *owner))
+        if (!append->backup(*owner_memory, *owner))
             return fallback();
 
         struct stage_args {
@@ -325,12 +421,12 @@ llama_qwen4_device_t1_status llama_context::begin_qwen4_gpu_append(llama_pos pos
 
         const auto outcome = observe_qwen4_t1_device(ticket, receipt);
         if (outcome != status::complete && outcome != status::miss)
-            return fallback(status::miss, append->first_token());
+            return fallback(status::miss, append->first_token(), append->failed_completion_read());
         if (outcome == status::miss && !cached && receipt.token != LLAMA_TOKEN_NULL) {
             exact_output.refresh_embedding = receipt.token;
         }
         exact_output.queued = false;
-        exact_output.lazy = true;
+        exact_output.lazy = !qwen4_published_device_logits;
         exact_output.token = receipt.token;
         exact_output.compact_count =
             append->read_first_compact(exact_output.compact.data(), exact_output.compact.size());

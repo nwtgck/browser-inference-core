@@ -9,7 +9,7 @@ diff --git a/include/llama.h b/include/llama.h
  
          // [EXPERIMENTAL]
          // backend sampler chain configuration (make sure the caller keeps the sampler chains alive)
-@@ -1054,6 +1055,30 @@
+@@ -1054,6 +1055,42 @@
                struct llama_batch   batch),
              "use llama_process with LLAMA_PROCESS_TYPE_DECODE instead");
  
@@ -37,13 +37,25 @@ diff --git a/include/llama.h b/include/llama.h
 +                      llama_token   sampled,
 +                             bool   continue_generation);
 +
++    // Commit a sampled input and optionally stage one more evaluation using
++    // the same sampler. A nonzero next ticket identifies a new held
++    // evaluation. A benign miss still returns 1 for the committed
++    // input. The caller owns the sampler through the returned ticket and
++    // must sample with it again before accepting the new ticket.
++    LLAMA_API int32_t llama_finish_bicore_qwen4_pair_and_continue(
++            struct llama_context * ctx,
++                         uint64_t   ticket,
++                      llama_token   sampled,
++      const struct llama_sampler * sampler,
++                         uint64_t * next_ticket);
++
      //
      // Extended batch API
      //
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -4640,6 +4640,7 @@
+@@ -4559,6 +4559,7 @@
          /*.swa_full                    =*/ true,
          /*.kv_unified                  =*/ false,
          /*.qsa_compact_pool            =*/ false,
@@ -51,7 +63,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
          /*.sampler                     =*/ nullptr,
          /*.n_sampler                   =*/ 0,
          /*.ctx_other                   =*/ nullptr,
-@@ -5335,15 +5336,39 @@
+@@ -5254,15 +5255,39 @@
      return ret;
  }
  
@@ -95,3 +107,17 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
  }
  
  //
+@@ -5350,3 +5375,13 @@
+ llama_context * llama_get_ctx_other(struct llama_context * ctx) {
+     return ctx->get_cparams().ctx_other;
+ }
++
++int32_t llama_finish_bicore_qwen4_pair_and_continue(
++        llama_context * ctx, uint64_t ticket, llama_token sampled, const llama_sampler * sampler, uint64_t * next_ticket) {
++    GGML_UNUSED(ctx);
++    GGML_UNUSED(ticket);
++    GGML_UNUSED(sampled);
++    GGML_UNUSED(sampler);
++    if (next_ticket) *next_ticket = 0;
++    return -3;
++}

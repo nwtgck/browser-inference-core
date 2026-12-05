@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
 
 #include "ggml-webgpu-qwen4-compact.hpp"
 
@@ -54,7 +55,7 @@ class output_row {
         capacity = vocab_capacity;
         alignment = limits.minStorageBufferOffsetAlignment;
         snapshot = make_buffer("qwen4 logits snapshot", uint64_t(capacity) * 4,
-                               wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc);
+                               wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::Storage);
         raw_marker = make_buffer("qwen4 raw read marker", 8, wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc);
         partials = make_buffer("qwen4 greedy tile winners", groups_for(capacity) * 8, wgpu::BufferUsage::Storage);
         token = make_buffer("qwen4 greedy device token", 8, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc);
@@ -149,8 +150,8 @@ class output_row {
     }
 
     bool enqueue(const generation & version, const wgpu::Buffer & logits, uint64_t offset, uint32_t vocab,
-                 bool ranked = false) {
-        if (!compute_logits || !compute_winner || !allows(version, logits, offset, vocab) ||
+                 bool ranked = false, bool retain_snapshot = false) {
+        if (!compute_logits || !compute_winner || !allows(version, logits, offset, vocab, retain_snapshot) ||
             (ranked && (!compact || !staged_compact)))
             return false;
         const uint64_t bytes = uint64_t(vocab) * 4;
@@ -174,7 +175,9 @@ class output_row {
         auto encoder = physical.CreateCommandEncoder();
         if (!encoder)
             return false;
-        encoder.CopyBufferToBuffer(logits, offset, snapshot, 0, bytes);
+        if (!retain_snapshot) {
+            encoder.CopyBufferToBuffer(logits, offset, snapshot, 0, bytes);
+        }
         const auto pass = encoder.BeginComputePass();
         if (!pass)
             return false;
@@ -210,10 +213,30 @@ class output_row {
         return true;
     }
 
+    bool can_exchange_snapshot(const wgpu::Buffer & candidate, size_t bytes) const {
+        constexpr wgpu::BufferUsage usage =
+            wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::Storage;
+        return snapshot && candidate && snapshot.Get() != candidate.Get() && bytes == uint64_t(capacity) * 4 &&
+               snapshot.GetSize() == bytes && candidate.GetSize() == bytes && (snapshot.GetUsage() & usage) == usage &&
+               (candidate.GetUsage() & usage) == usage;
+    }
+
+    void exchange_snapshot(wgpu::Buffer & candidate) noexcept {
+        // The guarded staged receipt was collected before publication. Both
+        // handles stay live across the exchange, including submitted commands.
+        std::swap(snapshot, candidate);
+        latest.reset();
+    }
+
+    bool resume_snapshot(const generation & next, const wgpu::Buffer & published, bool ranked) {
+        return !pending && snapshot.Get() == published.Get() && enqueue(next, snapshot, 0, capacity, ranked, true);
+    }
+
     struct queued_token {
         wgpu::Buffer values;
         uint32_t tag;
         uint32_t vocab;
+        bool ranked;
     };
 
     // Use both words in the next command: the second word authenticates
@@ -222,7 +245,7 @@ class output_row {
     std::optional<queued_token> after_enqueue(const generation & version) const {
         if (!pending || pending->version != version)
             return std::nullopt;
-        return queued_token{token, pending->tag, pending->vocab};
+        return queued_token{token, pending->tag, pending->vocab, pending->ranked};
     }
 
     void clear_following() {
@@ -444,10 +467,12 @@ class output_row {
         wgpu::Buffer mailbox;
     };
 
-    bool allows(const generation & version, const wgpu::Buffer & logits, uint64_t offset, uint32_t vocab) const {
+    bool allows(const generation & version, const wgpu::Buffer & logits, uint64_t offset, uint32_t vocab,
+                bool retain_snapshot = false) const {
         if (pending || !usable || !logits || version.context != context || version.device != physical.Get() ||
             version.device_epoch != epoch || !version.output || (latest && version.output <= latest->output) ||
-            !vocab || vocab > capacity || offset % 4 || logits.Get() == snapshot.Get())
+            !vocab || vocab > capacity || offset % 4 ||
+            (retain_snapshot ? (logits.Get() != snapshot.Get() || offset != 0) : logits.Get() == snapshot.Get()))
             return false;
         constexpr wgpu::BufferUsage usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::Storage;
         const auto size = logits.GetSize();

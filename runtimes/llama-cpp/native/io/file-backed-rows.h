@@ -24,6 +24,8 @@ class lcb_file_backed_rows {
     static constexpr size_t max_staging_bytes = 64u * 1024 * 1024;
     static constexpr size_t max_gather_rows = 1024u * 1024;
     static constexpr size_t max_cache_bytes = 8u * 1024 * 1024;
+    static constexpr size_t q5_0_row_bytes = 88;
+    static constexpr size_t max_q5_0_capture_rows = 16;
 
     lcb_file_backed_rows(int fd, uint64_t file_bytes, uint64_t offset, ggml_type type, int64_t columns, int64_t rows,
                          size_t cache_bytes = max_cache_bytes)
@@ -77,6 +79,16 @@ class lcb_file_backed_rows {
     int64_t columns() const {
         return columns_;
     }
+    int64_t rows() const {
+        return rows_;
+    }
+    bool can_capture_q5_0() const {
+        return type_ == GGML_TYPE_Q5_0 && columns_ == 128 && row_bytes_ == q5_0_row_bytes;
+    }
+    bool source_valid() const {
+        struct stat status;
+        return fstat(fd_, &status) == 0 && status.st_size >= 0 && uint64_t(status.st_size) == file_bytes_;
+    }
 
     size_t elements(size_t count) const {
         if (count > max_gather_rows || count > max_staging_bytes / sizeof(float) / size_t(columns_)) {
@@ -89,6 +101,30 @@ class lcb_file_backed_rows {
     // I/O order; duplicates are read and dequantized once per microbatch.
     // Do not publish any of this staging tensor to a backend until this returns.
     void gather(const int32_t * indices, size_t count, std::vector<float> & output) const {
+        gather_impl<false>(indices, count, output, nullptr);
+    }
+
+    // The packed rows are copied into caller-owned storage in the same order.
+    // The span is limited to one Qwen4 token and never borrows cache pointers.
+    void gather_q5_0(const int32_t * indices, size_t count, std::vector<float> & output, uint8_t * packed,
+                     size_t packed_bytes) const {
+        if (!can_capture_q5_0() || count > max_q5_0_capture_rows || packed_bytes != count * q5_0_row_bytes ||
+            (packed_bytes && !packed)) {
+            throw std::runtime_error("file-backed rows: invalid Q5_0 capture span");
+        }
+        gather_impl<true>(indices, count, output, packed);
+    }
+
+    // Account for both packed payload and cache metadata. This is independent
+    // of the existing gather staging bound, and never grows with context length.
+    size_t cache_bytes() const {
+        std::lock_guard<std::mutex> lock(cache_mutex_);
+        return cache_entries_.size() * sizeof(cache_entry) + cache_data_.size() * sizeof(uint64_t);
+    }
+
+  private:
+    template <bool CapturePacked>
+    void gather_impl(const int32_t * indices, size_t count, std::vector<float> & output, uint8_t * captured) const {
         const size_t n = elements(count);
         if (count && !indices)
             throw std::runtime_error("file-backed rows: missing indices");
@@ -111,8 +147,7 @@ class lcb_file_backed_rows {
             // This is a metadata-only lookup on the browser's immutable mounts,
             // not another source read. As with resident weights, same-size file
             // mutation is outside the model's immutable-source contract.
-            struct stat status;
-            if (fstat(fd_, &status) != 0 || status.st_size < 0 || uint64_t(status.st_size) != file_bytes_) {
+            if (!source_valid()) {
                 for (auto & entry : cache_entries_)
                     entry = {};
                 throw std::runtime_error("file-backed rows: backing file size changed");
@@ -132,22 +167,19 @@ class lcb_file_backed_rows {
             } else {
                 ggml_get_type_traits(type_)->to_float(bytes, destination, columns_);
             }
+            if constexpr (CapturePacked) {
+                std::memcpy(captured + order[i].second * q5_0_row_bytes, bytes, q5_0_row_bytes);
+            }
             ++i;
             while (i < order.size() && order[i].first == row) {
                 std::memcpy(output.data() + order[i].second * size_t(columns_), destination, float_bytes);
+                if constexpr (CapturePacked) {
+                    std::memcpy(captured + order[i].second * q5_0_row_bytes, bytes, q5_0_row_bytes);
+                }
                 ++i;
             }
         }
     }
-
-    // Account for both packed payload and cache metadata. This is independent
-    // of the existing gather staging bound, and never grows with context length.
-    size_t cache_bytes() const {
-        std::lock_guard<std::mutex> lock(cache_mutex_);
-        return cache_entries_.size() * sizeof(cache_entry) + cache_data_.size() * sizeof(uint64_t);
-    }
-
-  private:
     static constexpr size_t cache_ways = 4;
     struct cache_entry {
         int32_t row = -1;

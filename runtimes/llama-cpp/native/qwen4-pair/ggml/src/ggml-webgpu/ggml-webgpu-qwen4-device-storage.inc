@@ -26,6 +26,10 @@ struct ggml_webgpu_qwen4_device_storage {
     size_t row_count = 0;
     phase state = phase::empty;
     uint64_t read_sequence = 0;
+    wgpu::Buffer published;
+    uint64_t published_generation = 0;
+    bool captured_ranked = false;
+    bool published_ranked = false;
 
     bool healthy() const {
         const auto & global = *context->global_ctx;
@@ -176,7 +180,8 @@ static bool snapshot(storage * state, ggml_backend_t producer, const ggml_webgpu
     }
     if (selector) {
         if (selector->producer != producer || !selector->matches(owner) || selector->backup_generation == generation ||
-            selector->context->global_ctx != state->context->global_ctx) return false;
+            selector->context->global_ctx != state->context->global_ctx ||
+            !selector->output.can_exchange_snapshot(state->logits, state->logits_bytes)) return false;
         const auto token = selector->output.after_enqueue(selector->version(generation));
         if (!token) return false;
         const std::array<uint32_t, qwen4_exact_greedy::completion_word_limit> cleared{};
@@ -219,7 +224,12 @@ static bool capture_logits(storage * state, ggml_backend_t producer, const ggml_
         selector->output.encode_following(selector->version(generation), encoder, state->logits, selector->scatter_header);
     }
     if (!finish_copy(*state, encoder)) return false;
-    if (selector) selector->captured_generation = generation;
+    if (selector) {
+        const auto queued = selector->output.after_enqueue(selector->version(generation));
+        GGML_ASSERT(queued);
+        state->captured_ranked = queued->ranked;
+        selector->captured_generation = generation;
+    }
     state->state = storage::phase::captured;
     return true;
 }
@@ -234,7 +244,7 @@ static void release_rows(storage & state) {
 static bool begin_use(storage * state, ggml_backend_t producer) {
     if (!state) return false;
     std::lock_guard<std::recursive_mutex> lock(state->context->global_ctx->mutex);
-    if (!state->can_encode(producer) || state->row_count != 0 ||
+    if (!state->can_encode(producer) || state->logits.Get() == state->published.Get() || state->row_count != 0 ||
         state->state == storage::phase::backed_up || state->state == storage::phase::captured) return false;
     state->state = storage::phase::empty;
     return true;
@@ -277,12 +287,31 @@ static void release_undo(storage * state) {
     }
 }
 
-static bool read_logits(storage * state, float * dst, size_t count) {
-    if (!state || !dst || count != state->logits_bytes / sizeof(float)) return false;
+static void publish_logits(storage * state, ggml_webgpu_qwen4_exact_result * selector, uint64_t generation) {
+    GGML_ASSERT(state && selector && generation);
+    std::lock_guard<std::recursive_mutex> lock(state->context->global_ctx->mutex);
+    GGML_ASSERT(state->state == storage::phase::captured && selector->captured_generation == generation);
+    state->published = state->logits;
+    state->published_ranked = state->captured_ranked;
+    state->published_generation = generation;
+    selector->output.exchange_snapshot(state->logits);
+    release_rows(*state);
+    state->state = storage::phase::accepted;
+}
+
+static bool resume_published(storage * state, ggml_webgpu_qwen4_exact_result * selector,
+                             const void * owner, uint64_t generation, uint64_t next_generation) {
+    if (!state || !selector || !generation || next_generation <= generation) return false;
+    std::lock_guard<std::recursive_mutex> lock(state->context->global_ctx->mutex);
+    return state->can_encode(state->producer) && selector->matches(owner) && selector->producer == state->producer &&
+        state->published_generation == generation &&
+        selector->output.resume_snapshot(selector->version(next_generation), state->published, state->published_ranked);
+}
+
+static bool read_buffer(storage * state, const wgpu::Buffer & source, float * dst, size_t count) {
     auto & global = *state->context->global_ctx;
-    std::lock_guard<std::recursive_mutex> lock(global.mutex);
-    if (!state->can_encode(state->producer) || state->state != storage::phase::accepted ||
-        state->read_sequence == UINT64_MAX) return false;
+    if (!source || !dst || count != state->logits_bytes / sizeof(float) ||
+        !state->can_encode(state->producer) || state->read_sequence == UINT64_MAX) return false;
     try {
         const auto bytes = state->logits_bytes;
         const size_t marker_offset = (bytes + 7) & ~size_t(7);
@@ -297,7 +326,7 @@ static bool read_logits(storage * state, float * dst, size_t count) {
         const auto & staging = attempt.pipeline;
         const auto encoder = global.device.CreateCommandEncoder();
         if (!encoder) return false;
-        encoder.CopyBufferToBuffer(state->logits, 0, staging, 0, bytes);
+        encoder.CopyBufferToBuffer(source, 0, staging, 0, bytes);
         encoder.CopyBufferToBuffer(state->read_marker, 0, staging, marker_offset, sizeof(uint64_t));
         const uint64_t stamp = ++state->read_sequence;
         global.queue.WriteBuffer(state->read_marker, 0, &stamp, sizeof(stamp));
@@ -319,6 +348,18 @@ static bool read_logits(storage * state, float * dst, size_t count) {
     } catch (...) {
         return false;
     }
+}
+
+static bool read_logits(storage * state, float * dst, size_t count) {
+    if (!state) return false;
+    std::lock_guard<std::recursive_mutex> lock(state->context->global_ctx->mutex);
+    return state->state == storage::phase::accepted && read_buffer(state, state->logits, dst, count);
+}
+
+static bool read_published(storage * state, uint64_t generation, float * dst, size_t count) {
+    if (!state || !generation) return false;
+    std::lock_guard<std::recursive_mutex> lock(state->context->global_ctx->mutex);
+    return state->published_generation == generation && read_buffer(state, state->published, dst, count);
 }
 
 } // namespace webgpu_qwen4_device_storage
@@ -347,6 +388,9 @@ static const ggml_webgpu_qwen4_device_storage_v1 * ggml_webgpu_qwen4_device_stor
         capture_logits,
         begin_use,
         retire_suppressed,
+        publish_logits,
+        read_published,
+        resume_published,
     };
     return &functions;
 }

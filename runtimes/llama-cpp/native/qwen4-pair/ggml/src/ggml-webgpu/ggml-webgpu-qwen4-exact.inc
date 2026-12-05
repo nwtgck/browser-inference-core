@@ -12,6 +12,7 @@ struct ggml_webgpu_qwen4_row_directory {
 
     static constexpr uint32_t embedding_slots = 512;
     static constexpr uint32_t ple_slots = 16384;
+    static constexpr uint32_t ple_slots_q5_0 = 65536;
     static constexpr uint32_t embedding_slots_small = 2048;
     static constexpr uint32_t ple_slots_small = 4096;
     static constexpr uint32_t directory_header = 4 * sizeof(uint32_t);
@@ -22,6 +23,7 @@ struct ggml_webgpu_qwen4_row_directory {
 
     ggml_webgpu_qwen4_row_config config{};
     uint32_t vocabulary = 0, embeddings = 0, ple = 0;
+    uint32_t ple_payload_words = 0;
     uint64_t clock = 0;
     ggml_backend_t embedding_producer = nullptr;
     std::vector<row> rows;

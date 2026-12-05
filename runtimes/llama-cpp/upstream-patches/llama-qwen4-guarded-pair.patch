@@ -2547,33 +2547,6 @@ diff --git a/src/llama-sampler.h b/src/llama-sampler.h
  
  struct llama_sampler * llama_sampler_init_dry_testing(
          float   dry_multiplier,
-diff --git a/src/models/file-backed-rows.h b/src/models/file-backed-rows.h
---- a/src/models/file-backed-rows.h
-+++ b/src/models/file-backed-rows.h
-@@ -77,6 +77,13 @@
-     int64_t columns() const {
-         return columns_;
-     }
-+    int64_t rows() const {
-+        return rows_;
-+    }
-+    bool source_valid() const {
-+        struct stat status;
-+        return fstat(fd_, &status) == 0 && status.st_size >= 0 && uint64_t(status.st_size) == file_bytes_;
-+    }
- 
-     size_t elements(size_t count) const {
-         if (count > max_gather_rows || count > max_staging_bytes / sizeof(float) / size_t(columns_)) {
-@@ -111,8 +118,7 @@
-             // This is a metadata-only lookup on the browser's immutable mounts,
-             // not another source read. As with resident weights, same-size file
-             // mutation is outside the model's immutable-source contract.
--            struct stat status;
--            if (fstat(fd_, &status) != 0 || status.st_size < 0 || uint64_t(status.st_size) != file_bytes_) {
-+            if (!source_valid()) {
-                 for (auto & entry : cache_entries_)
-                     entry = {};
-                 throw std::runtime_error("file-backed rows: backing file size changed");
 diff --git a/src/models/models.h b/src/models/models.h
 --- a/src/models/models.h
 +++ b/src/models/models.h
