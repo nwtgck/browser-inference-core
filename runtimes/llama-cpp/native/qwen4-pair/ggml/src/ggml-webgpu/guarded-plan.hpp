@@ -201,50 +201,52 @@ class packet {
                 }
             }
         }
-        if (fixed_groups) {
-            queue.WriteBuffer(result.template_args, 0, fixed.data(), fixed_size);
-        }
+        result.fixed_grids = std::move(fixed);
         return result;
     }
+
+    template <class Check> bool seal(const Check & check_device) {
+        if (sealed || launches.empty()) {
+            return false;
+        }
+        std::vector<wgpu::CommandBuffer> finished;
+        finished.reserve(batches.size());
+        size_t next_dispatch = 0;
+        for (const auto & batch : batches) {
+            check_device();
+            auto commands = encode_batch(batch, finished.size(), next_dispatch);
+            if (!commands) {
+                return false;
+            }
+            finished.push_back(std::move(commands));
+        }
+        sealed_commands = std::move(finished);
+        sealed = true;
+        decltype(launches){}.swap(launches);
+        decltype(offsets){}.swap(offsets);
+        decltype(live_groups){}.swap(live_groups);
+        return true;
+    }
+
+    bool complete(uint32_t submitted) const { return submitted == batches.size(); }
 
     // No selector readback. Gate the original GPU packet on the same queue.
     // A live argument is copied after all preceding producers and in its own
     // pass, so a stale nonzero grid cannot launch a persistent write on a miss.
     template <class Check> uint32_t execute(const Check & check_device) const {
+        if (fixed_groups) {
+            check_device();
+            queue.WriteBuffer(template_args, 0, fixed_grids.data(), fixed_grids.size() * grid_size);
+        }
         size_t next_dispatch = 0;
         size_t next_uniform = 0;
         uint32_t submitted = 0;
         for (const auto & batch : batches) {
             check_device();
-            auto encoder = device.CreateCommandEncoder();
-            if (next_dispatch == 0 && fixed_groups) {
-                encode_gate(encoder, fixed_group, fixed_groups);
+            auto commands = sealed ? sealed_commands[submitted] : encode_batch(batch, submitted, next_dispatch);
+            if (!commands) {
+                return submitted;
             }
-            wgpu::ComputePassEncoder pass;
-            for (; next_dispatch < batch.dispatch; ++next_dispatch) {
-                const auto & item = launches[next_dispatch];
-                if (item.indirect) {
-                    if (pass) {
-                        pass.End();
-                        pass = nullptr;
-                    }
-                    encode_gate(encoder, live_groups[next_dispatch], 1);
-                }
-                if (!pass) {
-                    pass = encoder.BeginComputePass();
-                }
-                pass.SetPipeline(item.pipeline);
-                pass.SetBindGroup(0, item.group);
-                pass.DispatchWorkgroupsIndirect(item.indirect ? live_args : fixed_args, offsets[next_dispatch]);
-            }
-            pass.End();
-            if (completion) {
-                // The slot belongs to this encoder, so later submissions cannot
-                // supply evidence for a command buffer that did not execute.
-                const auto slot = completion_offset + uint64_t(submitted) * sizeof(uint32_t);
-                encoder.CopyBufferToBuffer(stamp_source, stamp_offset, completion, slot, sizeof(uint32_t));
-            }
-            auto commands = encoder.Finish();
             queue.WriteBuffer(arena, 0, uniforms.data() + next_uniform, batch.uniform - next_uniform);
             queue.Submit(1, &commands);
             ++submitted;
@@ -265,6 +267,40 @@ class packet {
     static constexpr uint32_t gate_width = 64;
     static constexpr size_t max_dispatches = 4096;
     static constexpr size_t max_uniform_bytes = 2 * 1024 * 1024;
+
+    wgpu::CommandBuffer encode_batch(const batch_end & batch, size_t index, size_t & next_dispatch) const {
+        auto encoder = device.CreateCommandEncoder();
+        if (!encoder) {
+            return {};
+        }
+        if (next_dispatch == 0 && fixed_groups) {
+            encode_gate(encoder, fixed_group, fixed_groups);
+        }
+        wgpu::ComputePassEncoder pass;
+        for (; next_dispatch < batch.dispatch; ++next_dispatch) {
+            const auto & item = launches[next_dispatch];
+            if (item.indirect) {
+                if (pass) {
+                    pass.End();
+                    pass = nullptr;
+                }
+                encode_gate(encoder, live_groups[next_dispatch], 1);
+            }
+            if (!pass) {
+                pass = encoder.BeginComputePass();
+            }
+            pass.SetPipeline(item.pipeline);
+            pass.SetBindGroup(0, item.group);
+            pass.DispatchWorkgroupsIndirect(item.indirect ? live_args : fixed_args, offsets[next_dispatch]);
+        }
+        pass.End();
+        if (completion) {
+            // This command buffer alone records its stamp after its GPU work.
+            const auto slot = completion_offset + uint64_t(index) * sizeof(uint32_t);
+            encoder.CopyBufferToBuffer(stamp_source, stamp_offset, completion, slot, sizeof(uint32_t));
+        }
+        return encoder.Finish();
+    }
 
     static bool has_usage(const wgpu::Buffer & buffer, wgpu::BufferUsage usage) {
         return (buffer.GetUsage() & usage) == usage;
@@ -339,7 +375,10 @@ class packet {
     std::vector<batch_end> batches;
     std::vector<uint8_t> uniforms;
     std::vector<uint64_t> offsets;
+    std::vector<std::array<uint32_t, 3>> fixed_grids;
+    std::vector<wgpu::CommandBuffer> sealed_commands;
     uint32_t fixed_groups = 0;
+    bool sealed = false;
 };
 
 } // namespace qwen4_gpu_admission

@@ -92,9 +92,15 @@ class queue_window {
         return initialized = true;
     }
 
+    qwen4_gpu_admission::selection_range gate_for(unsigned index) const {
+        if (index >= max_steps) return {};
+        const auto & step = steps[index];
+        return {device.Get(), step.gate, 0, step.progress, 0};
+    }
+
     // Snapshot encodes the caller's checked undo copies but does not submit.
-    // Dispatch uses the existing guarded graph entry and returns its actual
-    // batch count. On partial failure the caller still owns ordered rollback.
+    // Dispatch returns the number of guarded batches actually submitted.
+    // On partial failure the caller still owns ordered rollback.
     template <class Snapshot, class Dispatch, class Healthy>
     submission submit(const plan & request, const region & seed, const directory_binding & directory,
                       std::span<const phase_binding> bindings, Snapshot snapshot, Dispatch dispatch, Healthy healthy) {
@@ -171,8 +177,7 @@ class queue_window {
             queue.WriteBuffer(step.params, 0, inputs.data(), sizeof(inputs));
             queue.WriteBuffer(step.lookup_params, 0, lookup_params.data(), sizeof(lookup_params));
             queue.Submit(1, &admission);
-            const qwen4_gpu_admission::selection_range gate{device.Get(), step.gate, 0, step.progress, 0};
-            if (dispatch(i, request.phases[i], gate) != request.phases[i].batches || !healthy())
+            if (dispatch(i, request.phases[i], gate_for(i)) != request.phases[i].batches || !healthy())
                 return submission::needs_retirement;
 
             encoder = device.CreateCommandEncoder();

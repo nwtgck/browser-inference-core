@@ -2,9 +2,10 @@
 
 #include "ggml-webgpu-qwen4-device-storage.h"
 
-#define GGML_WEBGPU_QWEN4_WINDOW_V1 "ggml_backend_webgpu_qwen4_window_v1"
+#define GGML_WEBGPU_QWEN4_WINDOW_V2 "ggml_backend_webgpu_qwen4_window_v2"
 
 struct ggml_webgpu_qwen4_window;
+struct ggml_webgpu_qwen4_recorded_stage;
 
 struct ggml_webgpu_qwen4_window_stage {
     ggml_cgraph * graph;
@@ -18,6 +19,7 @@ struct ggml_webgpu_qwen4_window_stage {
     // Embedding and PLE bindings already belong to the GPU lookup.
     bool (*upload_inputs)(void * user, ggml_backend_t producer);
     void * upload_user;
+    ggml_webgpu_qwen4_recorded_stage * recorded;
 };
 
 struct ggml_webgpu_qwen4_window_request {
@@ -56,7 +58,7 @@ struct ggml_webgpu_qwen4_window_receipt {
     ggml_webgpu_qwen4_window_end end;
 };
 
-struct ggml_webgpu_qwen4_window_v1 {
+struct ggml_webgpu_qwen4_window_v2 {
     // All three dependencies must outlive the window. The context serializes
     // the selector and sealed schedule against other operations until settle.
     ggml_webgpu_qwen4_window * (*create)(ggml_backend_t producer, ggml_webgpu_qwen4_exact_result * selector,
@@ -74,8 +76,13 @@ struct ggml_webgpu_qwen4_window_v1 {
     bool (*retained_span)(const ggml_webgpu_qwen4_window * state, uint64_t transaction,
                           ggml_webgpu_qwen4_device_logits_span * span);
     bool (*read_retained)(ggml_webgpu_qwen4_window * state, uint64_t transaction, float * dst, size_t count);
-    // Count finalized guarded batches without any queue submission or upload.
-    uint32_t (*record_stage)(ggml_backend_t producer, ggml_cgraph * graph, uint64_t graph_generation);
+    // Keep the original scheduler graph alive until release_stage. Recording
+    // retains the exact launches and inputs, with no queue submission or upload.
+    uint32_t (*record_stage)(ggml_backend_t producer, ggml_cgraph * graph, uint64_t graph_generation,
+                             ggml_webgpu_qwen4_recorded_stage ** stage);
+    bool (*recorded_current)(ggml_backend_t producer, const ggml_cgraph * graph, uint64_t graph_generation,
+                             const ggml_webgpu_qwen4_recorded_stage * stage);
+    void (*release_stage)(ggml_webgpu_qwen4_recorded_stage * stage);
 };
 
-using ggml_webgpu_get_qwen4_window_v1_t = const ggml_webgpu_qwen4_window_v1 * (*)();
+using ggml_webgpu_get_qwen4_window_v2_t = const ggml_webgpu_qwen4_window_v2 * (*)();

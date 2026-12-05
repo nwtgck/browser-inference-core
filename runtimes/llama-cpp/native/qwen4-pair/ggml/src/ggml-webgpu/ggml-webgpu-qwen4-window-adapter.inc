@@ -10,6 +10,7 @@ struct graph_stage {
     const ggml_tensor * logits;
     bool (*upload_inputs)(void * user, ggml_backend_t producer);
     void * upload_user;
+    ggml_webgpu_qwen4_recorded_stage * recorded;
 };
 
 // Provider-private. The context serializes this lease against v1 selector
@@ -74,9 +75,23 @@ class exact_window {
             const auto & cache = *exact.rows;
             directory = {cache.pipeline, {cache.directory, 0, cache.directory.GetSize()}, {cache.payload, 0, cache.payload.GetSize()}};
             for (unsigned i = 0; i < request.count; ++i) {
-                auto binding = bind_graph(request, i, graphs[i], cache);
-                if (!binding) return status::rejected;
+                const auto & graph = graphs[i];
+                auto binding = bind_graph(request, i, graph, cache);
+                if (!binding || !graph.recorded || graph.recorded->batches != request.phases[i].batches ||
+                    !ggml_backend_webgpu_qwen4_prepare_stage(exact.producer, *graph.recorded, graph.graph,
+                                                            request.phases[i].graph_generation, window->gate_for(i))) {
+                    return status::rejected;
+                }
                 bindings[i] = std::move(*binding);
+            }
+            // Validate every final packet together before the first checkpoint
+            // submission. Resource changes after that point need retirement.
+            for (unsigned i = 0; i < request.count; ++i) {
+                const auto & graph = graphs[i];
+                if (!ggml_backend_webgpu_qwen4_stage_current(exact.context, *graph.recorded, exact.producer,
+                                                            graph.graph, request.phases[i].graph_generation)) {
+                    return status::rejected;
+                }
             }
         }
 
@@ -85,10 +100,8 @@ class exact_window {
             [&](unsigned i, const phase & phase, const qwen4_gpu_admission::selection_range & gate) -> uint32_t {
                 const auto & graph = graphs[i];
                 if (!graph.upload_inputs(graph.upload_user, exact.producer)) return 0;
-                uint32_t batches = 0;
-                const auto status = ggml_backend_webgpu_graph_compute_guarded(
-                    exact.producer, graph.graph, gate, phase.graph_generation, &batches);
-                return status == GGML_STATUS_SUCCESS ? batches : 0;
+                return ggml_backend_webgpu_qwen4_execute_stage(exact.producer, *graph.recorded, graph.graph,
+                                                               phase.graph_generation, gate);
             },
             [&] { return matches(request.key) && live(user, request.key); });
         if (submitted == status::pending) queued_seed = {seed_generation, seed->tag};

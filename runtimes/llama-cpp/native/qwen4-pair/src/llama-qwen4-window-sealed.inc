@@ -4,9 +4,11 @@ namespace {
 
 struct sealed_scheduler_window final : llama_qwen4_window_plan {
     using frozen_ptr = std::unique_ptr<ggml_backend_qwen4_frozen_stage, decltype(&ggml_backend_qwen4_frozen_free)>;
+    using recorded_ptr = std::unique_ptr<ggml_webgpu_qwen4_recorded_stage, void (*)(ggml_webgpu_qwen4_recorded_stage *)>;
     struct lane {
         llm_graph_result_ptr graph;
         frozen_ptr split{nullptr, ggml_backend_qwen4_frozen_free};
+        recorded_ptr recorded{nullptr, nullptr};
     };
     std::array<lane, llama_qwen4_window_depth> lanes;
     uint32_t count = 0;
@@ -72,10 +74,10 @@ std::unique_ptr<llama_qwen4_window_plan> llama_context::seal_qwen4_window_graphs
     if (!memory || !memory->has_compact_pool() || !request.views[0]->can_commit_qwen4_kv_append()) return {};
     auto * device = ggml_backend_get_device(producer);
     auto * registry = device ? ggml_backend_dev_backend_reg(device) : nullptr;
-    const auto get = registry ? reinterpret_cast<ggml_webgpu_get_qwen4_window_v1_t>(
-        ggml_backend_reg_get_proc_address(registry, GGML_WEBGPU_QWEN4_WINDOW_V1)) : nullptr;
+    const auto get = registry ? reinterpret_cast<ggml_webgpu_get_qwen4_window_v2_t>(
+        ggml_backend_reg_get_proc_address(registry, GGML_WEBGPU_QWEN4_WINDOW_V2)) : nullptr;
     const auto * provider = get ? get() : nullptr;
-    if (!provider || !provider->record_stage) return {};
+    if (!provider || !provider->record_stage || !provider->recorded_current || !provider->release_stage) return {};
 
     constexpr size_t eog_limit = 16;
     if (!qwen4_window_eog_ready) {
@@ -129,14 +131,27 @@ std::unique_ptr<llama_qwen4_window_plan> llama_context::seal_qwen4_window_graphs
         stage.upload_user = lane.split.get();
         ++plan->count;
     }
-    for (uint32_t i = 0; i < plan->count; ++i) {
-        auto & stage = plan->stages[i];
-        for (unsigned attempt = 0; attempt < 2 && !stage.expected_batches; ++attempt) {
-            stage.expected_batches = provider->record_stage(producer, stage.graph, stage.graph_generation);
+    // A cold shader/resource created for a later stage can invalidate earlier
+    // captures. Keep current stages and make one bounded stabilization pass.
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        for (uint32_t i = 0; i < plan->count; ++i) {
+            auto & stage = plan->stages[i];
+            if (stage.recorded && provider->recorded_current(producer, stage.graph, stage.graph_generation,
+                                                             stage.recorded)) continue;
+            auto & owner = plan->lanes[i].recorded;
+            owner.reset();
+            stage.recorded = nullptr;
+            stage.expected_batches = provider->record_stage(producer, stage.graph, stage.graph_generation,
+                                                             &stage.recorded);
+            owner = sealed_scheduler_window::recorded_ptr(stage.recorded, provider->release_stage);
+            if (!stage.recorded || !stage.expected_batches || stage.expected_batches > 67) return {};
         }
-        if (!stage.expected_batches || stage.expected_batches > 67) return {};
+        const auto stage_end = plan->stages.begin() + plan->count;
+        if (std::all_of(plan->stages.begin(), stage_end, [&](const auto & stage) {
+                return provider->recorded_current(producer, stage.graph, stage.graph_generation, stage.recorded);
+            })) return plan;
     }
-    return plan;
+    return {};
 }
 
 std::unique_ptr<llama_qwen4_window_device> llama_make_qwen4_window_device(

@@ -87,7 +87,8 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
                                            outputs[i]) || outputs[i].buffer.Get() == buffers.logits.Get() ||
             outputs[i].buffer.Get() == buffers.undo.Get()) return status::declined;
         schedule.phases[i] = {stage.graph_generation, uint32_t(stage.position), 0, stage.expected_batches};
-        graphs[i] = {stage.graph, stage.embedding, stage.ple, stage.logits, stage.upload_inputs, stage.upload_user};
+        graphs[i] = {stage.graph, stage.embedding, stage.ple, stage.logits,
+                     stage.upload_inputs, stage.upload_user, stage.recorded};
     }
     if (request->count) {
         if (!check_snapshot_rows(&buffers, request->undo_rows, request->n_undo, rows, storage::max_window_undo_bytes) ||
@@ -225,6 +226,31 @@ static uint64_t device_epoch(const window * state) {
     return state->buffers.healthy() && state->exact.matches(state->owner) ? state->buffers.epoch : 0;
 }
 
+static uint32_t record_stage(ggml_backend_t producer, ggml_cgraph * graph, uint64_t generation,
+                              ggml_webgpu_qwen4_recorded_stage ** result) {
+    if (!result) return 0;
+    *result = nullptr;
+    try {
+        auto stage = ggml_backend_webgpu_qwen4_capture_stage(producer, graph, generation);
+        if (!stage) return 0;
+        const auto batches = stage->batches;
+        *result = stage.release();
+        return batches;
+    } catch (const std::exception &) {
+        return 0;
+    }
+}
+
+static bool recorded_current(ggml_backend_t producer, const ggml_cgraph * graph, uint64_t generation,
+                             const ggml_webgpu_qwen4_recorded_stage * stage) {
+    if (!producer || !stage || producer != stage->producer) return false;
+    auto & ctx = static_cast<ggml_backend_webgpu_context *>(producer->context)->webgpu_ctx;
+    std::lock_guard<std::recursive_mutex> lock(ctx->global_ctx->mutex);
+    return ggml_backend_webgpu_qwen4_stage_current(ctx, *stage, producer, graph, generation);
+}
+
+static void release_stage(ggml_webgpu_qwen4_recorded_stage * stage) { delete stage; }
+
 static bool has_retained(const window & state, uint64_t transaction) {
     return transaction && !state.issued && state.retained == transaction && state.retained_buffer &&
            state.retained_buffer.Get() == state.buffers.logits.Get() && state.buffers.state == storage::phase::accepted &&
@@ -251,10 +277,11 @@ static bool read_retained(window * state, uint64_t transaction, float * dst, siz
 
 } // namespace webgpu_qwen4_window_registry
 
-static const ggml_webgpu_qwen4_window_v1 * ggml_webgpu_qwen4_window_api() {
+static const ggml_webgpu_qwen4_window_v2 * ggml_webgpu_qwen4_window_api() {
     using namespace webgpu_qwen4_window_registry;
-    static const ggml_webgpu_qwen4_window_v1 api{
-        create, destroy, device_epoch, submit_and_wait, settle, retained_span, read_retained, ggml_backend_webgpu_qwen4_record_stage,
+    static const ggml_webgpu_qwen4_window_v2 api{
+        create, destroy, device_epoch, submit_and_wait, settle, retained_span, read_retained,
+        record_stage, recorded_current, release_stage,
     };
     return &api;
 }

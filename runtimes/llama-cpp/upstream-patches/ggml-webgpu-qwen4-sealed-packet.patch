@@ -1,0 +1,423 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -516,6 +516,8 @@
+     wgpu::Buffer             set_rows_dev_error_buf;
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+     std::optional<webgpu_qwen4_t1::plan> qwen4_t1;
++    webgpu_qwen4_t1::plan * qwen4_recording = nullptr;
++    bool qwen4_record_without_encoding = false;
+ #endif
+     wgpu::Buffer             set_rows_host_error_buf;
+     wgpu::CommandEncoder     active_command_encoder;
+@@ -926,22 +928,27 @@
+     }
+ 
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+-    if (ctx->qwen4_t1 && ctx->qwen4_t1->is_recording()) {
+-        if constexpr (std::is_same_v<Launch, webgpu_dispatch_direct> ||
+-                      std::is_same_v<Launch, webgpu_dispatch_indexed_indirect>) {
+-            for (size_t i = 0; i < dispatch_count; ++i) {
+-                if constexpr (std::is_same_v<Launch, webgpu_dispatch_indexed_indirect>) {
+-                    if (i != 0) {
+-                        ctx->qwen4_t1->add_indirect(dispatches[i].pipeline.pipeline, states[i].group,
+-                                                   launch.args, launch.offset(i));
+-                        continue;
++    if (auto * recording = ctx->qwen4_recording) {
++        if (recording->is_recording()) {
++            if constexpr (std::is_same_v<Launch, webgpu_dispatch_direct> ||
++                          std::is_same_v<Launch, webgpu_dispatch_indexed_indirect>) {
++                for (size_t i = 0; i < dispatch_count; ++i) {
++                    if constexpr (std::is_same_v<Launch, webgpu_dispatch_indexed_indirect>) {
++                        if (i != 0) {
++                            recording->add_indirect(dispatches[i].pipeline.pipeline, states[i].group,
++                                                       launch.args, launch.offset(i));
++                            continue;
++                        }
+                     }
++                    recording->add(dispatches[i].pipeline.pipeline, states[i].group,
++                                      dispatches[i].workgroups.first, dispatches[i].workgroups.second);
+                 }
+-                ctx->qwen4_t1->add(dispatches[i].pipeline.pipeline, states[i].group,
+-                                  dispatches[i].workgroups.first, dispatches[i].workgroups.second);
++            } else {
++                recording->reject();
+             }
+-        } else {
+-            ctx->qwen4_t1->reject();
++        }
++        if (ctx->qwen4_record_without_encoding) {
++            return result;
+         }
+     }
+ #endif
+@@ -7779,17 +7786,56 @@
+ struct selection_range;
+ }
+ 
++struct ggml_webgpu_qwen4_recorded_stage;
++
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++struct ggml_webgpu_qwen4_recorded_stage {
++    ggml_backend_t producer = nullptr;
++    const ggml_cgraph * graph = nullptr;
++    uint64_t graph_uid = 0;
++    webgpu_context_struct * context = nullptr;
++    WGPUDevice device = nullptr;
++    WGPUQueue queue = nullptr;
++    webgpu_qwen4_t1::epoch captured{};
++    std::optional<webgpu_qwen4_t1::plan> recording;
++    std::optional<webgpu_qwen4_t1::plan::guarded> packet;
++    qwen4_gpu_admission::selection_range gate{};
++    uint32_t batches = 0;
++};
++
++static webgpu_qwen4_t1::epoch ggml_webgpu_qwen4_plan_epoch(const webgpu_context & ctx, uint64_t generation,
++                                                         const wgpu::Buffer * indexed_grid, bool may_issue_grid,
++                                                         webgpu_iq3s_prefill_graph_state iq3s,
++                                                         webgpu_iq3s_prefill_graph_state iq3xxs) {
++    return {
++        generation,
++        ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed),
++        ctx->global_ctx->optional_device->generation,
++        ctx->shader_lib->scoped_resource_revision(),
++        ctx->param_arena.buffer.Get(),
++        indexed_grid ? indexed_grid->Get() : nullptr,
++        ctx->param_arena.slot_stride,
++        ctx->param_arena.slot_size,
++        ctx->global_ctx->command_submit_batch_size,
++        static_cast<uint8_t>(iq3s),
++        static_cast<uint8_t>(iq3xxs),
++        may_issue_grid,
++    };
++}
++#endif
++
+ static ggml_status ggml_backend_webgpu_graph_compute_impl(
+         ggml_backend_t backend, struct ggml_cgraph * cgraph,
+         const qwen4_gpu_admission::selection_range * selection, uint64_t expected_generation, uint32_t * batch_count,
+-        bool record_only = false) {
++        ggml_webgpu_qwen4_recorded_stage * stage = nullptr) {
+     WEBGPU_LOG_DEBUG("ggml_backend_webgpu_graph_compute(" << cgraph->n_nodes << " nodes)");
+ 
+     ggml_backend_webgpu_context * backend_ctx = (ggml_backend_webgpu_context *) backend->context;
+     webgpu_context                ctx         = backend_ctx->webgpu_ctx;
+-    const bool guarded_recording = selection || record_only;
++    const bool guarded_recording = selection || stage;
+ 
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++    auto & plan = stage ? stage->recording : ctx->qwen4_t1;
+     const bool can_prepare = cgraph->bicore_qwen4_t1_generation != 0 && ctx->batch_compute_passes &&
+                              ctx->global_ctx->optional_device && ctx->param_arena.next_slot == 0 &&
+                              !ctx->recheck_conv_reader_counts;
+@@ -7800,6 +7846,7 @@
+ #else
+     GGML_UNUSED(expected_generation);
+     GGML_UNUSED(batch_count);
++    GGML_UNUSED(stage);
+     if (guarded_recording) {
+         return GGML_STATUS_FAILED;
+     }
+@@ -7826,73 +7873,78 @@
+     };
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+     const auto plan_epoch = [&] {
+-        return webgpu_qwen4_t1::epoch{
+-            cgraph->bicore_qwen4_t1_generation,
+-            ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed),
+-            ctx->global_ctx->optional_device->generation,
+-            ctx->shader_lib->scoped_resource_revision(),
+-            ctx->param_arena.buffer.Get(),
+-            ctx->graph_indexed_live_grid_args ? ctx->graph_indexed_live_grid_args->Get() : nullptr,
+-            ctx->param_arena.slot_stride,
+-            ctx->param_arena.slot_size,
+-            ctx->global_ctx->command_submit_batch_size,
+-            static_cast<uint8_t>(ctx->graph_iq3s_prefill),
+-            static_cast<uint8_t>(ctx->graph_iq3xxs_prefill),
+-            ctx->graph_may_issue_indexed_live_grid,
+-        };
++        return ggml_webgpu_qwen4_plan_epoch(ctx, cgraph->bicore_qwen4_t1_generation, ctx->graph_indexed_live_grid_args,
++                                           ctx->graph_may_issue_indexed_live_grid, ctx->graph_iq3s_prefill,
++                                           ctx->graph_iq3xxs_prefill);
+     };
+     const auto submit_guarded = [&] {
+         auto & global = *ctx->global_ctx;
+-        auto guarded = ctx->qwen4_t1->prepare_guarded(plan_epoch(), global.device, global.queue,
+-                                                     global.capabilities.limits, *selection, ctx->param_arena.buffer);
++        auto guarded = plan->prepare_guarded(plan_epoch(), global.device, global.queue,
++                                             global.capabilities.limits, *selection, ctx->param_arena.buffer);
+         const auto check_device = [&] { ctx->shader_lib->require_healthy_device(); };
+         const bool submitted = guarded && guarded->execute(plan_epoch(), check_device, batch_count);
+         if (!submitted) {
+-            ctx->qwen4_t1.reset();
++            plan.reset();
+         }
+         ctx->bind_group_cache.end_graph();
+         WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
+         return submitted ? GGML_STATUS_SUCCESS : GGML_STATUS_FAILED;
+     };
+     const auto finish_recording = [&] {
+-        *batch_count = ctx->qwen4_t1->prepared_batches(plan_epoch());
++        const auto current = plan_epoch();
++        *batch_count = plan->prepared_batches(current);
++        if (stage && *batch_count) {
++            stage->captured = current;
++        }
+         ctx->bind_group_cache.end_graph();
+         WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
+         return *batch_count ? GGML_STATUS_SUCCESS : GGML_STATUS_FAILED;
+     };
+     if (can_prepare) {
+         const auto current = plan_epoch();
+-        if (!ctx->qwen4_t1 || !ctx->qwen4_t1->matches(current)) {
+-            ctx->qwen4_t1.emplace(current);
+-        }
+-        if (ctx->qwen4_t1->is_ready()) {
+-            if (record_only) {
++        if (!plan || !plan->matches(current)) {
++            plan.emplace(current);
++        }
++        if (plan->is_ready()) {
++            if (stage) {
+                 return finish_recording();
+             }
+             if (selection) {
+                 return submit_guarded();
+             }
+             const auto check_device = [&] { ctx->shader_lib->require_healthy_device(); };
+-            if (!ctx->qwen4_t1->execute(ctx.get(), ctx->global_ctx->device, ctx->global_ctx->queue,
+-                                       ctx->param_arena.buffer, check_device, submit_graph_batch)) {
+-                ctx->qwen4_t1.reset();
++            if (!plan->execute(ctx.get(), ctx->global_ctx->device, ctx->global_ctx->queue,
++                               ctx->param_arena.buffer, check_device, submit_graph_batch)) {
++                plan.reset();
+                 ctx->bind_group_cache.end_graph();
+                 GGML_ABORT("ggml_webgpu: Qwen4 direct plan encode failed");
+             }
+-            if (ctx->qwen4_t1->updates_rows()) {
++            if (plan->updates_rows()) {
+                 ggml_backend_webgpu_check_set_rows(ctx, num_inflight_batches);
+             }
+             ctx->bind_group_cache.end_graph();
+             WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
+             return GGML_STATUS_SUCCESS;
+         }
+-    } else if (ctx->qwen4_t1) {
+-        ctx->qwen4_t1.reset();
+-    }
++    } else if (plan) {
++        plan.reset();
++    }
++    struct recording_scope {
++        webgpu_context_struct & ctx;
++        ~recording_scope() {
++            ctx.qwen4_recording = nullptr;
++            if (ctx.qwen4_record_without_encoding) {
++                ctx.qwen4_record_without_encoding = false;
++                ctx.param_arena.reset();
++            }
++        }
++    } recording_scope{*ctx};
++    ctx->qwen4_recording = plan ? &*plan : nullptr;
++    ctx->qwen4_record_without_encoding = stage != nullptr;
+     const auto record_batch = [&] {
+-        if (ctx->qwen4_t1 && ctx->qwen4_t1->is_recording()) {
++        if (plan && plan->is_recording()) {
+             const auto & arena = ctx->param_arena;
+-            ctx->qwen4_t1->close_batch(arena.upload_data.data(), arena.slot_stride * arena.next_slot, arena.next_slot);
++            plan->close_batch(arena.upload_data.data(), arena.slot_stride * arena.next_slot, arena.next_slot);
+         }
+     };
+ #endif
+@@ -7907,9 +7959,11 @@
+ #endif
+ 
+     ctx->shader_lib->require_healthy_device();
+-    ctx->active_command_encoder = ctx->global_ctx->device.CreateCommandEncoder();
+-    if (ctx->batch_compute_passes) {
+-        ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
++    if (!stage) {
++        ctx->active_command_encoder = ctx->global_ctx->device.CreateCommandEncoder();
++        if (ctx->batch_compute_passes) {
++            ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
++        }
+     }
+ 
+     while (node_idx < cgraph->n_nodes) {
+@@ -7942,9 +7996,11 @@
+ 
+             // reset state for next batch
+             ctx->shader_lib->require_healthy_device();
+-            ctx->active_command_encoder = ctx->global_ctx->device.CreateCommandEncoder();
+-            if (ctx->batch_compute_passes) {
+-                ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
++            if (!stage) {
++                ctx->active_command_encoder = ctx->global_ctx->device.CreateCommandEncoder();
++                if (ctx->batch_compute_passes) {
++                    ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
++                }
+             }
+             ctx->param_arena.reset();
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+@@ -7992,15 +8048,15 @@
+     }
+ 
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+-    if (ctx->qwen4_t1 && ctx->qwen4_t1->is_recording()) {
+-        ctx->qwen4_t1->finish(plan_epoch(), contains_set_rows);
++    if (plan && plan->is_recording()) {
++        plan->finish(plan_epoch(), contains_set_rows);
+ #ifdef GGML_WEBGPU_QWEN4_T1_BULK
+         if (!guarded_recording) {
+-            ctx->qwen4_t1->prepare_bulk(ctx.get(), ctx->global_ctx->device);
++            plan->prepare_bulk(ctx.get(), ctx->global_ctx->device);
+         }
+ #endif
+     }
+-    if (record_only) {
++    if (stage) {
+         return finish_recording();
+     }
+     if (selection) {
+@@ -8026,17 +8082,111 @@
+     return ggml_backend_webgpu_graph_compute_impl(backend, cgraph, &selection, expected_generation, batch_count);
+ }
+ 
+-static uint32_t ggml_backend_webgpu_qwen4_record_stage(
+-        ggml_backend_t backend, struct ggml_cgraph * graph, uint64_t generation) {
++static std::unique_ptr<ggml_webgpu_qwen4_recorded_stage> ggml_backend_webgpu_qwen4_capture_stage(
++        ggml_backend_t backend, ggml_cgraph * graph, uint64_t generation) {
+     if (!backend || backend->iface.get_name != ggml_backend_webgpu_name || !graph || !generation) {
++        return {};
++    }
++    const auto & ctx = static_cast<ggml_backend_webgpu_context *>(backend->context)->webgpu_ctx;
++    std::lock_guard<std::recursive_mutex> lock(ctx->global_ctx->mutex);
++    if (ctx->active_command_encoder || ctx->active_compute_pass || ctx->qwen4_recording) {
++        return {};
++    }
++    auto stage = std::make_unique<ggml_webgpu_qwen4_recorded_stage>();
++    stage->producer = backend;
++    stage->graph = graph;
++    stage->graph_uid = graph->uid;
++    stage->context = ctx.get();
++    stage->device = ctx->global_ctx->device.Get();
++    stage->queue = ctx->global_ctx->queue.Get();
++    for (unsigned attempt = 0; attempt < 2; ++attempt) {
++        const auto result = ggml_backend_webgpu_graph_compute_impl(backend, graph, nullptr, generation,
++                                                                   &stage->batches, stage.get());
++        if (result == GGML_STATUS_SUCCESS && stage->batches && stage->batches <= 67) {
++            return stage;
++        }
++    }
++    return {};
++}
++
++// Checked both before and after checkpoint submission. The caller retains the
++// frozen tensor bindings through settlement and a sealed command retains its
++// original WebGPU handles even after a newly ready kernel becomes selectable.
++static bool ggml_backend_webgpu_qwen4_stage_bindings_current(
++        const webgpu_context & ctx, const ggml_webgpu_qwen4_recorded_stage & stage, ggml_backend_t backend,
++        const ggml_cgraph * graph, uint64_t generation) {
++    const auto & global = *ctx->global_ctx;
++    const auto & captured = stage.captured;
++    const auto & arena = ctx->param_arena;
++    return (stage.recording || stage.packet) && global.optional_device && global.optional_device->control.healthy() &&
++        graph && stage.producer == backend && stage.context == ctx.get() && stage.device == global.device.Get() &&
++        stage.queue == global.queue.Get() && stage.graph == graph && stage.graph_uid == graph->uid &&
++        captured.request == generation && graph->bicore_qwen4_t1_generation == generation &&
++        captured.device == global.optional_device->generation &&
++        captured.buffers == global.buffer_generation.load(std::memory_order_relaxed) &&
++        captured.arena == arena.buffer.Get() && captured.arena_stride == arena.slot_stride &&
++        captured.arena_slot_size == arena.slot_size && !arena.next_slot &&
++        !ctx->active_command_encoder && !ctx->active_compute_pass;
++}
++
++// Optional resource promotion affects the next recording. It must not run
++// while submitting an already sealed window that needs a terminal receipt.
++static bool ggml_backend_webgpu_qwen4_stage_current(
++        webgpu_context & ctx, const ggml_webgpu_qwen4_recorded_stage & stage, ggml_backend_t backend,
++        const ggml_cgraph * graph, uint64_t generation) {
++    if (!ggml_backend_webgpu_qwen4_stage_bindings_current(ctx, stage, backend, graph, generation) ||
++        !ctx->batch_compute_passes || ctx->recheck_conv_reader_counts) {
++        return false;
++    }
++    bool may_issue;
++    const auto * grid = ggml_webgpu_snapshot_indexed_live_grid_args(*ctx->global_ctx, may_issue);
++    return stage.captured == ggml_webgpu_qwen4_plan_epoch(ctx, generation, grid, false,
++        webgpu_iq3s_prefill::snapshot(ctx), webgpu_iq3s_prefill::snapshot(ctx, GGML_TYPE_IQ3_XXS));
++}
++
++static bool ggml_backend_webgpu_qwen4_prepare_stage(
++        ggml_backend_t backend, ggml_webgpu_qwen4_recorded_stage & stage, ggml_cgraph * graph, uint64_t generation,
++        const qwen4_gpu_admission::selection_range & gate) {
++    if (!backend || backend != stage.producer || !stage.recording || stage.packet) {
++        return false;
++    }
++    auto & ctx = static_cast<ggml_backend_webgpu_context *>(backend->context)->webgpu_ctx;
++    auto & global = *ctx->global_ctx;
++    std::lock_guard<std::recursive_mutex> lock(global.mutex);
++    if (!ggml_backend_webgpu_qwen4_stage_current(ctx, stage, backend, graph, generation)) {
++        return false;
++    }
++    ctx->shader_lib->require_healthy_device();
++    auto packet = stage.recording->prepare_guarded(stage.captured, global.device, global.queue,
++                                                   global.capabilities.limits, gate, ctx->param_arena.buffer);
++    if (!packet || !packet->seal([&] { ctx->shader_lib->require_healthy_device(); })) {
++        return false;
++    }
++    stage.recording.reset();
++    stage.packet = std::move(packet);
++    stage.gate = gate;
++    return true;
++}
++
++static uint32_t ggml_backend_webgpu_qwen4_execute_stage(
++        ggml_backend_t backend, ggml_webgpu_qwen4_recorded_stage & stage, ggml_cgraph * graph, uint64_t generation,
++        const qwen4_gpu_admission::selection_range & gate) {
++    if (!backend || backend != stage.producer || !stage.packet || gate.owner != stage.gate.owner ||
++        gate.buffer.Get() != stage.gate.buffer.Get() || gate.offset != stage.gate.offset ||
++        gate.completion.Get() != stage.gate.completion.Get() || gate.completion_offset != stage.gate.completion_offset) {
+         return 0;
+     }
+-    uint32_t count = 0;
+-    if (ggml_backend_webgpu_graph_compute_impl(backend, graph, nullptr, generation, &count,
+-                                                /* record_only = */ true) != GGML_STATUS_SUCCESS) {
++    auto & ctx = static_cast<ggml_backend_webgpu_context *>(backend->context)->webgpu_ctx;
++    std::lock_guard<std::recursive_mutex> lock(ctx->global_ctx->mutex);
++    if (!ggml_backend_webgpu_qwen4_stage_bindings_current(ctx, stage, backend, graph, generation)) {
+         return 0;
+     }
+-    return count;
++    auto packet = std::move(*stage.packet);
++    stage.packet.reset();
++    stage.gate = {};
++    uint32_t batches = 0;
++    const auto check_device = [&] { ctx->shader_lib->require_healthy_device(); };
++    return packet.execute(stage.captured, check_device, &batches) && batches == stage.batches ? batches : 0;
+ }
+ #endif
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp
+@@ -203,6 +203,11 @@
+     class guarded {
+       public:
+         template <class Check>
++        bool seal(const Check & check_device) {
++            return commands.seal(check_device);
++        }
++
++        template <class Check>
+         bool execute(const epoch & current, const Check & check_device, uint32_t * batch_count = nullptr) const {
+             if (current != captured) {
+                 return false;
+@@ -211,7 +216,7 @@
+             if (batch_count) {
+                 *batch_count = submitted;
+             }
+-            return true;
++            return commands.complete(submitted);
+         }
+ 
+       private:

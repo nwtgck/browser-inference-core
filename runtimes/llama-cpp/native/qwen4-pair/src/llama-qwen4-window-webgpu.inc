@@ -3,7 +3,7 @@
 namespace {
 
 struct qwen4_registry_lease {
-    const ggml_webgpu_qwen4_window_v1 & api;
+    const ggml_webgpu_qwen4_window_v2 & api;
     std::shared_ptr<ggml_webgpu_qwen4_device_storage> storage;
     ggml_webgpu_qwen4_window * handle = nullptr;
 
@@ -49,7 +49,7 @@ class qwen4_registry_output final : public llama_qwen4_device_t1 {
 class qwen4_registry_device final : public llama_qwen4_window_device {
   public:
     qwen4_registry_device(llama_context & ctx, ggml_backend_t backend, ggml_webgpu_qwen4_exact_result * exact,
-                         const ggml_webgpu_qwen4_window_v1 & api,
+                         const ggml_webgpu_qwen4_window_v2 & api,
                          const ggml_webgpu_qwen4_device_storage_v1 & storage_api,
                          const std::shared_ptr<ggml_webgpu_qwen4_device_storage> & storage,
                          llama_qwen4_window_sealer seal)
@@ -183,8 +183,8 @@ std::unique_ptr<llama_qwen4_window_device> llama_context::make_qwen4_registry_wi
     if (!seal || !exact_output.state || !exact_output.backend || !exact_output.append_storage || !exact_output.append_api) return {};
     auto * device = ggml_backend_get_device(exact_output.backend);
     auto * registry = device ? ggml_backend_dev_backend_reg(device) : nullptr;
-    const auto get = registry ? reinterpret_cast<ggml_webgpu_get_qwen4_window_v1_t>(
-        ggml_backend_reg_get_proc_address(registry, GGML_WEBGPU_QWEN4_WINDOW_V1)) : nullptr;
+    const auto get = registry ? reinterpret_cast<ggml_webgpu_get_qwen4_window_v2_t>(
+        ggml_backend_reg_get_proc_address(registry, GGML_WEBGPU_QWEN4_WINDOW_V2)) : nullptr;
     const auto * api = get ? get() : nullptr;
     if (!api || !api->create || !api->destroy || !api->device_epoch || !api->submit_and_wait || !api->settle ||
         !api->retained_span || !api->read_retained) return {};

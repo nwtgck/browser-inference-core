@@ -175,9 +175,13 @@ comparisons, when retained by tests, own their reference inputs separately.
   `ggml-qwen4-compact-frozen-splits.patch` admits one producer and one split
   and bounds its metadata by the supported copy inputs.
   `ggml-webgpu-qwen4-record-stage.patch` counts the actual guarded batches
-  before submission. `llama-qwen4-sealed-window-context.patch` supplies
-  position-specific inputs and physical undo ranges. The provider queues the
-  frozen host inputs after device row selection, then dispatches the graph.
+  before submission. `ggml-webgpu-qwen4-sealed-packet.patch` finalizes each
+  stage's command buffers before the checkpoint. The stage holds its uniforms
+  and submits its buffers once after row selection and host input upload.
+  Optional shader readiness is checked when sealing. Submission checks the
+  identity and lifetime of the resources referenced by the sealed commands.
+  `llama-qwen4-sealed-window-context.patch` supplies position-specific inputs
+  and physical undo ranges.
   Retired windows reuse device pipelines and bounded control buffers.
 - **Settlement.** `llama-qwen4-context-window.patch` and
   `ggml-webgpu-qwen4-window-provider.patch` verify the terminal transaction,

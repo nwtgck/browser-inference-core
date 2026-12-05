@@ -3105,6 +3105,12 @@ export const modelPatches = {
     reason: 'Count the prepared guarded WebGPU batches before any stage submits work.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp', 'ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
   },
+  qwen4SealedPacket: {
+    file: 'ggml-webgpu-qwen4-sealed-packet.patch',
+    target: 'llama-webgpu',
+    reason: 'Finalize guarded commands before the checkpoint and submit each batch once.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp', 'ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
   qwen4SealedWindowContext: {
     file: 'llama-qwen4-sealed-window-context.patch',
     target: 'llama-webgpu',
