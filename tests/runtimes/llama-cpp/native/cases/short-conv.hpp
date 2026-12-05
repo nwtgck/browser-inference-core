@@ -378,6 +378,111 @@ static void state_store_silu(JointGuard guard) {
     }
 }
 
+enum class ConvQkGuard {
+    ordinary, query_reader, bad_view, overlap, binding_limit, rejection,
+    cold_overlap, cold_query_reader, cold_conv_reader, cold_history_reader
+};
+
+static void state_store_qk_norm(ConvQkGuard guard) {
+    constexpr int64_t channels = 8192, width = 128, heads = 16, state_row = channels * 3;
+    constexpr size_t head_bytes = width * sizeof(float), half_bytes = heads * head_bytes;
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    const auto memory = transfer_cases::Memory(ggml_init({128 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(memory);
+    auto * ctx = memory.get();
+    auto * state = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, state_row, 3);
+    auto * projection = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 12288);
+    auto * weights = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 4, channels);
+    auto * past = ggml_view_3d(ctx, state, 3, channels, 1, 3 * sizeof(float), state->nb[1], state->nb[1]);
+    auto * activation = ggml_transpose(ctx, ggml_view_3d(ctx, projection, channels, 1, 1,
+                                                         projection->nb[1], projection->nb[2], 0));
+    auto * history = ggml_concat(ctx, past, activation, 0);
+    auto * recent = ggml_view_3d(ctx, history, 3, channels, 1, history->nb[1], history->nb[2], sizeof(float));
+    auto * cell = ggml_view_2d(ctx, state, state_row, 1, state->nb[1], state->nb[1]);
+    auto * graph = ggml_new_graph_custom(ctx, 64, false);
+    ggml_build_forward_expand(graph, ggml_cpy(ctx, recent, cell));
+    auto * conv = ggml_ssm_conv(ctx, history, weights);
+    auto * silu = ggml_silu(ctx, conv);
+    ggml_set_output(silu);
+    auto * q_view = ggml_view_4d(ctx, silu, width, heads, 1, 1, head_bytes, silu->nb[1], silu->nb[1], 0);
+    auto * k_view = ggml_view_4d(ctx, silu, width, heads, 1, 1, head_bytes, silu->nb[1], silu->nb[1],
+                                 half_bytes + (guard == ConvQkGuard::bad_view ? 16u : 0u));
+    auto * q_norm = ggml_rms_norm(ctx, q_view, 1e-6f);
+    auto * k_norm = ggml_rms_norm(ctx, k_view, 2e-6f);
+    auto * q = ggml_scale(ctx, q_norm, 0.125f);
+    auto * k = ggml_scale(ctx, k_norm, 0.25f);
+    if (guard == ConvQkGuard::query_reader) {
+        ggml_set_output(q_norm);
+    }
+    ggml_set_output(q);
+    ggml_set_output(k);
+    ggml_build_forward_expand(graph, q);
+    ggml_build_forward_expand(graph, k);
+    const bool cold_query_reader = guard == ConvQkGuard::cold_query_reader;
+    const bool cold_conv_reader = guard == ConvQkGuard::cold_conv_reader;
+    const bool cold_history_reader = guard == ConvQkGuard::cold_history_reader;
+    const bool cold_reader = cold_query_reader || cold_conv_reader || cold_history_reader;
+    if (cold_reader) {
+        auto * reader = ggml_dup(ctx, cold_query_reader ? q : cold_conv_reader ? silu : past);
+        auto * changed_input = cold_query_reader ? q_norm : cold_conv_reader ? conv : recent;
+        ggml_set_output(reader);
+        ggml_build_forward_expand(graph, reader);
+        on_wait_once = [reader, changed_input] { reader->src[0] = changed_input; };
+    }
+    const auto storage =
+        transfer_cases::Buffer(ggml_backend_alloc_ctx_tensors_from_buft(ctx, &gpu.type), ggml_backend_buffer_free);
+    BICORE_CHECK(storage);
+
+    if (guard == ConvQkGuard::binding_limit) {
+        gpu.context->global_ctx->capabilities.limits.maxStorageBuffersPerShaderStage = 5;
+    }
+    if (guard == ConvQkGuard::overlap) {
+        k->data = projection->data;
+    }
+    if (guard == ConvQkGuard::cold_overlap) {
+        on_wait_once = [&] { k->data = projection->data; };
+    }
+    if (guard == ConvQkGuard::rejection) {
+        inject = WGPUErrorType_Validation;
+    }
+    const auto scoped_before = pushes;
+    for (int pass = 0; pass < 2; ++pass) {
+        commands = {};
+        bool checked = false;
+        commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+            if (guard == ConvQkGuard::ordinary) {
+                BICORE_CHECK(!checked && group.bindings.size() == 7);
+                BICORE_CHECK(group.bindings.at(3).size == channels * sizeof(float));
+                BICORE_CHECK(group.bindings.at(4).size == half_bytes && group.bindings.at(5).size == half_bytes);
+                checked = true;
+            }
+        };
+        BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
+        ggml_backend_synchronize(&gpu.backend);
+        commands.on_direct_dispatch = {};
+        if (guard == ConvQkGuard::ordinary) {
+            BICORE_CHECK(checked && commands.dispatches.size() == 1);
+            BICORE_CHECK(commands.dispatches.front().x == 64 && commands.dispatches.front().y == 1);
+        } else {
+            unsigned expected = 3;
+            if (guard == ConvQkGuard::query_reader || cold_reader) {
+                ++expected;
+            }
+            if (cold_reader) {
+                ++expected;
+            }
+            if (cold_conv_reader) {
+                ++expected;
+            }
+            BICORE_CHECK(commands.dispatches.size() == expected);
+        }
+        const bool attempted = cold_reader || guard == ConvQkGuard::ordinary || guard == ConvQkGuard::rejection ||
+                               guard == ConvQkGuard::cold_overlap;
+        BICORE_CHECK(pushes == scoped_before + (attempted ? 3 : 0));
+        BICORE_CHECK(!on_wait_once && inject == WGPUErrorType_NoError);
+    }
+}
+
 static void all() {
     for (uint32_t width : {3u, 4u, 7u}) {
         for (StateAlias alias : {StateAlias::exact, StateAlias::disjoint, StateAlias::shifted,
@@ -393,6 +498,11 @@ static void all() {
     for (auto guard : {JointGuard::ordinary, JointGuard::history_output, JointGuard::raw_history, JointGuard::raw_conv,
                        JointGuard::wide_output, JointGuard::live_gap, JointGuard::disjoint_state, JointGuard::binding_limit}) {
         state_store_silu(guard);
+    }
+    for (auto guard : {ConvQkGuard::ordinary, ConvQkGuard::query_reader, ConvQkGuard::bad_view, ConvQkGuard::overlap,
+                       ConvQkGuard::binding_limit, ConvQkGuard::rejection, ConvQkGuard::cold_overlap,
+                       ConvQkGuard::cold_query_reader, ConvQkGuard::cold_conv_reader, ConvQkGuard::cold_history_reader}) {
+        state_store_qk_norm(guard);
     }
     for (int64_t channels : {1024, 2304})
         for (bool natural : {false, true})
