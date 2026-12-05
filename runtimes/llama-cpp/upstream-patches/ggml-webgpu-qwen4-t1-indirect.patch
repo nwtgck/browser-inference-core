@@ -1,0 +1,40 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -865,11 +865,15 @@
+ struct webgpu_dispatch_indexed_indirect {
+     const wgpu::Buffer & args;
+ 
++    static uint64_t offset(size_t index) {
++        return (index - 1) * WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES;
++    }
++
+     void operator()(wgpu::ComputePassEncoder & pass, const std::pair<uint32_t, uint32_t> & groups, size_t index) const {
+         if (index == 0) {
+             webgpu_dispatch_direct{}(pass, groups, index);
+         } else {
+-            pass.DispatchWorkgroupsIndirect(args, (index - 1) * WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES);
++            pass.DispatchWorkgroupsIndirect(args, offset(index));
+         }
+     }
+ };
+@@ -922,10 +926,16 @@
+ 
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+     if (ctx->qwen4_t1 && ctx->qwen4_t1->is_recording()) {
+-        // Indirect dispatch has dynamic argument storage. The compiled direct
+-        // plan must leave that graph on the ordinary encoder.
+-        if constexpr (std::is_same_v<Launch, webgpu_dispatch_direct>) {
++        if constexpr (std::is_same_v<Launch, webgpu_dispatch_direct> ||
++                      std::is_same_v<Launch, webgpu_dispatch_indexed_indirect>) {
+             for (size_t i = 0; i < dispatch_count; ++i) {
++                if constexpr (std::is_same_v<Launch, webgpu_dispatch_indexed_indirect>) {
++                    if (i != 0) {
++                        ctx->qwen4_t1->add_indirect(dispatches[i].pipeline.pipeline, states[i].group,
++                                                   launch.args, launch.offset(i));
++                        continue;
++                    }
++                }
+                 ctx->qwen4_t1->add(dispatches[i].pipeline.pipeline, states[i].group,
+                                   dispatches[i].workgroups.first, dispatches[i].workgroups.second);
+             }

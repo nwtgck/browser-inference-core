@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <new>
+#include <utility>
 #include <vector>
 
 #ifdef GGML_WEBGPU_QWEN4_T1_BULK
@@ -58,18 +59,22 @@ class plan {
     }
 
     void add(const wgpu::ComputePipeline & pipeline, const wgpu::BindGroup & group, uint32_t x, uint32_t y) {
+        retain({pipeline, group, x, y, {}, 0});
+    }
+
+    void add_indirect(const wgpu::ComputePipeline & pipeline, const wgpu::BindGroup & group, const wgpu::Buffer & args,
+                      uint64_t offset) {
         if (!is_recording()) {
             return;
         }
-        if (dispatches.size() == max_dispatches) {
+        const uint64_t size = args ? args.GetSize() : 0;
+        constexpr uint64_t argument_size = 3 * sizeof(uint32_t);
+        if (!args || (args.GetUsage() & wgpu::BufferUsage::Indirect) == wgpu::BufferUsage::None ||
+            offset % sizeof(uint32_t) != 0 || offset > size || size - offset < argument_size) {
             reject();
             return;
         }
-        try {
-            dispatches.push_back({pipeline, group, x, y});
-        } catch (const std::bad_alloc &) {
-            reject();
-        }
+        retain({pipeline, group, 0, 0, args, offset});
     }
 
     void close_batch(const uint8_t * uniforms, size_t bytes, size_t slots) {
@@ -123,7 +128,8 @@ class plan {
             std::vector<bulk_command> transfer;
             transfer.reserve(dispatches.size());
             for (const auto & entry : dispatches) {
-                transfer.push_back({entry.pipeline.Get(), entry.group.Get(), entry.x, entry.y});
+                transfer.push_back({entry.pipeline.Get(), entry.group.Get(), entry.x, entry.y, entry.indirect.Get(),
+                                    entry.indirect_offset});
             }
             bulk_id = lcb_qwen4_t1_bulk_register(device.Get(), transfer.data(), uint32_t(transfer.size()));
             if (bulk_id) {
@@ -138,7 +144,7 @@ class plan {
 
     template <class Check, class Submit>
     bool execute(const void * owner, wgpu::Device & device, wgpu::Queue & queue, const wgpu::Buffer & arena,
-                 const Check & check_device, const Submit & submit) const {
+                 const Check & check_device, const Submit & submit) {
 #ifdef GGML_WEBGPU_QWEN4_T1_BULK
         if (bulk_id && (owner != bulk_owner || device.Get() != bulk_device)) {
             return false;
@@ -155,17 +161,30 @@ class plan {
 #ifdef GGML_WEBGPU_QWEN4_T1_BULK
             if (bulk_id) {
                 const auto count = uint32_t(batch.end_dispatch - next_dispatch);
-                if (!lcb_qwen4_t1_bulk_encode(bulk_id, pass.Get(), uint32_t(next_dispatch), count)) {
-                    return false; // This pass may already contain commands.
+                if (lcb_qwen4_t1_bulk_encode(bulk_id, pass.Get(), uint32_t(next_dispatch), count)) {
+                    next_dispatch = batch.end_dispatch;
+                } else {
+                    // This encoder may contain a partial batch. Release both
+                    // handles before starting over at the same dispatch. No
+                    // uniform write or submit has occurred for this batch.
+                    pass = nullptr;
+                    encoder = nullptr;
+                    release_bulk();
+                    check_device();
+                    encoder = device.CreateCommandEncoder();
+                    pass = encoder.BeginComputePass();
                 }
-                next_dispatch = batch.end_dispatch;
             }
 #endif
             for (; next_dispatch < batch.end_dispatch; ++next_dispatch) {
                 const auto & entry = dispatches[next_dispatch];
                 pass.SetPipeline(entry.pipeline);
                 pass.SetBindGroup(0, entry.group);
-                pass.DispatchWorkgroups(entry.x, entry.y, 1);
+                if (entry.indirect) {
+                    pass.DispatchWorkgroupsIndirect(entry.indirect, entry.indirect_offset);
+                } else {
+                    pass.DispatchWorkgroups(entry.x, entry.y, 1);
+                }
             }
             pass.End();
             auto commands = encoder.Finish();
@@ -184,7 +203,24 @@ class plan {
         wgpu::BindGroup group;
         uint32_t x;
         uint32_t y;
+        wgpu::Buffer indirect;
+        uint64_t indirect_offset;
     };
+
+    void retain(dispatch entry) {
+        if (!is_recording()) {
+            return;
+        }
+        if (dispatches.size() == max_dispatches) {
+            reject();
+            return;
+        }
+        try {
+            dispatches.push_back(std::move(entry));
+        } catch (const std::bad_alloc &) {
+            reject();
+        }
+    }
 
     struct batch_end {
         size_t end_dispatch;
@@ -197,10 +233,13 @@ class plan {
         WGPUBindGroup group;
         uint32_t x;
         uint32_t y;
+        WGPUBuffer indirect;
+        uint64_t indirect_offset;
     };
-    static_assert(sizeof(void *) == 8 && sizeof(bulk_command) == 24 && alignof(bulk_command) == 8 &&
+    static_assert(sizeof(void *) == 8 && sizeof(bulk_command) == 40 && alignof(bulk_command) == 8 &&
                   offsetof(bulk_command, group) == 8 && offsetof(bulk_command, x) == 16 &&
-                  offsetof(bulk_command, y) == 20);
+                  offsetof(bulk_command, y) == 20 && offsetof(bulk_command, indirect) == 24 &&
+                  offsetof(bulk_command, indirect_offset) == 32);
 
     void release_bulk() {
         if (bulk_id) {

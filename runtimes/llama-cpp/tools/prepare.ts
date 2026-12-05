@@ -413,6 +413,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuPairedQ6Uploads }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4T1Request }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4T1Plan }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4T1Indirect }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4SharedExpertHc }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {

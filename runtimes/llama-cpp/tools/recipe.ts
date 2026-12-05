@@ -3076,6 +3076,12 @@ export const modelPatches = {
       'ggml/src/ggml-webgpu/ggml-webgpu-hc-post-rms.hpp',
     ],
   },
+  webgpuQwen4T1Indirect: {
+    file: 'ggml-webgpu-qwen4-t1-indirect.patch',
+    target: 'llama-webgpu',
+    reason: 'Record the live indirect dispatches used by Qwen4 ranked attention.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
   webgpuQwen4SharedExpertHc: {
     file: 'ggml-webgpu-qwen4-shared-expert-hc.patch',
     target: 'llama-webgpu',

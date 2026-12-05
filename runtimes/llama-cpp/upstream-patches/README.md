@@ -54,17 +54,22 @@ comparisons, when retained by tests, own their reference inputs separately.
   decode with a logits output and no graph sampler. The scheduler attaches it
   after normal input copies to a whole split and renews it after allocation or
   an intervening generic execution. Model admission follows the Qwen4 option.
-- `ggml-webgpu-qwen4-t1-plan.patch` prepares direct dispatches for that request
+- `ggml-webgpu-qwen4-t1-plan.patch` prepares dispatches for that request
   in the provider. The backend context owns the plan and keeps its bound
   pipeline, bind group, and parameter packets while the allocation, device,
   buffer generation, and relevant encoder configuration match. Token, position,
   and recurrent or KV data continue to arrive through the original inputs.
-  Indirect dispatches and unsupported commands keep the ordinary encoder.
+  `ggml-webgpu-qwen4-t1-indirect.patch` retains the argument buffer and byte
+  offset of indexed indirect dispatches. Each replay runs their classifier
+  first and lets WebGPU read the current dispatch arguments. Other unsupported
+  commands keep the ordinary encoder.
   Normal Wasm64 JSPI builds use the pinned Emdawn handle accessor to register
   the plan's pipelines and bind groups in JavaScript and encode one batch per
   call. The plan releases those references on invalidation. Registration can
-  fall back to native replay before any dispatch. An encode failure aborts
-  the graph because earlier batches may already have modified model state.
+  fall back to native replay before any dispatch. On a synchronous encode
+  failure, abandon the current encoder and use native replay for the
+  remaining batches after checking device health. Earlier submits remain
+  committed to their positions in the queue.
   On marked single-token splits, HC POST/RMS can reuse the block input range
   for its normalized output after the workgroup has finished all block reads.
   The GPU profile retains its timestamped passes.
