@@ -286,14 +286,14 @@ export async function rehashRuntime({ directory, runtime, change }: { directory:
 export async function rewriteLlamaTargetMetadata({ directory, transform }: { directory: string; transform: ({ profile, variant, schema }: { profile: string; variant: string; schema: AbiSchema }) => void }): Promise<void> {
   const root = join(directory, artifactDirectories['llama-cpp']);
   const manifest = decodeLlamaManifest({ input: JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8')) });
-  const schemas: AbiSchema[] = [];
+  const schemas = new Map<string, AbiSchema>();
   for (const [profile, information] of Object.entries(manifest.profiles)) {
     for (const variant of Object.keys(information.variants)) {
       const targetRoot = join(root, 'profiles', profile, variant);
       const schema = decodeAbiSchema({ input: JSON.parse(await readFile(join(targetRoot, 'abi.json'), 'utf8')) });
       transform({ profile, variant, schema });
       schema.schemaSha256 = abiSchemaFingerprint({ schema });
-      schemas.push(schema);
+      schemas.set(`${profile}/${variant}`, schema);
       await writeFile(join(targetRoot, 'abi.json'), JSON.stringify(schema));
       for (const id of ['model-graph-v1', 'webgpu-q8-diagnostic-v1']) {
         const name = id === 'webgpu-q8-diagnostic-v1' ? 'q8-diagnostic-v1' : id;

@@ -47,19 +47,60 @@ export function publicDeclarations({ schema }: { schema: AbiSchema }) {
   };
 }
 
-export function assembleAbiCatalog({ schemas }: { schemas: readonly AbiSchema[] }): AbiCatalog {
-  const first = schemas[0];
-  if (!first) {
+type PublicDeclarations = ReturnType<typeof publicDeclarations>;
+
+function describeDeclarationDifferences({ reference, candidate }: { reference: PublicDeclarations; candidate: PublicDeclarations }): string {
+  const differences: string[] = [];
+  for (const section of ['functions', 'records', 'callbacks'] as const) {
+    const left = reference[section] ?? [];
+    const right = candidate[section] ?? [];
+    const expected = new Map(left.map(entry => [entry.name, canonicalJson({ value: entry })]));
+    const actual = new Map(right.map(entry => [entry.name, canonicalJson({ value: entry })]));
+    const changes = [
+      ['missing', [...expected.keys()].filter(name => !actual.has(name))],
+      ['extra', [...actual.keys()].filter(name => !expected.has(name))],
+      ['changed', [...actual.keys()].filter(name => expected.has(name) && expected.get(name) !== actual.get(name))],
+    ] as const;
+    for (const [kind, names] of changes) {
+      if (names.length > 0) {
+        const omitted = names.length > 6 ? ` (+${names.length - 6} more)` : '';
+        differences.push(`${kind} ${section} ${names.slice(0, 6).join(', ')}${omitted}`);
+      }
+    }
+    if (changes.every(([, names]) => names.length === 0) && canonicalJson({ value: left }) !== canonicalJson({ value: right })) {
+      differences.push(`${section} order differs`);
+    }
+  }
+  for (const [section, label] of [
+    ['runtime', 'runtime'],
+    ['constants', 'constants'],
+    ['safeConstantNames', 'safe constants'],
+    ['semantic', 'compiler type metadata'],
+  ] as const) {
+    if (canonicalJson({ value: { data: reference[section] } }) !== canonicalJson({ value: { data: candidate[section] } })) {
+      differences.push(`${label} differs`);
+    }
+  }
+  return differences.join(', ');
+}
+
+export function assembleAbiCatalog({ schemas }: { schemas: ReadonlyMap<string, AbiSchema> }): AbiCatalog {
+  const firstTarget = schemas.entries().next().value;
+  if (!firstTarget) {
     throw new Error('An ABI catalog needs at least one compiled target');
   }
-  const declarations = canonicalJson({ value: publicDeclarations({ schema: first }) });
+  const [referenceName, first] = firstTarget;
+  const reference = publicDeclarations({ schema: first });
+  const declarations = canonicalJson({ value: reference });
   const targets: Record<string, AbiSchema> = {};
-  for (const schema of schemas) {
+  for (const [name, schema] of schemas) {
     if (abiSchemaFingerprint({ schema }) !== schema.schemaSha256) {
       throw new Error('ABI metadata fingerprint differs from its data');
     }
-    if (canonicalJson({ value: publicDeclarations({ schema }) }) !== declarations) {
-      throw new Error('Runtime targets expose different public declarations');
+    const candidate = publicDeclarations({ schema });
+    if (canonicalJson({ value: candidate }) !== declarations) {
+      const differences = describeDeclarationDifferences({ reference, candidate });
+      throw new Error(`Runtime targets expose different public declarations. ${name} compared with ${referenceName} (${differences}).`);
     }
     const previous = targets[schema.schemaSha256];
     if (previous && canonicalJson({ value: previous }) !== canonicalJson({ value: schema })) {

@@ -2677,20 +2677,21 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
  
      // Preserve the upstream gather layout and all downstream operations.
      if (model.per_layer_tok_embd_s) {
-diff --git a/ggml/include/ggml-alloc.h b/ggml/include/ggml-alloc.h
---- a/ggml/include/ggml-alloc.h
-+++ b/ggml/include/ggml-alloc.h
-@@ -67,6 +67,10 @@
-     const int * node_buffer_ids,
-     const int * leaf_buffer_ids);
+diff --git a/ggml/src/ggml-impl.h b/ggml/src/ggml-impl.h
+--- a/ggml/src/ggml-impl.h
++++ b/ggml/src/ggml-impl.h
+@@ -33,6 +33,11 @@
  
+ uint64_t ggml_graph_next_uid(void);
+ 
++struct ggml_gallocr;
 +// Recompute the placement using only already allocated physical chunks.
-+GGML_API bool ggml_gallocr_replan_n_existing(
-+        ggml_gallocr_t galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids);
++bool ggml_gallocr_replan_n_existing(
++        struct ggml_gallocr * galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids);
 +
- // automatic reallocation if the topology changes when using a single buffer
- // returns false if using multiple buffers and a re-allocation is needed (call ggml_gallocr_reserve_n first to set the node buffers)
- GGML_API bool ggml_gallocr_alloc_graph(ggml_gallocr_t galloc, struct ggml_cgraph * graph);
+ #ifndef MIN
+ #    define MIN(a, b) ((a) < (b) ? (a) : (b))
+ #endif
 diff --git a/ggml/include/ggml-backend-qwen4-t1.h b/ggml/include/ggml-backend-qwen4-t1.h
 --- a/ggml/include/ggml-backend-qwen4-t1.h
 +++ b/ggml/include/ggml-backend-qwen4-t1.h

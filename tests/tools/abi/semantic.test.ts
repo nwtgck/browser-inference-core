@@ -97,16 +97,28 @@ await core.api.ggml_fixture_pointer(10n);
     getNewLine: () => '\n',
   }));
 
+  const assemble = ({ candidate }: { candidate: typeof schema }) => assembleAbiCatalog({
+    schemas: new Map([
+      ['cpu-wasm32/browser', schema],
+      ['webgpu-wasm64-jspi/browser', candidate],
+    ]),
+  });
+
+  const missingFunction = structuredClone(schema);
+  missingFunction.functions = missingFunction.functions.filter(fn => fn.name !== 'ggml_fixture_record_default');
+  missingFunction.schemaSha256 = abiSchemaFingerprint({ schema: missingFunction });
+  assert.throws(() => assemble({ candidate: missingFunction }), /webgpu-wasm64-jspi\/browser compared with cpu-wasm32\/browser \(missing functions ggml_fixture_record_default\)/u);
+
   const legacy = structuredClone(schema);
   delete legacy.semantic;
   assert.equal(renderSchemaModule({ schema }), renderSchemaModule({ schema: legacy }));
   assert.equal(abiSchemaFingerprint({ schema }), abiSchemaFingerprint({ schema: legacy }));
-  assert.throws(() => assembleAbiCatalog({ schemas: [schema, legacy] }), /different public declarations/u);
+  assert.throws(() => assemble({ candidate: legacy }), /compiler type metadata differs/u);
 
   const wideConstant = structuredClone(schema);
   wideConstant.constantValues.GGML_FIXTURE_WIDTH = '9007199254740992';
   wideConstant.schemaSha256 = abiSchemaFingerprint({ schema: wideConstant });
-  assert.throws(() => assembleAbiCatalog({ schemas: [schema, wideConstant] }), /different public declarations/u);
+  assert.throws(() => assemble({ candidate: wideConstant }), /safe constants differs/u);
 
   const wrongBridge = structuredClone(schema);
   const bridge = wrongBridge.semantic?.functions.ggml_fixture_record_default?.bridge;
@@ -114,5 +126,5 @@ await core.api.ggml_fixture_pointer(10n);
   bridge.parameters[0] = { kind: 'pointer', target: { kind: 'record', name: 'unrelated_record' } };
   assert.equal(abiSchemaFingerprint({ schema }), abiSchemaFingerprint({ schema: wrongBridge }));
   assert.throws(() => renderFunctionTypes({ schema: wrongBridge }), /bridge points to incompatible storage/u);
-  assert.throws(() => assembleAbiCatalog({ schemas: [schema, wrongBridge] }), /different public declarations/u);
+  assert.throws(() => assemble({ candidate: wrongBridge }), /compiler type metadata differs/u);
 });

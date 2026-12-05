@@ -3063,10 +3063,10 @@ export const modelPatches = {
     target: 'llama-webgpu',
     reason: 'Allow a Qwen4 context to evaluate and either accept or restore one guarded follow-on on the same WebGPU queue.',
     files: [
-      'ggml/include/ggml-alloc.h',
       'ggml/include/ggml-backend-qwen4-t1.h',
       'ggml/src/ggml-alloc.c',
       'ggml/src/ggml-backend.cpp',
+      'ggml/src/ggml-impl.h',
       'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
       'src/CMakeLists.txt',

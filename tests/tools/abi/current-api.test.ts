@@ -65,6 +65,8 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
     assert.ok(schema.constants.includes(name), name);
   }
   const initializer = functions.get('mtmd_init_from_file_with_vision_bf16_storage');
+  assert.ok(!functions.has('ggml_gallocr_replan_n_existing'));
+  assert.ok(!schema.exports.includes('_ggml_gallocr_replan_n_existing'));
   const decodeWithSampler = functions.get('llama_decode_bicore_with_sampler');
   assert.ok(decodeWithSampler);
   assert.equal(decodeWithSampler.bridge, false);

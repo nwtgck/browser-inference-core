@@ -70,7 +70,7 @@ export async function assembleRuntimePackage<P extends Provenance, M extends Run
       if (!first) {
         throw new Error('Missing runtime source commit');
       }
-      const catalog = assembleAbiCatalog({ schemas: [...targets.values()] });
+      const catalog = assembleAbiCatalog({ schemas: targets });
       await mkdir(join(output, 'api'));
       await mkdir(join(output, 'host'));
       await writeFile(join(output, 'api/schema.json'), JSON.stringify(catalog, undefined, 2) + '\n');
