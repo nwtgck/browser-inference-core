@@ -3125,6 +3125,12 @@ export const modelPatches = {
     reason: 'Resolve verified Qwen4 decode prefixes against the live context and sampler.',
     files: ['src/llama-context.cpp', 'src/llama-context.h', 'src/llama-sampler.cpp', 'src/llama-sampler.h'],
   },
+  webgpuRankedPrefillPostSubmit: {
+    file: 'ggml-webgpu-ranked-prefill-post-submit.patch',
+    target: 'llama-webgpu',
+    reason: 'Submit the first eligible ordinary prefill batch before preparing optional attention resources.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
   webgpuRankedPrefillProfile: {
     file: 'ggml-webgpu-ranked-prefill-profile.patch',
     target: 'llama-webgpu',

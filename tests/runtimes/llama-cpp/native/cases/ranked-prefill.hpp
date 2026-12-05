@@ -1,6 +1,6 @@
 #pragma once
 
-enum class ranked_prefill_setup { ready, device_oom, host_exception };
+enum class ranked_prefill_setup { ready, device_oom, host_exception, invalid_future, device_lost };
 
 static void ranked_prefill_dispatch(const std::filesystem::path & output, int64_t keys, uint32_t subgroup,
                                     ranked_prefill_setup setup_result) {
@@ -21,6 +21,14 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, int64_
     limits.maxUniformBufferBindingSize = 256;
     ctx->param_arena.cleanup();
     ctx->param_arena.init(global.device, 256, 16, 256);
+    // Exercise both the full batch in the loop and the final partial batch.
+    if (keys >= 16384) {
+        global.command_submit_batch_size = 1;
+        // At this length the stock sparse pipeline has its own checked
+        // creation. Warm it so the recorder can attribute waits to this route.
+        bool created = false;
+        BICORE_CHECK(ctx->shader_lib->get_flash_attn_sparse_pipeline(subgroup, created).pipeline);
+    }
     constexpr int64_t queries = 32;
     const auto geometry = *webgpu_qsa_prefill::plan(queries, keys);
 
@@ -46,6 +54,46 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, int64_
         offset = (offset + 16 + ggml_nbytes(tensor) + 255) & ~size_t(255);
     }
     BICORE_CHECK(offset <= buffer.size);
+
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    ctx->batch_compute_passes = false;
+    wgpu::Buffer profile_device, profile_host;
+    ggml_webgpu_create_buffer(global.device, profile_device, WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES,
+                              wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc,
+                              "profile timestamps fixture");
+    ggml_webgpu_create_buffer(global.device, profile_host, webgpu_profile_distributions::host_bytes,
+                              wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, "profile route fixture");
+#endif
+    ggml_backend_webgpu_context bridge;
+    bridge.webgpu_ctx = ctx;
+    ggml_backend backend{};
+    backend.context = &bridge;
+    auto * graph = ggml_new_graph_custom(memory.get(), 16, false);
+    ggml_build_forward_expand(graph, dst);
+    auto record_graph = [&](size_t count) {
+        commands = {};
+        commands.validate_storage_usage = true;
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        ctx->profile_timestamp_dev_buf = profile_device;
+        ctx->profile_timestamp_host_buf = profile_host;
+#endif
+        const auto previous_waits = waits;
+        BICORE_CHECK(ggml_backend_webgpu_graph_compute(&backend, graph) == GGML_STATUS_SUCCESS);
+        BICORE_CHECK(commands.dispatches.size() == count && commands.queue_waits == 0 &&
+                     !ctx->ranked_prefill_requested);
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        BICORE_CHECK(commands.maps == 1 && commands.submissions == 2);
+#else
+        BICORE_CHECK(commands.maps == 0 && commands.submissions == 1 && commands.executed == 0);
+#endif
+        BICORE_CHECK(waits - previous_waits == commands.maps);
+        drain_queue(global.queue.Get());
+        BICORE_CHECK(commands.executed == count);
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        ctx->profile_timestamp_dev_buf = nullptr;
+        ctx->profile_timestamp_host_buf = nullptr;
+#endif
+    };
 
     auto record = [&](size_t count, const char * scope, bool short_arena = false, bool short_query_set = false) {
         commands = {};
@@ -122,30 +170,79 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, int64_
     };
 
     ggml_flash_attn_ext_set_n_kv_max(dst, 0);
-    record(1, "no cost hint");
-    BICORE_CHECK(!ctx->ranked_prefill);
+    const auto previous_pushes = pushes;
+    ctx->ranked_prefill_requested = true; // An earlier encode may have abandoned its unsubmitted batch.
+    record_graph(1);
+    BICORE_CHECK(!ctx->ranked_prefill && pushes == previous_pushes && spontaneous_scopes.empty());
     ggml_flash_attn_ext_set_n_kv_max(dst, 2051);
+    const auto allocation_pushes = pushes;
+    size_t after_submit = 0;
+    auto & device_state = global.optional_device->control;
+    resources.before_compute_pipeline_create = [&](const std::string & label) {
+        if (!label.starts_with("flash_attn_ranked_tile_") && label.find("_ranked_tile_sg") == std::string::npos) {
+            return;
+        }
+        // At the recorder's equivalent of compile entry, the ordinary pass
+        // has ended and the command is queued. Profiling has not mapped yet.
+        BICORE_CHECK(commands.dispatches.size() == 1 && commands.ends == 1 && commands.submissions == 1 &&
+                     commands.executed == 0 && commands.maps == 0 && pushes == allocation_pushes + 3);
+        ++after_submit;
+        if (setup_result == ranked_prefill_setup::host_exception) {
+            throw std::bad_alloc();
+        }
+        if (setup_result == ranked_prefill_setup::device_lost && after_submit == 4) {
+            device_state.lost.store(true, std::memory_order_release);
+        }
+    };
     if (setup_result == ranked_prefill_setup::device_oom) {
         resources.buffer_error = [](uint64_t bytes) {
             return bytes == webgpu_qsa_prefill::scratch_bytes ? WGPUErrorType_OutOfMemory : WGPUErrorType_NoError;
         };
-    } else if (setup_result == ranked_prefill_setup::host_exception) {
-        resources.before_compute_pipeline_create = [](const std::string & label) {
-            if (label == "flash_attn_ranked_tile_index") {
-                throw std::bad_alloc();
-            }
-        };
     }
-    record(1, "pending setup");
+    const auto complete_scopes = [] {
+        while (!spontaneous_scopes.empty()) {
+            auto completion = spontaneous_scopes.extract(spontaneous_scopes.begin());
+            completion.mapped().complete();
+        }
+    };
+    if (setup_result == ranked_prefill_setup::invalid_future || setup_result == ranked_prefill_setup::device_lost) {
+        const bool invalid = setup_result == ranked_prefill_setup::invalid_future;
+        if (invalid) {
+            resources.invalidate_spontaneous_scope_future_after = 3;
+        }
+        bool aborted = false;
+        try {
+            record_graph(1);
+        } catch (const std::runtime_error & error) {
+            aborted = std::string_view(error.what()).starts_with("ggml_webgpu: device generation");
+        }
+        resources.before_compute_pipeline_create = {};
+        using ggml_webgpu_optional::Fatal;
+        using ggml_webgpu_optional::Outcome;
+        BICORE_CHECK(aborted && ctx->ranked_prefill && !device_state.healthy());
+        const auto & attempt = *ctx->ranked_prefill;
+        BICORE_CHECK(attempt.outcome == (invalid ? Outcome::terminal : Outcome::pending));
+        BICORE_CHECK(attempt.fatal == (invalid ? Fatal::invalid_future : Fatal::none));
+        BICORE_CHECK(device_state.terminal == invalid && device_state.lost != invalid);
+        BICORE_CHECK(after_submit == 4 && commands.submissions == 1 && commands.maps == 0 && commands.executed == 0 &&
+                     !ctx->ranked_prefill_requested && resources.invalidate_spontaneous_scope_future_after == 0);
+        BICORE_CHECK(spontaneous_scopes.size() == 3);
+        complete_scopes();
+        drain_queue(global.queue.Get());
+        BICORE_CHECK(commands.executed == 1);
+        std::cout << "ranked prefill post-submit abort " << (invalid ? "invalid future" : "device lost") << '\n';
+        return;
+    }
+    record_graph(1);
+    BICORE_CHECK(after_submit == (setup_result == ranked_prefill_setup::host_exception ? 1 : 4));
     resources.buffer_error = {};
     resources.before_compute_pipeline_create = {};
     BICORE_CHECK(ctx->ranked_prefill->outcome == ggml_webgpu_optional::Outcome::pending);
     BICORE_CHECK(spontaneous_scopes.size() == 3);
+    record_graph(1);
+    BICORE_CHECK(pushes == allocation_pushes + 3 && spontaneous_scopes.size() == 3);
     const auto wait_count = waits;
-    while (!spontaneous_scopes.empty()) {
-        auto completion = spontaneous_scopes.extract(spontaneous_scopes.begin());
-        completion.mapped().complete();
-    }
+    complete_scopes();
 
     const bool success = setup_result == ranked_prefill_setup::ready;
     record(success ? 5 : 1, success ? "selected" : "allocation rejected");
@@ -243,4 +340,9 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, int64_
         std::cout << "ranked prefill mixed command: " << keys << " SG" << subgroup << '\n';
     }
     BICORE_CHECK(spontaneous_scopes.empty() && waits == wait_count);
+    ggml_flash_attn_ext_set_n_kv_max(dst, 2051);
+    ctx->param_arena.reset();
+    record_graph(success ? 5 : 1);
+    BICORE_CHECK(pushes == allocation_pushes + 3);
+    std::cout << "ranked prefill post-submit compile count=" << after_submit << " reuse=" << success << '\n';
 }

@@ -6,10 +6,23 @@ namespace webgpu_qsa_prefill {
 // independent error-scope records until all allocations are validated.
 static void issue(webgpu_context & ctx, uint32_t subgroup_width);
 
-static const webgpu_ranked_prefill_resources * ready(webgpu_context & ctx, uint32_t subgroup_width) {
+static void issue_after_submit(webgpu_context & ctx) {
+    if (!ctx->ranked_prefill_requested) {
+        return;
+    }
+    ctx->ranked_prefill_requested = false;
+    // Submit the ordinary batch before asking the driver to compile optional
+    // pipelines. The admitted device subgroup width is fixed for this context.
+    issue(ctx, ctx->global_ctx->capabilities.min_subgroup_size);
+    // The last batch may return directly without creating another encoder.
+    ctx->shader_lib->require_healthy_device();
+}
+
+static const webgpu_ranked_prefill_resources * ready(webgpu_context & ctx) {
     using ggml_webgpu_optional::Outcome;
     if (!ctx->ranked_prefill) {
-        issue(ctx, subgroup_width);
+        ctx->ranked_prefill_requested = true;
+        return nullptr;
     }
     auto & attempt = *ctx->ranked_prefill;
     if (attempt.outcome == Outcome::pending) {
@@ -160,7 +173,7 @@ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_
         !bindings_supported(ctx, op)) {
         return std::nullopt;
     }
-    const auto * resources = ready(ctx, shader.min_subgroup_size);
+    const auto * resources = ready(ctx);
     if (!resources) {
         return std::nullopt;
     }

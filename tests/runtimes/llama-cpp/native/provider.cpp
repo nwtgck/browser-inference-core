@@ -440,6 +440,8 @@ int main(int argc, char ** argv) {
     ranked_prefill_dispatch(argv[1], 16384, 32, ranked_prefill_setup::ready);
     ranked_prefill_dispatch(argv[1], 8192, 16, ranked_prefill_setup::device_oom);
     ranked_prefill_dispatch(argv[1], 8192, 16, ranked_prefill_setup::host_exception);
+    ranked_prefill_dispatch(argv[1], 8192, 16, ranked_prefill_setup::invalid_future);
+    ranked_prefill_dispatch(argv[1], 8192, 16, ranked_prefill_setup::device_lost);
     BICORE_CHECK(run_quant_matvec_cases(argc, argv) == 0);
     bf16_few_column_matvec(argv[1]);
     hc_projection_epilogue(argv[1]);

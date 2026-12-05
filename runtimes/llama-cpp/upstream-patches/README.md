@@ -2950,8 +2950,11 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   arithmetic. Use at most 702,464 bytes of scratch and 36 bytes of indirect
   arguments per participating backend context. Pass boundaries separate
   writes to indirect arguments from their consumption. No host readback or
-  wait participates in the selection. Unsupported resources and layouts use
-  the existing path.
+  wait participates in the selection. `ggml-webgpu-ranked-prefill-post-submit.patch`
+  queues the first eligible ordinary batch before creating resources, so the
+  driver can overlap preparation with that batch. Unsupported resources and
+  layouts use the existing path. Terminal device errors remain visible to the
+  caller even when the first eligible batch is the last batch in the graph.
 - **Validation and removal:** Verify the five dispatches, ordinary fallback,
   consecutive operations, and profile timestamp bounds in both providers.
   Software WebGPU replays cover scattered masks, exceptional values and

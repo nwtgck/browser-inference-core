@@ -160,6 +160,7 @@ struct ResourceObserver {
     unsigned buffer_size_queries = 0, buffer_usage_queries = 0;
     std::function<void(WGPUBuffer)> before_buffer_destroy;
     std::function<void(const std::string &)> before_compute_pipeline_create;
+    unsigned invalidate_spontaneous_scope_future_after = 0;
     GroupFailure group_failure = GroupFailure::none;
     bool reject_indirect_buffer = false;
     std::function<WGPUErrorType(uint64_t)> buffer_error;
@@ -715,6 +716,12 @@ WGPUFuture wgpuDevicePopErrorScope(WGPUDevice device, WGPUPopErrorScopeCallbackI
                             info.callback(WGPUPopErrorScopeStatus_Success, error, message, info.userdata1,
                                           info.userdata2);
                         }});
+    if (info.mode == WGPUCallbackMode_AllowSpontaneous && resources.invalidate_spontaneous_scope_future_after &&
+        --resources.invalidate_spontaneous_scope_future_after == 0) {
+        // Registration is indeterminate after a zero handle. Retain this
+        // callback to model a late completion and release its ticket.
+        return {};
+    }
     return {id};
 }
 WGPUWaitStatus wgpuInstanceWaitAny(WGPUInstance, size_t count, WGPUFutureWaitInfo * infos, std::uint64_t) {
