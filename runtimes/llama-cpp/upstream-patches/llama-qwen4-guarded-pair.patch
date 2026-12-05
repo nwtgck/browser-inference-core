@@ -1068,13 +1068,16 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
  }
  
  ///
-@@ -5351,24 +6090,26 @@
+@@ -5351,24 +6090,29 @@
  
  int32_t llama_decode_bicore_with_sampler(
          llama_context * ctx, const llama_batch * batch, const llama_sampler * sampler) {
 -    GGML_UNUSED(sampler);
 -    return ctx && batch ? llama_decode_batch(ctx, *batch) : -1;
 +    if (!ctx || !batch) return -1;
++    if (llama_sampler_is_plain_host_greedy(sampler)) {
++        return ctx->decode(*batch, llama_qwen4_pick::immediate);
++    }
 +    return llama_sampler_can_use_qwen4_compact(sampler) ?
 +        ctx->decode(*batch, llama_qwen4_pick::compact) : llama_decode_batch(ctx, *batch);
  }
@@ -2460,58 +2463,49 @@ diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
  
      return token;
  }
-@@ -1130,6 +1144,16 @@
-     /* .backend_reset     = */ nullptr,
-     /* .copy_state        = */ llama_sampler_backend_copy_state<llama_sampler_greedy>,
- };
-+
-+bool llama_sampler_is_plain_host_greedy(const llama_sampler * sampler) {
-+    if (!sampler) return false;
-+    if (sampler->iface == &llama_sampler_greedy_i) return true;
-+    if (sampler->iface != &llama_sampler_chain_i) return false;
-+    const auto * chain = static_cast<const llama_sampler_chain *>(sampler->ctx);
-+    if (chain->samplers.size() != 1) return false;
-+    const auto & entry = chain->samplers.front();
-+    return entry.ptr->iface == &llama_sampler_greedy_i && !(chain->is_init && entry.is_backend);
-+}
- 
- static llama_token llama_sampler_greedy_raw(const float * logits, size_t n_vocab) {
-     size_t i = 1;
-@@ -2849,6 +2873,50 @@
+@@ -2849,6 +2873,58 @@
      /* .backend_reset     = */ nullptr,
      /* .copy_state        = */ nullptr,
  };
 +
-+bool llama_sampler_can_use_qwen4_compact(const llama_sampler * sampler) {
++static const llama_sampler_chain * llama_sampler_qwen4_host_chain(const llama_sampler * sampler) {
 +    if (!sampler || sampler->iface != &llama_sampler_chain_i) {
-+        return false;
++        return nullptr;
 +    }
-+    auto * chain = static_cast<const llama_sampler_chain *>(sampler->ctx);
-+    if (chain->is_init) {
-+        return false;
++    const auto * chain = static_cast<const llama_sampler_chain *>(sampler->ctx);
++    const auto count = chain->samplers.size();
++    if (chain->is_init || (count != 1 && count != 2) ||
++        chain->samplers.back().ptr->iface != &llama_sampler_chain_i) {
++        return chain;
 +    }
 +
 +    // Chat may retain an outer chain when grammar is detached or is still
 +    // awaiting a lazy trigger. In both cases apply/accept use the original root.
-+    if (chain->samplers.size() == 1 || chain->samplers.size() == 2) {
-+        if (chain->samplers.size() == 2) {
-+            const auto * grammar = chain->samplers.front().ptr;
-+            if (grammar->iface != &llama_sampler_grammar_i) {
-+                return false;
-+            }
-+            const auto * ctx = static_cast<const llama_sampler_grammar *>(grammar->ctx);
-+            if (ctx->grammar && !ctx->grammar->awaiting_trigger) {
-+                return false;
-+            }
++    if (count == 2) {
++        const auto * grammar = chain->samplers.front().ptr;
++        if (grammar->iface != &llama_sampler_grammar_i) {
++            return nullptr;
 +        }
-+        const auto * inner = chain->samplers.back().ptr;
-+        if (inner->iface != &llama_sampler_chain_i) {
-+            return false;
++        const auto * ctx = static_cast<const llama_sampler_grammar *>(grammar->ctx);
++        if (ctx->grammar && !ctx->grammar->awaiting_trigger) {
++            return nullptr;
 +        }
-+        chain = static_cast<const llama_sampler_chain *>(inner->ctx);
 +    }
++    const auto * inner = static_cast<const llama_sampler_chain *>(chain->samplers.back().ptr->ctx);
++    return inner->is_init ? nullptr : inner;
++}
 +
-+    if (chain->is_init || chain->samplers.size() != 4) {
++bool llama_sampler_is_plain_host_greedy(const llama_sampler * sampler) {
++    if (sampler && sampler->iface == &llama_sampler_greedy_i) return true;
++    const auto * chain = llama_sampler_qwen4_host_chain(sampler);
++    if (!chain || chain->samplers.size() != 1) return false;
++    const auto & entry = chain->samplers.front();
++    return entry.ptr->iface == &llama_sampler_greedy_i && !(chain->is_init && entry.is_backend);
++}
++
++bool llama_sampler_can_use_qwen4_compact(const llama_sampler * sampler) {
++    const auto * chain = llama_sampler_qwen4_host_chain(sampler);
++    if (!chain || chain->is_init || chain->samplers.size() != 4) {
 +        return false;
 +    }
 +    const auto * top_k = chain->samplers[0].ptr;

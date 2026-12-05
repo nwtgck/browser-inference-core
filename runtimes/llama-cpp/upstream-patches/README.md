@@ -142,6 +142,10 @@ comparisons, when retained by tests, own their reference inputs separately.
   file-backed width-128 Q5_0 PLE rows in their original representation and
   expands them during the device lookup. Its cache holds at most 65,536 rows
   within a 16 MiB allocation budget. Unselected formats retain the F32 cache.
+  The sampler-aware single decode also uses the existing exact greedy selector
+  for host greedy samplers, including the nested chat chain when a lazy grammar
+  is detached or awaiting its trigger. The original sampler receives the token
+  acceptance. Active grammar uses the regular logits and grammar path.
 - **Validation.** Verify the fallback signatures in ordinary profiles and
   both transaction outcomes against sequential decode. Include wrong
   samples, cancellation, stale commands, raw logits, and the same seeded
