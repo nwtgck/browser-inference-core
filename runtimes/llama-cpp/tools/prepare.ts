@@ -87,6 +87,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
     }),
     'ggml-webgpu-moe-sum-shaders.hpp': edited({ names: ['moe_expert_sum.wgsl'] }),
     'ggml-webgpu-shared-expert-tail-shaders.hpp': edited({ names: ['shared_expert_tail.wgsl'] }),
+    'ggml-webgpu-qwen4-shared-expert-hc-shaders.hpp': edited({ names: ['qwen4_shared_expert_hc.wgsl'] }),
     'ggml-webgpu-qwen4-attention-gate-shaders.hpp': edited({ names: ['qwen4_attention_gate.wgsl'] }),
     'ggml-webgpu-scale-unary-shaders.hpp': edited({ names: ['scale_unary.wgsl'] }),
     'ggml-webgpu-rms-scale-shaders.hpp': { 'rms_norm_scale.wgsl': join(patched, shaderBase, 'row_norm.wgsl') },
@@ -145,11 +146,13 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
     source: join(runtime, 'native/webgpu/ggml-webgpu-qwen4-attention-gate.hpp'),
     destination: join(source, webgpuBase, 'ggml-webgpu-qwen4-attention-gate.hpp'),
   });
-  await copyCompanion({
-    source: join(runtime, 'native/webgpu/qwen4_attention_gate.wgsl'),
-    destination: join(source, shaderBase, 'qwen4_attention_gate.wgsl'),
-  });
-  for (const name of ['ggml-webgpu-paired-q6-storage.hpp', 'ggml-webgpu-paired-q6-buffer.hpp']) {
+  for (const name of ['qwen4_attention_gate.wgsl', 'qwen4_shared_expert_hc.wgsl']) {
+    await copyCompanion({ source: join(runtime, 'native/webgpu', name), destination: join(source, shaderBase, name) });
+  }
+  for (const name of [
+    'ggml-webgpu-paired-q6-storage.hpp', 'ggml-webgpu-paired-q6-buffer.hpp', 'ggml-webgpu-qwen4-t1-plan.hpp',
+    'ggml-webgpu-qwen4-shared-expert-hc.hpp',
+  ]) {
     await copyCompanion({ source: join(runtime, 'native/webgpu', name), destination: join(source, webgpuBase, name) });
   }
   await copyCompanion({
@@ -407,6 +410,9 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4AttentionGateFusionHint }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuPairedQ6Buffer }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4PairedQ6Projections }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4T1Request }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4T1Plan }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4SharedExpertHc }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));

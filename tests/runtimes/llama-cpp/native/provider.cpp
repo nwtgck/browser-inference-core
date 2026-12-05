@@ -389,6 +389,7 @@ static void encoding_and_upload() {
 #include "cases/decay-gate.hpp"
 #include "cases/rms-sigmoid-gate.hpp"
 #include "cases/shared-expert-tail.hpp"
+#include "cases/qwen4-shared-expert-hc.hpp"
 #include "cases/qwen4-attention-gate.hpp"
 #include "cases/readback.hpp"
 #include "cases/copy.hpp"
@@ -400,6 +401,7 @@ static void encoding_and_upload() {
 #include "cases/argsort.hpp"
 #include "cases/argsort-buffer-size.hpp"
 #include "cases/cache.hpp"
+#include "cases/qwen4-t1-plan.hpp"
 #include "cases/expert.hpp"
 #include "cases/attention.hpp"
 #include "cases/profile-distributions.hpp"
@@ -445,6 +447,7 @@ int main(int argc, char ** argv) {
     decay_gate_cases::all();
     rms_sigmoid_gate_cases::all(argv[1]);
     shared_expert_tail_cases::all(argv[1]);
+    qwen4_shared_expert_hc_cases::all(std::filesystem::path(argv[1]) / "qwen4-shared-expert-hc");
     qwen4_attention_gate_cases::encoded(false, argv[1]);
     qwen4_attention_gate_cases::encoded(true, argv[1]);
     qwen4_attention_gate_cases::fusion(argv[1]);
@@ -457,6 +460,7 @@ int main(int argc, char ** argv) {
     argsort_cases::all(argv[1]);
     argsort_buffer_size_cases::all(argv[1]);
     cache_cases::all();
+    qwen4_t1_plan_cases::all();
     expert_cases::all(argv[1]);
     attention_cases::all(argv[1]);
     profile_distribution_cases::indexed_q4();

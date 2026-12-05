@@ -47,6 +47,34 @@ limits and removal condition. Current compilation uses the final composition,
 not a chain of historical generated-header fixtures. Historical numerical
 comparisons, when retained by tests, own their reference inputs separately.
 
+## Prepared Qwen4 WebGPU decode
+
+- `qwen4exp-webgpu-t1-request.patch` gives the WebGPU backend an explicit
+  allocation-scoped request for single-token, single-sequence Qwen4 text
+  decode with a logits output and no graph sampler. The scheduler attaches it
+  after normal input copies to a whole split and renews it after allocation or
+  an intervening generic execution. Model admission follows the Qwen4 option.
+- `ggml-webgpu-qwen4-t1-plan.patch` prepares direct dispatches for that request
+  in the provider. The backend context owns the plan and keeps its bound
+  pipeline, bind group, and parameter packets while the allocation, device,
+  buffer generation, and relevant encoder configuration match. Token, position,
+  and recurrent or KV data continue to arrive through the original inputs.
+  Indirect dispatches and unsupported commands keep the ordinary encoder.
+  The GPU profile retains its timestamped passes.
+- `ggml-webgpu-qwen4-shared-expert-hc.patch` merges the shared-expert tail and
+  HC update on marked splits when their shared result has no other consumer.
+  It preserves both HC outputs and the RMS reduction order. The original
+  dispatches remain available when binding, closure, or pipeline checks fail.
+- **Coupling.** At upstream `78ab1ed222`, scheduler allocation, the llama
+  graph's input update contract, the WebGPU arena, and the native observation
+  fixtures establish this boundary. Recheck the model's graph reuse and input
+  setters, device and buffer invalidation, and any new encoder operation that
+  issues work outside the recorded dispatch builder on upstream updates.
+- **Alternative.** The model option can use the ordinary graph encoder on the
+  same device. No additional Wasm profile or public application export is needed.
+- **Removal.** Remove the request and provider plan together once equivalent
+  prepared WebGPU execution is available upstream.
+
 ## WebGPU recurrent state updates
 
 - `ggml-webgpu-gdn-cache-inplace.patch` applies to llama.cpp b12973. For one

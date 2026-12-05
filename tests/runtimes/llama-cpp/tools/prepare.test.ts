@@ -95,6 +95,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     ['lightning_indexer_qsa_subgroup8.wgsl', 'ggml-webgpu-qsa-ranked-shaders.hpp'],
     ['qsa_ranked_dispatch.wgsl', 'ggml-webgpu-qsa-ranked-shaders.hpp'],
     ['qwen4_attention_gate.wgsl', 'ggml-webgpu-qwen4-attention-gate-shaders.hpp'],
+    ['qwen4_shared_expert_hc.wgsl', 'ggml-webgpu-qwen4-shared-expert-hc-shaders.hpp'],
   ] as const) {
     const prepared = receipt.outputs[`ggml/src/ggml-webgpu/wgsl-shaders/${name}`];
     assert.ok(prepared);
@@ -115,6 +116,9 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     ['ggml/include', 'ggml-webgpu-qwen4-attention-gate-hint.h'],
     ['ggml/src/ggml-webgpu', 'ggml-webgpu-qwen4-attention-gate.hpp'],
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'qwen4_attention_gate.wgsl'],
+    ['ggml/src/ggml-webgpu', 'ggml-webgpu-qwen4-t1-plan.hpp'],
+    ['ggml/src/ggml-webgpu', 'ggml-webgpu-qwen4-shared-expert-hc.hpp'],
+    ['ggml/src/ggml-webgpu/wgsl-shaders', 'qwen4_shared_expert_hc.wgsl'],
     ['ggml/include', 'ggml-webgpu-paired-q6-buft.h'],
     ['ggml/src/ggml-webgpu', 'ggml-webgpu-paired-q6-buffer.hpp'],
     ['ggml/src/ggml-webgpu', 'ggml-webgpu-paired-q6-storage.hpp'],
@@ -127,6 +131,10 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
   const pairedBuffer = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-paired-q6-buffer.patch');
   const pairedModel = receipt.patches.findIndex(entry => entry.file === 'qwen4exp-paired-q6-projections.patch');
   assert.ok(pairedBuffer >= 0 && pairedModel > pairedBuffer);
+  const t1Request = receipt.patches.findIndex(entry => entry.file === 'qwen4exp-webgpu-t1-request.patch');
+  const t1Plan = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-qwen4-t1-plan.patch');
+  const t1Hc = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-qwen4-shared-expert-hc.patch');
+  assert.ok(t1Request > pairedModel && t1Plan > t1Request && t1Hc > t1Plan);
   const accumulatorPath = `ggml/src/ggml-webgpu/wgsl-shaders/${accumulator}`;
   const indexedPatches = receipt.patches.filter(entry => entry.target === 'iq3s');
   assert.deepEqual(receipt.shaders['ggml-webgpu-aligned-word-load-shaders.hpp']?.[accumulator],

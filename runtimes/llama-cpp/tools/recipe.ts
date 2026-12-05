@@ -3047,6 +3047,31 @@ export const modelPatches = {
     reason: 'Select checked paired Q6_K WebGPU storage for the Qwen4 output and merged recurrent projections.',
     files: ['src/llama-model-loader.cpp', 'src/llama-model-loader.h', 'src/models/qwen4exp.cpp'],
   },
+  qwen4T1Request: {
+    file: 'qwen4exp-webgpu-t1-request.patch',
+    target: 'llama',
+    reason: 'Admit immutable single-token Qwen4 decode splits after scheduler input preparation.',
+    files: [
+      'ggml/include/ggml-backend-qwen4-t1.h',
+      'ggml/src/ggml-backend.cpp',
+      'ggml/src/ggml-impl.h',
+      'ggml/src/ggml.c',
+      'src/llama-context.cpp',
+      'src/llama-context.h',
+    ],
+  },
+  webgpuQwen4T1Plan: {
+    file: 'ggml-webgpu-qwen4-t1-plan.patch',
+    target: 'llama-webgpu',
+    reason: 'Prepare and execute a context-owned WebGPU command plan for single-token Qwen4 splits.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+  },
+  webgpuQwen4SharedExpertHc: {
+    file: 'ggml-webgpu-qwen4-shared-expert-hc.patch',
+    target: 'llama-webgpu',
+    reason: 'Avoid writing and rereading the private shared-expert sum before the Qwen4 HC update.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+  },
   webgpuProfileLogitsTiming: {
     file: 'llama-webgpu-profile-logits-timing.patch',
     target: 'llama',

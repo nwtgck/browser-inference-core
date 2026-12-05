@@ -1,0 +1,299 @@
+diff --git a/ggml/include/ggml-backend-qwen4-t1.h b/ggml/include/ggml-backend-qwen4-t1.h
+new file mode 100644
+--- /dev/null
++++ b/ggml/include/ggml-backend-qwen4-t1.h
+@@ -0,0 +1,16 @@
++#pragma once
++
++#include "ggml-backend.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++// Internal llama.cpp decode entry. Schedulers that cannot carry the request
++// execute the ordinary graph instead.
++GGML_API enum ggml_status ggml_backend_sched_graph_compute_qwen4_t1_async(
++        ggml_backend_sched_t sched, struct ggml_cgraph * graph);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include "ggml-backend.h"
+ #include "ggml-backend-impl.h"
++#include "ggml-backend-qwen4-t1.h"
+ #include "ggml-backend-host-snapshot.h"
+ #include "ggml-backend-tensor-get-batch.h"
+ #include "ggml-alloc.h"
+@@ -1228,6 +1229,9 @@
+     struct ggml_backend_sched_split * splits;
+     int n_splits;
+     int splits_capacity;
++    const struct ggml_cgraph * bicore_qwen4_t1_allocated_graph;
++    bool bicore_qwen4_t1_checked;
++    uint64_t bicore_qwen4_t1_generation;
+ 
+     // pipeline parallelism support
+     int n_copies;
+@@ -1498,9 +1502,16 @@
+     }
+ }
+ 
++static void ggml_backend_sched_reset_qwen4_t1(ggml_backend_sched_t sched) {
++    sched->bicore_qwen4_t1_checked = false;
++    sched->bicore_qwen4_t1_generation = 0;
++}
++
+ // assigns backends to ops and splits the graph into subgraphs that can be computed on the same backend
+ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
+     // reset splits
++    sched->bicore_qwen4_t1_allocated_graph = nullptr;
++    ggml_backend_sched_reset_qwen4_t1(sched);
+     sched->n_splits = 0;
+     sched->n_graph_inputs = 0;
+     sched->is_reset = false;
+@@ -2492,7 +2503,16 @@
+         }
+ 
+         if (!sched->callback_eval) {
+-            enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
++            struct ggml_cgraph * graph = &split->graph;
++            struct ggml_cgraph qwen4_graph;
++            if (sched->bicore_qwen4_t1_generation != 0 && split_id == sched->n_splits - 1) {
++                // Only the provider call sees the generation. The stored
++                // split and any ordinary views remain unmarked.
++                qwen4_graph = *graph;
++                qwen4_graph.bicore_qwen4_t1_generation = sched->bicore_qwen4_t1_generation;
++                graph = &qwen4_graph;
++            }
++            enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, graph);
+             if (ec != GGML_STATUS_SUCCESS) {
+                 return ec;
+             }
+@@ -2666,6 +2686,8 @@
+ 
+ void ggml_backend_sched_reset(ggml_backend_sched_t sched) {
+     GGML_ASSERT(sched);
++    sched->bicore_qwen4_t1_allocated_graph = nullptr;
++    ggml_backend_sched_reset_qwen4_t1(sched);
+     // reset state for the next run
+     if (!sched->is_reset) {
+         ggml_hash_set_reset(&sched->hash_set);
+@@ -2723,6 +2745,7 @@
+     }
+ 
+     sched->is_alloc = true;
++    sched->bicore_qwen4_t1_allocated_graph = graph;
+ 
+     return true;
+ }
+@@ -2733,7 +2756,29 @@
+     return err;
+ }
+ 
+-enum ggml_status ggml_backend_sched_graph_compute_async(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
++// The provider retains one plan. Only enroll a single WebGPU suffix, with
++// any preceding work confined to CPU backends using host buffers.
++static bool ggml_backend_sched_supports_qwen4_t1(ggml_backend_sched_t sched) {
++    if (sched->n_splits == 0) {
++        return false;
++    }
++    const int last = sched->n_splits - 1;
++    for (int i = 0; i < last; ++i) {
++        const int backend_id = sched->splits[i].backend_id;
++        const auto device = ggml_backend_get_device(sched->backends[backend_id]);
++        if (!device || ggml_backend_dev_type(device) != GGML_BACKEND_DEVICE_TYPE_CPU ||
++            !ggml_backend_buft_is_host(sched->bufts[backend_id])) {
++            return false;
++        }
++    }
++    const auto device = ggml_backend_get_device(sched->backends[sched->splits[last].backend_id]);
++    const auto registry = device ? ggml_backend_dev_backend_reg(device) : nullptr;
++    const char * name = registry && registry->iface.get_name ? ggml_backend_reg_name(registry) : nullptr;
++    return name && strcmp(name, "WebGPU") == 0;
++}
++
++static enum ggml_status ggml_backend_sched_graph_compute_async_impl(
++        ggml_backend_sched_t sched, struct ggml_cgraph * graph, bool qwen4_t1) {
+     GGML_ASSERT(sched);
+     if (!sched->is_reset && !sched->is_alloc) {
+         ggml_backend_sched_reset(sched);
+@@ -2745,7 +2790,28 @@
+         }
+     }
+ 
+-    return ggml_backend_sched_compute_splits(sched);
++    if (!qwen4_t1 || sched->n_copies != 1 || sched->callback_eval || sched->bicore_qwen4_t1_allocated_graph != graph) {
++        ggml_backend_sched_reset_qwen4_t1(sched);
++    } else if (!sched->bicore_qwen4_t1_checked) {
++        sched->bicore_qwen4_t1_checked = true;
++        if (ggml_backend_sched_supports_qwen4_t1(sched)) {
++            sched->bicore_qwen4_t1_generation = ggml_graph_next_uid();
++        }
++    }
++
++    const auto status = ggml_backend_sched_compute_splits(sched);
++    if (status != GGML_STATUS_SUCCESS) {
++        ggml_backend_sched_reset_qwen4_t1(sched);
++    }
++    return status;
++}
++
++enum ggml_status ggml_backend_sched_graph_compute_async(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
++    return ggml_backend_sched_graph_compute_async_impl(sched, graph, false);
++}
++
++enum ggml_status ggml_backend_sched_graph_compute_qwen4_t1_async(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
++    return ggml_backend_sched_graph_compute_async_impl(sched, graph, true);
+ }
+ 
+ void ggml_backend_sched_synchronize(ggml_backend_sched_t sched) {
+diff --git a/ggml/src/ggml-impl.h b/ggml/src/ggml-impl.h
+--- a/ggml/src/ggml-impl.h
++++ b/ggml/src/ggml-impl.h
+@@ -399,6 +399,9 @@
+     // an optional identifier that can be utilized to recognize same graphs if two non-zero values match
+     // a value of 0 means it is not set and should be ignored
+     uint64_t uid;
++
++    // Nonzero only on a whole WebGPU split executing a Qwen4 T1 request.
++    uint64_t bicore_qwen4_t1_generation;
+ };
+ 
+ // returns a slice of cgraph with nodes [i0, i1)
+diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
+--- a/ggml/src/ggml.c
++++ b/ggml/src/ggml.c
+@@ -7772,6 +7772,7 @@
+         /*.hash_table   =*/ { hash_size, hash_used, hash_keys_ptr },
+         /*.order        =*/ GGML_CGRAPH_EVAL_ORDER_LEFT_TO_RIGHT,
+         /*.uid          =*/ 0,
++        /*.bicore_qwen4_t1_generation =*/ 0,
+     };
+ 
+     ggml_hash_set_reset(&cgraph->visited_hash_set);
+@@ -7799,7 +7800,8 @@
+         /*.use_counts       =*/ cgraph0->use_counts,
+         /*.visited_hash_set =*/ cgraph0->visited_hash_set,
+         /*.order            =*/ cgraph0->order,
+-        /*.uid              =*/ 0
++        /*.uid              =*/ 0,
++        /*.bicore_qwen4_t1_generation =*/ 0,
+     };
+ 
+     return cgraph;
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -16,6 +16,7 @@
+ #include "ggml-webgpu-expert-storage.h"
+ #include "llama-sampler.h"
+ #include "llama.h"
++#include "ggml-backend-qwen4-t1.h"
+ 
+ #include <algorithm>
+ #include <cinttypes>
+@@ -168,6 +169,8 @@
+               llama_context_params params,
+         ggml_webgpu_context_storage_status * storage) :
+     model(model),
++    qwen4_t1_model_admitted(
++            (llama_model_bicore_arch_optimizations(&model) & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4) != 0),
+     cvec(std::make_unique<llama_adapter_cvec>()),
+     loras(std::make_unique<llama_adapter_loras>()),
+     // MTP uses the embd input for the hidden state
+@@ -1858,7 +1861,9 @@
+     return res;
+ }
+ 
+-llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
++llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype,
++                                                 llama_memory_context_i * mctx, ggml_status & ret,
++                                                 bool qwen4_t1_decode) {
+     if (const uint32_t limit = model.maximum_output_columns; limit > 0 && (ubatch.n_tokens > limit || n_outputs > limit)) {
+         LLAMA_LOG_ERROR("%s: ubatch has %u tokens and %u outputs, exceeds the output column limit (%u)\n",
+                 __func__, ubatch.n_tokens, n_outputs, limit);
+@@ -1921,7 +1926,15 @@
+         //LLAMA_LOG_INFO("graph set inputs time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
+     }
+ 
+-    const auto status = graph_compute(res->get_gf(), ubatch.n_tokens > 1);
++    const bool qwen4_t1 = qwen4_t1_decode && qwen4_t1_model_admitted && gtype == LLM_GRAPH_TYPE_DEFAULT &&
++            ubatch.n_tokens == 1 && ubatch.n_seqs == 1 && ubatch.n_seqs_unq == 1 && ubatch.n_seq_id[0] == 1 &&
++            ubatch.token && !ubatch.is_mixed() && !ubatch.embd && !ubatch.embd_row && !ubatch.embd_state &&
++            !ubatch.span && !ubatch.attn_scope && n_outputs == 1 && res->get_logits() &&
++            cparams.causal_attn && cparams.offload_kqv && !cparams.cb_eval && !cparams.training &&
++            !cparams.embeddings && !cparams.embeddings_nextn && !cparams.embeddings_nextn_dev &&
++            !cparams.embeddings_layer_inp_dev && !cparams.moe_random_routing &&
++            sampling.samplers.empty() && loras->empty();
++    const auto status = graph_compute(res->get_gf(), ubatch.n_tokens > 1, qwen4_t1);
+     if (status != GGML_STATUS_SUCCESS) {
+         LLAMA_LOG_ERROR("%s: failed to compute graph, compute status: %d\n", __func__, status);
+         ret = status;
+@@ -2448,7 +2461,10 @@
+ 
+         ggml_status status;
+ 
+-        const auto * res = process_ubatch(ubatch, ctx_type_to_graph_type(cparams.ctx_type), mctx.get(), status);
++        // Use the logical decode size so a one-token prefill tail stays generic.
++        const bool qwen4_t1_decode = n_tokens_all == 1 && n_outputs_all == 1 && !has_embd_row && !has_state_row;
++        const auto * res = process_ubatch(
++                ubatch, ctx_type_to_graph_type(cparams.ctx_type), mctx.get(), status, qwen4_t1_decode);
+ 
+         if (!res) {
+             // the last ubatch failed or was aborted -> remove all positions of that ubatch from the memory module
+@@ -3212,7 +3228,8 @@
+ 
+ ggml_status llama_context::graph_compute(
+             ggml_cgraph * gf,
+-                   bool   batched) {
++                   bool   batched,
++                   bool   qwen4_t1) {
+     int n_threads        = batched ? cparams.n_threads_batch : cparams.n_threads;
+     ggml_threadpool_t tp = batched ? threadpool_batch        : threadpool;
+ 
+@@ -3234,7 +3251,8 @@
+ 
+     copy_experts.reset();
+ 
+-    auto status = ggml_backend_sched_graph_compute_async(sched.get(), gf);
++    const auto status = qwen4_t1 ? ggml_backend_sched_graph_compute_qwen4_t1_async(sched.get(), gf) :
++                                   ggml_backend_sched_graph_compute_async(sched.get(), gf);
+     if (status != GGML_STATUS_SUCCESS) {
+         LLAMA_LOG_ERROR("%s: ggml_backend_sched_graph_compute_async failed with error %d\n", __func__, status);
+     }
+diff --git a/src/llama-context.h b/src/llama-context.h
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -163,7 +163,8 @@
+                 const llama_ubatch & ubatch,
+                     llm_graph_type   gtype,
+             llama_memory_context_i * mctx,
+-                       ggml_status & ret);
++                       ggml_status & ret,
++                                bool qwen4_t1_decode = false);
+ 
+     int encode(const llama_batch_ext & batch_inp);
+     int decode(const llama_batch_ext & batch_inp);
+@@ -285,7 +286,7 @@
+     llm_graph_result * get_gf_res_reserve() const;
+ 
+     // returns the result of ggml_backend_sched_graph_compute_async execution
+-    ggml_status graph_compute(ggml_cgraph * gf, bool batched);
++    ggml_status graph_compute(ggml_cgraph * gf, bool batched, bool qwen4_t1 = false);
+ 
+     // reserve a graph with a dummy ubatch of the specified size
+     ggml_cgraph * graph_reserve(
+@@ -343,6 +344,7 @@
+     //
+ 
+     const llama_model & model;
++    const bool qwen4_t1_model_admitted;
+ 
+     llama_cparams cparams;
+ 

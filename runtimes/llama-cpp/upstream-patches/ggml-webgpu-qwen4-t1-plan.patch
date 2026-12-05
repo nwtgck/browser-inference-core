@@ -1,0 +1,164 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -478,6 +478,11 @@
+ 
+ enum class webgpu_iq3s_prefill_graph_state { cold, issue_after_submit, fallback, ready };
+ 
++#if defined(GGML_WEBGPU_BATCH_PARAM_UPLOADS) && !defined(GGML_WEBGPU_GPU_PROFILE) && !defined(GGML_WEBGPU_DEBUG)
++#define GGML_WEBGPU_QWEN4_T1_PLAN
++#include "ggml-webgpu-qwen4-t1-plan.hpp"
++#endif
++
+ // All the base objects needed to run operations on a WebGPU device
+ struct webgpu_context_struct {
+     // Points to global instances owned by ggml_backend_webgpu_reg_context
+@@ -508,6 +513,9 @@
+     webgpu_param_arena       param_arena;
+     webgpu_bind_group_cache  bind_group_cache;
+     wgpu::Buffer             set_rows_dev_error_buf;
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++    std::optional<webgpu_qwen4_t1::plan> qwen4_t1;
++#endif
+     wgpu::Buffer             set_rows_host_error_buf;
+     wgpu::CommandEncoder     active_command_encoder;
+     wgpu::ComputePassEncoder active_compute_pass;
+@@ -911,6 +919,21 @@
+                                            dispatches[i].params.size() * sizeof(uint32_t));
+ #endif
+     }
++
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++    if (ctx->qwen4_t1 && ctx->qwen4_t1->is_recording()) {
++        // Indirect dispatch has dynamic argument storage. The compiled direct
++        // plan must leave that graph on the ordinary encoder.
++        if constexpr (std::is_same_v<Launch, webgpu_dispatch_direct>) {
++            for (size_t i = 0; i < dispatch_count; ++i) {
++                ctx->qwen4_t1->add(dispatches[i].pipeline.pipeline, states[i].group,
++                                  dispatches[i].workgroups.first, dispatches[i].workgroups.second);
++            }
++        } else {
++            ctx->qwen4_t1->reject();
++        }
++    }
++#endif
+ 
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+     for (size_t i = 0; i < dispatch_count; i++) {
+@@ -7740,6 +7763,50 @@
+         webgpu_iq3s_prefill::issue_after_submit(ctx);
+         webgpu_iq3s_prefill::issue_after_submit(ctx, GGML_TYPE_IQ3_XXS);
+     };
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++    const auto plan_epoch = [&] {
++        return webgpu_qwen4_t1::epoch{
++            cgraph->bicore_qwen4_t1_generation,
++            ctx->global_ctx->buffer_generation.load(std::memory_order_relaxed),
++            ctx->global_ctx->optional_device->generation,
++            ctx->shader_lib->scoped_resource_revision(),
++            ctx->param_arena.buffer.Get(),
++            ctx->graph_indexed_live_grid_args ? ctx->graph_indexed_live_grid_args->Get() : nullptr,
++            ctx->param_arena.slot_stride,
++            ctx->param_arena.slot_size,
++            ctx->global_ctx->command_submit_batch_size,
++            static_cast<uint8_t>(ctx->graph_iq3s_prefill),
++            static_cast<uint8_t>(ctx->graph_iq3xxs_prefill),
++            ctx->graph_may_issue_indexed_live_grid,
++        };
++    };
++    if (cgraph->bicore_qwen4_t1_generation != 0 && ctx->batch_compute_passes && ctx->global_ctx->optional_device &&
++        ctx->param_arena.next_slot == 0 && !ctx->recheck_conv_reader_counts) {
++        const auto current = plan_epoch();
++        if (!ctx->qwen4_t1 || !ctx->qwen4_t1->matches(current)) {
++            ctx->qwen4_t1.emplace(current);
++        }
++        if (ctx->qwen4_t1->is_ready()) {
++            const auto check_device = [&] { ctx->shader_lib->require_healthy_device(); };
++            ctx->qwen4_t1->execute(ctx->global_ctx->device, ctx->global_ctx->queue, ctx->param_arena.buffer,
++                                   check_device, submit_graph_batch);
++            if (ctx->qwen4_t1->updates_rows()) {
++                ggml_backend_webgpu_check_set_rows(ctx, num_inflight_batches);
++            }
++            ctx->bind_group_cache.end_graph();
++            WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
++            return GGML_STATUS_SUCCESS;
++        }
++    } else if (ctx->qwen4_t1) {
++        ctx->qwen4_t1.reset();
++    }
++    const auto record_batch = [&] {
++        if (ctx->qwen4_t1 && ctx->qwen4_t1->is_recording()) {
++            const auto & arena = ctx->param_arena;
++            ctx->qwen4_t1->close_batch(arena.upload_data.data(), arena.slot_stride * arena.next_slot, arena.next_slot);
++        }
++    };
++#endif
+     bool     contains_set_rows    = false;
+     int      num_encoded_ops      = 1;
+     int      node_idx             = 0;
+@@ -7774,6 +7841,9 @@
+             }
+             num_batched_kernels                = 0;
+             wgpu::CommandBuffer batch_commands = ctx->active_command_encoder.Finish();
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++            record_batch();
++#endif
+ #ifdef GGML_WEBGPU_BATCH_PARAM_UPLOADS
+             ctx->param_arena.flush(ctx->global_ctx->queue);
+ #endif
+@@ -7809,6 +7879,9 @@
+ 
+     if (num_batched_kernels > 0) {
+         wgpu::CommandBuffer batch_commands = ctx->active_command_encoder.Finish();
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++        record_batch();
++#endif
+ #ifdef GGML_WEBGPU_BATCH_PARAM_UPLOADS
+         ctx->param_arena.flush(ctx->global_ctx->queue);
+ #endif
+@@ -7825,6 +7898,11 @@
+         ggml_backend_webgpu_check_set_rows(ctx, num_inflight_batches);
+     }
+ 
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++    if (ctx->qwen4_t1 && ctx->qwen4_t1->is_recording()) {
++        ctx->qwen4_t1->finish(plan_epoch(), contains_set_rows);
++    }
++#endif
+     ctx->bind_group_cache.end_graph();
+     WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
+     return GGML_STATUS_SUCCESS;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2580,6 +2580,7 @@
+     wgpu::Device           device;
+     wgpu::Instance         instance;
+     std::shared_ptr<ggml_webgpu_optional::DeviceGeneration> optional_device;
++    uint64_t scoped_resources_revision = 0;
+     using optional_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline,
+         ggml_webgpu_mul_mat_vec_pipeline_key, ggml_webgpu_mul_mat_vec_pipeline_key_hash>;
+     std::unique_ptr<optional_cache_type> optional_matvec;
+@@ -2761,6 +2762,8 @@
+             GGML_ABORT("ggml_webgpu: device generation %llu is unavailable", (unsigned long long) (optional_device ? optional_device->generation : 0));
+         }
+     }
++
++    uint64_t scoped_resource_revision() const { return scoped_resources_revision; }
+ 
+     webgpu_pipeline get_count_equal_pipeline(bool src_overlap) {
+         const int key = src_overlap;
+@@ -7731,7 +7734,12 @@
+             wgpu::WaitStatus wait(wgpu::Future future, std::uint64_t timeout) { return instance.WaitAny(future, timeout); }
+             bool valid(const Pipeline & value) { return is_valid(value); }
+         } api{device, instance, factory, is_valid};
+-        return ggml_webgpu_optional::create_optional(api, optional_device->control, 5000000000ull);
++        // Scoped creation can suspend and change a selection from unsupported
++        // to a lower-tier pipeline. Only reuse a plan across a stable selection.
++        ++scoped_resources_revision;
++        auto attempt = ggml_webgpu_optional::create_optional(api, optional_device->control, 5000000000ull);
++        ++scoped_resources_revision;
++        return attempt;
+     }
+ 
+     ggml_webgpu_optional::Attempt<webgpu_pipeline> create_scoped_pipeline(

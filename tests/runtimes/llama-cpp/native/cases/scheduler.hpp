@@ -584,6 +584,134 @@ static void empty_q2_output() {
     }
 }
 
+static void qwen4_t1_request() {
+    Backend gpu(BackendKind::webgpu), cpu(BackendKind::host);
+    gpu.registry.iface.get_name = [](ggml_backend_reg_t) { return "WebGPU"; };
+    const auto memory = Memory(ggml_init({128 * 1024, nullptr, true}), ggml_free);
+    auto sched = scheduler(gpu, cpu);
+    BICORE_CHECK(memory && sched);
+
+    ggml_tensor * host_output = nullptr;
+    ggml_tensor * host_middle = nullptr;
+    ggml_tensor * gpu_first = nullptr;
+    auto allocate = [&](bool fragmented = false) {
+        auto * input = ggml_new_tensor_1d(memory.get(), GGML_TYPE_F32, 4);
+        host_output = ggml_dup(memory.get(), input);
+        gpu_first = ggml_add(memory.get(), host_output, host_output);
+        host_middle = fragmented ? ggml_dup(memory.get(), gpu_first) : nullptr;
+        auto * gpu_input = fragmented ? host_middle : gpu_first;
+        auto * result = ggml_add(memory.get(), gpu_input, gpu_input);
+        ggml_set_output(result);
+        auto * graph = ggml_new_graph_custom(memory.get(), 32, false);
+        ggml_build_forward_expand(graph, result);
+        ggml_backend_sched_set_tensor_backend(sched.get(), input, &cpu.backend);
+        ggml_backend_sched_set_tensor_backend(sched.get(), host_output, &cpu.backend);
+        ggml_backend_sched_set_tensor_backend(sched.get(), gpu_first, &gpu.backend);
+        if (fragmented) {
+            ggml_backend_sched_set_tensor_backend(sched.get(), host_middle, &cpu.backend);
+        }
+        ggml_backend_sched_set_tensor_backend(sched.get(), result, &gpu.backend);
+        BICORE_CHECK(ggml_backend_sched_alloc_graph(sched.get(), graph));
+        BICORE_CHECK(ggml_backend_sched_get_n_splits(sched.get()) == (fragmented ? 4 : 2));
+        return graph;
+    };
+    auto * graph = allocate();
+    std::vector<char> order;
+    std::vector<uint64_t> gpu_generations;
+    uint8_t payload = 0;
+    size_t verified_copies = 0;
+    cpu.host_compute = [&](ggml_cgraph * current) {
+        BICORE_CHECK(current->n_nodes == 1);
+        auto * output = current->nodes[0];
+        BICORE_CHECK(output == host_output || output == host_middle);
+        BICORE_CHECK(current->bicore_qwen4_t1_generation == 0);
+        order.push_back('c');
+        std::memset(output->data, payload, ggml_nbytes(output));
+        return GGML_STATUS_SUCCESS;
+    };
+    gpu.before_graph = [&](ggml_cgraph * current) {
+        order.push_back('g');
+        gpu_generations.push_back(current->bicore_qwen4_t1_generation);
+        if (current->nodes[0] == gpu_first || host_middle) {
+            const auto * source = current->nodes[0]->src[0];
+            const auto buffer = ggml_webgpu_tensor_buf(source);
+            const auto offset = ggml_webgpu_tensor_offset(source);
+            gpu.context->global_ctx->queue.Get()->pending.push_back([&, buffer, offset, expected = payload] {
+                BICORE_CHECK(buffer.Get()->bytes.at(offset) == expected);
+                ++verified_copies;
+            });
+        }
+        if (current->bicore_qwen4_t1_generation != 0) {
+            BICORE_CHECK(current->n_nodes == 2);
+            const auto view = ggml_graph_view(current, 0, 1);
+            BICORE_CHECK(view.bicore_qwen4_t1_generation == 0);
+        }
+    };
+    auto execute = [&](bool requested, bool evaluation = false, ggml_status expected = GGML_STATUS_SUCCESS) {
+        order.clear();
+        gpu_generations.clear();
+        ++payload;
+        const auto previous_copies = verified_copies;
+        const auto status = requested ? ggml_backend_sched_graph_compute_qwen4_t1_async(sched.get(), graph)
+                                      : ggml_backend_sched_graph_compute_async(sched.get(), graph);
+        BICORE_CHECK(status == expected);
+        ggml_backend_sched_synchronize(sched.get());
+        BICORE_CHECK(verified_copies == previous_copies + (host_middle ? 2 : 1));
+        if (host_middle) {
+            BICORE_CHECK((order == std::vector<char>{'c', 'g', 'c', 'g'}));
+            BICORE_CHECK((gpu_generations == std::vector<uint64_t>{0, 0}));
+        } else if (evaluation) {
+            BICORE_CHECK((order == std::vector<char>{'c', 'g', 'g'}));
+            BICORE_CHECK((gpu_generations == std::vector<uint64_t>{0, 0}));
+        } else {
+            BICORE_CHECK((order == std::vector<char>{'c', 'g'}));
+            BICORE_CHECK(gpu_generations.size() == 1);
+        }
+        BICORE_CHECK(graph->bicore_qwen4_t1_generation == 0);
+        return gpu_generations.front();
+    };
+
+    const auto initial = execute(true);
+    BICORE_CHECK(initial != 0 && execute(true) == initial);
+    BICORE_CHECK(execute(false) == 0);
+    const auto after_generic = execute(true);
+    BICORE_CHECK(after_generic != 0 && after_generic != initial);
+    ggml_backend_sched_set_eval_callback(
+        sched.get(), [](ggml_tensor *, bool, void *) { return true; }, nullptr);
+    execute(true, true);
+    ggml_backend_sched_set_eval_callback(sched.get(), nullptr, nullptr);
+    const auto after_eval = execute(true);
+    BICORE_CHECK(after_eval != 0 && after_eval != after_generic);
+
+    // The failing backend still sees the whole tagged split once. Its status
+    // returns to the caller and the next successful request gets a new tag.
+    const auto compute = gpu.backend.iface.graph_compute;
+    gpu.backend.iface.graph_compute = [](ggml_backend_t backend, ggml_cgraph * current) {
+        Backend::owner(backend).before_graph(current);
+        return GGML_STATUS_ABORTED;
+    };
+    BICORE_CHECK(execute(true, false, GGML_STATUS_ABORTED) == after_eval);
+    gpu.backend.iface.graph_compute = compute;
+    const auto after_failure = execute(true);
+    BICORE_CHECK(after_failure != 0 && after_failure != after_eval);
+
+    ggml_backend_sched_reset(sched.get());
+    graph = allocate();
+    const auto after_reset = execute(true);
+    BICORE_CHECK(after_reset != 0 && after_reset != after_failure);
+
+    gpu.registry.iface.get_name = [](ggml_backend_reg_t) { return "foreign-gpu"; };
+    ggml_backend_sched_reset(sched.get());
+    graph = allocate();
+    BICORE_CHECK(execute(true) == 0);
+
+    gpu.registry.iface.get_name = [](ggml_backend_reg_t) { return "WebGPU"; };
+    ggml_backend_sched_reset(sched.get());
+    graph = allocate(true);
+    execute(true);
+    execute(true);
+}
+
 static void all() {
     empty_cpu_view_after_wait();
     first_required_input_anchor(false, true, false);
@@ -600,6 +728,7 @@ static void all() {
     event_prefix();
     prefetch_order();
     empty_q2_output();
+    qwen4_t1_request();
     BICORE_CHECK(futures.empty());
 }
 } // namespace transfer_cases
