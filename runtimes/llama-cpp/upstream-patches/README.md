@@ -60,6 +60,11 @@ comparisons, when retained by tests, own their reference inputs separately.
   buffer generation, and relevant encoder configuration match. Token, position,
   and recurrent or KV data continue to arrive through the original inputs.
   Indirect dispatches and unsupported commands keep the ordinary encoder.
+  Normal Wasm64 JSPI builds use the pinned Emdawn handle accessor to register
+  the plan's pipelines and bind groups in JavaScript and encode one batch per
+  call. The plan releases those references on invalidation. Registration can
+  fall back to native replay before any dispatch. An encode failure aborts
+  the graph because earlier batches may already have modified model state.
   The GPU profile retains its timestamped passes.
 - `ggml-webgpu-qwen4-shared-expert-hc.patch` merges the shared-expert tail and
   HC update on marked splits when their shared result has no other consumer.

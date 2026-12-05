@@ -9,6 +9,10 @@ if(NOT EXISTS "${LCB_WEBGPU_HEADERS}/ggml-webgpu-aligned-word-load-shaders.hpp")
     message(FATAL_ERROR "Missing prepared canonical word-loader shader header")
 endif()
 target_compile_definitions(ggml-webgpu PRIVATE GGML_WEBGPU_BATCH_PARAM_UPLOADS)
+if(EMSCRIPTEN AND LCB_MEMORY64 AND LCB_JSPI AND NOT LCB_NATIVE_CHECK AND NOT GGML_WEBGPU_GPU_PROFILE)
+    set(LCB_QWEN4_T1_BULK_LIBRARY "${CMAKE_CURRENT_SOURCE_DIR}/host/emscripten/qwen4-t1-bulk.js")
+    target_compile_definitions(ggml-webgpu PRIVATE GGML_WEBGPU_QWEN4_T1_BULK)
+endif()
 target_include_directories(ggml-webgpu PRIVATE "${LCB_WEBGPU_HEADERS}")
 # The context consumes the checkpoint batch interface owned by ggml's prepared
 # source tree. Private include paths do not propagate from ggml-base to llama.
