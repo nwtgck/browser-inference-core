@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "be968699c761bfaf44d29c964d74b98ca064392296e7c14edf043cb107ae8a14",
+  "schemaSha256": "65e9b84e3d3116a12914abd8f7589c9aa5a148c7ef88dd383bb41a86ea2012a6",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -26979,6 +26979,97 @@
       "bridge": true
     },
     {
+      "name": "llama_decode_bicore_qwen4_pair",
+      "export": "_llama_decode_bicore_qwen4_pair",
+      "returnType": "int32_t",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "ctx",
+          "cType": "struct llama_context *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "batch",
+          "cType": "const struct llama_batch *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "sampler",
+          "cType": "const struct llama_sampler *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "ticket",
+          "cType": "uint64_t *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "llama_decode_bicore_with_sampler",
+      "export": "_llama_decode_bicore_with_sampler",
+      "returnType": "int32_t",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "ctx",
+          "cType": "struct llama_context *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "batch",
+          "cType": "const struct llama_batch *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "sampler",
+          "cType": "const struct llama_sampler *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
       "name": "llama_detach_threadpool",
       "export": "_llama_detach_threadpool",
       "returnType": "void",
@@ -27111,6 +27202,59 @@
         }
       ],
       "bridge": true
+    },
+    {
+      "name": "llama_finish_bicore_qwen4_pair",
+      "export": "_llama_finish_bicore_qwen4_pair",
+      "returnType": "int32_t",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "ctx",
+          "cType": "struct llama_context *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "ticket",
+          "cType": "uint64_t",
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 64,
+            "signed": false
+          }
+        },
+        {
+          "name": "sampled",
+          "cType": "llama_token",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          }
+        },
+        {
+          "name": "continue_generation",
+          "cType": "bool",
+          "kind": "boolean",
+          "abiType": {
+            "kind": "integer",
+            "bits": 8,
+            "signed": false
+          }
+        }
+      ],
+      "bridge": false
     },
     {
       "name": "llama_flash_attn_type_name",
@@ -39600,6 +39744,19 @@
           "size": 1
         },
         {
+          "name": "bicore_qwen4_pair",
+          "cType": "bool",
+          "kind": "boolean",
+          "abiType": {
+            "kind": "integer",
+            "bits": 8,
+            "signed": false
+          },
+          "id": 36,
+          "offset": 123,
+          "size": 1
+        },
+        {
           "name": "samplers",
           "cType": "struct llama_sampler_seq_config *",
           "kind": "pointer",
@@ -39607,7 +39764,7 @@
             "kind": "pointer",
             "bits": 32
           },
-          "id": 36,
+          "id": 37,
           "offset": 124,
           "size": 4
         },
@@ -39621,7 +39778,7 @@
             "signed": false,
             "pointerSized": true
           },
-          "id": 37,
+          "id": 38,
           "offset": 128,
           "size": 4
         },
@@ -39633,7 +39790,7 @@
             "kind": "pointer",
             "bits": 32
           },
-          "id": 38,
+          "id": 39,
           "offset": 132,
           "size": 4
         }
@@ -46502,8 +46659,11 @@
     "_llama_batch_ext_set_pos",
     "_llama_chat_apply_template",
     "_llama_chat_builtin_templates",
+    "_llama_decode_bicore_qwen4_pair",
+    "_llama_decode_bicore_with_sampler",
     "_llama_detach_threadpool",
     "_llama_detokenize",
+    "_llama_finish_bicore_qwen4_pair",
     "_llama_flash_attn_type_name",
     "_llama_free",
     "_llama_ftype_name",
@@ -47536,8 +47696,11 @@
     "llama_batch_ext_set_pos",
     "llama_chat_apply_template",
     "llama_chat_builtin_templates",
+    "llama_decode_bicore_qwen4_pair",
+    "llama_decode_bicore_with_sampler",
     "llama_detach_threadpool",
     "llama_detokenize",
+    "llama_finish_bicore_qwen4_pair",
     "llama_flash_attn_type_name",
     "llama_free",
     "llama_ftype_name",
@@ -73874,6 +74037,107 @@
           ]
         }
       },
+      "llama_decode_bicore_qwen4_pair": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "int",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "llama_context",
+                "kind": "record"
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "name": "llama_batch",
+                  "kind": "record"
+                }
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "name": "llama_sampler",
+                  "kind": "record"
+                }
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "unsigned long long",
+                "kind": "builtin"
+              }
+            }
+          ]
+        }
+      },
+      "llama_decode_bicore_with_sampler": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "int",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "llama_context",
+                "kind": "record"
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "name": "llama_batch",
+                  "kind": "record"
+                }
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "name": "llama_sampler",
+                  "kind": "record"
+                }
+              }
+            }
+          ]
+        }
+      },
       "llama_detach_threadpool": {
         "declaration": {
           "kind": "function",
@@ -74011,6 +74275,39 @@
                   "kind": "record"
                 }
               }
+            }
+          ]
+        }
+      },
+      "llama_finish_bicore_qwen4_pair": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "int",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "llama_context",
+                "kind": "record"
+              }
+            },
+            {
+              "name": "unsigned long long",
+              "kind": "builtin"
+            },
+            {
+              "name": "int",
+              "kind": "builtin"
+            },
+            {
+              "name": "bool",
+              "kind": "builtin"
             }
           ]
         }
@@ -87194,6 +87491,10 @@
             "name": "bool",
             "kind": "builtin"
           },
+          "bicore_qwen4_pair": {
+            "name": "bool",
+            "kind": "builtin"
+          },
           "samplers": {
             "kind": "pointer",
             "target": {
@@ -93211,12 +93512,12 @@
     }
   },
   "targets": {
-    "92ac4549cc057ad31045f9cb9c9b257743cb813d56f5a0d2e9570122932611e8": {
+    "07fbc84d7cee12f62cfea44892c580d20fce76baa576996e94d7ad2ff7c5dfb7": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 4,
-      "schemaSha256": "92ac4549cc057ad31045f9cb9c9b257743cb813d56f5a0d2e9570122932611e8",
+      "schemaSha256": "07fbc84d7cee12f62cfea44892c580d20fce76baa576996e94d7ad2ff7c5dfb7",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -120192,6 +120493,97 @@
           "bridge": true
         },
         {
+          "name": "llama_decode_bicore_qwen4_pair",
+          "export": "_llama_decode_bicore_qwen4_pair",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "ctx",
+              "cType": "struct llama_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "batch",
+              "cType": "const struct llama_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "sampler",
+              "cType": "const struct llama_sampler *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "ticket",
+              "cType": "uint64_t *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "llama_decode_bicore_with_sampler",
+          "export": "_llama_decode_bicore_with_sampler",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "ctx",
+              "cType": "struct llama_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "batch",
+              "cType": "const struct llama_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "sampler",
+              "cType": "const struct llama_sampler *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
           "name": "llama_detach_threadpool",
           "export": "_llama_detach_threadpool",
           "returnType": "void",
@@ -120324,6 +120716,59 @@
             }
           ],
           "bridge": true
+        },
+        {
+          "name": "llama_finish_bicore_qwen4_pair",
+          "export": "_llama_finish_bicore_qwen4_pair",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "ctx",
+              "cType": "struct llama_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "ticket",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
+              }
+            },
+            {
+              "name": "sampled",
+              "cType": "llama_token",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "continue_generation",
+              "cType": "bool",
+              "kind": "boolean",
+              "abiType": {
+                "kind": "integer",
+                "bits": 8,
+                "signed": false
+              }
+            }
+          ],
+          "bridge": false
         },
         {
           "name": "llama_flash_attn_type_name",
@@ -132813,6 +133258,19 @@
               "size": 1
             },
             {
+              "name": "bicore_qwen4_pair",
+              "cType": "bool",
+              "kind": "boolean",
+              "abiType": {
+                "kind": "integer",
+                "bits": 8,
+                "signed": false
+              },
+              "id": 36,
+              "offset": 123,
+              "size": 1
+            },
+            {
               "name": "samplers",
               "cType": "struct llama_sampler_seq_config *",
               "kind": "pointer",
@@ -132820,7 +133278,7 @@
                 "kind": "pointer",
                 "bits": 32
               },
-              "id": 36,
+              "id": 37,
               "offset": 124,
               "size": 4
             },
@@ -132834,7 +133292,7 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 37,
+              "id": 38,
               "offset": 128,
               "size": 4
             },
@@ -132846,7 +133304,7 @@
                 "kind": "pointer",
                 "bits": 32
               },
-              "id": 38,
+              "id": 39,
               "offset": 132,
               "size": 4
             }
@@ -139715,8 +140173,11 @@
         "_llama_batch_ext_set_pos",
         "_llama_chat_apply_template",
         "_llama_chat_builtin_templates",
+        "_llama_decode_bicore_qwen4_pair",
+        "_llama_decode_bicore_with_sampler",
         "_llama_detach_threadpool",
         "_llama_detokenize",
+        "_llama_finish_bicore_qwen4_pair",
         "_llama_flash_attn_type_name",
         "_llama_free",
         "_llama_ftype_name",
@@ -140749,8 +141210,11 @@
         "llama_batch_ext_set_pos",
         "llama_chat_apply_template",
         "llama_chat_builtin_templates",
+        "llama_decode_bicore_qwen4_pair",
+        "llama_decode_bicore_with_sampler",
         "llama_detach_threadpool",
         "llama_detokenize",
+        "llama_finish_bicore_qwen4_pair",
         "llama_flash_attn_type_name",
         "llama_free",
         "llama_ftype_name",
@@ -167087,6 +167551,107 @@
               ]
             }
           },
+          "llama_decode_bicore_qwen4_pair": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_batch",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_sampler",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "unsigned long long",
+                    "kind": "builtin"
+                  }
+                }
+              ]
+            }
+          },
+          "llama_decode_bicore_with_sampler": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_batch",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_sampler",
+                      "kind": "record"
+                    }
+                  }
+                }
+              ]
+            }
+          },
           "llama_detach_threadpool": {
             "declaration": {
               "kind": "function",
@@ -167224,6 +167789,39 @@
                       "kind": "record"
                     }
                   }
+                }
+              ]
+            }
+          },
+          "llama_finish_bicore_qwen4_pair": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "bool",
+                  "kind": "builtin"
                 }
               ]
             }
@@ -180407,6 +181005,10 @@
                 "name": "bool",
                 "kind": "builtin"
               },
+              "bicore_qwen4_pair": {
+                "name": "bool",
+                "kind": "builtin"
+              },
               "samplers": {
                 "kind": "pointer",
                 "target": {
@@ -186424,12 +187026,12 @@
         }
       }
     },
-    "57cc644b6fcde2fb4981c1cffb2d4d579603d0c7ce99022448780dd55623ac9f": {
+    "1168f366a4610a3b8b93b75002066eb17e92d641c2746c21186a7fb58bb22753": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "57cc644b6fcde2fb4981c1cffb2d4d579603d0c7ce99022448780dd55623ac9f",
+      "schemaSha256": "1168f366a4610a3b8b93b75002066eb17e92d641c2746c21186a7fb58bb22753",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -213405,6 +214007,97 @@
           "bridge": true
         },
         {
+          "name": "llama_decode_bicore_qwen4_pair",
+          "export": "_llama_decode_bicore_qwen4_pair",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "ctx",
+              "cType": "struct llama_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "batch",
+              "cType": "const struct llama_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "sampler",
+              "cType": "const struct llama_sampler *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "ticket",
+              "cType": "uint64_t *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "llama_decode_bicore_with_sampler",
+          "export": "_llama_decode_bicore_with_sampler",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "ctx",
+              "cType": "struct llama_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "batch",
+              "cType": "const struct llama_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "sampler",
+              "cType": "const struct llama_sampler *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
           "name": "llama_detach_threadpool",
           "export": "_llama_detach_threadpool",
           "returnType": "void",
@@ -213537,6 +214230,59 @@
             }
           ],
           "bridge": true
+        },
+        {
+          "name": "llama_finish_bicore_qwen4_pair",
+          "export": "_llama_finish_bicore_qwen4_pair",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "ctx",
+              "cType": "struct llama_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "ticket",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
+              }
+            },
+            {
+              "name": "sampled",
+              "cType": "llama_token",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "continue_generation",
+              "cType": "bool",
+              "kind": "boolean",
+              "abiType": {
+                "kind": "integer",
+                "bits": 8,
+                "signed": false
+              }
+            }
+          ],
+          "bridge": false
         },
         {
           "name": "llama_flash_attn_type_name",
@@ -226026,6 +226772,19 @@
               "size": 1
             },
             {
+              "name": "bicore_qwen4_pair",
+              "cType": "bool",
+              "kind": "boolean",
+              "abiType": {
+                "kind": "integer",
+                "bits": 8,
+                "signed": false
+              },
+              "id": 36,
+              "offset": 151,
+              "size": 1
+            },
+            {
               "name": "samplers",
               "cType": "struct llama_sampler_seq_config *",
               "kind": "pointer",
@@ -226033,7 +226792,7 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 36,
+              "id": 37,
               "offset": 152,
               "size": 8
             },
@@ -226047,7 +226806,7 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 37,
+              "id": 38,
               "offset": 160,
               "size": 8
             },
@@ -226059,7 +226818,7 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 38,
+              "id": 39,
               "offset": 168,
               "size": 8
             }
@@ -232928,8 +233687,11 @@
         "_llama_batch_ext_set_pos",
         "_llama_chat_apply_template",
         "_llama_chat_builtin_templates",
+        "_llama_decode_bicore_qwen4_pair",
+        "_llama_decode_bicore_with_sampler",
         "_llama_detach_threadpool",
         "_llama_detokenize",
+        "_llama_finish_bicore_qwen4_pair",
         "_llama_flash_attn_type_name",
         "_llama_free",
         "_llama_ftype_name",
@@ -233962,8 +234724,11 @@
         "llama_batch_ext_set_pos",
         "llama_chat_apply_template",
         "llama_chat_builtin_templates",
+        "llama_decode_bicore_qwen4_pair",
+        "llama_decode_bicore_with_sampler",
         "llama_detach_threadpool",
         "llama_detokenize",
+        "llama_finish_bicore_qwen4_pair",
         "llama_flash_attn_type_name",
         "llama_free",
         "llama_ftype_name",
@@ -260300,6 +261065,107 @@
               ]
             }
           },
+          "llama_decode_bicore_qwen4_pair": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_batch",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_sampler",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "unsigned long long",
+                    "kind": "builtin"
+                  }
+                }
+              ]
+            }
+          },
+          "llama_decode_bicore_with_sampler": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_batch",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_sampler",
+                      "kind": "record"
+                    }
+                  }
+                }
+              ]
+            }
+          },
           "llama_detach_threadpool": {
             "declaration": {
               "kind": "function",
@@ -260437,6 +261303,39 @@
                       "kind": "record"
                     }
                   }
+                }
+              ]
+            }
+          },
+          "llama_finish_bicore_qwen4_pair": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "bool",
+                  "kind": "builtin"
                 }
               ]
             }
@@ -273620,6 +274519,10 @@
                 "name": "bool",
                 "kind": "builtin"
               },
+              "bicore_qwen4_pair": {
+                "name": "bool",
+                "kind": "builtin"
+              },
               "samplers": {
                 "kind": "pointer",
                 "target": {
@@ -279637,12 +280540,12 @@
         }
       }
     },
-    "cfde7c4152277142a76983cc30da8c1c6536a0afd011decf41104cd74a1d2a2e": {
+    "d9340fbe59a5d6157d2e41bbfce0fb72465fce539bf1df67ee9a5454e163a08a": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "cfde7c4152277142a76983cc30da8c1c6536a0afd011decf41104cd74a1d2a2e",
+      "schemaSha256": "d9340fbe59a5d6157d2e41bbfce0fb72465fce539bf1df67ee9a5454e163a08a",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -306618,6 +307521,97 @@
           "bridge": true
         },
         {
+          "name": "llama_decode_bicore_qwen4_pair",
+          "export": "_llama_decode_bicore_qwen4_pair",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "ctx",
+              "cType": "struct llama_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "batch",
+              "cType": "const struct llama_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "sampler",
+              "cType": "const struct llama_sampler *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "ticket",
+              "cType": "uint64_t *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "llama_decode_bicore_with_sampler",
+          "export": "_llama_decode_bicore_with_sampler",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "ctx",
+              "cType": "struct llama_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "batch",
+              "cType": "const struct llama_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "sampler",
+              "cType": "const struct llama_sampler *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
           "name": "llama_detach_threadpool",
           "export": "_llama_detach_threadpool",
           "returnType": "void",
@@ -306750,6 +307744,59 @@
             }
           ],
           "bridge": true
+        },
+        {
+          "name": "llama_finish_bicore_qwen4_pair",
+          "export": "_llama_finish_bicore_qwen4_pair",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "ctx",
+              "cType": "struct llama_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "ticket",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
+              }
+            },
+            {
+              "name": "sampled",
+              "cType": "llama_token",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "continue_generation",
+              "cType": "bool",
+              "kind": "boolean",
+              "abiType": {
+                "kind": "integer",
+                "bits": 8,
+                "signed": false
+              }
+            }
+          ],
+          "bridge": false
         },
         {
           "name": "llama_flash_attn_type_name",
@@ -319239,6 +320286,19 @@
               "size": 1
             },
             {
+              "name": "bicore_qwen4_pair",
+              "cType": "bool",
+              "kind": "boolean",
+              "abiType": {
+                "kind": "integer",
+                "bits": 8,
+                "signed": false
+              },
+              "id": 36,
+              "offset": 151,
+              "size": 1
+            },
+            {
               "name": "samplers",
               "cType": "struct llama_sampler_seq_config *",
               "kind": "pointer",
@@ -319246,7 +320306,7 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 36,
+              "id": 37,
               "offset": 152,
               "size": 8
             },
@@ -319260,7 +320320,7 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 37,
+              "id": 38,
               "offset": 160,
               "size": 8
             },
@@ -319272,7 +320332,7 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 38,
+              "id": 39,
               "offset": 168,
               "size": 8
             }
@@ -326144,8 +327204,11 @@
         "_llama_batch_ext_set_pos",
         "_llama_chat_apply_template",
         "_llama_chat_builtin_templates",
+        "_llama_decode_bicore_qwen4_pair",
+        "_llama_decode_bicore_with_sampler",
         "_llama_detach_threadpool",
         "_llama_detokenize",
+        "_llama_finish_bicore_qwen4_pair",
         "_llama_flash_attn_type_name",
         "_llama_free",
         "_llama_ftype_name",
@@ -327179,8 +328242,11 @@
         "llama_batch_ext_set_pos",
         "llama_chat_apply_template",
         "llama_chat_builtin_templates",
+        "llama_decode_bicore_qwen4_pair",
+        "llama_decode_bicore_with_sampler",
         "llama_detach_threadpool",
         "llama_detokenize",
+        "llama_finish_bicore_qwen4_pair",
         "llama_flash_attn_type_name",
         "llama_free",
         "llama_ftype_name",
@@ -354049,6 +355115,107 @@
               ]
             }
           },
+          "llama_decode_bicore_qwen4_pair": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_batch",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_sampler",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "unsigned long long",
+                    "kind": "builtin"
+                  }
+                }
+              ]
+            }
+          },
+          "llama_decode_bicore_with_sampler": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_batch",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "llama_sampler",
+                      "kind": "record"
+                    }
+                  }
+                }
+              ]
+            }
+          },
           "llama_detach_threadpool": {
             "declaration": {
               "kind": "function",
@@ -354186,6 +355353,39 @@
                       "kind": "record"
                     }
                   }
+                }
+              ]
+            }
+          },
+          "llama_finish_bicore_qwen4_pair": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "bool",
+                  "kind": "builtin"
                 }
               ]
             }
@@ -367366,6 +368566,10 @@
                 "kind": "builtin"
               },
               "qsa_compact_pool": {
+                "name": "bool",
+                "kind": "builtin"
+              },
+              "bicore_qwen4_pair": {
                 "name": "bool",
                 "kind": "builtin"
               },

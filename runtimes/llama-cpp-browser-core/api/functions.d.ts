@@ -1001,9 +1001,12 @@ export interface LowLevelFunctions {
   llama_chat_builtin_templates(output: PointerArgument<CPointer<CQualified<CChar, "const">>>, len: CNumber<bigint>): Promise<CNumber<number>>;
   llama_context_default_params(out: NonNullPointerArgument<CLlamaContextParams>): Promise<void>;
   llama_decode(ctx: PointerArgument<CLlamaContext>, batch: NonNullPointerArgument<CQualified<CLlamaBatch, "const">>): Promise<CNumber<number>>;
+  llama_decode_bicore_qwen4_pair(ctx: PointerArgument<CLlamaContext>, batch: PointerArgument<CQualified<CLlamaBatch, "const">>, sampler: PointerArgument<CQualified<CLlamaSampler, "const">>, ticket: PointerArgument<CULongLong>): Promise<CNumber<number>>;
+  llama_decode_bicore_with_sampler(ctx: PointerArgument<CLlamaContext>, batch: PointerArgument<CQualified<CLlamaBatch, "const">>, sampler: PointerArgument<CQualified<CLlamaSampler, "const">>): Promise<CNumber<number>>;
   llama_detach_threadpool(ctx: PointerArgument<CLlamaContext>): Promise<void>;
   llama_detokenize(vocab: PointerArgument<CQualified<CLlamaVocab, "const">>, tokens: PointerArgument<CQualified<CInt, "const">>, n_tokens: CNumber<number>, text: PointerArgument<CChar>, text_len_max: CNumber<number>, remove_special: CNumber<0 | 1>, unparse_special: CNumber<0 | 1>): Promise<CNumber<number>>;
   llama_encode(ctx: PointerArgument<CLlamaContext>, batch: NonNullPointerArgument<CQualified<CLlamaBatch, "const">>): Promise<CNumber<number>>;
+  llama_finish_bicore_qwen4_pair(ctx: PointerArgument<CLlamaContext>, ticket: CNumber<bigint>, sampled: CNumber<number>, continue_generation: CNumber<0 | 1>): Promise<CNumber<number>>;
   llama_flash_attn_type_name(flash_attn_type: CEnumValue<CLlamaFlashAttnType>): Promise<NullablePtr<CQualified<CChar, "const">>>;
   llama_free(ctx: PointerArgument<CLlamaContext>): Promise<void>;
   llama_ftype_name(ftype: CEnumValue<CLlamaFtype>): Promise<NullablePtr<CQualified<CChar, "const">>>;
@@ -1608,6 +1611,7 @@ interface NativeRecords {
       "swa_full": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
       "kv_unified": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
       "qsa_compact_pool": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
+      "bicore_qwen4_pair": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
       "samplers": { read: NullablePtr<CLlamaSamplerSeqConfig>; write: PointerArgument<CLlamaSamplerSeqConfig>; address: Ptr<CPointer<CLlamaSamplerSeqConfig>>; readonlyAddress: Ptr<CQualified<CPointer<CLlamaSamplerSeqConfig>, "const">> };
       "n_samplers": { read: CNumber<bigint>; write: CNumber<bigint>; address: Ptr<CULong>; readonlyAddress: Ptr<CQualified<CULong, "const">> };
       "ctx_other": { read: NullablePtr<CLlamaContext>; write: PointerArgument<CLlamaContext>; address: Ptr<CPointer<CLlamaContext>>; readonlyAddress: Ptr<CQualified<CPointer<CLlamaContext>, "const">> };

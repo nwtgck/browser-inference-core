@@ -947,6 +947,9 @@ interface WasmModule {
   _llama_state_load_file(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<number>;
   _llama_state_seq_save_file(_0: bigint, _1: bigint, _2: number, _3: bigint, _4: bigint): Promise<bigint>;
   _llama_state_seq_load_file(_0: bigint, _1: bigint, _2: number, _3: bigint, _4: bigint, _5: bigint): Promise<bigint>;
+  _llama_decode_bicore_with_sampler(_0: bigint, _1: bigint, _2: bigint): Promise<number>;
+  _llama_decode_bicore_qwen4_pair(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<number>;
+  _llama_finish_bicore_qwen4_pair(_0: bigint, _1: bigint, _2: number, _3: number): Promise<number>;
   _llama_perf_context_print(_0: bigint): Promise<void>;
   _llama_opt_param_filter_all(_0: bigint, _1: bigint): Promise<number>;
   _llama_opt_epoch(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint): Promise<void>;

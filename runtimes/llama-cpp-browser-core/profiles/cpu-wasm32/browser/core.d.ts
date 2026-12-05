@@ -906,6 +906,9 @@ interface WasmModule {
   _llama_state_load_file(_0: number, _1: number, _2: number, _3: number, _4: number): number;
   _llama_state_seq_save_file(_0: number, _1: number, _2: number, _3: number, _4: number): number;
   _llama_state_seq_load_file(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number): number;
+  _llama_decode_bicore_with_sampler(_0: number, _1: number, _2: number): number;
+  _llama_decode_bicore_qwen4_pair(_0: number, _1: number, _2: number, _3: number): number;
+  _llama_finish_bicore_qwen4_pair(_0: number, _1: bigint, _2: number, _3: number): number;
   _llama_perf_context_print(_0: number): void;
   _llama_opt_param_filter_all(_0: number, _1: number): number;
   _llama_opt_epoch(_0: number, _1: number, _2: number, _3: number, _4: bigint, _5: number, _6: number): void;

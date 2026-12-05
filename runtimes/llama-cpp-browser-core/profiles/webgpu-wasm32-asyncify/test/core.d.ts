@@ -879,6 +879,7 @@ interface WasmModule {
   _ggml_backend_tensor_set_async(_0: number, _1: number, _2: number, _3: number, _4: number): void;
   _ggml_backend_sched_reserve_size(_0: number, _1: number, _2: number): void;
   _ggml_backend_sched_split_graph(_0: number, _1: number): void;
+  _ggml_backend_is_cpu(_0: number): number;
   _ggml_backend_event_new(_0: number): number;
   _ggml_backend_event_synchronize(_0: number): void;
   _ggml_backend_sched_graph_compute_async(_0: number, _1: number): number;
@@ -913,6 +914,9 @@ interface WasmModule {
   _llama_state_load_file(_0: number, _1: number, _2: number, _3: number, _4: number): number;
   _llama_state_seq_save_file(_0: number, _1: number, _2: number, _3: number, _4: number): number;
   _llama_state_seq_load_file(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number): number;
+  _llama_decode_bicore_with_sampler(_0: number, _1: number, _2: number): number;
+  _llama_decode_bicore_qwen4_pair(_0: number, _1: number, _2: number, _3: number): number;
+  _llama_finish_bicore_qwen4_pair(_0: number, _1: bigint, _2: number, _3: number): number;
   _llama_perf_context_print(_0: number): void;
   _llama_opt_param_filter_all(_0: number, _1: number): number;
   _llama_opt_epoch(_0: number, _1: number, _2: number, _3: number, _4: bigint, _5: number, _6: number): void;
@@ -1107,7 +1111,6 @@ interface WasmModule {
   _ggml_cpu_has_sme(): number;
   _ggml_cpu_has_sme2(): number;
   _ggml_backend_cpu_init(): number;
-  _ggml_backend_is_cpu(_0: number): number;
   _ggml_guid_matches(_0: number, _1: number): number;
   _ggml_backend_cpu_set_n_threads(_0: number, _1: number): void;
   _ggml_backend_cpu_set_threadpool(_0: number, _1: number): void;

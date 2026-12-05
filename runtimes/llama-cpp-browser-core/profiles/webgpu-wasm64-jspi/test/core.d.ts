@@ -911,6 +911,7 @@ interface WasmModule {
   _ggml_backend_tensor_set_async(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<void>;
   _ggml_backend_sched_reserve_size(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_backend_sched_split_graph(_0: bigint, _1: bigint): Promise<void>;
+  _ggml_backend_is_cpu(_0: bigint): Promise<number>;
   _ggml_backend_event_new(_0: bigint): Promise<bigint>;
   _ggml_backend_event_synchronize(_0: bigint): Promise<void>;
   _ggml_backend_sched_graph_compute_async(_0: bigint, _1: bigint): Promise<number>;
@@ -944,6 +945,9 @@ interface WasmModule {
   _llama_state_load_file(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<number>;
   _llama_state_seq_save_file(_0: bigint, _1: bigint, _2: number, _3: bigint, _4: bigint): Promise<bigint>;
   _llama_state_seq_load_file(_0: bigint, _1: bigint, _2: number, _3: bigint, _4: bigint, _5: bigint): Promise<bigint>;
+  _llama_decode_bicore_with_sampler(_0: bigint, _1: bigint, _2: bigint): Promise<number>;
+  _llama_decode_bicore_qwen4_pair(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<number>;
+  _llama_finish_bicore_qwen4_pair(_0: bigint, _1: bigint, _2: number, _3: number): Promise<number>;
   _llama_perf_context_print(_0: bigint): Promise<void>;
   _llama_opt_param_filter_all(_0: bigint, _1: bigint): Promise<number>;
   _llama_opt_epoch(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint): Promise<void>;
@@ -1107,7 +1111,6 @@ interface WasmModule {
   _ggml_cpu_has_sme(): Promise<number>;
   _ggml_cpu_has_sme2(): Promise<number>;
   _ggml_backend_cpu_init(): Promise<bigint>;
-  _ggml_backend_is_cpu(_0: bigint): Promise<number>;
   _ggml_guid_matches(_0: bigint, _1: bigint): Promise<number>;
   _ggml_backend_cpu_set_n_threads(_0: bigint, _1: number): Promise<void>;
   _ggml_backend_cpu_set_threadpool(_0: bigint, _1: bigint): Promise<void>;
