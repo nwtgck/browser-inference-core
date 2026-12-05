@@ -839,13 +839,13 @@ interface WasmModule {
   _ggml_backend_buft_get_max_size(_0: bigint): Promise<bigint>;
   _ggml_top_k_mask(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint): Promise<bigint>;
   _ggml_mul_mat_set_hint(_0: bigint, _1: number): Promise<void>;
-  _ggml_get_type_traits(_0: number): Promise<bigint>;
   _ggml_neg(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_dsv4_hc_pre(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
   _ggml_diag(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_gated_linear_attn(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: number): Promise<bigint>;
   _ggml_rwkv_wkv6(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint): Promise<bigint>;
   _ggml_rwkv_wkv7(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint, _7: bigint): Promise<bigint>;
+  _ggml_get_type_traits(_0: number): Promise<bigint>;
   _ggml_backend_buffer_is_host(_0: bigint): number;
   _ggml_fp32_to_fp16(_0: number): Promise<number>;
   _ggml_gated_delta_net_ext(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint, _7: bigint, _8: bigint, _9: bigint, _10: bigint, _11: number): Promise<bigint>;
@@ -948,6 +948,7 @@ interface WasmModule {
   _llama_decode_bicore_with_sampler(_0: bigint, _1: bigint, _2: bigint): Promise<number>;
   _llama_decode_bicore_qwen4_pair(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<number>;
   _llama_finish_bicore_qwen4_pair(_0: bigint, _1: bigint, _2: number, _3: number): Promise<number>;
+  _llama_finish_bicore_qwen4_pair_and_continue(_0: bigint, _1: bigint, _2: number, _3: bigint, _4: bigint): Promise<number>;
   _llama_perf_context_print(_0: bigint): Promise<void>;
   _llama_opt_param_filter_all(_0: bigint, _1: bigint): Promise<number>;
   _llama_opt_epoch(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint): Promise<void>;

@@ -1007,6 +1007,7 @@ export interface LowLevelFunctions {
   llama_detokenize(vocab: PointerArgument<CQualified<CLlamaVocab, "const">>, tokens: PointerArgument<CQualified<CInt, "const">>, n_tokens: CNumber<number>, text: PointerArgument<CChar>, text_len_max: CNumber<number>, remove_special: CNumber<0 | 1>, unparse_special: CNumber<0 | 1>): Promise<CNumber<number>>;
   llama_encode(ctx: PointerArgument<CLlamaContext>, batch: NonNullPointerArgument<CQualified<CLlamaBatch, "const">>): Promise<CNumber<number>>;
   llama_finish_bicore_qwen4_pair(ctx: PointerArgument<CLlamaContext>, ticket: CNumber<bigint>, sampled: CNumber<number>, continue_generation: CNumber<0 | 1>): Promise<CNumber<number>>;
+  llama_finish_bicore_qwen4_pair_and_continue(ctx: PointerArgument<CLlamaContext>, ticket: CNumber<bigint>, sampled: CNumber<number>, sampler: PointerArgument<CQualified<CLlamaSampler, "const">>, next_ticket: PointerArgument<CULongLong>): Promise<CNumber<number>>;
   llama_flash_attn_type_name(flash_attn_type: CEnumValue<CLlamaFlashAttnType>): Promise<NullablePtr<CQualified<CChar, "const">>>;
   llama_free(ctx: PointerArgument<CLlamaContext>): Promise<void>;
   llama_ftype_name(ftype: CEnumValue<CLlamaFtype>): Promise<NullablePtr<CQualified<CChar, "const">>>;

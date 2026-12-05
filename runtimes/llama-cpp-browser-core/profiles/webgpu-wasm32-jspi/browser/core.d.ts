@@ -916,6 +916,7 @@ interface WasmModule {
   _llama_perf_context_print(_0: number): Promise<void>;
   _llama_opt_param_filter_all(_0: number, _1: number): Promise<number>;
   _llama_opt_epoch(_0: number, _1: number, _2: number, _3: number, _4: bigint, _5: number, _6: number): Promise<void>;
+  _llama_finish_bicore_qwen4_pair_and_continue(_0: number, _1: bigint, _2: number, _3: number, _4: number): Promise<number>;
   _ggml_type_size(_0: number): Promise<number>;
   _ggml_backend_view_init(_0: number): Promise<number>;
   _ggml_tallocr_alloc(_0: number, _1: number): Promise<number>;

@@ -761,6 +761,7 @@
   "_llama_detach_threadpool",
   "_llama_detokenize",
   "_llama_finish_bicore_qwen4_pair",
+  "_llama_finish_bicore_qwen4_pair_and_continue",
   "_llama_flash_attn_type_name",
   "_llama_free",
   "_llama_ftype_name",

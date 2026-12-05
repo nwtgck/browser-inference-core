@@ -717,6 +717,7 @@ export function createLowLevelFunctions({ invoker }) {
     "llama_detokenize": (arg0, arg1, arg2, arg3, arg4, arg5, arg6) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["llama_detokenize"]>} */ (invoker.number({ name: "llama_detokenize", args: [arg0, arg1, arg2, arg3, arg4, arg5, arg6] })),
     "llama_encode": (arg0, arg1) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["llama_encode"]>} */ (invoker.number({ name: "llama_encode", args: [arg0, arg1] })),
     "llama_finish_bicore_qwen4_pair": (arg0, arg1, arg2, arg3) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["llama_finish_bicore_qwen4_pair"]>} */ (invoker.number({ name: "llama_finish_bicore_qwen4_pair", args: [arg0, arg1, arg2, arg3] })),
+    "llama_finish_bicore_qwen4_pair_and_continue": (arg0, arg1, arg2, arg3, arg4) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["llama_finish_bicore_qwen4_pair_and_continue"]>} */ (invoker.number({ name: "llama_finish_bicore_qwen4_pair_and_continue", args: [arg0, arg1, arg2, arg3, arg4] })),
     "llama_flash_attn_type_name": (arg0) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["llama_flash_attn_type_name"]>} */ (invoker.bigint({ name: "llama_flash_attn_type_name", args: [arg0] })),
     "llama_free": (arg0) => invoker.void({ name: "llama_free", args: [arg0] }),
     "llama_ftype_name": (arg0) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["llama_ftype_name"]>} */ (invoker.bigint({ name: "llama_ftype_name", args: [arg0] })),

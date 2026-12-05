@@ -916,6 +916,7 @@ interface WasmModule {
   _llama_perf_context_print(_0: number): void;
   _llama_opt_param_filter_all(_0: number, _1: number): number;
   _llama_opt_epoch(_0: number, _1: number, _2: number, _3: number, _4: bigint, _5: number, _6: number): void;
+  _llama_finish_bicore_qwen4_pair_and_continue(_0: number, _1: bigint, _2: number, _3: number, _4: number): number;
   _ggml_backend_sched_set_tensor_backend(_0: number, _1: number, _2: number): void;
   _ggml_type_size(_0: number): number;
   _ggml_backend_view_init(_0: number): number;
