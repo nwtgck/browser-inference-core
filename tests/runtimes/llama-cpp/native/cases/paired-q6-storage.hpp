@@ -13,7 +13,8 @@ static void all(const std::filesystem::path & shaders) {
     caps.subgroup_size = caps.min_subgroup_size = caps.max_subgroup_size = 32;
     caps.limits.maxBufferSize = caps.limits.maxStorageBufferBindingSize = 512 * 1024 * 1024;
     global.vendor = "apple";
-    auto * original = ggml_backend_webgpu_device_get_buffer_type(&gpu.device);
+    gpu.device.iface.get_buffer_type = ggml_backend_webgpu_device_get_buffer_type;
+    auto * original = ggml_backend_dev_buffer_type(&gpu.device);
     Memory memory(ggml_init({64 * 1024, nullptr, true}), ggml_free);
     auto * metadata = ggml_new_tensor_2d(memory.get(), GGML_TYPE_Q6_K, width, vocabulary);
     const auto select = reinterpret_cast<ggml_webgpu_paired_q6_buft_v1_t>(
@@ -101,10 +102,14 @@ static void all(const std::filesystem::path & shaders) {
     BICORE_CHECK(global.get_tensor_staging_buf.GetSize() <= paired_q6_storage::staging_bytes);
 
     // The recorder uses the complete projection shapes without allocating their weights.
+    const auto upload_alignment = reinterpret_cast<ggml_webgpu_private_upload_alignment_v1_t>(
+        ggml_backend_webgpu_reg_get_proc_address(&gpu.registry, GGML_WEBGPU_PRIVATE_UPLOAD_ALIGNMENT_V1));
+    BICORE_CHECK(upload_alignment && upload_alignment(view) == 0);
     for (auto * matrix : {metadata, recurrent}) {
         auto * stock_meta = ggml_dup_tensor(memory.get(), matrix);
         matrix->buffer = storage.get();
         stock_meta->buffer = plain.get();
+        BICORE_CHECK(upload_alignment(matrix) == 2 * paired_q6_storage::pair_bytes && upload_alignment(stock_meta) == 0);
         for (const int64_t columns : {1, 4, 17, 128}) {
             auto * input = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, width, columns);
             auto * result = ggml_mul_mat(memory.get(), matrix, input);

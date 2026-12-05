@@ -1,0 +1,133 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -30,2 +30,3 @@
+ #include "ggml-webgpu-paired-q6-buft.h"
++#include "ggml-webgpu-qwen4-hc-buft.h"
+ #include "ggml-webgpu-shader-lib.hpp"
+@@ -2249,2 +2250,10 @@
+ 
++static const char * ggml_backend_webgpu_qwen4_hc_name(ggml_backend_buffer_type_t) {
++    return "WebGPU BF16 HC interleaved";
++}
++
++static bool ggml_backend_webgpu_is_qwen4_hc_buffer(const ggml_backend_buffer * buffer) {
++    return buffer && buffer->buft && buffer->buft->iface.get_name == ggml_backend_webgpu_qwen4_hc_name;
++}
++
+ static ggml_webgpu_shader_lib_context ggml_webgpu_mat_context(webgpu_context & ctx,
+@@ -2256,2 +2265,4 @@
+     shader_lib_ctx.paired_q6_storage        = ggml_backend_webgpu_is_paired_q6_buffer(
++        src0->view_src ? src0->view_src->buffer : src0->buffer);
++    shader_lib_ctx.qwen4_hc_interleaved     = ggml_backend_webgpu_is_qwen4_hc_buffer(
+         src0->view_src ? src0->view_src->buffer : src0->buffer);
+@@ -7980,3 +7991,3 @@
+     auto * buffer = tensor->view_src ? tensor->view_src->buffer : tensor->buffer;
+-    if (ggml_backend_webgpu_is_paired_q6_buffer(buffer)) {
++    if (ggml_backend_webgpu_is_paired_q6_buffer(buffer) || ggml_backend_webgpu_is_qwen4_hc_buffer(buffer)) {
+         ggml_backend_tensor_set(tensor, data, offset, size);
+@@ -8627,2 +8638,3 @@
+ #include "ggml-webgpu-paired-q6-buffer.hpp"
++#include "ggml-webgpu-qwen4-hc-buffer.hpp"
+ 
+@@ -8632,2 +8644,5 @@
+     auto * source_buffer = src->view_src ? src->view_src->buffer : src->buffer;
++    if (ggml_backend_webgpu_is_qwen4_hc_buffer(source_buffer) || ggml_backend_webgpu_is_qwen4_hc_buffer(buffer)) {
++        return ggml_backend_webgpu_qwen4_hc_copy_tensor(buffer, src, dst);
++    }
+     if (ggml_backend_webgpu_is_paired_q6_buffer(source_buffer) ||
+@@ -8792,2 +8807,4 @@
+         interface = ggml_backend_webgpu_paired_q6_buffer_interface;
++    } else if (buft->iface.get_name == ggml_backend_webgpu_qwen4_hc_name) {
++        interface = ggml_backend_webgpu_qwen4_hc_buffer_interface;
+     }
+@@ -9368,5 +9385,53 @@
+ 
++static ggml_backend_buffer_type_t ggml_backend_webgpu_qwen4_hc_buft(
++        ggml_backend_buffer_type_t original, const ggml_tensor * weight) {
++    if (!original || original->iface.get_name != ggml_backend_webgpu_buffer_type_get_name ||
++        !ggml_webgpu_qwen4_hc_weight(weight)) {
++        return nullptr;
++    }
++    const auto * device = static_cast<const ggml_backend_webgpu_device_context *>(original->device->context);
++    const auto & global = device->webgpu_global_ctx;
++    if (!global || !global->capabilities.supports_subgroups || global->capabilities.supports_subgroup_matrix) {
++        return nullptr;
++    }
++    const auto & limits = global->capabilities.limits;
++    if (limits.minStorageBufferOffsetAlignment < 16 ||
++        ggml_nbytes(weight) > limits.maxStorageBufferBindingSize ||
++        ggml_nbytes(weight) > ggml_backend_buft_get_max_size(original)) {
++        return nullptr;
++    }
++    // Buffer types have process lifetime and the WebGPU registry has one device.
++    static auto type = [original] {
++        auto interleaved = *original;
++        interleaved.iface.get_name = ggml_backend_webgpu_qwen4_hc_name;
++        return interleaved;
++    }();
++    return type.device == original->device ? &type : nullptr;
++}
++
++static size_t ggml_backend_webgpu_private_upload_alignment(const ggml_tensor * weight) {
++    if (!weight || !weight->buffer || weight->view_src || !weight->buffer->buft) {
++        return 0;
++    }
++    auto * buffer = weight->buffer;
++    auto * dev = buffer->buft->device;
++    if (!dev) {
++        return 0;
++    }
++    auto * original = ggml_backend_dev_buffer_type(dev);
++    if (ggml_backend_webgpu_is_qwen4_hc_buffer(buffer) &&
++        ggml_backend_webgpu_qwen4_hc_buft(original, weight) == buffer->buft) {
++        return webgpu_qwen4_hc_storage::band_bytes;
++    }
++    if (ggml_backend_webgpu_is_paired_q6_buffer(buffer) &&
++        ggml_backend_webgpu_paired_q6_buft(original, weight) == buffer->buft) {
++        return 4 * ggml_type_size(weight->type);
++    }
++    return 0;
++}
++
+ static bool ggml_backend_webgpu_device_supports_buft(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft) {
+     return buft->iface.get_name == ggml_backend_webgpu_buffer_type_get_name ||
+-           (buft->iface.get_name == ggml_backend_webgpu_paired_q6_name && buft->device == dev);
++           (buft->device == dev && (buft->iface.get_name == ggml_backend_webgpu_paired_q6_name ||
++                                   buft->iface.get_name == ggml_backend_webgpu_qwen4_hc_name));
+ }
+@@ -9642,2 +9707,23 @@
+ static bool ggml_backend_webgpu_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
++    for (size_t i = 0; i < GGML_MAX_SRC; ++i) {
++        const auto * src = op->src[i];
++        const auto * buffer = src ? (src->view_src ? src->view_src->buffer : src->buffer) : nullptr;
++        if (!ggml_backend_webgpu_is_qwen4_hc_buffer(buffer)) {
++            continue;
++        }
++        switch (op->op) {
++            case GGML_OP_VIEW:
++            case GGML_OP_RESHAPE:
++            case GGML_OP_PERMUTE:
++            case GGML_OP_TRANSPOSE:
++                return true;
++            case GGML_OP_MUL_MAT:
++                if (i != 0 || buffer->buft->device != dev || !ggml_webgpu_qwen4_hc_weight(src)) {
++                    return false;
++                }
++                break;
++            default:
++                return false;
++        }
++    }
+     if (const auto * weights = op->src[0]; weights &&
+@@ -10265,2 +10351,10 @@
+     }
++    if (name && strcmp(name, GGML_WEBGPU_QWEN4_HC_BUFT_V1) == 0) {
++        ggml_webgpu_qwen4_hc_buft_v1_t select = ggml_backend_webgpu_qwen4_hc_buft;
++        return reinterpret_cast<void *>(select);
++    }
++    if (name && strcmp(name, GGML_WEBGPU_PRIVATE_UPLOAD_ALIGNMENT_V1) == 0) {
++        ggml_webgpu_private_upload_alignment_v1_t alignment = ggml_backend_webgpu_private_upload_alignment;
++        return reinterpret_cast<void *>(alignment);
++    }
+     if (name && strcmp(name, GGML_WEBGPU_PAIRED_Q6_BUFT_V1) == 0) {

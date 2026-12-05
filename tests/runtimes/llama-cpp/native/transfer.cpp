@@ -5,6 +5,7 @@
 #include "support/provider-context.hpp"
 #include "support/transfer-backend.hpp"
 #include "cases/paired-q6-storage.hpp"
+#include "cases/qwen4-hc-storage.hpp"
 #include "cases/scheduler.hpp"
 #include "cases/split-batch-readback.hpp"
 #include "cases/fusion.hpp"
@@ -48,6 +49,7 @@
 
 int main(int argc, char ** argv) {
     paired_q6_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
+    qwen4_hc_storage_cases::all();
     transfer_cases::all();
     split_batch_cases::all();
     fusion_cases::all();

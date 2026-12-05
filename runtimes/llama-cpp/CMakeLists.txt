@@ -125,7 +125,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-shared-expert-hc.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/qwen4_shared_expert_hc.wgsl"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-paired-q6-buffer.hpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-paired-q6-storage.hpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-paired-q6-storage.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-hc-buffer.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-hc-storage.hpp")
 
 # Flags affecting the ABI must also apply to the outer bridge target.
 if(EMSCRIPTEN)

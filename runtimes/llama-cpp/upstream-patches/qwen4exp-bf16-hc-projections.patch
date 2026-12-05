@@ -1,0 +1,52 @@
+diff --git a/src/llama-model-loader.h b/src/llama-model-loader.h
+--- a/src/llama-model-loader.h
++++ b/src/llama-model-loader.h
+@@ -77,2 +77,3 @@
+     static const int TENSOR_PAIRED_Q6       = 1 << 7;
++    static const int TENSOR_QWEN4_HC       = 1 << 8;
+ 
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -196,4 +196,5 @@
+ 
+-    const int paired_q6 = (params.bicore_arch_optimizations & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4)
+-        ? llama_model_loader::TENSOR_PAIRED_Q6 : 0;
++    const bool optimized_qwen4 = params.bicore_arch_optimizations & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4;
++    const int paired_q6 = optimized_qwen4 ? llama_model_loader::TENSOR_PAIRED_Q6 : 0;
++    const int interleaved_hc = optimized_qwen4 ? llama_model_loader::TENSOR_QWEN4_HC : 0;
+     output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), { n_embd, n_vocab }, TENSOR_NOT_REQUIRED | paired_q6);
+@@ -274,3 +275,5 @@
+             const int merged_flags = flags | TENSOR_NOT_REQUIRED | TENSOR_SKIP_IF_VIRTUAL |
+-                (t_merged == LLM_TENSOR_ATTN_QKV_GATE ? paired_q6 : 0);
++                (t_merged == LLM_TENSOR_ATTN_QKV_GATE ? paired_q6 : 0) |
++                (t_merged == LLM_TENSOR_HC_ATTN_DOWN_INJECT || t_merged == LLM_TENSOR_HC_FFN_DOWN_INJECT ?
++                    interleaved_hc : 0);
+             merged = create_tensor(tn(t_merged, "weight", il), { n_in, n_a + n_b }, merged_flags);
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -2,2 +2,3 @@
+ #include "ggml-webgpu-paired-q6-buft.h"
++#include "ggml-webgpu-qwen4-hc-buft.h"
+ 
+@@ -1492,2 +1493,19 @@
+ 
++        if ((flags & TENSOR_QWEN4_HC) && !files.empty() && !placement_overridden && !load_mtp &&
++                get_arch() == LLM_ARCH_QWEN4EXP && is_matmul_weight && op == GGML_OP_MUL_MAT &&
++                !(flags & (TENSOR_DUPLICATED | TENSOR_ALLOW_RESHAPE | TENSOR_READ_LAZY)) && !scale_meta &&
++                (tn.tensor == LLM_TENSOR_HC_ATTN_DOWN_INJECT || tn.tensor == LLM_TENSOR_HC_FFN_DOWN_INJECT)) {
++            auto * dev = ggml_backend_buft_get_device(buft);
++            auto * registry = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
++            if (registry) {
++                const auto select = reinterpret_cast<ggml_webgpu_qwen4_hc_buft_v1_t>(
++                    ggml_backend_reg_get_proc_address(registry, GGML_WEBGPU_QWEN4_HC_BUFT_V1));
++                if (select) {
++                    if (auto * interleaved = select(buft, t_meta)) {
++                        buft = interleaved;
++                    }
++                }
++            }
++        }
++
+         // avoid using a host buffer when using mmap

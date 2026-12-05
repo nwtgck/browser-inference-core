@@ -3016,6 +3016,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-qwen4-hc-storage.patch',
+    target: 'llama-webgpu',
+    reason: 'Read four-row-interleaved BF16 HC weights throughout dense WebGPU dispatch.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
@@ -3051,6 +3062,24 @@ export const modelPatches = {
     file: 'llama-model-loader-webgpu-paired-q6-upload.patch',
     target: 'llama',
     reason: 'Keep paired Q6_K placements inside the loader upload and staging budgets.',
+    files: ['src/llama-model-loader.cpp'],
+  },
+  webgpuQwen4HcBuffer: {
+    file: 'ggml-webgpu-qwen4-hc-buffer.patch',
+    target: 'llama-webgpu',
+    reason: 'Own the BF16 HC physical buffer, logical transfers, and private upload alignment.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
+  qwen4Bf16HcProjections: {
+    file: 'qwen4exp-bf16-hc-projections.patch',
+    target: 'llama',
+    reason: 'Select the BF16 HC buffer for the opt-in merged down and inject projections.',
+    files: ['src/llama-model-loader.cpp', 'src/llama-model-loader.h', 'src/models/qwen4exp.cpp'],
+  },
+  webgpuPrivateUploads: {
+    file: 'llama-model-loader-webgpu-private-upload.patch',
+    target: 'llama',
+    reason: 'Apply the same bounded loader queue to WebGPU private weight layouts.',
     files: ['src/llama-model-loader.cpp'],
   },
   qwen4T1Request: {

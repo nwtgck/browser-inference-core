@@ -87,6 +87,31 @@ comparisons, when retained by tests, own their reference inputs separately.
 - **Removal.** Remove the request and provider plan together once equivalent
   prepared WebGPU execution is available upstream.
 
+## Qwen4 BF16 hyper-connection weights
+
+When Qwen4 optimization is enabled, `qwen4exp-bf16-hc-projections.patch`
+can select a private layout for the loaded BF16 8192-by-260 merged HC
+down/inject matrices. The provider checks WebGPU placement, storage limits
+and subgroup capability at load time. Devices that can select the
+subgroup-matrix reader, CPU placements and explicit overrides use the
+ordinary layout.
+
+`ggml-webgpu-qwen4-hc-buffer.patch` interleaves equal 32-bit BF16 pairs from
+four rows. The allocation and original BF16 values keep their size.
+Each packing band uses 64 KiB of temporary storage. Partial transfers and
+copies across buffer types use logical GGML bytes.
+`llama-model-loader-webgpu-private-upload.patch` retrieves the transfer
+alignment from the provider and shares the loader's staging, queue and
+cancellation rules between the HC layout and paired Q6_K.
+
+`ggml-webgpu-qwen4-hc-storage.patch` records the layout in dense pipeline
+keys. Paired single-token shaders read the four rows together. Scalar,
+packed, and unfused readers also understand the layout and keep their
+arithmetic order. Recheck the model's weight consumers, transfer entry
+points and placement constraints on upstream updates. Remove the
+overlays and owned headers once equivalent layout and transfer support
+is available upstream.
+
 ## WebGPU recurrent state updates
 
 - `ggml-webgpu-gdn-cache-inplace.patch` applies to llama.cpp b12973. For one
@@ -185,8 +210,8 @@ multipliers adjacent. The buffer exposes standard Q6_K bytes to callers and
 translates uploads, readback, and copies in bounded bands. Its physical
 layout is part of the dense WebGPU pipeline keys. Supported dense paths
 share this allocation across token generation and multiple output rows.
-The loader recognizes this private type through the provider's placement
-selector. File reads and mapped sources upload complete block pairs in chunks
+The loader recognizes this private type through the provider's upload
+alignment hook. File reads and mapped sources upload complete block pairs in chunks
 and reserve space in the existing loader queue budget before submitting.
 
 The upstream provider assumes one physical layout per quantized tensor

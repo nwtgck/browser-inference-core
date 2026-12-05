@@ -1,0 +1,81 @@
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -1916,7 +1916,11 @@
+ 
+-static ggml_backend_dev_t llama_webgpu_paired_q6_upload_device(const ggml_tensor * tensor) {
+-    if (!tensor->buffer || tensor->view_src || tensor->type != GGML_TYPE_Q6_K) {
+-        return nullptr;
+-    }
+-
++struct llama_webgpu_private_upload {
++    ggml_backend_dev_t device = nullptr;
++    size_t alignment = 0;
++};
++
++static llama_webgpu_private_upload llama_webgpu_get_private_upload(const ggml_tensor * tensor) {
++    if (!tensor->buffer || tensor->view_src) {
++        return {};
++    }
+     const auto buft = ggml_backend_buffer_get_type(tensor->buffer);
+@@ -1924,13 +1928,10 @@
+     const auto registry = device ? ggml_backend_dev_backend_reg(device) : nullptr;
+-    if (!registry || strcmp(ggml_backend_reg_name(registry), "WebGPU") != 0) {
+-        return nullptr;
+-    }
+-
+-    const auto original = ggml_backend_dev_buffer_type(device);
+-    if (buft == original) {
+-        return nullptr;
+-    }
+-    const auto select = reinterpret_cast<ggml_webgpu_paired_q6_buft_v1_t>(
+-            ggml_backend_reg_get_proc_address(registry, GGML_WEBGPU_PAIRED_Q6_BUFT_V1));
+-    return select && select(original, tensor) == buft ? device : nullptr;
++    if (!registry || strcmp(ggml_backend_reg_name(registry), "WebGPU") != 0 ||
++        buft == ggml_backend_dev_buffer_type(device)) {
++        return {};
++    }
++    const auto alignment = reinterpret_cast<ggml_webgpu_private_upload_alignment_v1_t>(
++            ggml_backend_reg_get_proc_address(registry, GGML_WEBGPU_PRIVATE_UPLOAD_ALIGNMENT_V1));
++    const size_t granularity = alignment ? alignment(tensor) : 0;
++    return granularity ? llama_webgpu_private_upload{ device, granularity } : llama_webgpu_private_upload{};
+ }
+@@ -2087,3 +2088,3 @@
+         size_t n_size = ggml_nbytes(cur);
+-        const auto paired_q6_device = llama_webgpu_paired_q6_upload_device(cur);
++        const auto private_upload = llama_webgpu_get_private_upload(cur);
+ 
+@@ -2124,10 +2125,10 @@
+                 mmap_used.second = std::max(mmap_used.second, weight->offs + n_size);
+-            } else if (paired_q6_device) {
+-                // The mapping supplies the payload directly. Charge the same
+-                // bounded uploads as file reads and keep both blocks in each pair.
+-                const size_t alignment = 4 * ggml_type_size(cur->type);
+-                const size_t chunk_size = webgpu_uploads.chunk_size_for(paired_q6_device, n_size, alignment);
++            } else if (private_upload.device) {
++                // The mapping supplies the payload directly. Use the same queue
++                // budget as file reads and retain the layout's full transfer units.
++                const size_t chunk_size = webgpu_uploads.chunk_size_for(private_upload.device, n_size,
++                                                                      private_upload.alignment);
+                 for (size_t offset = 0; offset < n_size; ) {
+                     const size_t size = std::min(chunk_size, n_size - offset);
+-                    webgpu_uploads.reserve(paired_q6_device, size);
++                    webgpu_uploads.reserve(private_upload.device, size);
+                     ggml_backend_tensor_set(cur, data + offset, offset, size);
+@@ -2151,3 +2152,3 @@
+                 // If upload_backend is valid load the tensor in chunks to pinned memory and upload the buffers asynchronously to the GPU.
+-                if (upload_backend && !paired_q6_device) {
++                if (upload_backend && !private_upload.device) {
+                     size_t offset = weight->offs;
+@@ -2207,3 +2208,3 @@
+                     auto * reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
+-                    const bool chunked = paired_q6_device ||
++                    const bool chunked = private_upload.device ||
+                                          (reg && strcmp(ggml_backend_reg_name(reg), "WebGPU") == 0 &&
+@@ -2211,4 +2212,4 @@
+                     if (chunked) {
+-                        // Keep complete blocks, Q6 pairs and four-byte upload boundaries.
+-                        const size_t chunk_alignment = 4 * ggml_type_size(cur->type);
++                        const size_t chunk_alignment = private_upload.device ? private_upload.alignment :
++                                                       4 * ggml_type_size(cur->type);
+                         const size_t chunk_size = webgpu_uploads.chunk_size_for(dev, n_size, chunk_alignment);

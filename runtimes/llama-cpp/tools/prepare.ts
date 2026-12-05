@@ -151,14 +151,16 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   }
   for (const name of [
     'ggml-webgpu-paired-q6-storage.hpp', 'ggml-webgpu-paired-q6-buffer.hpp', 'ggml-webgpu-qwen4-t1-plan.hpp',
-    'ggml-webgpu-qwen4-shared-expert-hc.hpp',
+    'ggml-webgpu-qwen4-shared-expert-hc.hpp', 'ggml-webgpu-qwen4-hc-storage.hpp', 'ggml-webgpu-qwen4-hc-buffer.hpp',
   ]) {
     await copyCompanion({ source: join(runtime, 'native/webgpu', name), destination: join(source, webgpuBase, name) });
   }
-  await copyCompanion({
-    source: join(runtime, 'native/webgpu/ggml-webgpu-paired-q6-buft.h'),
-    destination: join(source, 'ggml/include/ggml-webgpu-paired-q6-buft.h'),
-  });
+  for (const name of ['ggml-webgpu-paired-q6-buft.h', 'ggml-webgpu-qwen4-hc-buft.h']) {
+    await copyCompanion({
+      source: join(runtime, 'native/webgpu', name),
+      destination: join(source, 'ggml/include', name),
+    });
+  }
 
   for (const [name, originalName] of Object.entries(derivedShaders)) {
     try {
@@ -415,6 +417,9 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4T1Plan }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4T1Indirect }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4SharedExpertHc }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4HcBuffer }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4Bf16HcProjections }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuPrivateUploads }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));
