@@ -20,7 +20,7 @@ index a1da27e..a4c63c8 100644
      std::array<uint32_t, 10> params;
      std::array<wgpu::BindGroupEntry, 6> entries;
      std::pair<uint32_t, uint32_t> groups;
-@@ -124,12 +128,22 @@
+@@ -124,12 +128,26 @@
          caps.limits.maxBindingsPerBindGroup < 7 || first >= graph.n_nodes - 2) {
          return std::nullopt;
      }
@@ -36,16 +36,20 @@ index a1da27e..a4c63c8 100644
 +        }
 +    }
      const auto * score = graph.nodes[last];
++    // The ranked T1 graph keeps FILL between gather and scoring at this width.
++    const bool medium_t1_fill = fill && score && score->ne[1] == 1 &&
++                                score->ne[0] >= 2112 && score->ne[0] < direct_indexer_min_pools;
      if (!gather || !reshape || !score || gather->op != GGML_OP_GET_ROWS || reshape->op != GGML_OP_RESHAPE ||
 -        score->op != GGML_OP_LIGHTNING_INDEXER || score->ne[1] != 1 || score->ne[0] < direct_indexer_min_pools ||
 +        score->op != GGML_OP_LIGHTNING_INDEXER || score->ne[1] < 1 || score->ne[1] > direct_indexer_max_tokens ||
-+        (score->ne[1] > 1 && ggml_get_op_params_i32(score, 2) != 1) || score->ne[0] < direct_indexer_min_pools ||
++        (score->ne[1] > 1 && ggml_get_op_params_i32(score, 2) != 1) ||
++        (score->ne[0] < direct_indexer_min_pools && !medium_t1_fill) ||
 +        (score->ne[1] > direct_indexer_short_tokens && caps.min_subgroup_size != caps.max_subgroup_size) ||
-+        (fill && (score->ne[1] == 1 || score->src[2] != fill)) ||
++        (fill && (score->src[2] != fill || (score->ne[1] == 1 && !medium_t1_fill))) ||
          score->src[1] != reshape || reshape->src[0] != gather ||
          reshape->view_src != gather || reshape->view_offs || gather->view_src || gather->view_offs) {
          return std::nullopt;
-@@ -185,8 +199,12 @@
+@@ -185,8 +203,12 @@
          plan.entries[i] = ggml_webgpu_make_bind_group_entry(
              uint32_t(i), bounds[i].buffer, bounds[i].offset, bounds[i].size);
      }
@@ -59,7 +63,7 @@ index a1da27e..a4c63c8 100644
                     bounds[5].element_offset, row_elements, uint32_t(key_view->ne[1])};
      plan.groups = workgroups(caps.limits, CEIL_DIV(uint32_t(pools), subgroup_pools_per_group));
      return plan;
-@@ -199,16 +217,46 @@
+@@ -199,16 +221,46 @@
      if (!plan) {
          return std::nullopt;
      }

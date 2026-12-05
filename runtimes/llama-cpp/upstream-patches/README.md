@@ -800,9 +800,12 @@ equivalent leaf check.
   Prefill with just the final logits row uses the portable scorer's fixed
   logical-32 reduction. Each cache row view has
   128 elements. Its byte offset and stride are 256 and 512 for the legacy
-  layout, or 0 and 256 for the compact layout. Single-token decode places
-  the weight fill ahead of the fusion. Short batches keep the original graph
-  and encode the intervening fill before direct scoring.
+  layout, or 0 and 256 for the compact layout. From 4096 pools, single-token
+  decode places the weight fill ahead of the fusion. At 2112 to 4032 pools the
+  single-token ranked graph keeps the weight fill between the gather and
+  scorer. This shape reuses the existing direct scorer and the intervening
+  fill is encoded before it, as in the short-batch path. The graph order and
+  allocator reservations are preserved.
   For a single token on adapters with a fixed advertised subgroup width of 16
   or 32, each lane reuses its query values across four pools. This covers 32
   pools per workgroup. It preserves each pool's slot within its original

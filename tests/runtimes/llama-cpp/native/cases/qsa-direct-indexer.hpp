@@ -14,6 +14,7 @@ enum class Test {
     cold_reader,
     cold_marker_removed,
     binding_alias,
+    cell_score_alias,
     fill_cache_alias,
     offset_fill,
     insufficient_bindings,
@@ -24,7 +25,8 @@ enum class Test {
     rejected
 };
 
-static void run(Test test, bool compact, int64_t tokens = 1, uint32_t subgroup = 32) {
+static void run(Test test, bool compact, int64_t tokens = 1, uint32_t subgroup = 32,
+                int64_t pool_count = 0, bool middle_fill = false) {
     const bool try_shared_queries = tokens == 1 && test != Test::variable_subgroups;
     const bool reject_shared_queries =
         test == Test::rejected_shared_queries || test == Test::rejected_shared_queries_cold_reader;
@@ -38,7 +40,7 @@ static void run(Test test, bool compact, int64_t tokens = 1, uint32_t subgroup =
     const int64_t pitch = compact ? width : 2 * width;
     const size_t pooled_offset = compact ? 0 : width * sizeof(ggml_fp16_t);
     // Padded candidates carry row IDs, so the candidate count can exceed the table height.
-    const int64_t pools = test == Test::below_threshold ? 4032 : (compact ? 8256 : 4096);
+    const int64_t pools = pool_count ? pool_count : test == Test::below_threshold ? 4032 : (compact ? 8256 : 4096);
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     auto & caps = gpu.context->global_ctx->capabilities;
     caps.supports_qsa_indexer_subgroups = test != Test::unsupported_subgroups;
@@ -67,7 +69,7 @@ static void run(Test test, bool compact, int64_t tokens = 1, uint32_t subgroup =
     auto * mem = scratch.get();
     auto * graph = ggml_new_graph_custom(mem, 64, false);
     auto * weights = ggml_fill(mem, ggml_new_tensor_2d(mem, GGML_TYPE_F32, 4, tokens), 1.0f / sqrtf(float(width)));
-    const bool early_fill = tokens == 1 && test != Test::interposed_fill;
+    const bool early_fill = tokens == 1 && !middle_fill && test != Test::interposed_fill;
     if (early_fill) {
         // Production single-token placement expands this dependency first.
         ggml_build_forward_expand(graph, weights);
@@ -117,6 +119,11 @@ static void run(Test test, bool compact, int64_t tokens = 1, uint32_t subgroup =
         score->buffer = cache->buffer;
         score->data = cache->data;
     }
+    if (test == Test::cell_score_alias) {
+        // The stock scorer can reuse the indices after the gather has finished.
+        score->buffer = cells->buffer;
+        score->data = cells->data;
+    }
     if (test == Test::fill_cache_alias) {
         weights->buffer = cache->buffer;
         weights->data = cache->data;
@@ -130,6 +137,7 @@ static void run(Test test, bool compact, int64_t tokens = 1, uint32_t subgroup =
     const bool fused = ((test == Test::direct || test == Test::offset_fill) && tokens <= 8) ||
                        test == Test::rejected_shared_queries || (test == Test::variable_subgroups && tokens == 1);
     commands = {};
+    commands.validate_storage_usage = middle_fill;
     resources.before_compute_pipeline_create = [&](const std::string & name) {
         stock_gather |= name.starts_with("get_rows_f16");
         if (name == direct_label) {
@@ -182,6 +190,9 @@ static void run(Test test, bool compact, int64_t tokens = 1, uint32_t subgroup =
                                                 uint32_t(rows)};
         BICORE_CHECK(std::memcmp(uniform.buffer->bytes.data() + uniform.offset, expected.data(), sizeof(expected)) ==
                      0);
+        if (test == Test::offset_fill) {
+            BICORE_CHECK(checked_fills == direct_dispatches + 1);
+        }
         ++direct_dispatches;
     };
     // A reader in another split must still prevent the producer from being skipped.
@@ -233,6 +244,17 @@ static void all() {
     run(Test::variable_subgroups, true);
     run(Test::rejected_shared_queries, true);
     run(Test::rejected_shared_queries_cold_reader, true);
+    for (const bool compact : {false, true}) {
+        run(Test::interposed_fill, compact, 1, 32, 2048);
+        run(Test::offset_fill, compact, 1, 32, 2112, true);
+        run(Test::direct, compact, 1, 16, 4032, true);
+        run(Test::interposed_fill, compact, 1, 32, 4096);
+        run(Test::below_threshold, compact, 2, 32, 4032);
+    }
+    for (const auto test : {Test::cell_score_alias, Test::fill_cache_alias, Test::exposed_gather, Test::cold_reader,
+                            Test::rejected_shared_queries, Test::rejected}) {
+        run(test, true, 1, 32, 2112, true);
+    }
     run(Test::direct, true, 8, 16);
     run(Test::variable_subgroups, true, 8);
     for (const auto test : {Test::external_view, Test::cold_reader, Test::cold_marker_removed, Test::fill_cache_alias,
