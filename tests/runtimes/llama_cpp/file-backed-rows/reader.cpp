@@ -129,6 +129,7 @@ static void compare_rows(ggml_type type, int64_t columns, uint64_t offset) {
     check(ftruncate(file.fd(), off_t(size)) == 0, "sparse truncate");
     write_at(file.fd(), offset, packed.data(), row_bytes * rows);
     lcb_file_backed_rows reader(file.fd(), size, offset, type, columns, rows);
+    check(reader.can_upload_iq4_nl() == (type == GGML_TYPE_IQ4_NL && columns == 128), "IQ4_NL upload geometry");
     rejects([&] { reader.shard(); });
     reader.resolve_shard({}, file.fd());
     check(reader.shard() == 0, "single descriptor source identity");
@@ -388,11 +389,11 @@ static void cache_resource_bounds() {
 
 int main() {
     try {
-        // IQ4_NL / 160 columns is the actual Unsloth PLE row format.
         for (const auto type : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_IQ4_NL}) {
             compare_rows(type, 160, 0);
             compare_rows(type, 160, (uint64_t(1) << 32) + 71);
         }
+        compare_rows(GGML_TYPE_IQ4_NL, 128, (uint64_t(1) << 32) + 71);
         positioned_read_failures();
         persistent_cache();
         cache_resource_bounds();

@@ -57,11 +57,14 @@ override embedding_words: u32 = 2048u;
 override ple_words: u32 = 128u;
 override ple_q5_0: u32 = 0u;
 override ple_q8_0: u32 = 0u;
+override ple_iq4_nl: u32 = 0u;
 const token_mask = 0x3ffffu;
 const width = 64u;
-const q5_row_words = 22u;
 const q5_block_bytes = 22u;
 const q8_block_bytes = 34u;
+const iq4_nl_block_bytes = 18u;
+// The kvalues_iq4nl table in ggml-common.h.
+const iq4_nl_values = array<i32, 16>(-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113);
 
 @group(0) @binding(0) var<storage, read> selector: Selector;
 @group(0) @binding(1) var<storage, read> directory: Directory;
@@ -73,11 +76,19 @@ const q8_block_bytes = 34u;
 var<workgroup> locations: array<PleLocation, 17>;
 var<workgroup> ready: u32;
 
-fn ple_payload_words() -> u32 {
-    if (ple_q8_0 != 0u) {
-        return q8_block_bytes;
+fn packed_block_bytes() -> u32 {
+    if (ple_iq4_nl != 0u) {
+        return iq4_nl_block_bytes;
     }
-    return select(ple_words, q5_row_words, ple_q5_0 != 0u);
+    return select(q5_block_bytes, q8_block_bytes, ple_q8_0 != 0u);
+}
+
+fn packed_ple() -> bool {
+    return ple_q5_0 != 0u || ple_q8_0 != 0u || ple_iq4_nl != 0u;
+}
+
+fn ple_payload_words() -> u32 {
+    return select(ple_words, (ple_words / 32u) * packed_block_bytes() / 4u, packed_ple());
 }
 
 fn packed_byte(location: PleLocation, offset: u32) -> u32 {
@@ -85,7 +96,7 @@ fn packed_byte(location: PleLocation, offset: u32) -> u32 {
 }
 
 fn packed_row_is_finite(location: PleLocation) -> bool {
-    let block_bytes = select(q5_block_bytes, q8_block_bytes, ple_q8_0 != 0u);
+    let block_bytes = packed_block_bytes();
     for (var block = 0u; block < 4u; block++) {
         let exponent = packed_byte(location, block * block_bytes + 1u) & 0x7cu;
         if (exponent == 0x7cu) {
@@ -95,7 +106,7 @@ fn packed_row_is_finite(location: PleLocation) -> bool {
     return true;
 }
 
-// Finite fp16 scales times a signed Q5 or Q8 integer are exactly representable
+// Finite fp16 scales times any signed integer in these formats are exactly representable
 // as F32. Construct the bits to preserve subnormal scales and signed zero.
 fn scaled_integer_f32_bits(scale: u32, quant: i32) -> u32 {
     let sign = ((scale & 0x8000u) << 16u) ^ select(0u, 0x80000000u, quant < 0);
@@ -112,12 +123,17 @@ fn scaled_integer_f32_bits(scale: u32, quant: i32) -> u32 {
 }
 
 fn packed_f32_bits(location: PleLocation, column: u32) -> u32 {
-    let base = (column / 32u) * select(q5_block_bytes, q8_block_bytes, ple_q8_0 != 0u);
+    let base = (column / 32u) * packed_block_bytes();
     let index = column % 32u;
     let scale = packed_byte(location, base) | (packed_byte(location, base + 1u) << 8u);
     if (ple_q8_0 != 0u) {
         let value = packed_byte(location, base + 2u + index);
         return scaled_integer_f32_bits(scale, i32(value) - select(0, 256, value >= 128u));
+    }
+    if (ple_iq4_nl != 0u) {
+        let value = packed_byte(location, base + 2u + index % 16u);
+        let nibble = (value >> select(0u, 4u, index >= 16u)) & 15u;
+        return scaled_integer_f32_bits(scale, iq4_nl_values[nibble]);
     }
     let low_byte = packed_byte(location, base + 6u + index % 16u);
     let low = (low_byte >> select(0u, 4u, index >= 16u)) & 15u;
@@ -244,7 +260,7 @@ fn main(@builtin(local_invocation_index) lane: u32) {
                 }
             } else {
                 location = find_ple_location(ple_row(selector.token, lane));
-                if ((ple_q5_0 != 0u || ple_q8_0 != 0u) && location.shard != missing &&
+                if (packed_ple() && location.shard != missing &&
                     !packed_row_is_finite(location)) {
                     location.shard = missing;
                 }
@@ -274,7 +290,7 @@ fn main(@builtin(local_invocation_index) lane: u32) {
         let head = column / ple_words;
         let within_row = column % ple_words;
         let location = locations[head];
-        if (ple_q5_0 != 0u || ple_q8_0 != 0u) {
+        if (packed_ple()) {
             destination[params.destination.y + column] = packed_f32_bits(location, within_row);
         } else {
             destination[params.destination.y + column] = ple_word(location, within_row);

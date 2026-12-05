@@ -227,9 +227,11 @@ bool llama_context::prepare_qwen4_gpu_rows() {
             if (exact_output.gpu_rows)
                 return true;
         } else if (!qwen4.bicore_resident_ple_attempted.exchange(true)) {
-            const auto packed = reader->can_capture_q5_0()  ? storage::q5_0_128
-                                : reader->can_upload_q8_0() ? storage::q8_0_128
-                                                            : storage::f32;
+            static_assert(GGML_WEBGPU_QWEN4_PLE_IQ4_NL_ROW_BYTES == lcb_file_backed_rows::iq4_nl_row_bytes);
+            const auto packed = reader->can_capture_q5_0()    ? storage::q5_0_128
+                                : reader->can_upload_q8_0()   ? storage::q8_0_128
+                                : reader->can_upload_iq4_nl() ? storage::iq4_nl_128
+                                                              : storage::f32;
             const ggml_webgpu_qwen4_ple_source source{
                 reader.get(),
                 +[](void * user, uint32_t first, void * destination, size_t bytes) {

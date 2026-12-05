@@ -25,6 +25,7 @@ class lcb_file_backed_rows {
     static constexpr size_t max_gather_rows = 1024u * 1024;
     static constexpr size_t max_cache_bytes = 8u * 1024 * 1024;
     static constexpr size_t q5_0_row_bytes = 88;
+    static constexpr size_t iq4_nl_row_bytes = 72;
     static constexpr size_t max_q5_0_capture_rows = 16;
 
     lcb_file_backed_rows(int fd, uint64_t file_bytes, uint64_t offset, ggml_type type, int64_t columns, int64_t rows,
@@ -87,6 +88,9 @@ class lcb_file_backed_rows {
     }
     bool can_upload_q8_0() const {
         return type_ == GGML_TYPE_Q8_0 && columns_ == 128 && row_bytes_ == 136;
+    }
+    bool can_upload_iq4_nl() const {
+        return type_ == GGML_TYPE_IQ4_NL && columns_ == 128 && row_bytes_ == iq4_nl_row_bytes;
     }
 
     // Reuse the immutable descriptor for bounded sequential staging. This

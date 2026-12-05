@@ -35,8 +35,8 @@ these workarounds as permanent.
   file-backed placement when present. On the existing optimized Wasm64 JSPI
   path, `llama-qwen4-resident-ple.patch` shares one immutable upload across
   contexts of a speed-priority model. The owned WebGPU source gathers packed
-  width-128 Q5_0 and Q8_0 rows directly, preserving their original bit patterns
-  until evaluation. Other policies keep their previous placement.
+  width-128 Q5_0, Q8_0, and IQ4_NL rows directly, preserving their original
+  bit patterns until evaluation. Other policies keep their previous placement.
 - **Limits and fallback.** The upload is capped at 24 GiB per model, split
   across at most six storage bindings. Each read stages at most 4 MiB and the
   queue drains every 64 MiB or less. Insufficient device limits, checked
