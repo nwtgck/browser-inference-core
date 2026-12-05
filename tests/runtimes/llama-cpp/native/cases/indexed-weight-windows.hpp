@@ -40,6 +40,7 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
     limits.maxStorageBufferBindingSize = binding_cap;
     limits.maxComputeWorkgroupStorageSize = workgroup_storage;
     caps.supports_subgroups = subgroups;
+    caps.supports_dot_product = true;
     caps.min_subgroup_size = fixed_subgroup_width ? fixed_subgroup_width : 8;
     caps.max_subgroup_size = fixed_subgroup_width ? fixed_subgroup_width : 32;
     using phase = webgpu_global_context_struct::indexed_live_grid_phase;
@@ -122,9 +123,10 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
         if (!tensor) {
             continue;
         }
-        // Leave room for a binding-relative activation offset in the Q6_K case.
+        // Leave room for a binding-relative activation offset in the packed down cases.
+        const bool packed_down = shape.type == GGML_TYPE_Q6_K || (shape.type == GGML_TYPE_Q4_K && shape.k == 512);
         const size_t size = ggml_backend_buft_get_alloc_size(&gpu.type, tensor) +
-                            alignment * (tensor == input && shape.type == GGML_TYPE_Q6_K && tokens == 1 ? 2 : 1);
+                            alignment * (tensor == input && packed_down && tokens == 1 ? 2 : 1);
         auto * handle = new WGPUBufferImpl;
         handle->logical_size = size;
         handle->usage = WGPUBufferUsage_Storage;
@@ -242,15 +244,18 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
             BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
             ggml_backend_synchronize(&gpu.backend);
             BICORE_CHECK(commands.dispatches.size() == 1 && commands.dispatches.front().pipeline != split_pipeline);
-            const uint32_t unsplit_rows = q6_down_r8 ? 8 : 4;
+            const bool q4_down_r8 = shape.type == GGML_TYPE_Q4_K && shape.k == 512 && independent_width == 32 &&
+                                    caps.min_subgroup_size == 32;
+            const bool packed_down = q6_down_r8 || q4_down_r8;
+            const uint32_t unsplit_rows = packed_down ? 8 : 4;
             const uint32_t unsplit_rows_per_group = independent_width ? unsplit_rows * (128 / independent_width) : 4;
             BICORE_CHECK(commands.dispatches.front().x == CEIL_DIV(shape.m, unsplit_rows_per_group) * shape.selected);
             const auto & unsplit = gpu.context->bind_group_cache.slots.front();
             BICORE_CHECK(unsplit.bindings.size() == 5 && unsplit.bindings.front().size == plan->total());
             BICORE_CHECK((unsplit.pipeline.Get()->name.find("_independent_sg32") != std::string::npos) == independent);
-            if (shape.type == GGML_TYPE_Q6_K) {
-                BICORE_CHECK((unsplit.pipeline.Get()->name.ends_with("_r8_packed")) == q6_down_r8);
-                if (q6_down_r8) {
+            if (shape.type == GGML_TYPE_Q4_K || shape.type == GGML_TYPE_Q6_K) {
+                BICORE_CHECK((unsplit.pipeline.Get()->name.ends_with("_r8_packed")) == packed_down);
+                if (packed_down) {
                     const auto packed_pipeline = commands.dispatches.front().pipeline;
                     auto * const input_start = static_cast<uint8_t *>(input->data);
                     const auto rows_stride = input->nb[1];
@@ -279,6 +284,16 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
                     input->nb[1] = rows_stride;
                     input->nb[2] = token_stride;
                     input->nb[3] = sequence_stride;
+
+                    caps.supports_dot_product = false;
+                    commands = {};
+                    BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
+                    ggml_backend_synchronize(&gpu.backend);
+                    BICORE_CHECK(commands.dispatches.size() == 1);
+                    const auto & limited = commands.dispatches.front();
+                    const auto limited_rows = q6_down_r8 ? 32 : 16;
+                    BICORE_CHECK(limited.x == CEIL_DIV(shape.m, limited_rows) * shape.selected);
+                    BICORE_CHECK((limited.pipeline == packed_pipeline) == q6_down_r8);
                 }
             }
         }

@@ -931,8 +931,9 @@ distribution samples become available from upstream or are no longer needed.
   `ggml-webgpu-indexed-q5-q6-m64-prefill.patch`,
   `ggml-webgpu-indexed-q4-k-few-columns.patch`,
   `ggml-webgpu-indexed-q4-k-m64-split.patch`,
-  `ggml-webgpu-indexed-q4-k-t17-prefill.patch`, and
-  `ggml-webgpu-indexed-q6-packed-r8.patch`.
+  `ggml-webgpu-indexed-q4-k-t17-prefill.patch`,
+  `ggml-webgpu-indexed-q6-packed-r8.patch`, and
+  `ggml-webgpu-indexed-q4-packed-r8.patch`.
 - **Placement:** allow the existing disjoint weight bindings for eligible
   K2048/M512 IQ4_XS, Q4_K and Q5_K and K512/M2048 Q4_K, Q5_K and Q6_K banks.
   A device with a 128 MiB storage binding limit can bind the original
@@ -944,10 +945,11 @@ distribution samples become available from upstream or are no longer needed.
   weight ranges are supported. The Q6_K down projection uses eight rows
   per subgroup with two weight ranges and fixed reported subgroup width 32,
   reusing the same activation values across the larger tile.
-  The single-range Q6_K overlay against llama.cpp `78ab1ed` also uses eight
-  rows for one token when the F32 activation's binding-relative offset and
-  row stride are 16-byte aligned. It reuses the packed Q6_K decoder and keeps
-  the subgroup slot and lane order for every row. It allocates no additional
+  The single-range Q4_K and Q6_K overlays against llama.cpp `78ab1ed` also use eight
+  rows for one token when the F32 activation's binding-relative offset and row
+  stride are 16-byte aligned. Q4_K also checks support for the WGSL packed 4x8
+  integer feature. Both reuse the packed decoders and keep
+  the subgroup slot and lane order for every row. They allocate no additional
   device buffers. Other single-range layouts retain the existing four-row
   or cooperative dispatch.
 - **Prefill:** for Q4_K with one or two weight ranges, 61 to 128 tokens and eight selections,
@@ -973,8 +975,8 @@ distribution samples become available from upstream or are no longer needed.
   full E256/T128 output parity and single-range timing comparisons at 61, 80
   and 128 tokens. The Q5_K and Q6_K down fixtures also cover two weight
   bindings at E256/T128, activation alignment and the shared-memory limit.
-  The single-range Q6_K decode fixture verifies dispatch geometry and
-  misalignment fallback. Software WebGPU replays the emitted packed variant
+  The single-range Q4_K and Q6_K decode fixture verifies dispatch geometry and
+  alignment and device-feature fallbacks. Software WebGPU replays the emitted packed variant
   with original expert IDs and real weight rows.
 - **Removal condition:** upstream handles the same weight ranges and tiles with
   equivalent placement, numerical behavior, and performance.
