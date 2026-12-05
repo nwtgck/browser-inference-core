@@ -128,13 +128,15 @@ static void q6_few_columns(const std::filesystem::path & output) {
     for (uint32_t subgroup : {16u, 32u}) {
         const auto [recurrent, recurrent_name] =
             run({.columns = 1, .rows = 12288, .subgroup = subgroup, .paired_storage = true});
-        BICORE_CHECK(recurrent_name == "mul_mat_vec_q6_paired_storage_q6_K_f32_packed_vec4_independent_sg" +
-                                           std::to_string(subgroup) + "_wg128");
+        const std::string packed_recurrent = "mul_mat_vec_q6_paired_storage_q6_K_f32_packed_vec4";
+        const auto width = "_independent_sg" + std::to_string(subgroup) + "_wg128";
+        BICORE_CHECK(recurrent_name == packed_recurrent + (subgroup == 32 ? "_r8" : "") + width);
+        BICORE_CHECK(commands.dispatches.front().x == 384 && commands.dispatches.front().y == 1);
         const auto prefix = "recurrent-sg" + std::to_string(subgroup) + '-';
         store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(recurrent, false, true), prefix + "single-1");
         for (int64_t columns : {2, 3, 4}) {
             auto [input, name] = run({.columns = columns, .rows = 12288, .subgroup = subgroup, .paired_storage = true});
-            BICORE_CHECK(name == recurrent_name + "_cols" + std::to_string(columns));
+            BICORE_CHECK(name == packed_recurrent + width + "_cols" + std::to_string(columns));
             BICORE_CHECK(ggml_webgpu_q6_few_column_shape(input));
             store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true),
                          prefix + "stock-" + std::to_string(columns));
@@ -144,6 +146,13 @@ static void q6_few_columns(const std::filesystem::path & output) {
             store_shader(pipeline, prefix + "candidate-" + std::to_string(columns));
         }
     }
+    BICORE_CHECK(run({.columns = 1, .rows = 12288}).second.find("_r8") == std::string::npos);
+    BICORE_CHECK(
+        run({.columns = 1, .rows = 12288, .activation_offset = 4, .paired_storage = true}).second.find("_r8") ==
+        std::string::npos);
+    const auto [control, control_name] = run({.columns = 1, .rows = 12256, .paired_storage = true});
+    BICORE_CHECK(control_name == "mul_mat_vec_q6_paired_storage_q6_K_f32_packed_vec4_independent_sg32_wg128");
+    store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(control, false, true), "recurrent-sg32-control-1");
     BICORE_CHECK(run({.columns = 4, .rows = 12288, .subgroup_matrix = true, .paired_storage = true})
                      .second.ends_with("_wg128_cols4"));
     for (const auto & test : {

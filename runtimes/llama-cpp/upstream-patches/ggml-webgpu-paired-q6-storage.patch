@@ -51,6 +51,14 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
          key.src0_type                            = context.src0->type;
 +        key.paired_q6_storage = context.paired_q6_storage;
          key.src1_type                            = context.src1->type;
+@@ -4474,4 +4481,6 @@
+                     key.subgroup_mode = mode::vector_q6_k_r8;
+-                } else if (ggml_webgpu_matvec_long_down_shape(context)) {
++                } else if (ggml_webgpu_matvec_long_down_shape(context) ||
++                           (key.paired_q6_storage && key.num_cols == 1 && key.subgroup_size == 32 &&
++                            k == 2048 && m == 12288)) {
+                     key.q6_packed_vec4 = true;
+                     key.subgroup_mode = mode::packed_q6_k_r8;
 @@ -4530,5 +4535,5 @@
          }
          if (context.q6_few_column_matvec && vec4_aligned && !src_overlap && !key.use_mmvq) {
