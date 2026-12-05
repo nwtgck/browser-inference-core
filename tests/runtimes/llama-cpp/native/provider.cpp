@@ -413,6 +413,7 @@ static void encoding_and_upload() {
 #include "cases/attention.hpp"
 #include "cases/vector-verification-attention.hpp"
 #include "cases/profile-distributions.hpp"
+#include "cases/qsa-finite-kv.hpp"
 #include "cases/qsa-ranked.hpp"
 
 static void export_q4_geglu_shaders(const std::filesystem::path & output) {
@@ -483,6 +484,7 @@ int main(int argc, char ** argv) {
     vector_verification_attention_cases::all(argv[1]);
     q4_verification_projection_cases::all();
     profile_distribution_cases::indexed_q4();
+    qsa_finite_kv_cases::tracked_attention_and_raw_restore();
     qsa_ranked_cases::admission();
     qsa_ranked_cases::stock_ties_all();
     qsa_ranked_cases::export_shaders(argv[1]);

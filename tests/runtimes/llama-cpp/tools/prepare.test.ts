@@ -67,6 +67,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
   });
   for (const name of ['argsort.wgsl', 'argsort_merge.wgsl', 'mul_mat_fwht_1024.wgsl', 'flash_attn_tile.wgsl',
     'flash_attn_tile_body.tmpl', 'flash_attn_vec_split.wgsl', 'flash_attn_vec_reduce.wgsl', 'flash_attn_decls.tmpl',
+    'set_rows.wgsl',
     'gated_delta_net.wgsl', 'row_norm.wgsl', 'unary.wgsl', 'log1p_f32.tmpl', 'mul_mat_reg_tile.wgsl', 'mul_mat_decls.tmpl',
     'mul_mat_vec.wgsl']) {
     const shader = `ggml/src/ggml-webgpu/wgsl-shaders/${name}`;
@@ -92,6 +93,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     ['flash_attn_ranked_tile_select.wgsl', 'ggml-webgpu-flash-attn-ranked-tile-shaders.hpp'],
     ['flash_attn_ranked_tile_finite.wgsl', 'ggml-webgpu-flash-attn-ranked-tile-shaders.hpp'],
     ['flash_attn_ranked_tile_pair.wgsl', 'ggml-webgpu-flash-attn-ranked-tile-shaders.hpp'],
+    ['flash_attn_finite_kv_select.wgsl', 'ggml-webgpu-finite-kv-select-shaders.hpp'],
     ['q4_prefill_geglu.wgsl', 'ggml-webgpu-q4-prefill-geglu-shaders.hpp'],
     ['dense_q4_swiglu.wgsl', 'ggml-webgpu-dense-q4-swiglu-shaders.hpp'],
     ['q4_k_half_pairs_stage.tmpl', 'ggml-webgpu-quant-half-pairs-shaders.hpp'],

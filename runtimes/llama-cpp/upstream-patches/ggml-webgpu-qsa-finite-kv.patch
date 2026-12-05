@@ -1,0 +1,675 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2628,6 +2628,8 @@
+     using rms_scale_mul_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t,
+         std::hash<uint32_t>>;
+     std::unique_ptr<rms_scale_mul_cache_type> optional_rms_scale_mul;
++    std::unique_ptr<flash_tile_cache_type> optional_finite_kv_writer;
++    std::unique_ptr<flash_tile_cache_type> optional_finite_kv_attention;
+     using q4_geglu_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline,
+         ggml_webgpu_q4_geglu_pipeline_key, ggml_webgpu_q4_geglu_pipeline_key_hash>;
+     std::unique_ptr<q4_geglu_cache_type> optional_q4_geglu;
+@@ -2929,6 +2931,31 @@
+         auto processed         = preprocessor.preprocess(wgsl_argmax, defines);
+         argmax_pipelines[vec4] = ggml_webgpu_create_pipeline(device, processed, variant);
+         return argmax_pipelines.at(vec4);
++    }
++
++    webgpu_pipeline get_finite_kv_set_rows_pipeline(uint32_t workgroup_size, bool & created) {
++        created = false;
++        require_healthy_device();
++        if (!optional_finite_kv_writer) {
++            optional_finite_kv_writer = std::make_unique<flash_tile_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        return optional_finite_kv_writer->select(workgroup_size, true, [&] {
++            created = true;
++            const auto source = preprocessor.preprocess(wgsl_set_rows, {
++                "DST_F16", "VEC4", "I64_IDX", "BICORE_TRACK_FINITE_KV",
++                "WG_SIZE=" + std::to_string(workgroup_size)});
++            auto result = create_scoped_pipeline(source, "set_rows_dstf16_vec4_i64idx_finite_kv");
++            if (result.outcome == ggml_webgpu_optional::Outcome::ready) {
++                auto decision = std::make_shared<ggml_webgpu_set_rows_shader_decisions>();
++                decision->vec4 = true;
++                decision->i64_idx = true;
++                decision->pair_blocks = false;
++                decision->wg_size = workgroup_size;
++                result.pipeline.context = std::move(decision);
++            }
++            return result;
++        }, [] { return webgpu_pipeline{}; }).pipeline;
+     }
+ 
+     webgpu_pipeline get_set_rows_pipeline(const ggml_webgpu_shader_lib_context & context) {
+@@ -7325,6 +7352,9 @@
+                         }
+                         if (heads == 8u && subgroup == 32u && single_query && k->ne[1] >= 16384) {
+                             auto two_rows = select(true, heads, true);
++                            if (created && two_rows.pipeline) {
++                                static_cast<ggml_webgpu_flash_attn_vec_decisions *>(two_rows.context.get())->two_key_rows = true;
++                            }
+                             if (created || two_rows.pipeline) {
+                                 return two_rows;
+                             }
+@@ -7349,6 +7379,29 @@
+         } catch (const std::exception & error) {
+             GGML_ABORT("ggml_webgpu: optional paired-head Flash Attention pipeline is terminal: %s", error.what());
+         }
++    }
++
++    webgpu_pipeline get_finite_kv_attention_pipeline(const ggml_webgpu_shader_lib_context & context, bool & created) {
++        // The caller has selected the ordinary 8-head SG32 two-key-row
++        // pipeline. Reuse its geometry and only add the finite-cache proof.
++        created = false;
++        require_healthy_device();
++        if (!optional_finite_kv_attention) {
++            optional_finite_kv_attention = std::make_unique<flash_tile_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        return optional_finite_kv_attention->select(0u, true, [&] {
++            created = true;
++            const auto common = ggml_webgpu_flash_attn_make_common_pipeline_key(
++                context, GGML_WEBGPU_FLASH_ATTN_TILE_KV_VEC_WIDTH, false);
++            std::string variant = "flash_attn_vec";
++            auto defines = ggml_webgpu_flash_attn_common_defines(common, variant, 1u, 32u, 32u);
++            defines.insert(defines.end(), {"BLK", "D_SPLIT=4", "BICORE_MASK_BLOCK_BITSET", "BICORE_VEC_HEAD_PAIR",
++                "BICORE_VEC_TWO_KEY_ROWS", "BICORE_VEC_FINITE_KV", "BICORE_VEC_PARTIAL_MASKED_DOT",
++                "BICORE_VEC_GROUPED_HEADS=8", "BICORE_VEC_HEAD_COUNT=8u"});
++            variant += "_blk_dsplit4_block_bitset_head_pair_sg32_finite_kv_partial_masked_dot_q8_two_key_rows";
++            return create_scoped_pipeline(preprocessor.preprocess(wgsl_flash_attn_vec_split, defines), variant);
++        }, [] { return webgpu_pipeline{}; }).pipeline;
+     }
+ 
+     webgpu_pipeline get_flash_attn_blk_pipeline(const ggml_webgpu_shader_lib_context & context, uint32_t kv_tile) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -26,12 +26,15 @@
+ #include "ggml-webgpu-short-conv-state.hpp"
+ #include "ggml-webgpu-ssm-conv-gate.hpp"
+ #include "ggml-backend-host-snapshot.h"
++#include "ggml-backend-finite-kv.h"
++#include "ggml-webgpu-finite-kv.hpp"
+ #include "ggml-impl.h"
+ #include "ggml-webgpu-paired-q6-buft.h"
+ #include "ggml-webgpu-qwen4-hc-buft.h"
+ #include "ggml-webgpu-shader-lib.hpp"
+ #include "ggml-webgpu-dense-q2-row-windows.hpp"
+ #include "ggml-webgpu-indexed-vec-mask-shaders.hpp"
++#include "ggml-webgpu-finite-kv-select-shaders.hpp"
+ #include "ggml.h"
+ 
+ #ifdef __EMSCRIPTEN__
+@@ -52,6 +55,7 @@
+ #endif
+ #include <memory>
+ #include <mutex>
++#include <new>
+ #include <numeric>
+ #include <optional>
+ #include <span>
+@@ -126,6 +130,7 @@
+ // This is a "fake" base pointer, since WebGPU buffers do not have pointers to
+ // their locations.
+ static void * const webgpu_ptr_base = (void *) (uintptr_t) 0x1000;  // NOLINT
++static void * ggml_backend_webgpu_buffer_get_base(ggml_backend_buffer_t buffer);
+ 
+ static size_t ggml_webgpu_tensor_offset(const ggml_tensor * tensor) {
+     const ggml_tensor * base_tensor = tensor->view_src ? tensor->view_src : tensor;
+@@ -218,6 +223,7 @@
+     std::vector<uint32_t>             params;
+     std::vector<wgpu::BindGroupEntry> bind_group_entries;
+     std::pair<uint32_t, uint32_t>     workgroups = { 1, 1 };
++    const webgpu_finite_kv::permission * finite_kv = nullptr;
+ };
+ 
+ // Retain exact bind groups by dispatch position across repeated graph encodes.
+@@ -408,6 +414,7 @@
+     wgpu::Buffer         get_tensor_staging_buf;
+     // Global mutex for get_tensor
+     std::recursive_mutex mutex;
++    webgpu_finite_kv::registry finite_kv;
+ 
+     wgpu::Buffer    memset_params_buf;
+     webgpu_pipeline memset_pipeline;
+@@ -483,6 +490,11 @@
+ #define GGML_WEBGPU_QWEN4_T1_PLAN
+ #include "ggml-webgpu-qwen4-t1-plan.hpp"
+ #endif
++
++struct webgpu_finite_kv_select_resources {
++    webgpu_pipeline choose;
++    wgpu::Buffer args;
++};
+ 
+ #include "ggml-webgpu-ranked-prefill-layout.hpp"
+ 
+@@ -522,6 +534,7 @@
+     webgpu_pipeline depth_blend_copy_pipeline;
+     webgpu_pipeline depth_blend_batched_pipeline;
+ 
++    std::optional<ggml_webgpu_optional::Attempt<webgpu_finite_kv_select_resources>> finite_kv_select;
+     webgpu_pipeline indexed_vec_mask;
+     webgpu_pipeline indexed_vec_mask_positions;
+     webgpu_pipeline indexed_vec_mask_block;
+@@ -870,6 +883,7 @@
+     std::span<const uint32_t> params;
+     std::span<const wgpu::BindGroupEntry> bind_group_entries;
+     std::pair<uint32_t, uint32_t> workgroups;
++    const webgpu_finite_kv::permission * finite_kv = nullptr;
+ };
+ struct webgpu_dispatch_direct {
+     void operator()(wgpu::ComputePassEncoder & pass, const std::pair<uint32_t, uint32_t> & groups, size_t) const {
+@@ -919,6 +933,8 @@
+ 
+     for (size_t i = 0; i < dispatch_count; i++) {
+         const auto & dispatch = dispatches[i];
++        ctx->global_ctx->finite_kv.guard(ctx->global_ctx->queue, dispatch.pipeline.pipeline.Get(),
++                                        dispatch.bind_group_entries, dispatch.finite_kv);
+         const size_t                 param_size   = dispatch.params.size() * sizeof(uint32_t);
+         const size_t                 param_offset = ctx->param_arena.alloc_slot(param_size);
+ 
+@@ -1014,8 +1030,8 @@
+ }
+ static webgpu_encoded_op ggml_backend_webgpu_build(webgpu_context & ctx, const webgpu_pipeline & pipeline,
+     std::span<const uint32_t> params, std::span<const wgpu::BindGroupEntry> entries,
+-    uint32_t wg_x, uint32_t wg_y = 1) {
+-    const webgpu_dispatch_view dispatch{pipeline, params, entries, {wg_x, wg_y}};
++    uint32_t wg_x, uint32_t wg_y = 1, const webgpu_finite_kv::permission * finite_kv = nullptr) {
++    const webgpu_dispatch_view dispatch{pipeline, params, entries, {wg_x, wg_y}, finite_kv};
+     return ggml_backend_webgpu_build_impl(ctx, &dispatch, 1);
+ }
+ 
+@@ -1025,6 +1041,9 @@
+                                               size_t                  offset,
+                                               size_t                  size) {
+     std::lock_guard<std::recursive_mutex> lock(ctx->mutex);
++    if (value != 0) {
++        ctx->finite_kv.invalidate(ctx->queue, buf.Get(), {offset, size});
++    }
+ 
+     const size_t max_bind_size = ctx->capabilities.limits.maxStorageBufferBindingSize;
+     const size_t max_wg_size   = ctx->capabilities.limits.maxComputeInvocationsPerWorkgroup;
+@@ -2077,7 +2096,8 @@
+ static std::optional<webgpu_encoded_op> ggml_webgpu_set_rows(webgpu_context & ctx,
+                                                              ggml_tensor *    src,
+                                                              ggml_tensor *    idx,
+-                                                             ggml_tensor *    dst) {
++                                                             ggml_tensor *    dst,
++                                                             bool *           cold_attempt = nullptr) {
+     // For set rows specifically, we need to check if src and idx are empty
+     // tensors.
+     if (ggml_is_empty(src) || ggml_is_empty(idx)) {
+@@ -2090,7 +2110,38 @@
+     shader_lib_ctx.dst                            = dst;
+     shader_lib_ctx.max_wg_size = ctx->global_ctx->capabilities.limits.maxComputeInvocationsPerWorkgroup;
+ 
+-    webgpu_pipeline pipeline = ctx->shader_lib->get_set_rows_pipeline(shader_lib_ctx);
++    std::optional<webgpu_finite_kv::writer> track;
++    webgpu_pipeline pipeline;
++    auto & global = *ctx->global_ctx;
++    if (!global.finite_kv.empty() && src->type == GGML_TYPE_F32 && idx->type == GGML_TYPE_I64 &&
++        dst->type == GGML_TYPE_F16 && src->ne[0] == 512 && dst->ne[0] == 512 &&
++        src->ne[2] == 1 && src->ne[3] == 1 && dst->ne[2] == 1 && dst->ne[3] == 1 &&
++        idx->ne[0] == src->ne[1] && idx->ne[1] == 1 && idx->ne[2] == 1 && idx->ne[3] == 1 &&
++        ggml_is_contiguous(src) && ggml_is_contiguous(idx) && ggml_is_contiguous(dst) &&
++        ggml_webgpu_tensor_offset(src) % 16 == 0 && ggml_webgpu_tensor_offset(idx) % 8 == 0) {
++        const auto entry = ggml_webgpu_make_tensor_bind_group_entry(ctx, 2, dst);
++        if (entry.offset == ggml_webgpu_tensor_offset(dst) && entry.size == ggml_nbytes(dst)) {
++            track = global.finite_kv.find_writer(entry.buffer.Get(), {entry.offset, entry.size},
++                                                 global.optional_device->generation);
++        }
++        if (track) {
++            bool created = false;
++            pipeline = ctx->shader_lib->get_finite_kv_set_rows_pipeline(shader_lib_ctx.max_wg_size, created);
++            if (created) {
++                if (cold_attempt) {
++                    *cold_attempt = true;
++                    return std::nullopt;
++                }
++                return ggml_webgpu_set_rows(ctx, dst->src[0], dst->src[1], dst);
++            }
++            if (!pipeline.pipeline) {
++                track.reset();
++            }
++        }
++    }
++    if (!pipeline.pipeline) {
++        pipeline = ctx->shader_lib->get_set_rows_pipeline(shader_lib_ctx);
++    }
+ 
+     auto * decisions = static_cast<ggml_webgpu_set_rows_shader_decisions *>(pipeline.context.get());
+ 
+@@ -2119,6 +2170,10 @@
+         entries.push_back(ggml_webgpu_make_bind_group_entry(3, ctx->set_rows_dev_error_buf, 0,
+                                                             ctx->set_rows_dev_error_buf.GetSize()));
+     }
++    if (track) {
++        entries.push_back(ggml_webgpu_make_bind_group_entry(4, track->state.flags, 0, track->state.flags.GetSize()));
++        params.insert(params.end(), {track->rows, track->state.word, track->bit});
++    }
+ 
+     uint32_t threads;
+     if (ggml_is_quantized(dst->type)) {
+@@ -2134,7 +2189,10 @@
+     uint32_t wg_y;
+     uint32_t total_wg = CEIL_DIV(threads, decisions->wg_size);
+     compute_2d_workgroups(total_wg, ctx->global_ctx->capabilities.limits.maxComputeWorkgroupsPerDimension, wg_x, wg_y);
+-    return ggml_backend_webgpu_build(ctx, pipeline, params, entries, wg_x, wg_y);
++    const webgpu_finite_kv::permission permission{
++        pipeline.pipeline.Get(), std::span<const wgpu::BindGroupEntry>(entries).first(2),
++        track ? &*track : nullptr, 2};
++    return ggml_backend_webgpu_build(ctx, pipeline, params, entries, wg_x, wg_y, &permission);
+ }
+ 
+ // Workgroup size is a common constant
+@@ -3988,6 +4046,71 @@
+                                                           256, 256, true) + extra_shared <= shader.wg_mem_limit_bytes;
+ }
+ 
++static webgpu_finite_kv::permission ggml_webgpu_flash_attn_reads(
++        const webgpu_pipeline & pipeline, std::span<const wgpu::BindGroupEntry> entries, bool kv_overlap) {
++    // These bindings contain Q followed by K and V (or their merged range).
++    // All attention kernels accessed through this helper only read them.
++    return {pipeline.pipeline.Get(), entries.first(kv_overlap ? 2 : 3)};
++}
++
++static const webgpu_finite_kv_select_resources * ggml_webgpu_finite_kv_selector(webgpu_context & ctx, bool & created);
++
++struct ggml_webgpu_finite_kv_split {
++    webgpu_finite_kv::proof proof;
++    webgpu_pipeline pipeline;
++    const webgpu_finite_kv_select_resources * selector;
++    uint32_t visible_hint;
++};
++
++static constexpr uint32_t WEBGPU_FINITE_KV_SPLIT_KERNELS = 5;
++
++static std::optional<webgpu_finite_kv::proof> ggml_webgpu_flash_attn_finite_kv(
++        webgpu_context & ctx, const ggml_webgpu_flash_attn_op & op, const webgpu_pipeline & pipeline) {
++    auto & global = *ctx->global_ctx;
++    if (global.finite_kv.empty() || op.kv_overlap || !op.has_mask || op.has_sinks || !pipeline.pipeline) {
++        return std::nullopt;
++    }
++    const auto * decisions = static_cast<const ggml_webgpu_flash_attn_vec_decisions *>(pipeline.context.get());
++    if (!decisions || !decisions->two_key_rows) {
++        return std::nullopt;
++    }
++#ifdef GGML_WEBGPU_GPU_PROFILE
++    // Keep the instrumented split for the one topology sample. The remaining
++    // layers can select either ordinary kernel within the same binding limit.
++    if (decisions->profile_qsa_t1_topology) {
++        return std::nullopt;
++    }
++#endif
++    const auto & arena = ctx->param_arena;
++    if (arena.next_slot > arena.slot_count || arena.slot_count - arena.next_slot < WEBGPU_FINITE_KV_SPLIT_KERNELS) {
++        return std::nullopt;
++    }
++#ifdef GGML_WEBGPU_GPU_PROFILE
++    if (ctx->profile_timestamp_query_count > WEBGPU_MAX_PROFILE_QUERY_COUNT - 2 * WEBGPU_FINITE_KV_SPLIT_KERNELS) {
++        return std::nullopt;
++    }
++#endif
++    const auto * key = op.shader_lib_ctx.src1;
++    const auto * value = op.shader_lib_ctx.src2;
++    const auto * key_base = key->view_src;
++    const auto * value_base = value->view_src;
++    const auto visible = ggml_get_op_params_i32(op.shader_lib_ctx.dst, 4);
++    if (visible <= 0 || key->ne[1] < 16384 || key->ne[1] > 32768 || key->ne[1] % 32 ||
++        key->nb[0] != 2 || key->nb[1] != 1024 || key->nb[2] != 512 ||
++        value->nb[0] != 2 || value->nb[1] != 1024 || value->nb[2] != 512 ||
++        !key_base || !value_base || key->view_offs || value->view_offs ||
++        key_base->buffer != key->buffer || value_base->buffer != value->buffer ||
++        ggml_nbytes(key) > ggml_nbytes(key_base) || ggml_nbytes(value) > ggml_nbytes(value_base) ||
++        op.entries[1].buffer.Get() != op.entries[2].buffer.Get() ||
++        op.entries[1].offset != ggml_webgpu_tensor_offset(key_base) ||
++        op.entries[2].offset != ggml_webgpu_tensor_offset(value_base)) {
++        return std::nullopt;
++    }
++    return global.finite_kv.find_pair(op.entries[1].buffer.Get(),
++        {op.entries[1].offset, ggml_nbytes(key_base)}, {op.entries[2].offset, ggml_nbytes(value_base)},
++        global.optional_device->generation);
++}
++
+ #include "ggml-webgpu-ranked-prefill.hpp"
+ 
+ static webgpu_encoded_op ggml_webgpu_flash_attn_direct(webgpu_context & ctx, const ggml_webgpu_flash_attn_op & op) {
+@@ -3998,7 +4121,8 @@
+     auto *          decisions   = static_cast<ggml_webgpu_flash_attn_decisions *>(pipeline.context.get());
+     uint32_t        wg_per_head = CEIL_DIV(op.shader_lib_ctx.src0->ne[1], decisions->q_tile);
+     uint32_t        wg_x        = wg_per_head * op.shader_lib_ctx.src0->ne[2] * op.shader_lib_ctx.src0->ne[3];
+-    return ggml_backend_webgpu_build(ctx, pipeline, op.params, op.entries, wg_x);
++    const auto reads = ggml_webgpu_flash_attn_reads(pipeline, op.entries, op.kv_overlap);
++    return ggml_backend_webgpu_build(ctx, pipeline, op.params, op.entries, wg_x, 1, &reads);
+ }
+ 
+ static webgpu_dispatch_desc ggml_webgpu_make_indexed_vec_mask(
+@@ -4054,7 +4178,8 @@
+                                                     ggml_tensor *             dst,
+                                                     ggml_webgpu_flash_attn_op op,
+                                                     const ggml_webgpu_indexed_vec_layout * indexed = nullptr,
+-                                                    webgpu_pipeline pipeline = {}) {
++                                                    webgpu_pipeline pipeline = {},
++                                                    const ggml_webgpu_finite_kv_split * finite = nullptr) {
+     if (!pipeline.pipeline) {
+         pipeline = ctx->shader_lib->get_flash_attn_vec_pipeline(op.shader_lib_ctx, op.kv_overlap);
+     }
+@@ -4228,8 +4353,49 @@
+             {blk_nblk0, blk_nblk1 * blk_batch_count},
+         });
+     }
++    const auto reads = ggml_webgpu_flash_attn_reads(pipeline, split_entries, op.kv_overlap);
++    if (finite) {
++        GGML_ASSERT(!indexed && use_vec_reduce && split_entries.size() == 7);
++        // Reuse the usual classifier. The chooser writes one inactive and one
++        // active indirect grid into its own storage buffer on every invocation.
++        auto encoded = ggml_backend_webgpu_build_multi(ctx, dispatches);
++        const auto & selector = *finite->selector;
++        const auto & flags = finite->proof.flags;
++        const std::array<uint32_t, 5> choose_params{
++            uint32_t(split_wg_total), blk_nblk0, finite->visible_hint, 2048, finite->proof.word};
++        const std::array<wgpu::BindGroupEntry, 3> choose_entries{
++            ggml_webgpu_make_bind_group_entry(0, blk_buf, blk_bind_offset, blk_size_bytes),
++            ggml_webgpu_make_bind_group_entry(1, selector.args, 0, WEBGPU_INDEXED_BINNED_GRID_ARGS_BYTES),
++            ggml_webgpu_make_bind_group_entry(2, flags, 0, flags.GetSize()),
++        };
++        auto finite_params = split_params;
++        finite_params.push_back(finite->proof.word);
++        auto finite_entries = split_entries;
++        finite_entries.push_back(ggml_webgpu_make_bind_group_entry(7, flags, 0, flags.GetSize()));
++        const auto finite_reads = ggml_webgpu_flash_attn_reads(finite->pipeline, finite_entries, false);
++        const webgpu_dispatch_view alternatives[] = {
++            {selector.choose, choose_params, choose_entries, {1, 1}},
++            {pipeline, split_params, split_entries, {uint32_t(split_wg_total), 1}, &reads},
++            {finite->pipeline, finite_params, finite_entries, {uint32_t(split_wg_total), 1}, &finite_reads},
++        };
++        const auto selected = ggml_backend_webgpu_build_impl<3>(
++            ctx, alternatives, std::size(alternatives), webgpu_dispatch_indexed_indirect{selector.args});
++        const auto reduced = ggml_backend_webgpu_build(ctx, reduce_pipeline, reduce_params, reduce_entries,
++                                                       uint32_t(nrows));
++        encoded.num_kernels += selected.num_kernels + reduced.num_kernels;
++#ifdef GGML_WEBGPU_GPU_PROFILE
++        encoded.pipeline_names.insert(encoded.pipeline_names.end(), selected.pipeline_names.begin(), selected.pipeline_names.end());
++        encoded.pipeline_names.insert(encoded.pipeline_names.end(), reduced.pipeline_names.begin(), reduced.pipeline_names.end());
++        if (webgpu_profile_distributions::is_ranked_mask(mask)) {
++            ctx->profile_distributions.topology_unavailable();
++            ctx->profile_distributions.capture_qsa(ctx->active_command_encoder, ctx->profile_timestamp_host_buf,
++                ggml_webgpu_tensor_buf(mask), ggml_webgpu_tensor_offset(mask), uint32_t(K->ne[1]), decisions->kv_tile);
++        }
++#endif
++        return encoded;
++    }
+     dispatches.push_back({
+-        pipeline, std::move(split_params), std::move(split_entries), { (uint32_t) split_wg_total, 1u }
++        pipeline, std::move(split_params), std::move(split_entries), { (uint32_t) split_wg_total, 1u }, &reads
+     });
+     if (use_vec_reduce) {
+         dispatches.push_back({
+@@ -4284,7 +4450,8 @@
+                 }
+                 const uint32_t workgroups = sparse ?
+                     CEIL_DIV(Q->ne[1], GGML_WEBGPU_FLASH_ATTN_TILE_Q_TILE) * Q->ne[2] * Q->ne[3] : 384;
+-                return ggml_backend_webgpu_build(ctx, specialized, op.params, op.entries, workgroups);
++                const auto reads = ggml_webgpu_flash_attn_reads(specialized, op.entries, op.kv_overlap);
++                return ggml_backend_webgpu_build(ctx, specialized, op.params, op.entries, workgroups, 1, &reads);
+             }
+         }
+         return ggml_webgpu_flash_attn_direct(ctx, op);
+@@ -4302,6 +4469,24 @@
+             }
+             return ggml_webgpu_flash_attn(ctx, dst->src[0], dst->src[1], dst->src[2], dst->src[3],
+                                          dst->src[4], dst, cold_attempt);
++        }
++        if (auto proof = ggml_webgpu_flash_attn_finite_kv(ctx, op, paired)) {
++            auto alternate = ctx->shader_lib->get_finite_kv_attention_pipeline(op.shader_lib_ctx, created);
++            const auto * selector = !created && alternate.pipeline ?
++                ggml_webgpu_finite_kv_selector(ctx, created) : nullptr;
++            if (created) {
++                if (cold_attempt) {
++                    *cold_attempt = true;
++                }
++                return ggml_webgpu_flash_attn(ctx, dst->src[0], dst->src[1], dst->src[2], dst->src[3],
++                                             dst->src[4], dst, cold_attempt);
++            }
++            if (selector) {
++                const ggml_webgpu_finite_kv_split finite{
++                    *proof, std::move(alternate), selector, uint32_t(ggml_get_op_params_i32(dst, 4))};
++                return ggml_webgpu_flash_attn_vec(ctx, Q, K, V, mask, sinks, dst, std::move(op), nullptr,
++                                                 std::move(paired), &finite);
++            }
+         }
+         return ggml_webgpu_flash_attn_vec(ctx, Q, K, V, mask, sinks, dst, std::move(op), nullptr, std::move(paired));
+     }
+@@ -7547,8 +7732,18 @@
+             return ggml_webgpu_cpy(ctx, src0, node);
+         case GGML_OP_SET:
+             return ggml_webgpu_set(ctx, src0, src1, node);
+-        case GGML_OP_SET_ROWS:
+-            return ggml_webgpu_set_rows(ctx, src0, src1, node);
++        case GGML_OP_SET_ROWS: {
++            bool cold_attempt = false;
++            auto encoded = ggml_webgpu_set_rows(ctx, src0, src1, node, &cold_attempt);
++            if (cold_attempt) {
++                fusion_views.invalidate();
++                if (!refresh_after_pipeline()) {
++                    return std::nullopt;
++                }
++                return ggml_webgpu_encode(ctx, cgraph, node_idx, fusion_views, num_encoded_ops, allow_iq4_binned);
++            }
++            return encoded;
++        }
+         case GGML_OP_GET_ROWS:
+             if (auto fused = ggml_webgpu_router_tail(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+             return ggml_webgpu_get_rows(ctx, src0, src1, node);
+@@ -7857,7 +8052,7 @@
+                                    ctx->set_rows_host_error_buf.GetSize());
+     const uint32_t * error_data = (const uint32_t *) ctx->set_rows_host_error_buf.GetConstMappedRange();
+     if (*error_data) {
+-        GGML_ABORT("ggml_webgpu: SET_ROWS index > 2^32, unsupported.");
++        GGML_ABORT("ggml_webgpu: SET_ROWS received an unsupported destination index.");
+     }
+     ctx->set_rows_host_error_buf.Unmap();
+ #else
+@@ -8105,6 +8300,8 @@
+     }
+     auto * buf_ctx      = (ggml_backend_webgpu_buffer_context *) tensor->buffer->context;
+     size_t total_offset = ggml_webgpu_tensor_offset(tensor) + offset;
++
++    buf_ctx->global_ctx->finite_kv.invalidate(buf_ctx->global_ctx->queue, buf_ctx->buffer.Get(), {total_offset, size});
+ 
+     // Write aligned portion
+     buf_ctx->global_ctx->queue.WriteBuffer(buf_ctx->buffer, total_offset, data, (size / 4) * 4);
+@@ -8274,6 +8471,7 @@
+ static void ggml_backend_webgpu_buffer_free_buffer(ggml_backend_buffer_t buffer) {
+     ggml_backend_webgpu_buffer_context * ctx = static_cast<ggml_backend_webgpu_buffer_context *>(buffer->context);
+     if (ctx != nullptr && ctx->buffer != nullptr) {
++        ctx->global_ctx->finite_kv.release(ctx->buffer.Get());
+         ctx->global_ctx->buffer_generation.fetch_add(1, std::memory_order_relaxed);
+         ctx->buffer.Destroy();
+         delete ctx;
+@@ -8326,6 +8524,8 @@
+ 
+     size_t total_offset = ggml_webgpu_tensor_offset(tensor) + offset;
+ 
++    buf_ctx->global_ctx->finite_kv.invalidate(buf_ctx->global_ctx->queue, buf_ctx->buffer.Get(), {total_offset, size});
++
+     // WriteBuffer needs the offset and the size to be multiples of 4.
+     // Write the misaligned head bytes using compute memset, then increment total_offset
+     // and data pointer so that they are 4-aligned.
+@@ -8455,6 +8655,7 @@
+         }
+         wgpu::Buffer buf    = ggml_webgpu_tensor_buf(tensors[i]);
+         size_t       offset = ggml_webgpu_tensor_offset(tensors[i]) + offsets[i];
++        ctx->finite_kv.invalidate(ctx->queue, buf.Get(), {offset, sizes[i]});
+         if (!descs.empty() && (dst_buf.Get() != buf.Get() || src.size() + 4 + sizes[i] > max_binding_size ||
+                                (descs.size() + 4) * sizeof(uint32_t) > max_binding_size)) {
+             flush_tensors();
+@@ -8705,6 +8906,7 @@
+     }
+ 
+     // Submit before returning: subsequent writes, reads and compute use the same queue.
++    dst_ctx->global_ctx->finite_kv.invalidate(dst_ctx->global_ctx->queue, dst_ctx->buffer.Get(), {dst_offset, size});
+     wgpu::CommandEncoder encoder = dst_ctx->global_ctx->device.CreateCommandEncoder();
+     encoder.CopyBufferToBuffer(src_ctx->buffer, src_offset, dst_ctx->buffer, dst_offset, size);
+     wgpu::CommandBuffer commands = encoder.Finish();
+@@ -8881,6 +9083,25 @@
+         result.scopes[0]->error == wgpu::ErrorType::NoError &&
+         result.scopes[1]->error == wgpu::ErrorType::NoError &&
+         result.scopes[2]->error == wgpu::ErrorType::OutOfMemory;
++}
++
++static const webgpu_finite_kv_select_resources * ggml_webgpu_finite_kv_selector(webgpu_context & ctx, bool & created) {
++    auto & global = *ctx->global_ctx;
++    created = !ctx->finite_kv_select;
++    if (created) {
++        ctx->finite_kv_select.emplace(ggml_webgpu_checked_create(global, [&] {
++            webgpu_finite_kv_select_resources out;
++            ggml_webgpu_create_buffer(global.device, out.args, WEBGPU_INDEXED_BINNED_GRID_ARGS_BYTES,
++                                      wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect, "QSA split selection");
++            out.choose = ggml_webgpu_create_pipeline(global.device, wgsl_flash_attn_finite_kv_select,
++                                                      "flash_attn_vec_finite_kv_select");
++            return out;
++        }));
++    }
++    const auto & result = *ctx->finite_kv_select;
++    ctx->shader_lib->require_healthy_device();
++    return !result.host_exception && result.outcome == ggml_webgpu_optional::Outcome::ready &&
++           result.pipeline.choose.pipeline && result.pipeline.args ? &result.pipeline : nullptr;
+ }
+ 
+ template<class Allocate>
+@@ -10462,5 +10683,68 @@
+     return {nullptr, false};
+ }
+ 
++static bool ggml_backend_webgpu_register_fresh_finite_kv(
++        const ggml_backend_finite_kv_pair_v1 * pairs, size_t count) try {
++    if (!pairs || count == 0 || count > 128 || !pairs[0].key) {
++        return false;
++    }
++    auto * buffer = pairs[0].key->buffer;
++    if (!buffer || !buffer->context || buffer->iface.get_base != ggml_backend_webgpu_buffer_get_base) {
++        return false;
++    }
++    auto & backing = *static_cast<ggml_backend_webgpu_buffer_context *>(buffer->context);
++    auto & global = *backing.global_ctx;
++    const auto & caps = global.capabilities;
++    const auto & limits = caps.limits;
++    const auto alignment = limits.minStorageBufferOffsetAlignment;
++    if (!backing.buffer || !global.optional_device || !global.optional_device->control.healthy() ||
++        !caps.supports_subgroups || caps.min_subgroup_size != 32 || caps.max_subgroup_size != 32 ||
++        limits.maxComputeInvocationsPerWorkgroup < 128 || limits.maxComputeWorkgroupSizeX < 128 ||
++        limits.maxStorageBuffersPerShaderStage < 8 || limits.maxBindingsPerBindGroup < 9 ||
++        (backing.buffer.GetUsage() & wgpu::BufferUsage::Storage) == wgpu::BufferUsage::None) {
++        return false;
++    }
++    auto range = [&](const ggml_tensor * tensor) -> std::optional<webgpu_finite_kv::span> {
++        if (!tensor || tensor->buffer != buffer || !tensor->data || tensor->view_src ||
++            tensor->type != GGML_TYPE_F16 || tensor->ne[0] != 512 ||
++            tensor->ne[1] < 16384 || tensor->ne[1] > 32768 || tensor->ne[2] != 1 || tensor->ne[3] != 1 ||
++            !ggml_is_contiguous(tensor)) {
++            return std::nullopt;
++        }
++        const auto offset = ggml_webgpu_tensor_offset(tensor);
++        const auto bytes = ggml_nbytes(tensor);
++        if (offset % alignment || bytes > limits.maxStorageBufferBindingSize) {
++            return std::nullopt;
++        }
++        return webgpu_finite_kv::span{offset, bytes};
++    };
++    std::vector<webgpu_finite_kv::pair_spec> specs;
++    specs.reserve(count);
++    for (size_t i = 0; i < count; ++i) {
++        const auto key = range(pairs[i].key);
++        const auto value = range(pairs[i].value);
++        if (!key || !value || key->size != value->size) {
++            return false;
++        }
++        specs.push_back({*key, *value, uint32_t(pairs[i].key->ne[1])});
++    }
++    auto result = ggml_webgpu_checked_create(global, [&] {
++        wgpu::Buffer flags;
++        ggml_webgpu_create_buffer(global.device, flags, count * sizeof(uint32_t),
++                                  wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, "QSA finite KV flags");
++        return flags;
++    });
++    if (result.host_exception || result.outcome != ggml_webgpu_optional::Outcome::ready || !result.pipeline) {
++        return false;
++    }
++    // WebGPU initializes this fresh sidecar to zero. Its bits can only be set.
++    return global.finite_kv.register_fresh(backing.buffer.Get(),
++            std::min<uint64_t>(buffer->size, backing.buffer.GetSize()), global.optional_device->generation,
++            specs, result.pipeline);
++} catch (const std::bad_alloc &) {
++    // Leave the unpublished cache untracked if optional metadata is unavailable.
++    return false;
++}
++
+ static const ggml_webgpu_expert_storage_v1 * ggml_webgpu_expert_storage() {
+     static const ggml_webgpu_expert_storage_v1 functions{
+@@ -10473,5 +10757,9 @@ static void * ggml_backend_webgpu_reg_get_proc_address
+     GGML_UNUSED(reg);
++    if (name && strcmp(name, GGML_BACKEND_REGISTER_FRESH_FINITE_KV_V1) == 0) {
++        ggml_backend_register_fresh_finite_kv_v1_t register_pairs = ggml_backend_webgpu_register_fresh_finite_kv;
++        return reinterpret_cast<void *>(register_pairs);
++    }
+     if (name && strcmp(name, GGML_WEBGPU_CONTEXT_STORAGE_V1) == 0) {
+         ggml_webgpu_get_context_storage_v1_t get = ggml_webgpu_context_storage;
+         return reinterpret_cast<void *>(get);
+     }
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -4,6 +4,7 @@
+ #include "llama-io.h"
+ #include "llama-model.h"
+ #include "llama-context.h"
++#include "ggml-backend-finite-kv.h"
+ 
+ #include <algorithm>
+ #include <cassert>
+@@ -11,6 +12,7 @@
+ #include <cstring>
+ #include <limits>
+ #include <map>
++#include <new>
+ #include <optional>
+ #include <stdexcept>
+ #include <unordered_map>
+@@ -280,6 +282,34 @@
+     for (auto & [buft, ctx] : ctx_map) {
+         ggml_backend_buffer_t buf = ctxs_bufs.emplace(std::move(ctx), buft, "kv cache");
+ 
++        // The allocation has just been zeroed. Register QSA's own unshared
++        // cache rows before any graph or external writer can use the buffer.
++        if (!no_alloc && !other && !reuse && !share && !is_indexer && !v_trans && n_stream == 1 && n_seq_max == 1 &&
++            type_k == GGML_TYPE_F16 && type_v == GGML_TYPE_F16 && kv_size >= 16384 && kv_size <= 32768 &&
++            hparams.indexer_kpool_by_order && hparams.indexer_kpool == 4 && hparams.indexer_top_k > 0) {
++            auto * device = ggml_backend_buft_get_device(buft);
++            auto * registry = device ? ggml_backend_dev_backend_reg(device) : nullptr;
++            auto register_pairs = registry ? reinterpret_cast<ggml_backend_register_fresh_finite_kv_v1_t>(
++                ggml_backend_reg_get_proc_address(registry, GGML_BACKEND_REGISTER_FRESH_FINITE_KV_V1)) : nullptr;
++            if (register_pairs) try {
++                std::vector<ggml_backend_finite_kv_pair_v1> pairs;
++                pairs.reserve(layers.size());
++                for (const auto & layer : layers) {
++                    const auto il = layer.il;
++                    if (layer.k && layer.v && layer.k->buffer == buf && layer.v->buffer == buf &&
++                        hparams.n_head(il) == 16 && hparams.n_head_kv(il) == 2 &&
++                        hparams.n_embd_head_k(il) == 256 && hparams.n_embd_head_v(il) == 256) {
++                        pairs.push_back({layer.k, layer.v});
++                    }
++                }
++                if (!pairs.empty()) {
++                    register_pairs(pairs.data(), pairs.size());
++                }
++            } catch (const std::bad_alloc &) {
++                // The ordinary cache is usable without finite-KV metadata.
++            }
++        }
++
+         LLAMA_LOG_INFO("%s: %10s KV buffer size = %8.2f MiB\n", __func__, ggml_backend_buffer_name(buf), ggml_backend_buffer_get_size(buf)/1024.0/1024.0);
+     }
+ 

@@ -1,0 +1,126 @@
+#pragma once
+
+namespace qsa_finite_kv_cases {
+
+static void tracked_attention_and_raw_restore() {
+    auto ctx = recording_context();
+    auto & global = *ctx->global_ctx;
+    auto & capabilities = global.capabilities;
+    auto & limits = capabilities.limits;
+    capabilities.supports_subgroups = true;
+    capabilities.min_subgroup_size = capabilities.max_subgroup_size = 32;
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 256;
+    limits.maxComputeWorkgroupStorageSize = 32768;
+    limits.minStorageBufferOffsetAlignment = 256;
+    limits.maxComputeWorkgroupsPerDimension = 65535;
+    limits.maxStorageBuffersPerShaderStage = 8;
+    limits.maxBindingsPerBindGroup = 9;
+    limits.maxStorageBufferBindingSize = limits.maxBufferSize = 96u * 1024 * 1024;
+    ctx->param_arena.cleanup();
+    ctx->param_arena.init(global.device, WEBGPU_PARAMS_BUF_SIZE_BYTES, 12, 256);
+    ggml_webgpu_create_buffer(global.device, ctx->set_rows_dev_error_buf, 4,
+                              wgpu::BufferUsage::Storage, "row errors");
+
+    std::unique_ptr<ggml_context, decltype(&ggml_free)> meta(ggml_init({32768, nullptr, true}), ggml_free);
+    constexpr uint32_t visible = 2051;
+    constexpr uint32_t keys = 17664;
+    constexpr uint32_t capacity = 32768;
+    auto * key_cache = ggml_new_tensor_2d(meta.get(), GGML_TYPE_F16, 512, capacity);
+    auto * value_cache = ggml_dup_tensor(meta.get(), key_cache);
+    auto * kv_input = ggml_new_tensor_2d(meta.get(), GGML_TYPE_F32, 512, 1);
+    auto * idx = ggml_new_tensor_1d(meta.get(), GGML_TYPE_I64, 1);
+    auto * kv_write = ggml_set_rows(meta.get(), key_cache, kv_input, idx);
+    auto * query = ggml_new_tensor_3d(meta.get(), GGML_TYPE_F32, 256, 1, 16);
+    auto * key_view = ggml_view_3d(meta.get(), key_cache, 256, 2, keys, 512, 1024, 0);
+    auto * value_view = ggml_view_3d(meta.get(), value_cache, 256, 2, keys, 512, 1024, 0);
+    auto * key = ggml_permute(meta.get(), key_view, 0, 2, 1, 3);
+    auto * value = ggml_permute(meta.get(), value_view, 0, 2, 1, 3);
+    auto * mask = ggml_new_tensor_2d(meta.get(), GGML_TYPE_F16, keys, 1);
+    auto * dst = ggml_flash_attn_ext(meta.get(), query, key, value, mask, 1.0f / 16.0f, 0.0f, 0.0f);
+    ggml_set_op_params_i32(dst, 4, visible);
+
+    constexpr size_t mib = 1024 * 1024;
+    auto * raw = new WGPUBufferImpl;
+    raw->logical_size = limits.maxBufferSize;
+    raw->usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
+    // The recorder materializes only the first bytes touched by the host restore.
+    raw->bytes.resize(8);
+    ggml_backend_webgpu_buffer_context backing(wgpu::Buffer::Acquire(raw), "KV allocation", ctx->global_ctx);
+    ggml_backend_buffer arena{};
+    arena.context = &backing;
+    arena.iface.get_base = ggml_backend_webgpu_buffer_get_base;
+    arena.size = raw->logical_size;
+    const std::array roots{key_cache, value_cache, kv_input, idx, query, mask, dst};
+    constexpr std::array offsets{size_t{0}, 34 * mib, 67 * mib, 68 * mib, 69 * mib, 70 * mib, 71 * mib};
+    for (size_t i = 0; i < roots.size(); ++i) {
+        roots[i]->buffer = &arena;
+        roots[i]->data = reinterpret_cast<void *>(uintptr_t(webgpu_ptr_base) + offsets[i]);
+    }
+    for (auto * view : {key_view, value_view, key, value, kv_write}) {
+        BICORE_CHECK(ggml_backend_view_init(view) == GGML_STATUS_SUCCESS);
+    }
+    const ggml_backend_finite_kv_pair_v1 pair{key_cache, value_cache};
+    BICORE_CHECK(ggml_backend_webgpu_register_fresh_finite_kv(&pair, 1));
+    BICORE_CHECK(!ggml_backend_webgpu_register_fresh_finite_kv(&pair, 1));
+    const auto proof = global.finite_kv.find_pair(raw,
+        {offsets[0], ggml_nbytes(key_cache)}, {offsets[1], ggml_nbytes(value_cache)},
+        global.optional_device->generation);
+    BICORE_CHECK(proof && proof->word == 0);
+
+    const auto begin = [&] {
+        commands = {};
+        commands.validate_storage_usage = true;
+        ctx->param_arena.reset();
+        ctx->bind_group_cache.begin_graph(global.buffer_generation.load());
+        ctx->active_command_encoder = global.device.CreateCommandEncoder();
+#ifndef GGML_WEBGPU_GPU_PROFILE
+        ctx->batch_compute_passes = true;
+        ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
+#endif
+    };
+    const auto end = [&] {
+#ifndef GGML_WEBGPU_GPU_PROFILE
+        ctx->active_compute_pass.End();
+        ctx->active_compute_pass = nullptr;
+#endif
+        ctx->bind_group_cache.end_graph();
+        ctx->param_arena.flush(global.queue);
+        const auto command = ctx->active_command_encoder.Finish();
+        global.queue.Submit(1, &command);
+        drain_queue(global.queue.Get());
+    };
+
+    begin();
+    const uint32_t host_payload = 0x7c00u;
+    // A disjoint host write and the tracked writer must preserve the proof.
+    global.finite_kv.invalidate(global.queue, raw, {offsets[2], sizeof(host_payload)});
+    BICORE_CHECK(commands.writes.empty());
+    const auto writer = ggml_webgpu_set_rows(ctx, kv_input, idx, kv_write);
+    BICORE_CHECK(writer && writer->num_kernels == 1);
+    BICORE_CHECK(ctx->bind_group_cache.slots[0].bindings[4].buffer.Get() == proof->flags.Get());
+    const auto finite = ggml_webgpu_flash_attn(ctx, query, key, value, mask, nullptr, dst);
+    BICORE_CHECK(finite.num_kernels == 5 && commands.dispatches.size() == 6);
+    const auto & ordinary_split = commands.dispatches[3];
+    const auto & finite_split = commands.dispatches[4];
+    BICORE_CHECK(ordinary_split.arguments && ordinary_split.arguments == finite_split.arguments);
+    BICORE_CHECK(ordinary_split.argument_offset == 0 && finite_split.argument_offset == 12);
+    BICORE_CHECK(ctx->bind_group_cache.slots[2].bindings[2].buffer.Get() == proof->flags.Get());
+    const auto & read_bindings = ctx->bind_group_cache.slots[4].bindings;
+    BICORE_CHECK(read_bindings[7].buffer.Get() == proof->flags.Get());
+    BICORE_CHECK(std::none_of(read_bindings.begin(), read_bindings.end(),
+                             [&](const auto & entry) { return entry.buffer.Get() == finite_split.arguments; }));
+    end();
+
+    begin();
+    // A raw restoration writes the sticky poison ahead of the payload.
+    ggml_backend_webgpu_buffer_set_tensor(&arena, key_cache, &host_payload, 4, sizeof(host_payload));
+    BICORE_CHECK(commands.writes.size() == 2 && commands.writes[0].buffer == proof->flags.Get());
+    BICORE_CHECK(commands.writes[0].bytes[0] == 3 && commands.writes[1].buffer == raw);
+    const auto stock = ggml_webgpu_flash_attn(ctx, query, key, value, mask, nullptr, dst);
+    BICORE_CHECK(stock.num_kernels == 3 && commands.dispatches.size() == 3);
+    BICORE_CHECK(std::none_of(commands.dispatches.begin(), commands.dispatches.end(),
+                             [](const auto & dispatch) { return dispatch.arguments; }));
+    end();
+}
+
+} // namespace qsa_finite_kv_cases

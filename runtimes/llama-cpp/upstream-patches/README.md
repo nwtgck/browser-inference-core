@@ -4530,6 +4530,32 @@ threshold, rejection, and four-token path in both builds, and replay
 the actual emitted split with unchanged classifier and reducer. Remove
 the patch when upstream implements equivalent Q reuse.
 
+### Skip masked vector work when the cache is known finite
+
+- **Patches** `ggml-webgpu-qsa-finite-kv-template.patch`,
+  `ggml-webgpu-qsa-finite-kv-eligibility.patch`, and
+  `ggml-webgpu-qsa-finite-kv.patch` extend the same pinned WebGPU path.
+- **Scope** Use the existing D256 grouped single-token pipeline with separate
+  F16 K/V, fixed SG32, and 16,384 to 32,768 visible-addressable cache rows.
+  Register single-sequence, unshared QSA storage after its first zero fill.
+- **Ownership** Keep two sticky bits per registered layer in one GPU word.
+  The checked SET_ROWS kernel classifies raw input bits before F16 conversion.
+  Raw writes, external copies, and unknown overlapping dispatches invalidate the
+  affected pair before their work is queued. Zero fill preserves the current
+  bits. An in-context undo restores the same physical rows from their earlier
+  snapshot, with the sticky bits retained. Checked allocation failure leaves
+  the cache on its existing path.
+- **Execution** Reuse the mask classifier to choose one of two indirect work
+  grids. With a sufficiently sparse mask and valid proofs, skip masked dot
+  products and value reads only where the existing accumulation is preserved.
+  Both split implementations use the same reduction. Use 24 additional bytes
+  for the grids. The GPU Profile variant retains the first topology sample.
+- **Validation and removal** Check the normal and profiled emitters, the
+  tracked writer's finite and invalid-index cases, and foreign cache writes.
+  Compare all scratch and output bits with the emitted fixed-width paths.
+  Measure physical adapters independently. Remove the overlays when upstream
+  provides the same validity boundaries and sparse execution.
+
 ## Wider tiles for long BF16 prefill projections
 
 - **Patch** `ggml-webgpu-bf16-prefill-wide-columns.patch` against llama.cpp

@@ -246,15 +246,21 @@ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_
         paired_bindings = {at(0, 0), at(1, 1), at(2, 2), at(4, 3), scratch(4),
             ggml_webgpu_make_bind_group_entry(5, *replay_args, 0, indirect_stride)};
     }
+    const webgpu_finite_kv::permission finite_reads{
+        resources->finite.pipeline.Get(), std::span<const wgpu::BindGroupEntry>(finite_bindings).first(2)};
+    const auto stock_reads = ggml_webgpu_flash_attn_reads(stock, op.entries, false);
+    const auto indexed_reads = ggml_webgpu_flash_attn_reads(resources->indexed, indexed_bindings, false);
+    const auto paired_reads = paired ?
+        ggml_webgpu_flash_attn_reads(paired->attention, paired_bindings, false) : indexed_reads;
     const webgpu_dispatch_view dispatches[paired_kernels] = {
         {resources->index, index_params, index_bindings, {g.query_groups, 1}},
         {paired ? paired->select : resources->select, select_params,
          paired ? std::span<const wgpu::BindGroupEntry>(paired_select_bindings) : std::span<const wgpu::BindGroupEntry>(select_bindings), {1, 1}},
-        {resources->finite, finite_params, finite_bindings, {g.key_tiles, 1}},
-        {stock, p, op.entries, {g.attention_groups(), 1}},
+        {resources->finite, finite_params, finite_bindings, {g.key_tiles, 1}, &finite_reads},
+        {stock, p, op.entries, {g.attention_groups(), 1}, &stock_reads},
         {paired ? paired->attention : resources->indexed, indexed_params,
-         paired ? paired_bindings : indexed_bindings, {g.attention_groups() / (paired ? paired_heads : 1u), 1}},
-        {resources->indexed, indexed_params, indexed_bindings, {g.attention_groups(), 1}},
+         paired ? paired_bindings : indexed_bindings, {g.attention_groups() / (paired ? paired_heads : 1u), 1}, &paired_reads},
+        {resources->indexed, indexed_params, indexed_bindings, {g.attention_groups(), 1}, &indexed_reads},
     };
     auto encoded = ggml_backend_webgpu_build_impl<paired_kernels>(
         ctx, dispatches, paired ? paired_kernels : kernels, launch{resources->args, replay_args});

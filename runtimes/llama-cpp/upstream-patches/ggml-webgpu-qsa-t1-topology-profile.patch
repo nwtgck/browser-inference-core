@@ -93,11 +93,12 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -1689,6 +1689,7 @@
+@@ -1689,7 +1689,8 @@
      uint32_t kv_tile = 0;
      uint32_t wg_size = 0;
      uint32_t heads_per_workgroup = 1;
 +    bool profile_qsa_t1_topology = false;
+     bool two_key_rows = false;
  };
  
  struct ggml_webgpu_flash_attn_decisions {

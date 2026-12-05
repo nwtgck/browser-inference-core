@@ -3079,6 +3079,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-qsa-finite-kv-template.patch',
+    target: 'llama-webgpu',
+    reason: 'Record F16 cache finiteness and skip masked work only when the corresponding values are proven finite.',
+    files: [
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/set_rows.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
@@ -3140,6 +3151,18 @@ export const modelPatches = {
     target: 'llama-webgpu',
     reason: 'Share ranked prefill K/V across two heads and replay the indexed pipeline on incomplete subgroups.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+  },
+  webgpuQsaFiniteKvEligibility: {
+    file: 'ggml-webgpu-qsa-finite-kv-eligibility.patch',
+    target: 'llama-webgpu',
+    reason: 'Carry the two-key-row variant identity in typed attention pipeline decisions.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+  },
+  webgpuQsaFiniteKv: {
+    file: 'ggml-webgpu-qsa-finite-kv.patch',
+    target: 'llama-webgpu',
+    reason: 'Track fresh QSA cache writes and select the exact finite-cache vector kernel for sparse single-token rows.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'src/llama-kv-cache.cpp'],
   },
   modelMemoryPlacement: {
     file: 'llama-bicore-memory-placement.patch',

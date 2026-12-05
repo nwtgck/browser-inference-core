@@ -70,6 +70,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
   return {
     'ggml-webgpu-indexed-vec-mask-shaders.hpp': edited({ names: ['indexed_vec_mask.wgsl', 'indexed_vec_mask_block.wgsl'] }),
     'ggml-webgpu-flash-attn-gqa-shaders.hpp': edited({ names: ['flash_attn_gqa.wgsl'] }),
+    'ggml-webgpu-finite-kv-select-shaders.hpp': edited({ names: ['flash_attn_finite_kv_select.wgsl'] }),
     'ggml-webgpu-flash-attn-ranked-tile-shaders.hpp': edited({
       names: [
         'flash_attn_ranked_tile_index.wgsl', 'flash_attn_ranked_tile_select.wgsl', 'flash_attn_ranked_tile_finite.wgsl', 'flash_attn_ranked_tile_pair.wgsl',
@@ -157,7 +158,9 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   });
   for (const name of [
     'qwen4_attention_gate.wgsl', 'qwen4_shared_expert_hc.wgsl',
-    'flash_attn_ranked_tile_index.wgsl', 'flash_attn_ranked_tile_select.wgsl', 'flash_attn_ranked_tile_finite.wgsl', 'flash_attn_ranked_tile_pair.wgsl',
+    'flash_attn_finite_kv_select.wgsl',
+    'flash_attn_ranked_tile_index.wgsl', 'flash_attn_ranked_tile_select.wgsl',
+    'flash_attn_ranked_tile_finite.wgsl', 'flash_attn_ranked_tile_pair.wgsl',
   ]) {
     await copyCompanion({ source: join(runtime, 'native/webgpu', name), destination: join(source, shaderBase, name) });
   }
@@ -165,10 +168,11 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
     'ggml-webgpu-paired-q6-storage.hpp', 'ggml-webgpu-paired-q6-buffer.hpp', 'ggml-webgpu-qwen4-t1-plan.hpp',
     'ggml-webgpu-qwen4-shared-expert-hc.hpp', 'ggml-webgpu-qwen4-hc-storage.hpp', 'ggml-webgpu-qwen4-hc-buffer.hpp',
     'ggml-webgpu-ranked-prefill-layout.hpp', 'ggml-webgpu-ranked-prefill.hpp',
+    'ggml-webgpu-finite-kv.hpp',
   ]) {
     await copyCompanion({ source: join(runtime, 'native/webgpu', name), destination: join(source, webgpuBase, name) });
   }
-  for (const name of ['ggml-webgpu-paired-q6-buft.h', 'ggml-webgpu-qwen4-hc-buft.h']) {
+  for (const name of ['ggml-webgpu-paired-q6-buft.h', 'ggml-webgpu-qwen4-hc-buft.h', 'ggml-backend-finite-kv.h']) {
     await copyCompanion({
       source: join(runtime, 'native/webgpu', name),
       destination: join(source, 'ggml/include', name),
@@ -213,6 +217,7 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   canonical['flash_attn_tile_body.tmpl'] = join(source, shaderBase, 'flash_attn_tile_body.tmpl');
   canonical['flash_attn_vec_split.wgsl'] = join(source, shaderBase, 'flash_attn_vec_split.wgsl');
   canonical['flash_attn_vec_reduce.wgsl'] = join(source, shaderBase, 'flash_attn_vec_reduce.wgsl');
+  canonical['set_rows.wgsl'] = join(source, shaderBase, 'set_rows.wgsl');
   canonical['gated_delta_net.wgsl'] = join(source, shaderBase, 'gated_delta_net.wgsl');
   canonical['mul_mat_id_vec.wgsl'] = join(source, shaderBase, 'mul_mat_id_vec.wgsl');
   canonical['mul_mat_vec.wgsl'] = join(source, shaderBase, 'mul_mat_vec.wgsl');
@@ -485,6 +490,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4VerificationProjection }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefill }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQsaTwoKeyRows }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQsaFiniteKvEligibility }));
         if (gpuProfile) {
           const topology = 'ggml-webgpu-qsa-topology-profile.hpp';
           await copyCompanion({ source: join(owned, 'native/webgpu', topology), destination: join(root, webgpuBase, topology) });
@@ -493,6 +499,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         }
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefillPostSubmit }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefillPair }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQsaFiniteKv }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));
