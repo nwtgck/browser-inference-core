@@ -386,7 +386,9 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
         const auto & slots = ctx->bind_group_cache.slots;
         BICORE_CHECK(encoded.num_kernels == 3 && commands.dispatches.size() == 3 && commands.executed == 3 &&
                      slots.size() == 3);
-        const std::array<uint32_t, 3> dispatch_x{keys / 32u, uint32_t(heads) * subgroup / head_group, heads};
+        // The two cases at the lower boundary use half the full split count.
+        const uint32_t splits = keys <= subgroup * 32u ? subgroup / 2u : subgroup;
+        const std::array<uint32_t, 3> dispatch_x{keys / 32u, uint32_t(heads) * splits / head_group, heads};
         constexpr std::array<size_t, 3> uniform_words{8, 35, 7};
         constexpr std::array<size_t, 3> storage_bindings{2, 7, 2};
         std::array<Dispatch, 3> result;
@@ -427,7 +429,7 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     const auto pushes_before = pushes;
     if (keys < 16384) {
         limits.maxComputeWorkgroupStorageSize = eight_head_bytes;
-        if (keys <= visible_limit) {
+        if (keys <= subgroup * 32u) {
             ggml_set_op_params_i32(dst, 4, visible_limit);
             BICORE_CHECK(encode(false)[1].pipeline.Get() == stock[1].pipeline.Get() && pushes == pushes_before);
             return;
@@ -1299,7 +1301,11 @@ static void all(const std::filesystem::path & output) {
     vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_four);
     vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_eight);
     vector_head_pair_dispatch(output, 32, HeadPairRejection::grouped_eight);
-    vector_head_pair_dispatch(output, 16, HeadPairRejection::none, 2048);
+    vector_head_pair_dispatch(output, 16, HeadPairRejection::none, 512);
+    vector_head_pair_dispatch(output, 16, HeadPairRejection::none, 768);
+    vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 1024);
+    vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 1280);
+    vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 2048);
     for (const uint32_t subgroup : {16u, 32u}) {
         vector_head_pair_dispatch(output, subgroup, HeadPairRejection::none, 2304);
         vector_head_pair_dispatch(output, subgroup, HeadPairRejection::none, 8192);

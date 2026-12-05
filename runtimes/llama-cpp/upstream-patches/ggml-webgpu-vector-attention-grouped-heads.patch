@@ -1,13 +1,15 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -6901,18 +6901,22 @@
+@@ -6901,18 +6901,24 @@
          const auto * v = context.src2;
          const auto * mask = context.src3;
          const uint32_t subgroup = context.min_subgroup_size;
 +        // The ranked mask keeps 512 pools of four rows and three tail rows.
 +        constexpr int64_t ranked_visible_limit = 2051;
-+        const bool medium_context = k->ne[1] > ranked_visible_limit && k->ne[1] < 16384;
++        // Group shorter rows only when the ordinary encoder uses its full split count.
++        const bool medium_context =
++            k->ne[1] > int64_t(subgroup) * GGML_WEBGPU_FLASH_ATTN_VEC_MAX_KV_TILE && k->ne[1] < 16384;
 -        // Two complete Q/O rows and two score rows. Count the declared
 -        // direct-path scale cache even for F16 and round the bitset to 16 B.
 -        constexpr size_t paired_shared_bytes =
@@ -30,7 +32,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
              v->ne[1] != k->ne[1] || v->ne[2] != 2 || v->ne[3] != 1 ||
              common.q_type != GGML_TYPE_F32 || common.dst_type != GGML_TYPE_F32 ||
              common.k_type != GGML_TYPE_F16 || common.v_type != GGML_TYPE_F16 ||
-@@ -6929,12 +6933,15 @@
+@@ -6929,12 +6935,15 @@
  
          require_healthy_device();
          try {
@@ -48,7 +50,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
                      [&] {
                          created = true;
                          std::string variant = "flash_attn_vec";
-@@ -6946,23 +6953,46 @@
+@@ -6946,23 +6955,46 @@
                              defines.push_back(partial ? "BICORE_VEC_PARTIAL_MASKED_DOT" : "BICORE_VEC_MASKED_DOT");
                              variant += partial ? "_partial_masked_dot" : "_masked_dot";
                          }

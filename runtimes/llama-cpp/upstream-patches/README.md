@@ -4484,9 +4484,11 @@ as the dispatch and binding contracts in both profiles.
   builds. The paired path reloads each key and value for every two query heads.
 - **Scope** The admitted 16-query-head, two-KV-head, D256 single-token vector
   path with F16 KV and fixed subgroup limits of 16 or 32. A positive
-  visible-row upper bound selects grouped loads at padded KV widths from
-  2,304 through 16,128 when the bound is at most 2,051. At 16,384 rows and
-  above, use a limit of `keyRows / 8 + 3`. Use eight query heads with 18,576 bytes
+  visible-row upper bound up to 2,051 selects grouped loads below 16,384
+  key rows when the ordinary vector encoder uses its full split count.
+  With 256-row padding, that begins at 768 rows for subgroup width 16 and
+  1,280 rows for width 32. At 16,384 rows and above, the visible-row limit
+  is `keyRows / 8 + 3`. Use eight query heads with 18,576 bytes
   of workgroup storage, or four with 9,872 bytes. Below 16,384 key rows
   a failed grouped selection uses the generic vector pipeline. The long
   path retains the paired fallback.
