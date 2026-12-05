@@ -122,7 +122,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 @@ -7265,7 +7268,11 @@
          require_healthy_device();
          try {
-             const auto select = [&](bool masked_dot, uint32_t heads) {
+             const auto select = [&](bool masked_dot, uint32_t heads, bool two_key_rows = false) {
 -                auto & cache = masked_dot ? optional_flash_vec_masked_dot : optional_flash_vec_head_pair;
 +                if (profile_topology && (!masked_dot || heads != 8u || subgroup != 32u)) {
 +                    return webgpu_pipeline{};
@@ -133,8 +133,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
                      cache = std::make_unique<flash_tile_cache_type>(optional_device->control, optional_device->generation);
                  }
 @@ -7289,11 +7296,15 @@
-                             defines.push_back("BICORE_VEC_HEAD_COUNT=" + std::to_string(heads) + "u");
-                             variant += "_q" + std::to_string(heads);
+                                 variant += "_two_key_rows";
+                             }
                          }
 +                        if (profile_topology) {
 +                            defines.push_back("BICORE_PROFILE_QSA_T1_TOPOLOGY");

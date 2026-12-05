@@ -191,7 +191,10 @@ static void compare(const std::filesystem::path & output, uint32_t subgroup, uin
         return;
     }
     const auto eight = encode_heads(8, true);
-    const auto suffix = subgroup == 32 ? "_partial_masked_dot_q8" : "_masked_dot_q8";
+    std::string suffix = subgroup == 32 ? "_partial_masked_dot_q8" : "_masked_dot_q8";
+    if (subgroup == 32 && queries == 1 && keys >= 16384) {
+        suffix += "_two_key_rows";
+    }
     BICORE_CHECK(eight[1].pipeline.Get()->name.ends_with(suffix) && pushes == pushes_before + 3);
     same_bindings(stock, eight);
     BICORE_CHECK(eight[1].params[7] == queries && eight[1].params[31] == queries);

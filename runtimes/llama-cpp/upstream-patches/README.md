@@ -4505,6 +4505,19 @@ as the dispatch and binding contracts in both profiles.
   creation and steady decode separately on physical adapters. Remove this
   patch when upstream shares the loads with the same numerical contract.
 
+`ggml-webgpu-qsa-two-key-rows-template.patch` changes the canonical shader
+before embedding. `ggml-webgpu-qsa-two-key-rows.patch` connects the pipeline
+after grouped attention and before the optional topology diagnostic. In the existing eight-head, fixed
+SG32, single-token variant at 16,384 or more key rows, a stripe reuses a
+workgroup Q packet across two keys. Each key keeps its own masked-dot
+decision and ascending accumulation. Only complete tiles omit clearing
+their score slots before all stripes overwrite them. The shared storage,
+bindings and reducer are unchanged. A rejected variant returns to the
+ordinary eight-head pipeline with a separate cache entry. Check the
+threshold, rejection, and four-token path in both builds, and replay
+the actual emitted split with unchanged classifier and reducer. Remove
+the patch when upstream implements equivalent Q reuse.
+
 ## Wider tiles for long BF16 prefill projections
 
 - **Patch** `ggml-webgpu-bf16-prefill-wide-columns.patch` against llama.cpp

@@ -3072,6 +3072,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['profile'],
   },
+  {
+    file: 'ggml-webgpu-qsa-two-key-rows-template.patch',
+    target: 'llama-webgpu',
+    reason: 'Stage packed Q packets and apply them to two keys without changing the dot order.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl'],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
@@ -3121,6 +3128,12 @@ export const modelPatches = {
     target: 'llama-webgpu',
     reason: 'Share K/V between query heads within each token of the ranked short verification batch.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'src/llama-graph.cpp'],
+  },
+  webgpuQsaTwoKeyRows: {
+    file: 'ggml-webgpu-qsa-two-key-rows.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse packed workgroup Q reads across two key rows in the long single-token vector attention path.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
   },
   modelMemoryPlacement: {
     file: 'llama-bicore-memory-placement.patch',

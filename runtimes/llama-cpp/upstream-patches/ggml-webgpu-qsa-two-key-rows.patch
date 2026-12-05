@@ -1,0 +1,47 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -7272,12 +7272,12 @@
+         require_healthy_device();
+         try {
+-            const auto select = [&](bool masked_dot, uint32_t heads) {
++            const auto select = [&](bool masked_dot, uint32_t heads, bool two_key_rows = false) {
+                 auto & cache = masked_dot ? optional_flash_vec_masked_dot : optional_flash_vec_head_pair;
+                 if (!cache) {
+                     cache = std::make_unique<flash_tile_cache_type>(optional_device->control, optional_device->generation);
+                 }
+-                // Keep the existing two-head keys and distinguish both grouped
+-                // widths even on the same fixed-subgroup device.
+-                const uint32_t key = heads == 2u ? subgroup : subgroup + 64u * heads;
++                // Keep a rejection local to the exact variant.
++                const uint32_t group_key = heads == 2u ? subgroup : subgroup + 64u * heads;
++                const uint32_t key = group_key | (two_key_rows ? 1024u : 0u);
+                 return cache->select(key, true,
+                     [&] {
+@@ -7287,4 +7287,7 @@
+                         variant += "_blk_dsplit4_block_bitset_head_pair_sg" + std::to_string(subgroup);
+                         defines.insert(defines.end(), {"BLK", "D_SPLIT=4", "BICORE_MASK_BLOCK_BITSET", "BICORE_VEC_HEAD_PAIR"});
++                        if (two_key_rows) {
++                            defines.push_back("BICORE_VEC_TWO_KEY_ROWS");
++                        }
+                         if (masked_dot) {
+                             const bool partial = subgroup == 32u;
+@@ -7296,4 +7299,7 @@
+                             defines.push_back("BICORE_VEC_HEAD_COUNT=" + std::to_string(heads) + "u");
+                             variant += "_q" + std::to_string(heads);
++                            if (two_key_rows) {
++                                variant += "_two_key_rows";
++                            }
+                         }
+                         const auto source = preprocessor.preprocess(wgsl_flash_attn_vec_split, defines);
+@@ -7316,4 +7322,10 @@
+                         if ((!single_query && heads != 8u) || context.wg_mem_limit_bytes < shared_bytes(heads)) {
+                             continue;
++                        }
++                        if (heads == 8u && subgroup == 32u && single_query && k->ne[1] >= 16384) {
++                            auto two_rows = select(true, heads, true);
++                            if (created || two_rows.pipeline) {
++                                return two_rows;
++                            }
+                         }
+                         auto grouped = select(true, heads);

@@ -216,7 +216,7 @@ static void vector_mask_dispatch(const std::filesystem::path & output) {
     }
 }
 
-enum class HeadPairRejection { none, masked_dot, both, grouped_four, grouped_eight };
+enum class HeadPairRejection { none, masked_dot, both, grouped_four, grouped_eight, two_key_rows };
 
 #ifdef GGML_WEBGPU_GPU_PROFILE
 static void check_topology_capture(webgpu_context & ctx, ggml_tensor * q, ggml_tensor * k, ggml_tensor * v,
@@ -268,6 +268,7 @@ static void check_topology_capture(webgpu_context & ctx, ggml_tensor * q, ggml_t
         BICORE_CHECK(encoded.num_kernels == 3 && commands.dispatches.size() == 3);
         const auto & split = ctx->bind_group_cache.slots[1];
         BICORE_CHECK(split.pipeline.Get()->name.ends_with("_profile_qsa_t1_topology") == expected);
+        BICORE_CHECK((split.pipeline.Get()->name.find("_two_key_rows") != std::string::npos) == (k->ne[1] >= 16384));
         BICORE_CHECK(split.bindings.size() == (expected ? 9 : 8));
         ctx->param_arena.flush(global.queue);
         const auto command = ctx->active_command_encoder.Finish();
@@ -473,19 +474,36 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
         save("-reduce", stock[2]);
         return;
     }
+    if (rejection == HeadPairRejection::two_key_rows) {
+        BICORE_CHECK(subgroup == 32u);
+        ggml_set_op_params_i32(dst, 4, visible_limit);
+        limits.maxComputeWorkgroupStorageSize = eight_head_bytes;
+        inject = WGPUErrorType_Validation;
+        const auto fallback = encode_heads(8, true);
+        BICORE_CHECK(fallback[1].pipeline.Get()->name.ends_with("_masked_dot_q8"));
+        same_bindings(stock, fallback);
+        BICORE_CHECK(inject == WGPUErrorType_NoError && pushes == pushes_before + 6);
+        BICORE_CHECK(encode_heads(8)[1].pipeline.Get() == fallback[1].pipeline.Get() && pushes == pushes_before + 6);
+        return;
+    }
     if (rejection == HeadPairRejection::grouped_four || rejection == HeadPairRejection::grouped_eight) {
         const bool reject_eight = rejection == HeadPairRejection::grouped_eight;
         ggml_set_op_params_i32(dst, 4, 1);
         limits.maxComputeWorkgroupStorageSize = reject_eight ? eight_head_bytes : four_head_bytes;
         inject = WGPUErrorType_Validation;
+        const bool reject_two_key_rows = reject_eight && subgroup == 32u;
+        if (reject_two_key_rows) {
+            on_wait_once = [] { inject = WGPUErrorType_Validation; };
+        }
         const uint32_t fallback_heads = reject_eight ? 4u : 2u;
         const auto fallback = encode_heads(fallback_heads, true);
         const auto suffix = reject_eight ? "_masked_dot_q4" : "_masked_dot";
+        const auto pushes_after = pushes_before + (reject_two_key_rows ? 9 : 6);
         BICORE_CHECK(fallback[1].pipeline.Get()->name.ends_with(suffix));
         same_bindings(stock, fallback);
-        BICORE_CHECK(inject == WGPUErrorType_NoError && pushes == pushes_before + 6);
+        BICORE_CHECK(!on_wait_once && inject == WGPUErrorType_NoError && pushes == pushes_after);
         BICORE_CHECK(encode_heads(fallback_heads)[1].pipeline.Get() == fallback[1].pipeline.Get() &&
-                     pushes == pushes_before + 6);
+                     pushes == pushes_after);
         return;
     }
     if (rejection != HeadPairRejection::none) {
@@ -604,7 +622,8 @@ static void vector_head_pair_dispatch(const std::filesystem::path & output, uint
     BICORE_CHECK(encode_heads(4)[1].pipeline.Get() == four[1].pipeline.Get());
     limits.maxComputeWorkgroupStorageSize = eight_head_bytes;
     const auto eight = encode_heads(8, true);
-    BICORE_CHECK(eight[1].pipeline.Get()->name.ends_with("_masked_dot_q8"));
+    const auto grouped_suffix = subgroup == 32u ? "_masked_dot_q8_two_key_rows" : "_masked_dot_q8";
+    BICORE_CHECK(eight[1].pipeline.Get()->name.ends_with(grouped_suffix));
     same_bindings(paired, eight);
     save("-q8", eight[1]);
     ggml_set_op_params_i32(dst, 4, 0);
@@ -1301,6 +1320,7 @@ static void all(const std::filesystem::path & output) {
     vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_four);
     vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_eight);
     vector_head_pair_dispatch(output, 32, HeadPairRejection::grouped_eight);
+    vector_head_pair_dispatch(output, 32, HeadPairRejection::two_key_rows);
     vector_head_pair_dispatch(output, 16, HeadPairRejection::none, 512);
     vector_head_pair_dispatch(output, 16, HeadPairRejection::none, 768);
     vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 1024);
@@ -1320,6 +1340,7 @@ static void all(const std::filesystem::path & output) {
     vector_head_pair_dispatch(output, 16, HeadPairRejection::grouped_four, 8704);
 #ifdef GGML_WEBGPU_GPU_PROFILE
     vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 12288, true);
+    vector_head_pair_dispatch(output, 32, HeadPairRejection::none, 16384, true);
 #endif
     vector_qk_pair_factory(output);
     vector_qk_pair_dispatch(output, 1280, true);
