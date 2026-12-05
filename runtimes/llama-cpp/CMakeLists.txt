@@ -120,7 +120,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-shared-expert-tail.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/shared_expert_tail.wgsl"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-attention-gate.hpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/qwen4_attention_gate.wgsl")
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/qwen4_attention_gate.wgsl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-paired-q6-buffer.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-paired-q6-storage.hpp")
 
 # Flags affecting the ABI must also apply to the outer bridge target.
 if(EMSCRIPTEN)

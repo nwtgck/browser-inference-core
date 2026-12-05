@@ -84,6 +84,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     ['dense_q4_swiglu.wgsl', 'ggml-webgpu-dense-q4-swiglu-shaders.hpp'],
     ['q4_k_half_pairs_stage.tmpl', 'ggml-webgpu-quant-half-pairs-shaders.hpp'],
     ['mul_mat_vec_acc.tmpl', 'ggml-webgpu-q8-subgroup-shaders.hpp'],
+    ['mul_mat_vec_q_acc.tmpl', 'ggml-webgpu-aligned-word-load-shaders.hpp'],
     ['q8_subgroup_matvec.wgsl', 'ggml-webgpu-q8-subgroup-shaders.hpp'],
     ['mul_mat_id_vec.wgsl', 'ggml-webgpu-aligned-word-load-shaders.hpp'],
     ['iq3s_id_subgroup.wgsl', 'ggml-webgpu-iq3s-id-subgroup-shaders.hpp'],
@@ -114,12 +115,18 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     ['ggml/include', 'ggml-webgpu-qwen4-attention-gate-hint.h'],
     ['ggml/src/ggml-webgpu', 'ggml-webgpu-qwen4-attention-gate.hpp'],
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'qwen4_attention_gate.wgsl'],
+    ['ggml/include', 'ggml-webgpu-paired-q6-buft.h'],
+    ['ggml/src/ggml-webgpu', 'ggml-webgpu-paired-q6-buffer.hpp'],
+    ['ggml/src/ggml-webgpu', 'ggml-webgpu-paired-q6-storage.hpp'],
   ] as const) {
     const output = receipt.outputs[`${directory}/${name}`];
     assert.ok(output);
     assert.deepEqual(output, receipt.runtimeInputs[`native/webgpu/${name}`]);
   }
   assert.ok(receipt.patches.some(entry => entry.file === 'qwen4exp-attention-gate-fusion-hint.patch'));
+  const pairedBuffer = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-paired-q6-buffer.patch');
+  const pairedModel = receipt.patches.findIndex(entry => entry.file === 'qwen4exp-paired-q6-output.patch');
+  assert.ok(pairedBuffer >= 0 && pairedModel > pairedBuffer);
   const accumulatorPath = `ggml/src/ggml-webgpu/wgsl-shaders/${accumulator}`;
   const indexedPatches = receipt.patches.filter(entry => entry.target === 'iq3s');
   assert.deepEqual(receipt.shaders['ggml-webgpu-aligned-word-load-shaders.hpp']?.[accumulator],

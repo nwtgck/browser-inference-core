@@ -149,6 +149,13 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
     source: join(runtime, 'native/webgpu/qwen4_attention_gate.wgsl'),
     destination: join(source, shaderBase, 'qwen4_attention_gate.wgsl'),
   });
+  for (const name of ['ggml-webgpu-paired-q6-storage.hpp', 'ggml-webgpu-paired-q6-buffer.hpp']) {
+    await copyCompanion({ source: join(runtime, 'native/webgpu', name), destination: join(source, webgpuBase, name) });
+  }
+  await copyCompanion({
+    source: join(runtime, 'native/webgpu/ggml-webgpu-paired-q6-buft.h'),
+    destination: join(source, 'ggml/include/ggml-webgpu-paired-q6-buft.h'),
+  });
 
   for (const [name, originalName] of Object.entries(derivedShaders)) {
     try {
@@ -194,6 +201,7 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   canonical['mul_mat_reg_tile.wgsl'] = join(source, shaderBase, 'mul_mat_reg_tile.wgsl');
   canonical['mul_mat_decls.tmpl'] = join(source, shaderBase, 'mul_mat_decls.tmpl');
   canonical['mul_mat_vec_acc.tmpl'] = join(source, shaderBase, 'mul_mat_vec_acc.tmpl');
+  canonical['mul_mat_vec_q_acc.tmpl'] = join(source, shaderBase, 'mul_mat_vec_q_acc.tmpl');
   canonical['mul_mat_fwht_1024.wgsl'] = join(source, shaderBase, 'mul_mat_fwht_1024.wgsl');
   canonical['argsort.wgsl'] = join(source, shaderBase, 'argsort.wgsl');
   canonical['argsort_merge.wgsl'] = join(source, shaderBase, 'argsort_merge.wgsl');
@@ -397,6 +405,8 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4StridedAttentionGate }));
       if (webgpu) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4AttentionGateFusionHint }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuPairedQ6Buffer }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4PairedQ6Output }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));

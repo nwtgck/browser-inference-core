@@ -1,0 +1,172 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -164,2 +164,3 @@
+     bool        q6_vocabulary_few_column_matvec = false;
++    bool        paired_q6_storage = false;
+     uint32_t    f32_shared_weight_k = 0;
+@@ -2053,2 +2054,3 @@
+     int       vectorized;
++    bool      paired_q6_storage = false;
+     bool      q6_packed_vec4 = false;
+@@ -2065,2 +2067,3 @@
+                epilogue == other.epilogue && src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
++               paired_q6_storage == other.paired_q6_storage &&
+                num_cols == other.num_cols && workgroup_size == other.workgroup_size &&
+@@ -2079,2 +2082,3 @@
+         ggml_webgpu_hash_combine(seed, key.vectorized);
++        ggml_webgpu_hash_combine(seed, key.paired_q6_storage);
+         ggml_webgpu_hash_combine(seed, key.q6_packed_vec4);
+@@ -2136,2 +2140,3 @@
+     bool      dense_row_windows;
++    bool      paired_q6_storage = false;
+     bool      dense_q4_shared_k4 = false;
+@@ -2148,3 +2153,3 @@
+                packed_short_columns_per_lane == other.packed_short_columns_per_lane &&
+-               packed_direct == other.packed_direct &&
++               packed_direct == other.packed_direct && paired_q6_storage == other.paired_q6_storage &&
+                dense_row_windows == other.dense_row_windows && dense_q4_shared_k4 == other.dense_q4_shared_k4 &&
+@@ -2162,2 +2167,3 @@
+         ggml_webgpu_hash_combine(seed, key.packed_half);
++        ggml_webgpu_hash_combine(seed, key.paired_q6_storage);
+         ggml_webgpu_hash_combine(seed, key.packed_short_columns_per_lane);
+@@ -4391,2 +4397,3 @@
+         key.src0_type                            = context.src0->type;
++        key.paired_q6_storage = context.paired_q6_storage;
+         key.src1_type                            = context.src1->type;
+@@ -4755,2 +4762,7 @@
+                                                 wgsl_mul_mat_vec_f32_epilogue : wgsl_mul_mat_vec;
++
++        if (key.paired_q6_storage) {
++            defines.push_back("Q6_PAIRED_STORAGE");
++            variant += "_q6_paired_storage";
++        }
+ 
+@@ -5117,2 +5129,3 @@
+         key.src0_type                        = context.src0->type;
++        key.paired_q6_storage = context.paired_q6_storage;
+         key.src1_type                        = context.src1->type;
+@@ -5424,2 +5437,7 @@
+ 
++        if (key.paired_q6_storage) {
++            defines.push_back("Q6_PAIRED_STORAGE");
++            variant += "_q6_paired_storage";
++        }
++
+         // src0 type
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+@@ -607,3 +607,11 @@
+ #if defined(INIT_SRC0_SHMEM_Q6_K)
++#ifdef Q6_PAIRED_STORAGE
++        let pair_base = (src0_idx / 2u) * 420u;
++        let slot = src0_idx & 1u;
++        let block_byte_base = pair_base + slot * 208u;
++        let d_byte_base = pair_base + 416u + slot * 2u;
++#else
+         let block_byte_base  = src0_idx * 210u; // BLOCK_SIZE_BYTES = 210u;
++        let d_byte_base      = block_byte_base + 208u;
++#endif
+         let ql_byte_base     = block_byte_base;
+@@ -611,3 +619,2 @@
+         let scales_byte_base = block_byte_base + 192u;
+-        let d_byte_base      = block_byte_base + 208u;
+ 
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
+@@ -551,3 +551,11 @@
+ #if defined(INIT_SRC0_SHMEM_Q6_K)
++#ifdef Q6_PAIRED_STORAGE
++        let pair_base = (src0_idx / 2u) * 420u;
++        let slot = src0_idx & 1u;
++        let block_byte_base = pair_base + slot * 208u;
++        let d_byte_base = pair_base + 416u + slot * 2u;
++#else
+         let block_byte_base  = src0_idx * 210u; // BLOCK_SIZE_BYTES = 210u;
++        let d_byte_base      = block_byte_base + 208u;
++#endif
+         let ql_byte_base     = block_byte_base;
+@@ -555,3 +563,2 @@
+         let scales_byte_base = block_byte_base + 192u;
+-        let d_byte_base      = block_byte_base + 208u;
+ 
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -1234,2 +1234,14 @@
+ 
++#ifdef Q6_PAIRED_STORAGE
++                let block_index = src0_batch_offset + output_row * params.stride_01 + block;
++                let pair_word = (block_index / 2u) * 105u;
++                let slot = block_index & 1u;
++                let word = pair_word + slot * 52u;
++                let d = f32(load_f16_at_src0((pair_word + 104u) * 4u + slot * 2u));
++                let ql1_u32 = src0[word + q_offset_l / 4u];
++                let ql2_u32 = src0[word + q_offset_l / 4u + 8u];
++                let qh_u32 = src0[word + 32u + q_offset_h / 4u];
++                let sc_u32_0 = src0[word + sc_base_byte / 4u];
++                let sc_u32_1 = src0[word + sc_base_byte / 4u + 1u];
++#else
+                 let d = f32(load_f16_at_src0(block_byte_base + 208u));
+@@ -1244,2 +1256,11 @@
+ 
++#else
++                let ql1_u32 = load_u32_at_src0(block_byte_base + q_offset_l);
++                let ql2_u32 = load_u32_at_src0(block_byte_base + q_offset_l + 32u);
++                let qh_u32 = load_u32_at_src0(block_byte_base + 128u + q_offset_h);
++                let sc_u32_0 = load_u32_at_src0(block_byte_base + sc_base_byte);
++                let sc_u32_1 = load_u32_at_src0(block_byte_base + sc_base_byte + 4u);
++#endif
++#endif
++#ifdef Q6_PACKED_VEC4
+                 // Reassemble four six-bit values in parallel, one per byte.
+@@ -1249,9 +1270,2 @@
+                 let packed3 = ((ql2_u32 >> 4u) & 0x0f0f0f0fu) | ((qh_u32 >> 2u) & 0x30303030u);
+-#else
+-                let ql1_u32 = load_u32_at_src0(block_byte_base + q_offset_l);
+-                let ql2_u32 = load_u32_at_src0(block_byte_base + q_offset_l + 32u);
+-                let qh_u32 = load_u32_at_src0(block_byte_base + 128u + q_offset_h);
+-                let sc_u32_0 = load_u32_at_src0(block_byte_base + sc_base_byte);
+-                let sc_u32_1 = load_u32_at_src0(block_byte_base + sc_base_byte + 4u);
+-
+ #endif
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_q_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_q_acc.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_q_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_q_acc.tmpl
+@@ -434,2 +434,8 @@
+ fn repack_a(block_byte_base: u32, tid: u32) -> vec4<u32> {
++#ifdef Q6_PAIRED_STORAGE
++    let block = block_byte_base / 210u;
++    let body = (block / 2u) * 420u + (block & 1u) * 208u;
++#else
++    let body = block_byte_base;
++#endif
+     let half_blk = tid / 8u;
+@@ -437,4 +443,4 @@
+     let phase    = tid % 2u;
+-    let ql_byte_base = block_byte_base + 64u * half_blk + 32u * (sub & 1u) + 16u * phase;
+-    let qh_byte_base = block_byte_base + 128u + 32u * half_blk + 16u * phase;
++    let ql_byte_base = body + 64u * half_blk + 32u * (sub & 1u) + 16u * phase;
++    let qh_byte_base = body + 128u + 32u * half_blk + 16u * phase;
+     let ql_shift = 4u * (sub >> 1u);
+@@ -454,6 +460,17 @@
+ fn get_dm(block_byte_base: u32) -> f32 {
++#ifdef Q6_PAIRED_STORAGE
++    let block = block_byte_base / 210u;
++    return f32(load_f16_at_src0((block / 2u) * 420u + 416u + (block & 1u) * 2u));
++#else
+     return f32(load_f16_at_src0(block_byte_base + 208u));
++#endif
+ }
+ fn get_scale_min(block_byte_base: u32, tid: u32) -> f32 {
+-    let scale_byte = block_byte_base + 192u + tid;
++#ifdef Q6_PAIRED_STORAGE
++    let block = block_byte_base / 210u;
++    let body = (block / 2u) * 420u + (block & 1u) * 208u;
++#else
++    let body = block_byte_base;
++#endif
++    let scale_byte = body + 192u + tid;
+     return f32(sbyte_of(load_u32_at_src0_aligned(scale_byte), scale_byte & 3u));

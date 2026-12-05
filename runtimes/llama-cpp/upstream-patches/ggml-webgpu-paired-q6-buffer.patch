@@ -1,0 +1,120 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -29,2 +29,3 @@
+ #include "ggml-impl.h"
++#include "ggml-webgpu-paired-q6-buft.h"
+ #include "ggml-webgpu-shader-lib.hpp"
+@@ -2216,2 +2217,11 @@
+ 
++static const char * ggml_backend_webgpu_paired_q6_name(ggml_backend_buffer_type_t) {
++    return "WebGPU Q6_K paired";
++}
++
++static bool ggml_backend_webgpu_is_paired_q6_buffer(ggml_backend_buffer_t buffer) {
++    // Zero-sized planning buffers have a type but no transfer interface.
++    return buffer && buffer->buft && buffer->buft->iface.get_name == ggml_backend_webgpu_paired_q6_name;
++}
++
+ static ggml_webgpu_shader_lib_context ggml_webgpu_mat_context(webgpu_context & ctx,
+@@ -2222,2 +2232,4 @@
+     shader_lib_ctx.src0                     = src0;
++    shader_lib_ctx.paired_q6_storage        = ggml_backend_webgpu_is_paired_q6_buffer(
++        src0->view_src ? src0->view_src->buffer : src0->buffer);
+     shader_lib_ctx.src1                     = src1;
+@@ -7878,2 +7890,7 @@
+     GGML_UNUSED(backend);
++    auto * buffer = tensor->view_src ? tensor->view_src->buffer : tensor->buffer;
++    if (ggml_backend_webgpu_is_paired_q6_buffer(buffer)) {
++        ggml_backend_tensor_set(tensor, data, offset, size);
++        return;
++    }
+     auto * buf_ctx      = (ggml_backend_webgpu_buffer_context *) tensor->buffer->context;
+@@ -8446,3 +8463,3 @@
+ 
+-static bool ggml_backend_webgpu_buffer_cpy_tensor(ggml_backend_buffer_t buffer,
++static bool ggml_backend_webgpu_buffer_copy_raw(ggml_backend_buffer_t buffer,
+                                                  const ggml_tensor * src,
+@@ -8520,2 +8537,15 @@
+ 
++#include "ggml-webgpu-paired-q6-buffer.hpp"
++
++static bool ggml_backend_webgpu_buffer_cpy_tensor(ggml_backend_buffer_t buffer,
++                                                 const ggml_tensor * src,
++                                                 ggml_tensor * dst) {
++    auto * source_buffer = src->view_src ? src->view_src->buffer : src->buffer;
++    if (ggml_backend_webgpu_is_paired_q6_buffer(source_buffer) ||
++        ggml_backend_webgpu_is_paired_q6_buffer(buffer)) {
++        return ggml_backend_webgpu_paired_q6_cpy_tensor(buffer, src, dst);
++    }
++    return ggml_backend_webgpu_buffer_copy_raw(buffer, src, dst);
++}
++
+ /* End GGML Backend Buffer Interface */
+@@ -8670,3 +8700,7 @@
+ 
+-    return ggml_backend_buffer_init(buft, ggml_backend_webgpu_buffer_interface, buf_ctx, size);
++    auto interface = ggml_backend_webgpu_buffer_interface;
++    if (buft->iface.get_name == ggml_backend_webgpu_paired_q6_name) {
++        interface = ggml_backend_webgpu_paired_q6_buffer_interface;
++    }
++    return ggml_backend_buffer_init(buft, interface, buf_ctx, size);
+ }
+@@ -9222,5 +9256,28 @@
+ 
++static ggml_backend_buffer_type_t ggml_backend_webgpu_paired_q6_buft(
++        ggml_backend_buffer_type_t original, const ggml_tensor * weight) {
++    if (!original || original->iface.get_name != ggml_backend_webgpu_buffer_type_get_name ||
++        !weight || weight->type != GGML_TYPE_Q6_K || !ggml_is_matrix(weight) || !ggml_is_contiguous(weight) ||
++        weight->ne[0] != 2048 || weight->ne[1] != 248320) {
++        return nullptr;
++    }
++    const auto * device = static_cast<const ggml_backend_webgpu_device_context *>(original->device->context);
++    const auto & global = device->webgpu_global_ctx;
++    if (!global || !global->capabilities.supports_subgroups ||
++        ggml_nbytes(weight) > global->capabilities.limits.maxStorageBufferBindingSize ||
++        ggml_nbytes(weight) > ggml_backend_buft_get_max_size(original)) {
++        return nullptr;
++    }
++    // WebGPU currently exposes one device, with process-lifetime buffer types.
++    static auto type = [original] {
++        auto paired = *original;
++        paired.iface.get_name = ggml_backend_webgpu_paired_q6_name;
++        return paired;
++    }();
++    return type.device == original->device ? &type : nullptr;
++}
++
+ static bool ggml_backend_webgpu_device_supports_buft(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft) {
+-    GGML_UNUSED(dev);
+-    return buft->iface.get_name == ggml_backend_webgpu_buffer_type_get_name;
++    return buft->iface.get_name == ggml_backend_webgpu_buffer_type_get_name ||
++           (buft->iface.get_name == ggml_backend_webgpu_paired_q6_name && buft->device == dev);
+ }
+@@ -9496,2 +9553,19 @@
+ static bool ggml_backend_webgpu_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
++    if (const auto * weights = op->src[0]; weights &&
++        ggml_backend_webgpu_is_paired_q6_buffer(weights->view_src ? weights->view_src->buffer : weights->buffer)) {
++        switch (op->op) {
++            case GGML_OP_VIEW:
++            case GGML_OP_RESHAPE:
++            case GGML_OP_PERMUTE:
++            case GGML_OP_TRANSPOSE:
++                return true;
++            case GGML_OP_MUL_MAT:
++                if (weights->view_src) {
++                    return false;
++                }
++                break;
++            default:
++                return false;
++        }
++    }
+     ggml_backend_webgpu_device_context * ctx = static_cast<ggml_backend_webgpu_device_context *>(dev->context);
+@@ -10102,2 +10176,6 @@
+     }
++    if (name && strcmp(name, GGML_WEBGPU_PAIRED_Q6_BUFT_V1) == 0) {
++        ggml_webgpu_paired_q6_buft_v1_t get = ggml_backend_webgpu_paired_q6_buft;
++        return reinterpret_cast<void *>(get);
++    }
+     if (name && strcmp(name, GGML_WEBGPU_EXPERT_STORAGE_V1) == 0) {

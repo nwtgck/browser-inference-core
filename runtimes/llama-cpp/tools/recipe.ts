@@ -3003,6 +3003,19 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-paired-q6-storage.patch',
+    target: 'llama-webgpu',
+    reason: 'Support same-size paired Q6_K storage for the dense WebGPU projection kernels.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_q_acc.tmpl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
@@ -3010,6 +3023,12 @@ export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
 }
 
 export const modelPatches = {
+  webgpuPairedQ6Buffer: {
+    file: 'ggml-webgpu-paired-q6-buffer.patch',
+    target: 'llama-webgpu',
+    reason: 'Connect paired Q6_K storage to WebGPU buffer selection and transfers.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
   qwen4StridedAttentionGate: {
     file: 'qwen4exp-strided-attention-gate.patch',
     target: 'llama',
@@ -3021,6 +3040,12 @@ export const modelPatches = {
     target: 'llama',
     reason: 'Mark the opt-in strided Qwen4 sigmoid for checked WebGPU graph fusion.',
     files: ['src/models/qwen4exp.cpp'],
+  },
+  qwen4PairedQ6Output: {
+    file: 'qwen4exp-paired-q6-output.patch',
+    target: 'llama',
+    reason: 'Select checked paired Q6_K WebGPU storage for the independent Qwen4 output projection.',
+    files: ['src/llama-model-loader.cpp', 'src/llama-model-loader.h', 'src/models/qwen4exp.cpp'],
   },
   webgpuProfileLogitsTiming: {
     file: 'llama-webgpu-profile-logits-timing.patch',
