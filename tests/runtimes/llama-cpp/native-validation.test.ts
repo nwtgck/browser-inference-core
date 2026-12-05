@@ -2,7 +2,7 @@ import { READ_ENV_BICORE_SOURCE_ROOT, READ_ENV_LCB_TEST_DAWN_PACKAGE } from '#to
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { test } from 'node:test';
 
 import { prepareSources } from '#runtimes/llama-cpp/tools/prepare';
@@ -77,8 +77,14 @@ test('current native contracts use the production TypeScript preparation', { tim
       assert.match(result.stdout.toString(), /100% tests passed/u);
       const shaderRoot = join(build, 'webgpu-provider-shaders');
       const shaders = new Map<string, Buffer>();
-      for (const name of (await readdir(shaderRoot)).sort()) {
-        const bytes = await readFile(join(shaderRoot, name));
+      for (const entry of await readdir(shaderRoot, { recursive: true, withFileTypes: true })) {
+        if (entry.isDirectory()) {
+          continue;
+        }
+        const path = join(entry.parentPath, entry.name);
+        const name = relative(shaderRoot, path);
+        assert.ok(entry.isFile(), `Unexpected shader fixture entry: ${name}`);
+        const bytes = await readFile(path);
         assert.ok(!bytes.includes('#include'), name);
         shaders.set(name, bytes);
       }

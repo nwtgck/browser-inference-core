@@ -94,7 +94,8 @@ llama_token token_for(const llama_vocab & vocab, std::string_view piece) {
 
 // Link the real sampler without linking the inference context. Only its output
 // access and synchronization are supplied by this fixture.
-llama_context::llama_context(const llama_model & model, llama_context_params, ggml_webgpu_context_storage_status *) : model(model) {}
+llama_context::llama_context(const llama_model & model, llama_context_params, ggml_webgpu_context_storage_status *)
+    : model(model), qwen4_t1_model_admitted(false) {}
 llama_context::~llama_context() = default;
 void llama_context::synchronize() { ++outputs.synchronizations; }
 const llama_model & llama_context::get_model() const { return model; }
