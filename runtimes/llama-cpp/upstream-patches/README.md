@@ -106,8 +106,19 @@ optimizations and a synchronous model-level eligibility query. The bit is off
 by default. An eligible single-token text attention graph reads sigmoid inputs
 directly from the strided gate view of the Q projection. The existing WebGPU
 unary shader handles that stride, and its contiguous output can be reshaped
-before multiplication. This removes one copy per participating layer, while
-keeping the existing sigmoid and multiply operations.
+before multiplication. This removes one copy per participating layer.
+
+`qwen4exp-attention-gate-fusion-hint.patch` marks the WebGPU subgraph for
+`ggml-webgpu-qwen4-attention-gate-fusion.patch` for 256 values across each of
+16 heads. The encoder combines sigmoid and multiplication in one dispatch
+when both intermediates are private and one checked F32 storage binding
+covers the gate, attention and result. It
+retains the sigmoid approximation and its F32 rounding before multiplication.
+The graph keeps the original view live through the multiply so the allocator
+cannot reuse the gate storage as output while the fused shader is reading it.
+Unsupported layouts and unavailable pipelines continue through the separate
+operations. The provider tests cover the matched graph, exact in-place output,
+and fallback on unsafe aliasing, live consumers and pipeline rejection.
 
 At graph construction the route requires a single sequence, a normal graph,
 a WebGPU layer with device-local Q-projection weights, an F32 projection, KV
@@ -118,8 +129,10 @@ bindings are present in CPU builds, where eligibility is zero.
 
 The upstream pin builds this gate through an explicit contiguous copy even
 when the backend supports the interleaved input. Remove the graph override
-when upstream emits an equivalent copy-free graph. Keep the parameter only
-while another architecture optimization needs it.
+when upstream emits an equivalent copy-free graph, and remove the fusion when
+upstream also eliminates the sigmoid intermediate with equivalent arithmetic
+and alias checks. Keep the parameter only while another architecture
+optimization needs it.
 
 ## WebGPU shared-expert output
 

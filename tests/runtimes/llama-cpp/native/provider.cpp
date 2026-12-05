@@ -447,6 +447,7 @@ int main(int argc, char ** argv) {
     shared_expert_tail_cases::all(argv[1]);
     qwen4_attention_gate_cases::encoded(false, argv[1]);
     qwen4_attention_gate_cases::encoded(true, argv[1]);
+    qwen4_attention_gate_cases::fusion(argv[1]);
     readback_cases::scalar();
     copy_cases::all();
     subgroup_cases::all(argv[1]);

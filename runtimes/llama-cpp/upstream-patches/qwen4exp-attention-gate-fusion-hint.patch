@@ -1,0 +1,33 @@
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -3,6 +3,7 @@
+ #include "llama-impl.h"
+ #include "llama-memory-hybrid-idx.h"
+ #include "llama-memory-recurrent.h"
++#include "ggml-webgpu-qwen4-attention-gate-hint.h"
+ 
+ #include <algorithm>
+ #include <cinttypes>
+@@ -1291,12 +1292,21 @@
+     ggml_tensor * gate_sigmoid = ggml_sigmoid(ctx0, gate);
++    const bool fuse_strided_gate = strided_gate && n_embd_head == webgpu_qwen4_attention_gate::head_width &&
++                                   n_head == webgpu_qwen4_attention_gate::heads;
++    if (fuse_strided_gate) {
++        gate_sigmoid->op_params[1] = webgpu_qwen4_attention_gate::sigmoid_hint;
++    }
+     if (strided_gate) {
+         // The WebGPU sigmoid addresses the interleaved projection by stride and
+         // writes a contiguous output, so flattening it needs no extra dispatch.
+         gate_sigmoid = ggml_reshape_2d(ctx0, gate_sigmoid, n_embd_head * n_head, n_tokens);
+     }
+     cb(gate_sigmoid, "gate_sigmoid", il);
+ 
+     cur = ggml_mul(ctx0, cur, gate_sigmoid);
++    if (fuse_strided_gate) {
++        // Keep the original gate alive until the multiply's WebGPU lowering.
++        cur->src[2] = gate;
++    }
+     cb(cur, "attn_gated", il);
+ 
+     cur = build_lora_mm(model.layers[il].wo, cur);

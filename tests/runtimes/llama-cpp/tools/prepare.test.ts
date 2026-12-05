@@ -34,6 +34,7 @@ test('concrete normal/profile recipes preserve order and isolate dedicated templ
     const gdnVec4 = patches.findIndex(patch => patch.file === 'ggml-webgpu-gdn-t1-state-vec4.patch');
     assert.ok(gdnReload >= 0 && gdnReload < gdnVec4);
     assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-qsa-stock-ties.patch')?.target, 'llama-webgpu');
+    assert.equal(patches.find(patch => patch.file === 'ggml-webgpu-qwen4-attention-gate-fusion.patch')?.target, 'llama-webgpu');
   }
   assert.equal(normal.some(patch => patch.file.endsWith('-profile.patch')), false);
   assert.equal(normal.some(patch => patch.file === 'llama-webgpu-profile-sample-phases.patch'), false);
@@ -92,6 +93,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
     ['qsa_radix_topk.wgsl', 'ggml-webgpu-qsa-ranked-shaders.hpp'],
     ['lightning_indexer_qsa_subgroup8.wgsl', 'ggml-webgpu-qsa-ranked-shaders.hpp'],
     ['qsa_ranked_dispatch.wgsl', 'ggml-webgpu-qsa-ranked-shaders.hpp'],
+    ['qwen4_attention_gate.wgsl', 'ggml-webgpu-qwen4-attention-gate-shaders.hpp'],
   ] as const) {
     const prepared = receipt.outputs[`ggml/src/ggml-webgpu/wgsl-shaders/${name}`];
     assert.ok(prepared);
@@ -108,6 +110,16 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
   assert.deepEqual(shaderOutput, receipt.runtimeInputs[`native/webgpu/${expertTailShader}`]);
   assert.deepEqual(receipt.shaders['ggml-webgpu-shared-expert-tail-shaders.hpp']?.[expertTailShader], shaderOutput);
   assert.equal(receipt.shaders['ggml-webgpu-aligned-word-load-shaders.hpp']?.[expertTailShader], undefined);
+  for (const [directory, name] of [
+    ['ggml/include', 'ggml-webgpu-qwen4-attention-gate-hint.h'],
+    ['ggml/src/ggml-webgpu', 'ggml-webgpu-qwen4-attention-gate.hpp'],
+    ['ggml/src/ggml-webgpu/wgsl-shaders', 'qwen4_attention_gate.wgsl'],
+  ] as const) {
+    const output = receipt.outputs[`${directory}/${name}`];
+    assert.ok(output);
+    assert.deepEqual(output, receipt.runtimeInputs[`native/webgpu/${name}`]);
+  }
+  assert.ok(receipt.patches.some(entry => entry.file === 'qwen4exp-attention-gate-fusion-hint.patch'));
   const accumulatorPath = `ggml/src/ggml-webgpu/wgsl-shaders/${accumulator}`;
   const indexedPatches = receipt.patches.filter(entry => entry.target === 'iq3s');
   assert.deepEqual(receipt.shaders['ggml-webgpu-aligned-word-load-shaders.hpp']?.[accumulator],

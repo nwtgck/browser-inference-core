@@ -87,6 +87,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
     }),
     'ggml-webgpu-moe-sum-shaders.hpp': edited({ names: ['moe_expert_sum.wgsl'] }),
     'ggml-webgpu-shared-expert-tail-shaders.hpp': edited({ names: ['shared_expert_tail.wgsl'] }),
+    'ggml-webgpu-qwen4-attention-gate-shaders.hpp': edited({ names: ['qwen4_attention_gate.wgsl'] }),
     'ggml-webgpu-scale-unary-shaders.hpp': edited({ names: ['scale_unary.wgsl'] }),
     'ggml-webgpu-rms-scale-shaders.hpp': { 'rms_norm_scale.wgsl': join(patched, shaderBase, 'row_norm.wgsl') },
     'ggml-webgpu-ssm-conv-silu-shaders.hpp': edited({ names: ['ssm_conv_silu.wgsl'] }),
@@ -135,6 +136,18 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   await copyCompanion({
     source: join(runtime, 'native/webgpu/shared_expert_tail.wgsl'),
     destination: join(source, shaderBase, 'shared_expert_tail.wgsl'),
+  });
+  await copyCompanion({
+    source: join(runtime, 'native/webgpu/ggml-webgpu-qwen4-attention-gate-hint.h'),
+    destination: join(source, 'ggml/include/ggml-webgpu-qwen4-attention-gate-hint.h'),
+  });
+  await copyCompanion({
+    source: join(runtime, 'native/webgpu/ggml-webgpu-qwen4-attention-gate.hpp'),
+    destination: join(source, webgpuBase, 'ggml-webgpu-qwen4-attention-gate.hpp'),
+  });
+  await copyCompanion({
+    source: join(runtime, 'native/webgpu/qwen4_attention_gate.wgsl'),
+    destination: join(source, shaderBase, 'qwen4_attention_gate.wgsl'),
   });
 
   for (const [name, originalName] of Object.entries(derivedShaders)) {
@@ -382,6 +395,9 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       }
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qsaCompactPool }));
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4StridedAttentionGate }));
+      if (webgpu) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4AttentionGateFusionHint }));
+      }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));
       }

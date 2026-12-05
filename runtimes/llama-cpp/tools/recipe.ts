@@ -2992,6 +2992,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-qwen4-attention-gate-fusion.patch',
+    target: 'llama-webgpu',
+    reason: 'Fuse the admitted single-token Qwen4 attention gate sigmoid and multiply.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
@@ -3004,6 +3015,12 @@ export const modelPatches = {
     target: 'llama',
     reason: 'Expose a model opt-in to remove the single-token Qwen4 WebGPU attention gate copy.',
     files: ['include/llama.h', 'src/llama-model.h', 'src/llama-model.cpp', 'src/models/models.h', 'src/models/qwen4exp.cpp'],
+  },
+  qwen4AttentionGateFusionHint: {
+    file: 'qwen4exp-attention-gate-fusion-hint.patch',
+    target: 'llama',
+    reason: 'Mark the opt-in strided Qwen4 sigmoid for checked WebGPU graph fusion.',
+    files: ['src/models/qwen4exp.cpp'],
   },
   webgpuProfileLogitsTiming: {
     file: 'llama-webgpu-profile-logits-timing.patch',
