@@ -99,6 +99,23 @@ comparisons, when retained by tests, own their reference inputs separately.
   embed uses the patched unary shader. Remove when upstream implements an
   equivalent checked fusion.
 
+## WebGPU shared-expert output
+
+`ggml-webgpu-shared-expert-tail.patch` combines the scalar sigmoid gate, the
+shared expert's F32 multiply, and the routed output's add. It targets contiguous
+2,048-element single-token outputs with both projections already available.
+One storage binding covers the scheduler-provided arena. Exact routed/output
+reuse and private in-place intermediates are permitted. The encoder checks
+physical ranges and the current readers, including after a cold pipeline wait.
+The shader transfers the rounded product between workgroup lanes before adding
+it to the routed output. Graphs with other layouts, observed intermediates, or
+rejected pipelines use the existing three dispatches.
+
+The native provider checks the selected ranges, fallback and cold readers.
+Numerical replay compares emitted shaders against the separate operations.
+Retire this overlay when upstream fuses the same graph and preserves the
+rounding and binding behavior.
+
 ## WebGPU GDN beta/alpha projection
 
 `ggml-webgpu-gdn-projection.patch` combines the single-token BF16 2,048-by-64
