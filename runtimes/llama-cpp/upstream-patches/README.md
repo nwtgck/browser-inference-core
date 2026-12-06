@@ -242,7 +242,10 @@ comparisons, when retained by tests, own their reference inputs separately.
   pipeline and complete buffer bindings match. Its guarded cache is bounded
   to 4,096 entries and is invalidated when buffers or the uniform arena
   change. It can borrow an exact match from the ordinary positional cache
-  without advancing or replacing its entries.
+  without advancing or replacing its entries. `ggml-webgpu-qwen4-recorded-coverage.patch`
+  checks that the plan accounts for the full graph and its encoded launches.
+  Metadata-only spans need no launch. A missing compute span declines the
+  recording before the parent state changes.
 - **Settlement.** `llama-qwen4-context-window.patch` and
   `ggml-webgpu-qwen4-window-provider.patch` verify the terminal transaction,
   backed-up rows, stage completions and candidate sequence. Keep the last

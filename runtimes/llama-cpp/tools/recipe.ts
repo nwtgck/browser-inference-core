@@ -3268,6 +3268,12 @@ export const modelPatches = {
     reason: 'Decline guarded captures that would invalidate a live QSA finite-cache proof before submission.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
   },
+  webgpuQwen4RecordedCoverage: {
+    file: 'ggml-webgpu-qwen4-recorded-coverage.patch',
+    target: 'llama-webgpu',
+    reason: 'Require recorded launches to cover every compute span while accepting metadata-only nodes.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp', 'ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
   modelMemoryPlacement: {
     file: 'llama-bicore-memory-placement.patch',
     target: 'llama',

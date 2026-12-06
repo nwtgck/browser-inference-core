@@ -511,6 +511,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4VerificationHcDown }));
         if (guardedQwen4) {
           patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4CaptureFiniteKv }));
+          patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4RecordedCoverage }));
         }
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
