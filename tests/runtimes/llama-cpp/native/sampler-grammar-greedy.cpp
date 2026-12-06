@@ -90,6 +90,89 @@ llama_token token_for(const llama_vocab & vocab, std::string_view piece) {
     return LLAMA_TOKEN_NULL;
 }
 
+static void ranked_grammar(const llama_vocab & vocab, llama_context & context) {
+    const auto make_sampler = [&](const char * rule, float top_p) {
+        const auto params = llama_sampler_chain_default_params();
+        sampler_owner result(llama_sampler_chain_init(params), llama_sampler_free);
+        auto * selection = llama_sampler_chain_init(params);
+        llama_sampler_chain_add(selection, llama_sampler_init_top_k(40));
+        llama_sampler_chain_add(selection, llama_sampler_init_top_p(top_p, 1));
+        llama_sampler_chain_add(selection, llama_sampler_init_temp(0.7f));
+        llama_sampler_chain_add(selection, llama_sampler_init_dist(8));
+        llama_sampler_chain_add(result.get(), llama_sampler_init_grammar(&vocab, rule, "root"));
+        llama_sampler_chain_add(result.get(), selection);
+        return result;
+    };
+    const auto rng = [](llama_sampler * sampler) -> const std::mt19937 & {
+        auto * selection = llama_sampler_chain_get(sampler, 1);
+        const auto * dist = llama_sampler_chain_get(selection, 3);
+        return static_cast<const llama_sampler_dist *>(dist->ctx)->rng;
+    };
+
+    constexpr const char * active = "root ::= [a-zA-Z0-9_]+";
+    auto initial = make_sampler(active, 0.95f);
+    std::vector<llama_token_data> full(vocab.n_tokens());
+    for (size_t i = 0; i < full.size(); ++i) {
+        full[i] = {static_cast<llama_token>(i), 0.0f, 0.0f};
+    }
+    llama_token_data_array masked{full.data(), full.size(), -1, false};
+    llama_sampler_apply(llama_sampler_chain_get(initial.get(), 0), &masked);
+    std::vector<llama_token> allowed, rejected;
+    for (const auto & item : full) {
+        (std::isfinite(item.logit) ? allowed : rejected).push_back(item.id);
+    }
+    BICORE_CHECK(allowed.size() >= 60 && rejected.size() >= 220);
+
+    std::vector<float> scores(full.size());
+    const auto set_scores = [&](size_t rejects) {
+        std::fill(scores.begin(), scores.end(), -100.0f);
+        for (size_t i = 0; i < rejects; ++i) {
+            scores[rejected[i]] = 20.0f - float(i) / 64;
+        }
+        for (size_t i = 0; i < 60; ++i) {
+            scores[allowed[i]] = 5.0f - float(i) / 64;
+        }
+    };
+    const auto compare = [&](llama_sampler * candidate, llama_sampler * reference, bool compact) {
+        for (size_t i = 0; i < full.size(); ++i) {
+            full[i] = {static_cast<llama_token>(i), scores[i], 0.0f};
+        }
+        llama_token_data_array row{full.data(), full.size(), -1, false};
+        llama_sampler_apply(reference, &row);
+        BICORE_CHECK(row.selected >= 0 && size_t(row.selected) < row.size);
+        const auto expected = row.data[row.selected].id;
+        llama_sampler_accept(reference, expected);
+        outputs.logits = scores.data();
+        const auto before = outputs.synchronizations;
+        const auto count = llama_perf_sampler(candidate).n_sample;
+        const auto actual = llama_sampler_sample(candidate, &context, -1);
+        const auto * root = static_cast<const llama_sampler_chain *>(candidate->ctx);
+        BICORE_CHECK(actual == expected && rng(candidate) == rng(reference));
+        BICORE_CHECK(outputs.synchronizations == before + 1 && llama_perf_sampler(candidate).n_sample == count + 1);
+        BICORE_CHECK(root->cur.size() == (compact ? 0 : scores.size()));
+    };
+    for (const auto rejects : {size_t(0), size_t(25), size_t(89), size_t(217)}) {
+        auto candidate = make_sampler(active, 0.95f);
+        sampler_owner reference(llama_sampler_clone(candidate.get()), llama_sampler_free);
+        set_scores(rejects);
+        for (unsigned step = 0; step < 4; ++step) {
+            compare(candidate.get(), reference.get(), rejects != 217);
+        }
+    }
+    for (const auto tie : {size_t(1), size_t(40)}) {
+        auto candidate = make_sampler(active, 0.95f);
+        sampler_owner reference(llama_sampler_clone(candidate.get()), llama_sampler_free);
+        set_scores(25);
+        scores[allowed[tie]] = scores[allowed[tie - 1]];
+        compare(candidate.get(), reference.get(), false);
+    }
+    auto eog = make_sampler("root ::= [a-zA-Z0-9_]*", 0.0f);
+    sampler_owner reference(llama_sampler_clone(eog.get()), llama_sampler_free);
+    set_scores(25);
+    scores[vocab.token_eos()] = 30.0f;
+    compare(eog.get(), reference.get(), true);
+}
+
 } // namespace
 
 // Link the real sampler without linking the inference context. Only its output
@@ -155,6 +238,8 @@ int main(int argc, char ** argv) {
         scores.assign(scores.size(), -inf);
         invalid.compare(context, scores, false, false);
     }
+
+    ranked_grammar(vocab, context);
 
     sampling_pair backend(vocab, "root ::= \"b\"", true);
     auto scores = row(a, b);

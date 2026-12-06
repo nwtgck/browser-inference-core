@@ -532,6 +532,9 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       if (profileWindow) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuProductionProfile }));
       }
+      if (webgpu) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedGrammar }));
+      }
       if (webgpu && gpuProfile) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuIndexedQ8Profile }));
         switch (target) {

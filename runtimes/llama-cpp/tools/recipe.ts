@@ -3625,6 +3625,12 @@ export const modelPatches = {
     reason: 'Drive chosen dispatch counts through the prepared native profile graph to exercise its timestamp limits.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
   },
+  webgpuRankedGrammar: {
+    file: 'llama-sampler-ranked-grammar.patch',
+    target: 'llama-webgpu',
+    reason: 'Give the host stock sampler a certified grammar-eligible top-k prefix before full-vocabulary masking.',
+    files: ['src/llama-sampler.cpp'],
+  },
   webgpuProductionProfile: {
     file: 'ggml-webgpu-production-profile.patch',
     target: 'llama-webgpu',

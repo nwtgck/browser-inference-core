@@ -976,10 +976,18 @@ when upstream checks leaf capacity and materializes size-only plans before use.
 - **No-patch alternative:** stage every logit and run full grammar filtering before selecting a token.
 - **Removal:** remove the patch and its recipe entry when upstream can skip equivalent candidate work while preserving grammar state and greedy selection.
 
+## Stochastic sampling constrained by a grammar
+
+- **Patch:** `llama-sampler-ranked-grammar.patch`, applied to the prepared WebGPU sampler.
+- **Scope:** An active built-in host grammar and the stock top-k 40, top-p, temperature, distribution chain can filter raw logits in ranked groups of up to 256 candidates. Keep one extra bound for omitted candidates. The distribution sampler runs once on the same ordered top 40 whenever every selected score is strict and the omitted bound is lower.
+- **Contract:** Keep the original logits and grammar state. The ordinary sample function accepts only the final token. Ambiguous ties, nonfinite scores apart from masked negative infinities, unsupported chains, or too few eligible candidates use existing full-vocabulary filtering. A failed probe adds a scan and bounded grammar checks to that filtering. The WebGPU build uses existing buffer reads, and the CPU recipe stays unchanged.
+- **Validation:** Compare public sampling with full grammar masking and the same initial distribution state. Cover staged expansion, insufficient candidates, ties, EOG, unchanged synchronization counts and equality of the generator state. Published browser throughput requires a matching model and tools measurement.
+- **Removal:** Remove when upstream filters a certified prefix for the same existing host chain without changing selection, state, or fallback behavior.
+
 ## Native sampling and logits timing in the GPU profile
 
 - **Patches:** `llama-webgpu-profile-sample-phases.patch`, after `llama-sampler-grammar-greedy.patch`, and `llama-webgpu-profile-logits-timing.patch`, after native or Wasm context selection.
-- **Scope:** the GPU profile emits one `webgpu_phase_v1 sample` record per successful native sample and `webgpu_phase_v1 logits` for an existing raw output retrieval in decode. Sample routes distinguish the backend-token, raw-greedy, grammar-greedy, and full candidate paths. Records omit token IDs, scores, and prompt data.
+- **Scope:** the GPU profile emits one `webgpu_phase_v1 sample` record per successful native sample and `webgpu_phase_v1 logits` for an existing raw output retrieval in decode. Sample routes distinguish backend tokens, raw greedy, grammar probes that select a token, and full candidate filtering. Records omit token IDs, scores, and prompt data.
 - **Timing:** sample records use native microseconds for synchronization, preparation, application, and acceptance. Grammar time is included within those containing phases. Raw logits retrieval includes the time spent waiting inside the backend call when that call blocks.
 - **Grammar ranks:** `llama-webgpu-profile-grammar-rank.patch` compares the immutable full logits with the grammar-masked row for a sampled request. It reports the number of grammar-eligible candidates and the raw rank needed to establish a strict top 40. Tied, nonfinite, reordered, unavailable and lazy-waiting inputs have explicit outcomes. Observation time is reported separately within the measured application phase. The diagnostic keeps no token IDs, logits or grammar state in its output.
 - **Integration:** the diagnostic-only prepared source uses synchronous stderr, matching the existing GPU profile observation path. Each record starts on a fresh line even when an upstream log omits a newline. It reuses the original synchronization, buffer retrieval, grammar, and accept calls. Ordinary and CPU build recipes do not include these patches.

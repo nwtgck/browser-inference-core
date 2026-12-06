@@ -200,9 +200,9 @@ diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
 +                time_meas timing(phases->grammar_apply_us);
 +                llama_grammar_apply_impl(*ctx->grammar, cur_p);
 +            }
-+            if (!phases->grammar_rank) {
++            using llama_grammar_rank_profile::outcome;
++            if (!phases->grammar_rank || (phases->original_logits && phases->grammar_rank->result == outcome::unavailable)) {
 +                using llama_grammar_rank_profile::observation;
-+                using llama_grammar_rank_profile::outcome;
 +                time_meas timing(phases->grammar_observe_us);
 +                if (ctx->grammar->awaiting_trigger) {
 +                    phases->grammar_rank = observation{outcome::waiting};

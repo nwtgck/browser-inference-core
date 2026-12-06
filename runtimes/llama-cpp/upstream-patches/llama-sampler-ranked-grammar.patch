@@ -1,0 +1,119 @@
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -2997,3 +2997,103 @@
++// A strict top-k prefix produces the same row for the existing host
++// distribution chain and does not need a full grammar-masked array.
++static llama_token llama_sampler_try_ranked_grammar(llama_sampler * grammar, llama_sampler * selection,
++                                                    const float * logits, int n_vocab) {
++    if (selection->iface != &llama_sampler_chain_i) {
++        return LLAMA_TOKEN_NULL;
++    }
++    const auto * chain = static_cast<const llama_sampler_chain *>(selection->ctx);
++    const auto * grammar_ctx = static_cast<const llama_sampler_grammar *>(grammar->ctx);
++    if (chain->is_init || chain->samplers.size() != 4 || !grammar_ctx->grammar || grammar_ctx->grammar->awaiting_trigger) {
++        return LLAMA_TOKEN_NULL;
++    }
++    constexpr size_t candidates = 40;
++    const auto * top_k = chain->samplers[0].ptr;
++    const auto * top_p = chain->samplers[1].ptr;
++    const auto * temperature = chain->samplers[2].ptr;
++    const auto * distribution = chain->samplers[3].ptr;
++    if (top_k->iface != &llama_sampler_top_k_i ||
++        static_cast<const llama_sampler_top_k *>(top_k->ctx)->k != static_cast<int>(candidates) ||
++        (top_p->iface != &llama_sampler_top_p_i && top_p->iface != &llama_sampler_empty_i) ||
++        (temperature->iface != &llama_sampler_temp_i && temperature->iface != &llama_sampler_empty_i) ||
++        distribution->iface != &llama_sampler_dist_i ||
++        static_cast<const llama_sampler_dist *>(distribution->ctx)->backend_transactional) {
++        return LLAMA_TOKEN_NULL;
++    }
++
++    constexpr std::array<size_t, 3> probe_ends{64, 128, 256};
++    // Retain an extra score as an upper bound on all omitted candidates.
++    std::array<llama_token_data, probe_ends.back() + 1> ranked;
++    size_t ranked_size = 0;
++    const auto before = [](const llama_token_data & a, const llama_token_data & b) {
++        return a.logit == b.logit ? a.id < b.id : a.logit > b.logit;
++    };
++
++    for (llama_token id = 0; id < n_vocab; ++id) {
++        const float score = logits[id];
++        if (score == -INFINITY) {
++            continue;
++        }
++        if (!std::isfinite(score)) {
++            return LLAMA_TOKEN_NULL;
++        }
++        if (ranked_size < ranked.size()) {
++            ranked[ranked_size++] = {id, score, 0.0f};
++            if (ranked_size == ranked.size()) {
++                std::make_heap(ranked.begin(), ranked.end(), before);
++            }
++        } else if (score > ranked.front().logit) {
++            std::pop_heap(ranked.begin(), ranked.end(), before);
++            ranked.back() = {id, score, 0.0f};
++            std::push_heap(ranked.begin(), ranked.end(), before);
++        }
++    }
++    if (ranked_size < candidates) {
++        return LLAMA_TOKEN_NULL;
++    }
++    if (ranked_size == ranked.size()) {
++        std::sort_heap(ranked.begin(), ranked.end(), before);
++    } else {
++        std::sort(ranked.begin(), ranked.begin() + ranked_size, before);
++    }
++
++    std::array<llama_token_data, candidates> allowed;
++    size_t size = 0, begin = 0;
++    for (const auto bound : probe_ends) {
++        const size_t end = std::min(bound, ranked_size);
++        llama_token_data_array probe{ranked.data() + begin, end - begin, -1, false};
++        llama_sampler_apply(grammar, &probe);
++        for (size_t i = begin; i < end; ++i) {
++            const auto & item = ranked[i];
++            if (item.logit == -INFINITY) {
++                continue;
++            }
++            if (size > 0 && allowed[size - 1].logit == item.logit) {
++                // Stock top-k may reorder equal eligible scores. Preserve the
++                // mapping from the distribution sampler's draw to token IDs.
++                return LLAMA_TOKEN_NULL;
++            }
++            if (size == candidates) {
++                break;
++            }
++            allowed[size++] = item;
++        }
++        if (size == candidates) {
++            if (end < ranked_size && !(allowed.back().logit > ranked[end].logit)) {
++                return LLAMA_TOKEN_NULL;
++            }
++            llama_token_data_array row{allowed.data(), allowed.size(), -1, true};
++            llama_sampler_apply(selection, &row);
++            GGML_ASSERT(row.selected >= 0 && size_t(row.selected) < row.size);
++            return row.data[row.selected].id;
++        }
++        if (end == ranked_size) {
++            break;
++        }
++        begin = end;
++    }
++    return LLAMA_TOKEN_NULL;
++}
++
+ static llama_token llama_sampler_try_grammar_greedy(struct llama_sampler * smpl, const float * logits, int n_vocab) {
+     if (smpl->iface != &llama_sampler_chain_i) {
+         return LLAMA_TOKEN_NULL;
+@@ -3011,7 +3111,11 @@
+ 
+     time_meas tm(chain->t_sample_us, chain->params.no_perf);
+     const llama_token best = llama_sampler_try_raw_greedy(selection.ptr, logits, n_vocab);
+-    if (best == LLAMA_TOKEN_NULL || !(logits[best] > -INFINITY)) {
++    if (best == LLAMA_TOKEN_NULL) {
++        return chain->is_init ? LLAMA_TOKEN_NULL :
++            llama_sampler_try_ranked_grammar(grammar.ptr, selection.ptr, logits, n_vocab);
++    }
++    if (!(logits[best] > -INFINITY)) {
+         return LLAMA_TOKEN_NULL;
+     }
+ 
