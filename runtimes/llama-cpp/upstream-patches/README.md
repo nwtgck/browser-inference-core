@@ -2527,6 +2527,27 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   empty, partially populated, and compact grids. Remove when upstream omits
   empty IQ4_NL workgroups with equivalent staging and buffer use.
 
+## IQ4_NL prefill with nine to sixteen active columns
+
+- **Patch** `ggml-webgpu-iq4-prefill-column-pairs.patch` against llama.cpp
+  `78ab1ed222410777bc1431254de47f2fae04428f`, after row pairs and empty tiles.
+- **Scope.** On Apple, reuse each staged weight vector for two activation
+  columns in the existing K32/M128 IQ4_NL tile. Require 128 input tokens,
+  eight active experts out of 128, a single weight binding, and either a
+  K1152/M2304 per-slot or K2304/M2304 broadcast projection.
+- **Contract.** The existing workgroup barrier, half-precision accumulator
+  and K order apply separately to each column. Reuse the existing zero
+  padding for an odd final column and write only live output slots. Other
+  tile populations continue through their existing branches. Resource sizes,
+  the gather and parameter layouts, and dispatch geometry are unchanged.
+- **Validation and removal.** A physical Apple comparison with full 128-expert
+  banks at both shapes checked every output and guard with deterministic
+  activations and routing. The current provider retains those small-column
+  computations alongside its empty-tile exit. Recheck the emitted normal
+  and profiling shaders, cache selection, and the split and short-batch
+  fallbacks at a pin update. Remove when upstream handles these column
+  populations with equivalent arithmetic and staging.
+
 ## Fixed F32 projection for K2304 and M128
 
 - **Patch** `ggml-webgpu-f32-fixed-projection.patch` against llama.cpp
