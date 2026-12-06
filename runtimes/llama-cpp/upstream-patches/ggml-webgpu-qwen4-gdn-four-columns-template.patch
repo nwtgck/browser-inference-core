@@ -1,0 +1,38 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
+@@ -70,14 +70,20 @@
+ 
+ #include "log1p_f32.tmpl"
+ 
++#ifdef QWEN4_FOUR_COLUMN_REDUCTION
++#define GDN_COLUMN_OFFSET col * 32u +
++fn store_gdn_coefficient(row: u32, col: u32, total: f32) {
++#else
++#define GDN_COLUMN_OFFSET
+ fn store_gdn_coefficient(row: u32, total: f32) {
++#endif
+     if (row < 32u) {
+-        dst[params.offset_dst + row] = 1.0 / (1.0 + exp(-total));
++        dst[params.offset_dst + GDN_COLUMN_OFFSET row] = 1.0 / (1.0 + exp(-total));
+     } else {
+         let index = row - 32u;
+         let biased = total + alpha_bias[params.offset_alpha_bias + index];
+         let softplus = select(log1p(exp(biased)), biased, biased > 20.0);
+-        gate_dst[params.offset_gate + index] = softplus * alpha_multiplier[params.offset_alpha_multiplier + index];
++        gate_dst[params.offset_gate + GDN_COLUMN_OFFSET index] = softplus * alpha_multiplier[params.offset_alpha_multiplier + index];
+     }
+ }
+ #else
+@@ -205,7 +211,11 @@
+         let totals = subgroupAdd(row_acc);
+         if (subgroup_invocation_id == 0u) {
+             for (var col = 0u; col < NUM_COLS; col++) {
++#ifdef GDN_PROJECTION
++                store_gdn_coefficient(row_base + row, col, totals[col]);
++#else
+                 dst[dst_idx_base + col * params.m + row] = totals[col];
++#endif
+             }
+         }
+     }

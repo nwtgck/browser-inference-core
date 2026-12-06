@@ -456,6 +456,15 @@ pipeline revalidation. The original matvec, sigmoid and decay gate remain the
 alternative. Remove the overlay when upstream provides equivalent fusion
 without changing the coefficient arithmetic or the stock reduction.
 
+`ggml-webgpu-qwen4-gdn-four-columns-template.patch` and
+`ggml-webgpu-qwen4-gdn-four-columns.patch` also admit the marked four-token
+Qwen4 verification graph. The kernel retains the single-column workgroup and
+coefficient arithmetic, reduces the four columns together using 16 KiB of
+workgroup storage, and writes each column to both existing output bindings.
+It checks the four-column view strides and uses a separate live-reader index
+for the discarded intermediates, including after cold pipeline creation.
+The broader activation and output shape is private to the marked graph.
+
 ## Compact CPU expert routes
 
 - `ggml-cpu-moe-compact-routes.patch` changes the CPU `MUL_MAT_ID` scratch

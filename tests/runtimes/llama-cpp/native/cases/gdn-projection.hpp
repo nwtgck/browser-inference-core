@@ -17,23 +17,23 @@ struct Graph {
     ggml_tensor * beta;
     ggml_tensor * reader = nullptr;
 
-    explicit Graph(uint32_t subgroup = 32, bool late_reader = false) {
+    explicit Graph(uint32_t subgroup = 32, bool late_reader = false, uint32_t columns = 1) {
         auto & caps = gpu.context->global_ctx->capabilities;
         caps.supports_subgroups = true;
         caps.min_subgroup_size = caps.subgroup_size = caps.max_subgroup_size = subgroup;
         caps.limits.maxComputeInvocationsPerWorkgroup = caps.limits.maxComputeWorkgroupSizeX = 256;
         auto * ctx = memory.get();
         weight = ggml_new_tensor_2d(ctx, GGML_TYPE_BF16, 2048, 64);
-        input = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 2048);
+        input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 2048, columns);
         bias = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 32);
         scale = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 32);
         projection = ggml_mul_mat(ctx, weight, input);
-        alpha = ggml_view_3d(ctx, projection, 32, 1, 1, 256, 256, 128);
+        alpha = ggml_view_3d(ctx, projection, 32, columns, 1, 256, columns * 256, 128);
         auto * add = ggml_add(ctx, alpha, bias);
         auto * softplus = ggml_softplus(ctx, add);
         gate = ggml_mul(ctx, softplus, scale);
-        auto * gate_view = ggml_reshape_4d(ctx, gate, 1, 32, 1, 1);
-        auto * beta_view = ggml_view_4d(ctx, projection, 1, 32, 1, 1, 4, 256, 256, 0);
+        auto * gate_view = ggml_reshape_4d(ctx, gate, 1, 32, columns, 1);
+        auto * beta_view = ggml_view_4d(ctx, projection, 1, 32, columns, 1, 4, 256, columns * 256, 0);
         beta = ggml_sigmoid(ctx, beta_view);
         graph = ggml_new_graph_custom(ctx, 32, false);
         ggml_set_output(gate_view);
@@ -63,8 +63,12 @@ struct Graph {
     }
 };
 
-static void accepts(uint32_t subgroup, const std::filesystem::path & shader_output) {
-    Graph test(subgroup);
+static void accepts(uint32_t subgroup, const std::filesystem::path & shader_output, uint32_t columns) {
+    Graph test(subgroup, false, columns);
+    if (columns == 4) {
+        test.run(5);
+        webgpu_qwen4_verification::mark_projection(*test.projection);
+    }
     test.run(1);
     const auto & dispatch = commands.dispatches.front();
     BICORE_CHECK(dispatch.x == 16 && dispatch.y == 1 && dispatch.z == 1);
@@ -73,11 +77,14 @@ static void accepts(uint32_t subgroup, const std::filesystem::path & shader_outp
         return slot.group && slot.group.Get()->id == dispatch.group;
     });
     BICORE_CHECK(packet != slots.end() && packet->bindings.size() == 7);
-    BICORE_CHECK(packet->pipeline.Get()->name == "mul_mat_vec_bf16_f32_sg_reduce_gdn_beta_alpha");
+    const auto label = std::string("mul_mat_vec_bf16_f32_sg_reduce_gdn_beta_alpha") + (columns == 4 ? "_cols4" : "");
+    BICORE_CHECK(packet->pipeline.Get()->name == label);
+    const auto & code = packet->pipeline.Get()->code;
+    BICORE_CHECK((code.find("var<workgroup> column_partials:") != std::string::npos) == (columns == 4));
     const auto & uniform = packet->bindings.back();
     std::array<uint32_t, 19> words;
     std::memcpy(words.data(), uniform.buffer.Get()->bytes.data() + uniform.offset, sizeof(words));
-    BICORE_CHECK(words[3] == 64 && words[4] == 1 && words[5] == 2048);
+    BICORE_CHECK(words[3] == 64 && words[4] == columns && words[5] == 2048);
     const auto & beta = packet->bindings[2];
     const auto & gate = packet->bindings[5];
     BICORE_CHECK(beta.buffer.Get() == ggml_webgpu_tensor_buf(test.beta).Get() &&
@@ -91,7 +98,8 @@ static void accepts(uint32_t subgroup, const std::filesystem::path & shader_outp
     BICORE_CHECK(pushes == before);
     if (!shader_output.empty()) {
         std::filesystem::create_directories(shader_output);
-        std::ofstream shader(shader_output / ("gdn-beta-alpha-sg" + std::to_string(subgroup) + ".wgsl"));
+        std::ofstream shader(shader_output / ("gdn-beta-alpha-sg" + std::to_string(subgroup) +
+                                              (columns == 4 ? "-cols4" : "") + ".wgsl"));
         // The warm dispatch reuses the same immutable source.
         shader << packet->pipeline.Get()->code;
         BICORE_CHECK(shader.good());
@@ -99,8 +107,28 @@ static void accepts(uint32_t subgroup, const std::filesystem::path & shader_outp
 }
 
 static void all(const std::filesystem::path & shader_output) {
-    accepts(16, shader_output);
-    accepts(32, shader_output);
+    for (const uint32_t columns : {1, 4}) {
+        accepts(16, shader_output, columns);
+        accepts(32, shader_output, columns);
+    }
+    {
+        Graph test(16, false, 4);
+        webgpu_qwen4_verification::mark_projection(*test.projection);
+        auto & storage = test.gpu.context->global_ctx->capabilities.limits.maxComputeWorkgroupStorageSize;
+        storage = 16383;
+        test.run(5);
+        storage = 16384;
+        test.run(1);
+    }
+    for (const int intermediate : {1, 3}) {
+        Graph test(32, true, 4);
+        webgpu_qwen4_verification::mark_projection(*test.projection);
+        auto * observed = test.graph->nodes[intermediate];
+        on_wait_once = [&] { test.reader->src[0] = observed; };
+        test.run(5);
+        BICORE_CHECK(!on_wait_once && test.reader->src[0] == observed);
+        test.run(5);
+    }
     {
         Graph test;
         ggml_set_output(test.projection);

@@ -3070,6 +3070,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-qwen4-gdn-four-columns-template.patch',
+    target: 'llama-webgpu',
+    reason: 'Write each verified column of the fused GDN beta and alpha coefficients.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-bf16-k2048-four-rows.patch',
     target: 'llama-webgpu',
     reason: 'Accumulate four BF16 output rows together in the original single-token dot order.',
@@ -3186,6 +3193,18 @@ export const modelPatches = {
     target: 'llama-webgpu',
     reason: 'Keep the single-token attention-input projections when verifying four tokens together.',
     files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'src/models/qwen4exp.cpp',
+    ],
+  },
+  webgpuQwen4VerificationGdnCoefficients: {
+    file: 'ggml-webgpu-qwen4-gdn-four-columns.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse the single-token GDN beta and alpha fusion for the four-token verification graph.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-gdn-projection.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
       'src/models/qwen4exp.cpp',
