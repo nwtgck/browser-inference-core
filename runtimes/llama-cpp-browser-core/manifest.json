@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "llama-cpp",
   "abiVersion": 3,
-  "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+  "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
   "schemaSha256": "d1cd507f8d9379f5f9cf2619fb577fee77ad19b7e2753a46436f1cfec5058a8b",
   "llamaCommit": "78ab1ed222410777bc1431254de47f2fae04428f",
   "licenseRoots": [
@@ -1847,8 +1847,8 @@
       "path": "profiles/webgpu-wasm64-jspi/browser/core.mjs"
     },
     {
-      "bytes": 12527497,
-      "sha256": "109ac97f27854f6411ba5a0e318abff67740b599b8f550a48fa6f7ef611da21b",
+      "bytes": 12527794,
+      "sha256": "81b9fa9bdef67a9b769bf7e0e5d2e725e3f75b03cde940a2ff8832d1d9d55d86",
       "path": "profiles/webgpu-wasm64-jspi/browser/core.wasm"
     },
     {
@@ -1882,8 +1882,8 @@
       "path": "profiles/webgpu-wasm64-jspi/test/core.mjs"
     },
     {
-      "bytes": 12724504,
-      "sha256": "0a3ab8c3fe14af073374aa81184dd8e4ae2c8e64cb192f8d4c2ddcb87d9904f1",
+      "bytes": 12724801,
+      "sha256": "c97c824cd8158aa2570ddd925311d43157e3a1fd19c93d562eb163f43e2c91b6",
       "path": "profiles/webgpu-wasm64-jspi/test/core.wasm"
     },
     {
@@ -1999,7 +1999,7 @@
           "runtime": "llama-cpp",
           "profile": "cpu-wasm32",
           "variant": "browser",
-          "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+          "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -2043,7 +2043,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+            "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 17757,
@@ -2406,8 +2406,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 415783,
-                "sha256": "a41a7c0750f8da4aec50d510e1ae69d2c06b17544ae70f3141ab64d4f87f4fde"
+                "bytes": 416023,
+                "sha256": "7590d133a6d3066b760325853fbf964313c3b1130ffa442f4a8b722682705ff8"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -3584,6 +3584,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-record-stage.patch": {
                 "bytes": 6067,
                 "sha256": "af627553bb4d9ee5954a30a31fb4d57acd2f4c7099b56f7b7c2b44a190a17c67"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-recorded-coverage.patch": {
+                "bytes": 4113,
+                "sha256": "b74c9505266880a4ce6870be7164b898a556f6f008c31d7c130e40b5c63d30ff"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-sampling-provider.patch": {
                 "bytes": 2085,
@@ -46873,7 +46877,7 @@
             "-DLCB_ASYNCIFY=OFF",
             "-DLCB_MAXIMUM_MEMORY=4294967296"
           ],
-          "builtAtUnix": 1796528626,
+          "builtAtUnix": 1796533709,
           "buildCache": {
             "identity": "93269ca409b860421e2b4de9152c2a0c",
             "compilerWrapper": "ccache"
@@ -46915,7 +46919,7 @@
           "runtime": "llama-cpp",
           "profile": "cpu-wasm32",
           "variant": "test",
-          "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+          "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -46959,7 +46963,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+            "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 17757,
@@ -47322,8 +47326,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 415783,
-                "sha256": "a41a7c0750f8da4aec50d510e1ae69d2c06b17544ae70f3141ab64d4f87f4fde"
+                "bytes": 416023,
+                "sha256": "7590d133a6d3066b760325853fbf964313c3b1130ffa442f4a8b722682705ff8"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -48500,6 +48504,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-record-stage.patch": {
                 "bytes": 6067,
                 "sha256": "af627553bb4d9ee5954a30a31fb4d57acd2f4c7099b56f7b7c2b44a190a17c67"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-recorded-coverage.patch": {
+                "bytes": 4113,
+                "sha256": "b74c9505266880a4ce6870be7164b898a556f6f008c31d7c130e40b5c63d30ff"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-sampling-provider.patch": {
                 "bytes": 2085,
@@ -91789,7 +91797,7 @@
             "-DLCB_ASYNCIFY=OFF",
             "-DLCB_MAXIMUM_MEMORY=4294967296"
           ],
-          "builtAtUnix": 1796528647,
+          "builtAtUnix": 1796533749,
           "buildCache": {
             "identity": "a6166b5717b0baa4a138502025e3fcd3",
             "compilerWrapper": "ccache"
@@ -91816,7 +91824,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "browser",
-          "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+          "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -91864,7 +91872,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+            "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 17757,
@@ -92227,8 +92235,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 415783,
-                "sha256": "a41a7c0750f8da4aec50d510e1ae69d2c06b17544ae70f3141ab64d4f87f4fde"
+                "bytes": 416023,
+                "sha256": "7590d133a6d3066b760325853fbf964313c3b1130ffa442f4a8b722682705ff8"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -93405,6 +93413,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-record-stage.patch": {
                 "bytes": 6067,
                 "sha256": "af627553bb4d9ee5954a30a31fb4d57acd2f4c7099b56f7b7c2b44a190a17c67"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-recorded-coverage.patch": {
+                "bytes": 4113,
+                "sha256": "b74c9505266880a4ce6870be7164b898a556f6f008c31d7c130e40b5c63d30ff"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-sampling-provider.patch": {
                 "bytes": 2085,
@@ -145320,7 +145332,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796528983,
+          "builtAtUnix": 1796533800,
           "buildCache": {
             "identity": "2b6ba3d85fc7f7f95825a822bfbdf37d",
             "compilerWrapper": "ccache"
@@ -145367,7 +145379,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "test",
-          "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+          "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -145415,7 +145427,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+            "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 17757,
@@ -145778,8 +145790,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 415783,
-                "sha256": "a41a7c0750f8da4aec50d510e1ae69d2c06b17544ae70f3141ab64d4f87f4fde"
+                "bytes": 416023,
+                "sha256": "7590d133a6d3066b760325853fbf964313c3b1130ffa442f4a8b722682705ff8"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -146956,6 +146968,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-record-stage.patch": {
                 "bytes": 6067,
                 "sha256": "af627553bb4d9ee5954a30a31fb4d57acd2f4c7099b56f7b7c2b44a190a17c67"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-recorded-coverage.patch": {
+                "bytes": 4113,
+                "sha256": "b74c9505266880a4ce6870be7164b898a556f6f008c31d7c130e40b5c63d30ff"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-sampling-provider.patch": {
                 "bytes": 2085,
@@ -198871,7 +198887,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796528769,
+          "builtAtUnix": 1796533756,
           "buildCache": {
             "identity": "e1a3650b0f4c4bd16907e3b7aa7f57db",
             "compilerWrapper": "ccache"
@@ -198898,7 +198914,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+          "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -198946,7 +198962,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+            "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 17757,
@@ -199309,8 +199325,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 415783,
-                "sha256": "a41a7c0750f8da4aec50d510e1ae69d2c06b17544ae70f3141ab64d4f87f4fde"
+                "bytes": 416023,
+                "sha256": "7590d133a6d3066b760325853fbf964313c3b1130ffa442f4a8b722682705ff8"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -200487,6 +200503,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-record-stage.patch": {
                 "bytes": 6067,
                 "sha256": "af627553bb4d9ee5954a30a31fb4d57acd2f4c7099b56f7b7c2b44a190a17c67"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-recorded-coverage.patch": {
+                "bytes": 4113,
+                "sha256": "b74c9505266880a4ce6870be7164b898a556f6f008c31d7c130e40b5c63d30ff"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-sampling-provider.patch": {
                 "bytes": 2085,
@@ -252402,7 +252422,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796528969,
+          "builtAtUnix": 1796533747,
           "buildCache": {
             "identity": "24f53b710dbf48d25290aa42c2528e0e",
             "compilerWrapper": "ccache"
@@ -252449,7 +252469,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+          "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -252497,7 +252517,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+            "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 17757,
@@ -252860,8 +252880,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 415783,
-                "sha256": "a41a7c0750f8da4aec50d510e1ae69d2c06b17544ae70f3141ab64d4f87f4fde"
+                "bytes": 416023,
+                "sha256": "7590d133a6d3066b760325853fbf964313c3b1130ffa442f4a8b722682705ff8"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -254038,6 +254058,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-record-stage.patch": {
                 "bytes": 6067,
                 "sha256": "af627553bb4d9ee5954a30a31fb4d57acd2f4c7099b56f7b7c2b44a190a17c67"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-recorded-coverage.patch": {
+                "bytes": 4113,
+                "sha256": "b74c9505266880a4ce6870be7164b898a556f6f008c31d7c130e40b5c63d30ff"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-sampling-provider.patch": {
                 "bytes": 2085,
@@ -305953,7 +305977,7 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796528830,
+          "builtAtUnix": 1796533701,
           "buildCache": {
             "identity": "32e1069a3f37e500c6ecd402f7d8118d",
             "compilerWrapper": "ccache"
@@ -305980,7 +306004,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "browser",
-          "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+          "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -306028,7 +306052,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+            "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 17757,
@@ -306391,8 +306415,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 415783,
-                "sha256": "a41a7c0750f8da4aec50d510e1ae69d2c06b17544ae70f3141ab64d4f87f4fde"
+                "bytes": 416023,
+                "sha256": "7590d133a6d3066b760325853fbf964313c3b1130ffa442f4a8b722682705ff8"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -307569,6 +307593,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-record-stage.patch": {
                 "bytes": 6067,
                 "sha256": "af627553bb4d9ee5954a30a31fb4d57acd2f4c7099b56f7b7c2b44a190a17c67"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-recorded-coverage.patch": {
+                "bytes": 4113,
+                "sha256": "b74c9505266880a4ce6870be7164b898a556f6f008c31d7c130e40b5c63d30ff"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-sampling-provider.patch": {
                 "bytes": 2085,
@@ -336373,6 +336401,25 @@
                 ]
               },
               {
+                "file": "ggml-webgpu-qwen4-recorded-coverage.patch",
+                "target": "llama-webgpu",
+                "reason": "Require recorded launches to cover every compute span while accepting metadata-only nodes.",
+                "mode": "apply",
+                "sha256": "b74c9505266880a4ce6870be7164b898a556f6f008c31d7c130e40b5c63d30ff",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp",
+                    "beforeSha256": "13b812a1a270d6a1c7de7ecaecff5df84863a4b9325a9e2b405fd1494691ad93",
+                    "afterSha256": "58f1a49ce5e4e4d346ebe720daeae36b5f84ae51cfd9e60f3e843d25c0c554b0"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
+                    "beforeSha256": "c58f4746b6b12fd8b7e5a5b1dbf83f8526a738fa5724606044873028093ad04c",
+                    "afterSha256": "04e63e1a598f0a65ae989d94c3d96ee6f78828dd417b4a5eb975e88339464320"
+                  }
+                ]
+              },
+              {
                 "file": "mtmd-vision-bf16-runtime.patch",
                 "target": "mtmd",
                 "reason": "Expose both vision BF16 policies through the existing runtime boundary.",
@@ -346632,8 +346679,8 @@
                 "sha256": "02dd17314ab56f64b72f5b75dbef1e1b5d485693c91f0d965a4b2831e63aabb3"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp": {
-                "bytes": 10865,
-                "sha256": "13b812a1a270d6a1c7de7ecaecff5df84863a4b9325a9e2b405fd1494691ad93"
+                "bytes": 10948,
+                "sha256": "58f1a49ce5e4e4d346ebe720daeae36b5f84ae51cfd9e60f3e843d25c0c554b0"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-adapter.inc": {
                 "bytes": 12389,
@@ -346772,8 +346819,8 @@
                 "sha256": "77e6b32f98cf6d8f646ca31b4aeca3187f70c0c169021ce4fe602421a4000c71"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 592517,
-                "sha256": "c58f4746b6b12fd8b7e5a5b1dbf83f8526a738fa5724606044873028093ad04c"
+                "bytes": 593712,
+                "sha256": "04e63e1a598f0a65ae989d94c3d96ee6f78828dd417b4a5eb975e88339464320"
               },
               "ggml/src/ggml-webgpu/guarded-plan.hpp": {
                 "bytes": 19049,
@@ -357540,8 +357587,8 @@
                 "sha256": "c3b80bca929ff1a6f7176d8c4433505dd8d0b1e3db0925bc0de2057178cd6a2a"
               },
               "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 592517,
-                "sha256": "c58f4746b6b12fd8b7e5a5b1dbf83f8526a738fa5724606044873028093ad04c"
+                "bytes": 593712,
+                "sha256": "04e63e1a598f0a65ae989d94c3d96ee6f78828dd417b4a5eb975e88339464320"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
                 "bytes": 3738,
@@ -358269,8 +358316,8 @@
               },
               "ggml-webgpu": {
                 "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                  "bytes": 592517,
-                  "sha256": "c58f4746b6b12fd8b7e5a5b1dbf83f8526a738fa5724606044873028093ad04c"
+                  "bytes": 593712,
+                  "sha256": "04e63e1a598f0a65ae989d94c3d96ee6f78828dd417b4a5eb975e88339464320"
                 },
                 "build/llama/ggml/src/ggml-webgpu/generated/ggml-wgsl-shaders.hpp": {
                   "bytes": 2933489,
@@ -360051,7 +360098,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796528701,
+          "builtAtUnix": 1796533734,
           "buildCache": {
             "identity": "690ce1d5132a70486059904558c060e7",
             "compilerWrapper": "ccache"
@@ -360098,7 +360145,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "test",
-          "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+          "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -360146,7 +360193,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+            "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 17757,
@@ -360509,8 +360556,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 415783,
-                "sha256": "a41a7c0750f8da4aec50d510e1ae69d2c06b17544ae70f3141ab64d4f87f4fde"
+                "bytes": 416023,
+                "sha256": "7590d133a6d3066b760325853fbf964313c3b1130ffa442f4a8b722682705ff8"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -361687,6 +361734,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-record-stage.patch": {
                 "bytes": 6067,
                 "sha256": "af627553bb4d9ee5954a30a31fb4d57acd2f4c7099b56f7b7c2b44a190a17c67"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-recorded-coverage.patch": {
+                "bytes": 4113,
+                "sha256": "b74c9505266880a4ce6870be7164b898a556f6f008c31d7c130e40b5c63d30ff"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-sampling-provider.patch": {
                 "bytes": 2085,
@@ -390491,6 +390542,25 @@
                 ]
               },
               {
+                "file": "ggml-webgpu-qwen4-recorded-coverage.patch",
+                "target": "llama-webgpu",
+                "reason": "Require recorded launches to cover every compute span while accepting metadata-only nodes.",
+                "mode": "apply",
+                "sha256": "b74c9505266880a4ce6870be7164b898a556f6f008c31d7c130e40b5c63d30ff",
+                "files": [
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp",
+                    "beforeSha256": "13b812a1a270d6a1c7de7ecaecff5df84863a4b9325a9e2b405fd1494691ad93",
+                    "afterSha256": "58f1a49ce5e4e4d346ebe720daeae36b5f84ae51cfd9e60f3e843d25c0c554b0"
+                  },
+                  {
+                    "path": "ggml/src/ggml-webgpu/ggml-webgpu.cpp",
+                    "beforeSha256": "c58f4746b6b12fd8b7e5a5b1dbf83f8526a738fa5724606044873028093ad04c",
+                    "afterSha256": "04e63e1a598f0a65ae989d94c3d96ee6f78828dd417b4a5eb975e88339464320"
+                  }
+                ]
+              },
+              {
                 "file": "mtmd-vision-bf16-runtime.patch",
                 "target": "mtmd",
                 "reason": "Expose both vision BF16 policies through the existing runtime boundary.",
@@ -400750,8 +400820,8 @@
                 "sha256": "02dd17314ab56f64b72f5b75dbef1e1b5d485693c91f0d965a4b2831e63aabb3"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp": {
-                "bytes": 10865,
-                "sha256": "13b812a1a270d6a1c7de7ecaecff5df84863a4b9325a9e2b405fd1494691ad93"
+                "bytes": 10948,
+                "sha256": "58f1a49ce5e4e4d346ebe720daeae36b5f84ae51cfd9e60f3e843d25c0c554b0"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-adapter.inc": {
                 "bytes": 12389,
@@ -400890,8 +400960,8 @@
                 "sha256": "77e6b32f98cf6d8f646ca31b4aeca3187f70c0c169021ce4fe602421a4000c71"
               },
               "ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 592517,
-                "sha256": "c58f4746b6b12fd8b7e5a5b1dbf83f8526a738fa5724606044873028093ad04c"
+                "bytes": 593712,
+                "sha256": "04e63e1a598f0a65ae989d94c3d96ee6f78828dd417b4a5eb975e88339464320"
               },
               "ggml/src/ggml-webgpu/guarded-plan.hpp": {
                 "bytes": 19049,
@@ -411658,8 +411728,8 @@
                 "sha256": "c3b80bca929ff1a6f7176d8c4433505dd8d0b1e3db0925bc0de2057178cd6a2a"
               },
               "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                "bytes": 592517,
-                "sha256": "c58f4746b6b12fd8b7e5a5b1dbf83f8526a738fa5724606044873028093ad04c"
+                "bytes": 593712,
+                "sha256": "04e63e1a598f0a65ae989d94c3d96ee6f78828dd417b4a5eb975e88339464320"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
                 "bytes": 3690,
@@ -412387,8 +412457,8 @@
               },
               "ggml-webgpu": {
                 "prepared/ggml/src/ggml-webgpu/ggml-webgpu.cpp": {
-                  "bytes": 592517,
-                  "sha256": "c58f4746b6b12fd8b7e5a5b1dbf83f8526a738fa5724606044873028093ad04c"
+                  "bytes": 593712,
+                  "sha256": "04e63e1a598f0a65ae989d94c3d96ee6f78828dd417b4a5eb975e88339464320"
                 },
                 "build/llama/ggml/src/ggml-webgpu/generated/ggml-wgsl-shaders.hpp": {
                   "bytes": 2933489,
@@ -414169,7 +414239,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796528846,
+          "builtAtUnix": 1796533729,
           "buildCache": {
             "identity": "f1b4c3e51ac750a34082fa50cb80c391",
             "compilerWrapper": "ccache"
@@ -414196,7 +414266,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi-gpu-profile",
           "variant": "browser",
-          "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+          "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -414245,7 +414315,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+            "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 17757,
@@ -414608,8 +414678,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 415783,
-                "sha256": "a41a7c0750f8da4aec50d510e1ae69d2c06b17544ae70f3141ab64d4f87f4fde"
+                "bytes": 416023,
+                "sha256": "7590d133a6d3066b760325853fbf964313c3b1130ffa442f4a8b722682705ff8"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -415786,6 +415856,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-record-stage.patch": {
                 "bytes": 6067,
                 "sha256": "af627553bb4d9ee5954a30a31fb4d57acd2f4c7099b56f7b7c2b44a190a17c67"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-recorded-coverage.patch": {
+                "bytes": 4113,
+                "sha256": "b74c9505266880a4ce6870be7164b898a556f6f008c31d7c130e40b5c63d30ff"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-sampling-provider.patch": {
                 "bytes": 2085,
@@ -467872,7 +467946,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796528725,
+          "builtAtUnix": 1796533729,
           "buildCache": {
             "identity": "5f7f1bb1ec410159ea8fb1a9c35d109e",
             "compilerWrapper": "ccache"
@@ -467919,7 +467993,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi-gpu-profile",
           "variant": "test",
-          "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+          "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -467968,7 +468042,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "a8f8bea2895ba547f8cecc7e2eff0aeba223e912",
+            "sourceCommit": "a1dd0ccea6e3128cadf7cae4ad74629ba7f1fe27",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 17757,
@@ -468331,8 +468405,8 @@
                 "sha256": "35d968e1a192d1abc5d2a133c805acb639142f0540ef337d59c66af67dccb3b5"
               },
               "runtimes/llama-cpp/upstream-patches/README.md": {
-                "bytes": 415783,
-                "sha256": "a41a7c0750f8da4aec50d510e1ae69d2c06b17544ae70f3141ab64d4f87f4fde"
+                "bytes": 416023,
+                "sha256": "7590d133a6d3066b760325853fbf964313c3b1130ffa442f4a8b722682705ff8"
               },
               "runtimes/llama-cpp/upstream-patches/common-chat-independent-vocabulary.patch": {
                 "bytes": 5182,
@@ -469509,6 +469583,10 @@
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-record-stage.patch": {
                 "bytes": 6067,
                 "sha256": "af627553bb4d9ee5954a30a31fb4d57acd2f4c7099b56f7b7c2b44a190a17c67"
+              },
+              "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-recorded-coverage.patch": {
+                "bytes": 4113,
+                "sha256": "b74c9505266880a4ce6870be7164b898a556f6f008c31d7c130e40b5c63d30ff"
               },
               "runtimes/llama-cpp/upstream-patches/ggml-webgpu-qwen4-sampling-provider.patch": {
                 "bytes": 2085,
@@ -521595,7 +521673,7 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1796528646,
+          "builtAtUnix": 1796533704,
           "buildCache": {
             "identity": "2d533f131f7e08503b84bc70b6072b36",
             "compilerWrapper": "ccache"
