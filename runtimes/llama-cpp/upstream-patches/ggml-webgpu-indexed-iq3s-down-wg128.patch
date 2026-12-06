@@ -1,0 +1,77 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -3221,19 +3221,21 @@
+     // trial. Production profiling must select the ordinary generation kernel.
+     allow_q8_down_r8 = ctx->batch_compute_passes;
+ #endif
+-    if (tokens == 1 && src0->type == GGML_TYPE_Q8_0 && src0->ne[0] == 512 &&
++    const bool tune_down_projection = src0->type == GGML_TYPE_IQ3_S ||
++        (src0->type == GGML_TYPE_Q8_0 && allow_q8_down_r8);
++    if (tokens == 1 && tune_down_projection && src0->ne[0] == 512 &&
+         src0->ne[1] == 2048 && src0->ne[2] == 256 && entries.size() == 4 &&
+-        allow_q8_down_r8 && ctx->global_ctx->vendor == "apple" &&
++        ctx->global_ctx->vendor == "apple" &&
+         ctx->global_ctx->capabilities.limits.maxComputeWorkgroupSizeX >= 256 &&
+         ctx->global_ctx->capabilities.limits.maxComputeWorkgroupStorageSize >= 4096) {
+-        shader_lib_ctx.indexed_q8_down_r8_allowed = true;
++        shader_lib_ctx.indexed_down_sg32_tuning_allowed = true;
+         for (size_t i = 0; i < entries.size(); ++i) {
+             for (size_t j = 0; j < i; ++j) {
+                 const auto & a = entries[i];
+                 const auto & b = entries[j];
+                 if (a.buffer.Get() == b.buffer.Get() &&
+                     (a.offset < b.offset ? a.size > b.offset - a.offset : b.size > a.offset - b.offset)) {
+-                    shader_lib_ctx.indexed_q8_down_r8_allowed = false;
++                    shader_lib_ctx.indexed_down_sg32_tuning_allowed = false;
+                 }
+             }
+         }
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -172,7 +172,7 @@
+     bool        dense_row_windows = false;
+     uint32_t    indexed_extra_weight_bindings = 0;
+     // Set by the encoder after checking the physical storage ranges.
+-    bool        indexed_q8_down_r8_allowed = false;
++    bool        indexed_down_sg32_tuning_allowed = false;
+     bool        indexed_src0_aligned = false;
+     bool        indexed_src1_vec4_aligned = false;
+     bool        prefer_narrow_indexed_k = false;
+@@ -6477,12 +6477,14 @@
+             key.workgroup_size = ggml_webgpu_expert_short_workgroup(context);
+         }
+ 
+-        if (key.src0_type == GGML_TYPE_Q8_0 && key.src1_type == GGML_TYPE_F32 &&
++        const bool q8_down_r8 = key.src0_type == GGML_TYPE_Q8_0 && WEBGPU_MUL_MAT_VEC_LEGACY_Q_OUTPUTS_PER_WG == 4;
++        const bool iq3s_down_wg128 = key.src0_type == GGML_TYPE_IQ3_S && WEBGPU_MUL_MAT_VEC_K_Q_OUTPUTS_PER_WG == 4;
++        if ((q8_down_r8 || iq3s_down_wg128) && key.src1_type == GGML_TYPE_F32 &&
+             key.n_experts == 256 && !key.extra_weight_bindings && !key.subgroup_size &&
+-            key.workgroup_size == 256 && context.indexed_q8_down_r8_allowed &&
++            key.workgroup_size == 256 && context.indexed_down_sg32_tuning_allowed &&
+             context.supports_subgroups && context.max_wg_size >= 256 &&
+             context.min_subgroup_size == 32 && context.max_subgroup_size == 32 &&
+-            WEBGPU_MUL_MAT_VEC_LEGACY_Q_OUTPUTS_PER_WG == 4 && context.dst->type == GGML_TYPE_F32 &&
++            context.dst->type == GGML_TYPE_F32 &&
+             context.src0->ne[0] == 512 && context.src0->ne[1] == 2048 && context.src0->ne[3] == 1 &&
+             context.src1->ne[0] == 512 && context.src1->ne[1] == 8 && ggml_is_matrix(context.src1) &&
+             context.dst->ne[0] == 2048 && context.dst->ne[1] == 8 && ggml_is_matrix(context.dst) &&
+@@ -6494,10 +6496,15 @@
+             ggml_prec_get_acc(context.dst) == GGML_PREC_UNDEFINED &&
+             ggml_prec_get_src(context.dst, 0) == GGML_PREC_UNDEFINED &&
+             ggml_prec_get_src(context.dst, 1) == GGML_PREC_UNDEFINED) {
+-            // K512 occupies the first 64 lanes of the legacy WG256. Reuse
+-            // each activation row across eight outputs and retain its tree.
+-            key.workgroup_size = 64;
+-            key.tile_m = 8;
++            if (q8_down_r8) {
++                // Keep the legacy reduction while sharing activations across eight rows.
++                key.workgroup_size = 64;
++                key.tile_m = 8;
++            } else {
++                // Only the first 32 invocations compute this K512 IQ3_S dot.
++                // Keep the four output rows and the same binding and dispatch layout.
++                key.workgroup_size = 128;
++            }
+         }
+ 
+         auto it = mul_mat_id_vec_pipelines.find(key);

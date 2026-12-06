@@ -3161,6 +3161,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['profile'],
   },
   {
+    file: 'ggml-webgpu-indexed-iq3s-down-wg128.patch',
+    target: 'llama-webgpu',
+    reason: 'Use the physically verified WG128 shape for fixed-SG32 Apple indexed IQ3_S down projections.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-q6-prefill-shared-k4.patch',
     target: 'llama-webgpu',
     reason: 'Stage four Q6_K values together for long contiguous down projections.',

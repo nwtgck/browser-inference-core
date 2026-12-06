@@ -55,6 +55,24 @@ these workarounds as permanent.
   Remove it when an upstream provider supports equivalent packed row placement
   and direct gathers.
 
+## Indexed IQ3_S down projection on Apple WebGPU
+
+- **Scope.** `ggml-webgpu-indexed-iq3s-down-wg128.patch` uses a 128-invocation
+  workgroup for the existing IQ3_S K512/M2048/E256, eight-route, single-token
+  projection on fixed-SG32 Apple adapters. It keeps four output rows per
+  workgroup, the existing binding layout and dispatch grid. Admission shares
+  the physical range checks of the indexed Q8 down path. Split weights,
+  incompatible shapes, overlaps, and explicit precision or scales keep the
+  existing routing.
+- **Validation.** On physical Apple WebGPU the two full IQ3_S expert banks
+  matched bit-for-bit with WG256, including guard, masked, and nonfinite cases.
+  Both timing orders showed a speedup for the isolated projection. This test
+  does not measure whole-model throughput.
+- **Coupling and removal.** Recheck the legacy IQ3_S dot's participating lanes
+  and reduction, the four-row tile selection, and the shader cache key on
+  upstream updates. Remove this patch when the upstream factory selects an
+  equivalent variant.
+
 ## WebGPU allocation snapshot
 
 - **Scope.** The synchronous `bicore_llama_get_webgpu_memory_v1` wrapper reads
