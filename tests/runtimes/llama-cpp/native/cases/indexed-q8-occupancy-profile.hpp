@@ -10,7 +10,11 @@ enum class scenario {
     storage_limit,
     rejected_factory,
     cold_shape,
-    late_start
+    late_start,
+    production,
+    other_vendor,
+    adjacent_ranges,
+    overlapping_ranges,
 };
 
 static void run(scenario test) {
@@ -29,8 +33,9 @@ static void run(scenario test) {
     limits.maxUniformBuffersPerShaderStage = 12;
     limits.maxUniformBufferBindingSize = 65536;
     limits.minStorageBufferOffsetAlignment = limits.minUniformBufferOffsetAlignment = 256;
-    ctx->global_ctx->vendor = "apple";
-    ctx->batch_compute_passes = false;
+    ctx->global_ctx->vendor = test == scenario::other_vendor ? "other" : "apple";
+    const bool shared_buffer = test == scenario::adjacent_ranges || test == scenario::overlapping_ranges;
+    ctx->batch_compute_passes = shared_buffer || test == scenario::production || test == scenario::other_vendor;
     ctx->param_arena.cleanup();
     ctx->param_arena.init(ctx->global_ctx->device, 256, 64 + ggml_webgpu_param_slot_safety_margin(limits), 256);
     ggml_webgpu_create_buffer(ctx->global_ctx->device, ctx->profile_timestamp_host_buf,
@@ -62,6 +67,15 @@ static void run(scenario test) {
         wrappers[i].context = &backing.back();
         operands[i]->buffer = &wrappers[i];
         operands[i]->data = webgpu_ptr_base;
+    }
+    if (shared_buffer) {
+        // Different ggml wrappers may name the same hardware buffer. Check
+        // exactly adjacent binding spans as well as a one-alignment overlap.
+        const auto output_bytes = ggml_nbytes(dst);
+        backing[3].buffer.Get()->logical_size = output_bytes + wrappers[2].size;
+        backing[2].buffer = backing[3].buffer;
+        const auto offset = output_bytes - (test == scenario::overlapping_ranges ? 256 : 0);
+        ids->data = reinterpret_cast<void *>(uintptr_t(webgpu_ptr_base) + offset);
     }
     commands = {};
     if (test == scenario::rejected_factory)
@@ -171,14 +185,20 @@ static void run(scenario test) {
         BICORE_CHECK(ctx->profile_indexed_q8.finished && !ctx->profile_indexed_q8.pending);
     } else {
         BICORE_CHECK(commands.passes == 1 && encoded.num_kernels == 1 && commands.dispatches.size() == 1);
-        BICORE_CHECK(commands.dispatches.front().x == 4096 && commands.copies == 0);
+        const uint32_t expected_groups =
+            test == scenario::production || test == scenario::adjacent_ranges ? 2048 : 4096;
+        BICORE_CHECK(commands.dispatches.front().x == expected_groups && commands.copies == 0);
+        if (ctx->batch_compute_passes) {
+            BICORE_CHECK(!ctx->profile_indexed_q8.ready && !ctx->profile_indexed_q8.pending);
+        }
     }
 }
 
 static void all() {
     for (const auto test :
          {scenario::positive, scenario::variable_subgroups, scenario::short_arena, scenario::short_queries,
-          scenario::storage_limit, scenario::rejected_factory, scenario::cold_shape, scenario::late_start}) {
+          scenario::storage_limit, scenario::rejected_factory, scenario::cold_shape, scenario::late_start,
+          scenario::production, scenario::other_vendor, scenario::adjacent_ranges, scenario::overlapping_ranges}) {
         run(test);
     }
 }

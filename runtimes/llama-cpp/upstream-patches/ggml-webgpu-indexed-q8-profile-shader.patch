@@ -71,31 +71,7 @@
      let slot       = wg_linear / output_groups;
      let own_expert = ids[params.offset_ids + slot];
      let row_base   = (wg_linear % output_groups) * OUTPUTS_PER_WG;
-@@ -110,12 +162,23 @@
- 
-     workgroupBarrier();
- 
-+#ifdef BICORE_INDEXED_Q8_VIRTUAL256
-+    let virtual_subgroups = num_subgroups * (256u / WG_SIZE);
-+#endif
-     for (var row = subgroup_id; (row < OUTPUTS_PER_WG) && (row_base + row < params.m); row += num_subgroups) {
-         let output_row = row_base + row;
-         var row_acc = 0.0f;
-+#ifdef BICORE_INDEXED_Q8_VIRTUAL256
-+        for (var k = subgroup_invocation_id; k < virtual_subgroups; k += subgroup_size) {
-+            var partial = 0.0f;
-+            if (k < num_subgroups) { partial = partial_sums[partial_index(row, k)]; }
-+            row_acc += partial;
-+        }
-+#else
-         for (var k = subgroup_invocation_id; k < num_subgroups; k += subgroup_size) {
-             row_acc += partial_sums[partial_index(row, k)];
-         }
-+#endif
-         let row_total = subgroupAdd(row_acc);
-         if (subgroup_invocation_id == 0) {
-             dst[dst_idx_base + row] = row_total;
-@@ -151,3 +214,4 @@
+@@ -162,3 +214,4 @@
      }
  #endif
  }

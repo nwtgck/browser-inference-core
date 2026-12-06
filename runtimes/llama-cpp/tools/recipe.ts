@@ -3143,6 +3143,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-indexed-q8-r8-admission.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse each indexed Q8 down input across eight rows on validated fixed-SG32 Apple adapters.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_vec.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-indexed-q8-profile-shader.patch',
     target: 'llama-webgpu',
     reason: 'Provide bounded profile-only checks of indexed Q8 row occupancy on unchanged native weights.',

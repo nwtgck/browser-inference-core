@@ -3071,23 +3071,31 @@ passes have separate names, and a recorded pass can have a zero-work grid.
 Remove the paired overlay when upstream provides equivalent K/V reuse with
 the same arithmetic and partial-subgroup coverage.
 
+## Eight-row indexed Q8 expert down projection
+
+- **Patch:** `ggml-webgpu-indexed-q8-r8-admission.patch` against llama.cpp `78ab1ed222410777bc1431254de47f2fae04428f`.
+- **Scope:** On Apple adapters with fixed subgroup width 32, select the 64-lane, eight-row projection for one-token Q8_0 down matvec with 512 input values, 2,048 outputs, 256 experts and eight routes. Require contiguous operands, default precision, no additional weight windows and nonoverlapping physical binding ranges.
+- **Contract:** Reuse the existing weights and launch bindings. Retain the baseline's reduction with virtual zero contributions for the inactive lanes of its 256-lane workgroup. Standard and production-scheduled GPU Profile use the same selection. The kernel-timing profile uses the original projection as its comparison reference.
+- **Validation:** Native recordings verify selection, resource overlap rejection, and diagnostic scheduling. On Apple Metal 3, repeated A/B from the same eight experts of the real GGUF used the emitted kernels and matched all 65,536 compared values. Physical end-to-end model timing remains separate from this isolated measurement.
+- **Removal condition:** Upstream provides equivalent indexed geometry and reduction with the same bounds and fallback coverage.
+
 ## Indexed Q8 expert placement in GPU Profile
 
 - **Patches:** `ggml-webgpu-indexed-q8-profile-shader.patch` and
   `ggml-webgpu-indexed-q8-profile-host.patch` against llama.cpp
   `78ab1ed222410777bc1431254de47f2fae04428f`.
-- **Scope:** The kernel-timing GPU Profile compares the ordinary 256-lane,
-  four-row kernel with a 64-lane, eight-row candidate. Both consume the
+- **Scope:** The kernel-timing GPU Profile compares the 256-lane,
+  four-row reference with a 64-lane, eight-row candidate. Both consume the
   live Q8_0 expert bank, the selected experts, and F32 activations for
   the 512-by-2,048, 256-expert projection with eight selected rows.
 - **Contract:** The candidate keeps the ordinary reduction's inactive
   contributions. An A/A baseline and the two opposing A/B orders use
   separate destinations from the actual graph output. Companion
   dispatches check subgroup mapping and compare output bits. The
-  ordinary dispatch alone writes the actual graph output. The existing
+  reference dispatch alone writes the actual graph output. The existing
   timestamp readback carries a 32-byte receipt. Scratch buffers total
-  131,168 bytes. The standard and production-scheduled kernels continue
-  to follow their existing selection.
+  131,168 bytes. Standard and production-scheduled kernels use the
+  ordinary selector and do not run the comparison.
 - **Validation:** The native recorder covers execution order, scratch
   isolation, timestamp capacity, parameter slots, and fallback after an
   unsupported adapter or optional pipeline failure. Timing of the
