@@ -1,0 +1,76 @@
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -5,6 +5,7 @@
+ #include "llama-impl.h"
+ #include "llama-vocab.h"
+ #include "llama-grammar.h"
++#include "grammar-rank-observation.hpp"
+ 
+ #include "ggml-cpp.h"
+ 
+@@ -19,6 +20,7 @@
+ #include <cstring>
+ #include <ctime>
+ #include <numeric>
++#include <optional>
+ #include <random>
+ #include <unordered_map>
+ #include <unordered_set>
+@@ -913,6 +915,10 @@
+     int64_t grammar_apply_us = 0;
+     int64_t grammar_accept_us = 0;
+     unsigned grammar_calls = 0;
++    const float * original_logits = nullptr;
++    size_t vocabulary = 0;
++    int64_t grammar_observe_us = 0;
++    std::optional<llama_grammar_rank_profile::observation> grammar_rank;
+ 
+     void report(const char * route) const {
+         std::fprintf(stderr,
+@@ -921,6 +927,12 @@
+             route, static_cast<long long>(sync_us), static_cast<long long>(prepare_us), static_cast<long long>(apply_us),
+             static_cast<long long>(accept_us), static_cast<long long>(grammar_apply_us),
+             static_cast<long long>(grammar_accept_us), grammar_calls);
++        if (grammar_rank) {
++            std::fprintf(stderr,
++                "\nwebgpu_phase_v1 grammar-rank result=%s eligible=%zu required=%zu observe_us=%lld\n",
++                llama_grammar_rank_profile::name(grammar_rank->result), grammar_rank->eligible, grammar_rank->required,
++                static_cast<long long>(grammar_observe_us));
++        }
+     }
+ };
+ 
+@@ -1013,6 +1025,8 @@
+             phases.prepare_us = ggml_time_us() - prepare_started;
+             return accept_and_report(grammar_token, "grammar");
+         }
++        phases.original_logits = logits;
++        phases.vocabulary = n_vocab;
+         cur.resize(n_vocab);
+         for (llama_token token_id = 0; token_id < n_vocab; token_id++) {
+             cur[token_id] = llama_token_data{token_id, logits[token_id], 0.0f};
+@@ -2829,8 +2843,22 @@
+     if (ctx->grammar) {
+         if (auto * phases = active_sample_phases) {
+             ++phases->grammar_calls;
+-            time_meas timing(phases->grammar_apply_us);
+-            llama_grammar_apply_impl(*ctx->grammar, cur_p);
++            {
++                time_meas timing(phases->grammar_apply_us);
++                llama_grammar_apply_impl(*ctx->grammar, cur_p);
++            }
++            if (!phases->grammar_rank) {
++                using llama_grammar_rank_profile::observation;
++                using llama_grammar_rank_profile::outcome;
++                time_meas timing(phases->grammar_observe_us);
++                if (ctx->grammar->awaiting_trigger) {
++                    phases->grammar_rank = observation{outcome::waiting};
++                } else if (phases->original_logits && cur_p->size == phases->vocabulary && !cur_p->sorted) {
++                    phases->grammar_rank = llama_grammar_rank_profile::observe(phases->original_logits, cur_p->data, cur_p->size);
++                } else {
++                    phases->grammar_rank = observation{outcome::unavailable};
++                }
++            }
+             return;
+         }
+         llama_grammar_apply_impl(*ctx->grammar, cur_p);

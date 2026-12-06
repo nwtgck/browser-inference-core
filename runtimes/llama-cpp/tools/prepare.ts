@@ -280,6 +280,8 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
     ] as const) {
       await copyCompanion({ source: join(runtime, 'native/diagnostics', name), destination: join(source, webgpuBase, output) });
     }
+    const rankHeader = 'grammar-rank-observation.hpp';
+    await copyCompanion({ source: join(runtime, 'native/diagnostics', rankHeader), destination: join(source, 'src', rankHeader) });
     break;
   }
   case 'normal': break;

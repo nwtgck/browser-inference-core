@@ -37,6 +37,10 @@ if(LCB_NATIVE_GPU_PROFILE)
     target_sources(webgpu-transfer PRIVATE
         "${LCB_COMPILE_ROOT}/runtimes/llama-cpp/native/diagnostics/webgpu-q8-diagnostic.cpp")
     target_compile_definitions(webgpu-transfer PRIVATE LCB_WEBGPU_Q8_DIAGNOSTIC=1)
+    add_executable(grammar-rank-observation grammar-rank-observation.cpp)
+    target_include_directories(grammar-rank-observation PRIVATE
+        "${LCB_PREPARED_SOURCE}/src" "${LCB_PREPARED_SOURCE}/include" "${LCB_PREPARED_SOURCE}/ggml/include")
+    add_test(NAME grammar-rank-observation COMMAND grammar-rank-observation)
 endif()
 native_contract(webgpu-readback readback.cpp)
 target_compile_definitions(webgpu-readback PRIVATE __EMSCRIPTEN__)

@@ -293,6 +293,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['profile'],
   },
   {
+    file: 'llama-webgpu-profile-grammar-rank.patch',
+    target: 'llama-webgpu',
+    reason: 'Measure the vocabulary rank needed for forty grammar-eligible candidates without recording logits or token IDs.',
+    files: ['src/llama-sampler.cpp'],
+    modes: ['profile'],
+  },
+  {
     file: 'ggml-webgpu-matmul-vec4-layout.patch',
     target: 'llama-webgpu',
     reason: 'matmul vec4 layout',
