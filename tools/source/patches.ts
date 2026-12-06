@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { PatchReceipt } from '#dto/shared';
 import { containedPath, directory, fileIdentity, optionalStat, regularFile, relativePath } from '#tools/shared/files';
-import { runProcess } from '#tools/shared/process';
+import { ProcessError, runProcess } from '#tools/shared/process';
 import { temporaryDirectory } from '#tools/shared/temporary-directory';
 import { gitEnvironment } from './capture.js';
 
@@ -61,7 +61,14 @@ export async function applyPatch({ sourceRoot, patchRoot, patch: declaration }: 
   }
   }
   async function apply({ args }: { args: readonly string[] }): Promise<Buffer> {
-    return (await runProcess({ command: 'git', args: ['-c', 'core.autocrlf=false', 'apply', '--no-index', ...direction, ...args, captured], cwd: sourceRoot, env: gitEnvironment({ ceiling: dirname(sourceRoot) }) })).stdout;
+    try {
+      return (await runProcess({ command: 'git', args: ['-c', 'core.autocrlf=false', 'apply', '--no-index', ...direction, ...args, captured], cwd: sourceRoot, env: gitEnvironment({ ceiling: dirname(sourceRoot) }) })).stdout;
+    } catch (error) {
+      if (error instanceof ProcessError) {
+        error.message = `Source patch ${patch.file} (${patch.target}, ${mode}) failed\n${error.message}`;
+      }
+      throw error;
+    }
   }
   const changes = (await apply({ args: ['--numstat', '-z'] })).toString('utf8').split('\0').filter(Boolean).map((row) => {
     const match = /^\d+\t\d+\t([\s\S]+)$/u.exec(row);

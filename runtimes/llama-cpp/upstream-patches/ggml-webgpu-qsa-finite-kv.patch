@@ -540,7 +540,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  }
  
  template<class Allocate>
-@@ -10462,5 +10683,68 @@
+@@ -10462,5 +10683,69 @@
      return {nullptr, false};
  }
  
@@ -592,7 +592,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    auto result = ggml_webgpu_checked_create(global, [&] {
 +        wgpu::Buffer flags;
 +        ggml_webgpu_create_buffer(global.device, flags, count * sizeof(uint32_t),
-+                                  wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, "QSA finite KV flags");
++                                  wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst,
++                                  "QSA finite KV flags");
 +        return flags;
 +    });
 +    if (result.host_exception || result.outcome != ggml_webgpu_optional::Outcome::ready || !result.pipeline) {
@@ -609,8 +610,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +
  static const ggml_webgpu_expert_storage_v1 * ggml_webgpu_expert_storage() {
      static const ggml_webgpu_expert_storage_v1 functions{
-@@ -10473,5 +10757,9 @@ static void * ggml_backend_webgpu_reg_get_proc_address
-     GGML_UNUSED(reg);
+@@ -10474,4 +10759,8 @@ static void * ggml_backend_webgpu_reg_get_proc_address
 +    if (name && strcmp(name, GGML_BACKEND_REGISTER_FRESH_FINITE_KV_V1) == 0) {
 +        ggml_backend_register_fresh_finite_kv_v1_t register_pairs = ggml_backend_webgpu_register_fresh_finite_kv;
 +        return reinterpret_cast<void *>(register_pairs);

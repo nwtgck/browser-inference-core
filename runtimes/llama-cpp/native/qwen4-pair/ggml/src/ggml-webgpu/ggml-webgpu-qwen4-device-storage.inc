@@ -5,6 +5,7 @@ struct ggml_webgpu_qwen4_device_storage {
     static constexpr size_t max_undo_bytes = 64 * 1024;
     static constexpr size_t max_window_rows = qwen4_provider_window::max_steps * max_rows;
     static constexpr size_t max_window_undo_bytes = qwen4_provider_window::max_steps * max_undo_bytes;
+    static constexpr size_t max_checkpoint_bytes = max_window_undo_bytes + max_window_rows * sizeof(uint32_t);
     static constexpr size_t max_vocab = 248320;
 
     enum class phase { empty, backed_up, captured, restored, accepted };
@@ -33,6 +34,7 @@ struct ggml_webgpu_qwen4_device_storage {
     bool captured_ranked = false;
     bool published_ranked = false;
     const void * window_owner = nullptr;
+    std::vector<webgpu_finite_kv::checkpoint_copy> finite_checkpoint{};
 
     bool healthy() const {
         const auto & global = *context->global_ctx;
@@ -49,7 +51,7 @@ namespace webgpu_qwen4_device_storage {
 
 using storage = ggml_webgpu_qwen4_device_storage;
 
-static constexpr auto copy_both = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst;
+static constexpr wgpu::BufferUsage copy_both = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst;
 
 static wgpu::Buffer allocate(wgpu::Device device, const char * label, size_t bytes, wgpu::BufferUsage usage) {
     wgpu::BufferDescriptor descriptor;
@@ -170,13 +172,55 @@ static bool check_snapshot_rows(const storage * state, const ggml_webgpu_qwen4_k
     return true;
 }
 
-static bool ensure_window_undo(storage & state, size_t bytes) {
+static bool check_finite_checkpoint(const storage & state, std::span<const storage::row_copy> rows,
+                                    std::vector<webgpu_finite_kv::checkpoint_copy> & sidecar, size_t & bytes) try {
+    if (rows.empty()) return false;
+    bytes = rows.back().undo_offset + rows.back().bytes;
+    const auto & finite = state.context->global_ctx->finite_kv;
+    if (finite.empty()) {
+        return true;
+    }
+    for (const auto & row : rows) {
+        webgpu_finite_kv::checkpoint_copy copy;
+        if (!finite.checkpoint_for_row(row.buffer.Get(), {row.offset, row.bytes}, state.epoch, copy)) {
+            return false;
+        }
+        if (!copy.backing || std::any_of(sidecar.begin(), sidecar.end(), [&](const auto & prior) {
+                return prior.state.flags.Get() == copy.state.flags.Get() && prior.state.word == copy.state.word;
+            })) {
+            continue;
+        }
+        if ((copy.state.flags.GetUsage() & copy_both) != copy_both) {
+            return false;
+        }
+        copy.undo_offset = bytes;
+        sidecar.push_back(std::move(copy));
+        bytes += sizeof(uint32_t);
+    }
+    return true;
+} catch (const std::bad_alloc &) {
+    return false;
+}
+
+static void encode_checkpoint(const storage & state, const wgpu::CommandEncoder & encoder,
+                              std::span<const storage::row_copy> rows,
+                              std::span<const webgpu_finite_kv::checkpoint_copy> sidecar) {
+    for (const auto & row : rows) {
+        encoder.CopyBufferToBuffer(row.buffer, row.offset, state.undo, row.undo_offset, row.bytes);
+    }
+    for (const auto & copy : sidecar) {
+        encoder.CopyBufferToBuffer(copy.state.flags, uint64_t(copy.state.word) * sizeof(uint32_t),
+                                   state.undo, copy.undo_offset, sizeof(uint32_t));
+    }
+}
+
+static bool ensure_undo(storage & state, size_t bytes) {
     if (bytes <= state.undo.GetSize()) return true;
     auto & global = *state.context->global_ctx;
     if (state.state != storage::phase::empty || !state.can_encode(state.producer) ||
-        bytes > std::min<uint64_t>(storage::max_window_undo_bytes, global.capabilities.limits.maxBufferSize)) return false;
+        bytes > std::min<uint64_t>(storage::max_checkpoint_bytes, global.capabilities.limits.maxBufferSize)) return false;
     auto attempt = ggml_webgpu_checked_create(global, [&] {
-        return allocate(global.device, "qwen4 window row backup", bytes, copy_both);
+        return allocate(global.device, "qwen4 attention row backup", bytes, copy_both);
     });
     if (attempt.outcome != ggml_webgpu_optional::Outcome::ready || attempt.host_exception || !attempt.pipeline ||
         !state.healthy()) return false;
@@ -195,13 +239,13 @@ static bool snapshot(storage * state, ggml_backend_t producer, const ggml_webgpu
         return false;
     }
     std::array<storage::row_copy, storage::max_rows> checked{};
-    if (!check_snapshot_rows(state, rows, count, checked, storage::max_undo_bytes)) return false;
+    std::vector<webgpu_finite_kv::checkpoint_copy> sidecar;
+    size_t bytes;
+    if (!check_snapshot_rows(state, rows, count, checked, storage::max_undo_bytes) ||
+        !check_finite_checkpoint(*state, {checked.data(), count}, sidecar, bytes) || !ensure_undo(*state, bytes)) return false;
     const auto encoder = global.device.CreateCommandEncoder();
     if (!encoder) return false;
-    for (size_t i = 0; i < count; ++i) {
-        const auto & row = checked[i];
-        encoder.CopyBufferToBuffer(row.buffer, row.offset, state->undo, row.undo_offset, row.bytes);
-    }
+    encode_checkpoint(*state, encoder, {checked.data(), count}, sidecar);
     if (selector) {
         if (selector->producer != producer || !selector->matches(owner) || selector->backup_generation == generation ||
             selector->context->global_ctx != state->context->global_ctx ||
@@ -219,6 +263,7 @@ static bool snapshot(storage * state, ggml_backend_t producer, const ggml_webgpu
     if (selector) selector->backup_generation = generation;
     std::move(checked.begin(), checked.begin() + count, state->rows.begin());
     state->row_count = count;
+    state->finite_checkpoint = std::move(sidecar);
     state->state = storage::phase::backed_up;
     return true;
 }
@@ -263,6 +308,7 @@ static void release_rows(storage & state) {
     // that an ordered copy can still be using.
     std::fill_n(state.rows.begin(), state.row_count, storage::row_copy{});
     state.row_count = 0;
+    state.finite_checkpoint.clear();
 }
 
 static bool begin_use(storage * state, ggml_backend_t producer) {
@@ -296,7 +342,8 @@ static bool restore(storage * state, ggml_backend_t producer) {
         const auto & row = state->rows[i];
         encoder.CopyBufferToBuffer(state->undo, row.undo_offset, row.buffer, row.offset, row.bytes);
     }
-    if (!finish_copy(*state, encoder)) return false;
+    if (!global.finite_kv.restore_checkpoint(state->finite_checkpoint, state->undo, encoder,
+                                             [&] { return finish_copy(*state, encoder); })) return false;
     release_rows(*state);
     state->state = storage::phase::restored;
     return true;

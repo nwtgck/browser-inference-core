@@ -34,6 +34,13 @@ struct proof {
     uint32_t word;
 };
 
+struct checkpoint_copy {
+    WGPUBuffer backing = nullptr;
+    proof state{};
+    uint64_t generation = 0;
+    uint64_t undo_offset = 0;
+};
+
 struct writer {
     proof state;
     WGPUBuffer backing;
@@ -265,6 +272,56 @@ class registry {
             }
             return true;
         });
+    }
+
+    bool checkpoint_for_row(WGPUBuffer backing, span row, uint64_t generation, checkpoint_copy & copy) const {
+        copy = {};
+        if (empty()) {
+            return true;
+        }
+        std::lock_guard lock(mutex);
+        const auto found = owners.find(backing);
+        if (found == owners.end()) {
+            return true;
+        }
+        const auto & storage = found->second;
+        if (storage.generation != generation || !contains(storage, row)) {
+            return false;
+        }
+        const auto entry = first_overlap(storage, row.offset);
+        if (entry == storage.intervals.end() || entry->range.offset >= row.end()) {
+            return true;
+        }
+        if (row.offset < entry->range.offset || row.end() > entry->range.end()) {
+            return false;
+        }
+        if (!storage.pairs[entry->word].unknown) {
+            copy = {backing, {storage.flags, entry->word}, generation, 0};
+        }
+        return true;
+    }
+
+    template <typename Submit>
+    bool restore_checkpoint(std::span<const checkpoint_copy> copies, const wgpu::Buffer & backup,
+                            const wgpu::CommandEncoder & encoder, const Submit & submit) const {
+        if (copies.empty()) {
+            return submit();
+        }
+        // Serialize the actual submission with host poisoning. A late host
+        // invalidation must stay sticky even if the earlier GPU trial is discarded.
+        std::lock_guard lock(mutex);
+        for (const auto & copy : copies) {
+            const auto found = owners.find(copy.backing);
+            if (found == owners.end() || found->second.generation != copy.generation ||
+                found->second.flags.Get() != copy.state.flags.Get() || copy.state.word >= found->second.pairs.size()) {
+                return false;
+            }
+            if (!found->second.pairs[copy.state.word].unknown) {
+                encoder.CopyBufferToBuffer(backup, copy.undo_offset, copy.state.flags,
+                                           sizeof(uint32_t) * uint64_t(copy.state.word), sizeof(uint32_t));
+            }
+        }
+        return submit();
     }
 
     void release(WGPUBuffer backing) {

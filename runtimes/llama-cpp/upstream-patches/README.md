@@ -250,7 +250,9 @@ comparisons, when retained by tests, own their reference inputs separately.
   frozen inputs. An authenticated capture enables direct publication of the
   entire evaluated prefix. Accepting fewer stages restores the authenticated
   backup and runs ordinary decode on only the accepted IDs. This fallback
-  also handles a missing early capture. Keep the backup live until CPU
+  also handles a missing early capture. The backup includes the GPU finite-KV
+  proof words for tracked rows. Restoration preserves any intervening host
+  invalidation. Keep the backup live until CPU
   publication completes, so cancellation can still restore it.
   Raw logits have a separate stamp tied to the isolated row copy. If the
   transaction cannot prove safe retirement the context must be discarded.
@@ -3021,7 +3023,9 @@ needed or when upstream provides equivalent telemetry in its profiling path.
 
 `ggml-webgpu-ranked-prefill-pair.patch` lets two query heads share the K/V
 loads for an indexed prefill tile. It keeps four query rows per head and
-uses eight complete subgroups in each workgroup. The additional 12-byte
+uses eight complete subgroups in each workgroup. Two packed u32 words hold
+each four-half K/V chunk in workgroup storage. The F16 bits, row padding,
+storage capacity, and arithmetic are preserved. The additional 12-byte
 indirect argument buffer lets a workgroup with incomplete subgroup coverage
 request a replay of the existing indexed attention before the next graph
 operation. Keep the original indexed path when paired resource preparation

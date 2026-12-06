@@ -56,6 +56,7 @@ struct snapshot_request {
     storage & buffers;
     const std::array<storage::row_copy, storage::max_window_rows> & rows;
     size_t count;
+    std::span<const webgpu_finite_kv::checkpoint_copy> sidecar;
     const ggml_webgpu_qwen4_window_request & request;
 };
 
@@ -85,6 +86,7 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
     std::array<graph_stage, max_steps> graphs{};
     std::array<storage::row_copy, max_steps> outputs{};
     std::array<storage::row_copy, storage::max_window_rows> rows{};
+    std::vector<webgpu_finite_kv::checkpoint_copy> sidecar;
     for (unsigned i = 0; i < request->count; ++i) {
         const auto & stage = stages[i];
         if (stage.position < 0 || !stage.upload_inputs ||
@@ -96,13 +98,14 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
                      stage.upload_inputs, stage.upload_user, stage.recorded};
     }
     if (request->count) {
+        size_t undo_bytes;
         if (!check_snapshot_rows(&buffers, request->undo_rows, request->n_undo, rows, storage::max_window_undo_bytes) ||
+            !check_finite_checkpoint(buffers, {rows.data(), request->n_undo}, sidecar, undo_bytes) ||
             !begin_use(&buffers, buffers.producer)) return status::declined;
-        const auto & last = rows[request->n_undo - 1];
-        if (!ensure_window_undo(buffers, last.undo_offset + last.bytes)) return status::declined;
+        if (!ensure_undo(buffers, undo_bytes)) return status::declined;
     }
 
-    snapshot_request snapshot{buffers, rows, request->n_undo, *request};
+    snapshot_request snapshot{buffers, rows, request->n_undo, sidecar, *request};
     const auto is_live = +[](void * user, const identity & current) -> bool {
         const auto & input = static_cast<const snapshot_request *>(user)->request;
         return input.is_current(input.user, current.prefix_revision);
@@ -112,10 +115,7 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
         submitted = state->commands.submit(schedule, request->seed_generation, {graphs.data(), request->count},
             +[](void * user, const wgpu::CommandEncoder & encoder) -> bool {
                 const auto & input = *static_cast<const snapshot_request *>(user);
-                for (size_t i = 0; i < input.count; ++i) {
-                    const auto & row = input.rows[i];
-                    encoder.CopyBufferToBuffer(row.buffer, row.offset, input.buffers.undo, row.undo_offset, row.bytes);
-                }
+                encode_checkpoint(input.buffers, encoder, {input.rows.data(), input.count}, input.sidecar);
                 return true;
             }, is_live, &snapshot, buffers.logits);
     } catch (const std::exception &) {
@@ -138,6 +138,7 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
     if (state->backup_ordered) {
         buffers.rows = std::move(rows);
         buffers.row_count = request->n_undo;
+        buffers.finite_checkpoint = std::move(sidecar);
         buffers.state = storage::phase::backed_up;
     }
     result->device_epoch = id.device_epoch;

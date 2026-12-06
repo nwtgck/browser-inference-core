@@ -140,6 +140,43 @@ static void tracked_attention_and_raw_restore() {
                               [&](const auto & entry) { return entry.buffer.Get() == finite_split.arguments; }));
     end();
 
+    // Restore GPU bits from the prefix without reviving a host-poisoned proof.
+    const auto epoch = global.optional_device->generation;
+    webgpu_finite_kv::checkpoint_copy save, same_pair;
+    BICORE_CHECK(global.finite_kv.checkpoint_for_row(raw, {offsets[0] + 1024, 1024}, epoch, save));
+    BICORE_CHECK(global.finite_kv.checkpoint_for_row(raw, {offsets[1], 1024}, epoch, same_pair));
+    BICORE_CHECK(save.backing == raw && save.state.flags.Get() == proof->flags.Get() &&
+                 same_pair.state.flags.Get() == save.state.flags.Get() && same_pair.state.word == save.state.word);
+    BICORE_CHECK(!global.finite_kv.checkpoint_for_row(raw, {ggml_nbytes(key_cache) - 4, 8}, epoch, same_pair));
+
+    wgpu::Buffer backup;
+    constexpr wgpu::BufferUsage copy_usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst;
+    ggml_webgpu_create_buffer(global.device, backup, 8, copy_usage, "finite KV undo");
+    BICORE_CHECK((proof->flags.GetUsage() & copy_usage) == copy_usage);
+    save.undo_offset = 4;
+    const uint32_t previous_bits = 2, trial_bits = 3;
+    global.queue.WriteBuffer(proof->flags, 0, &previous_bits, sizeof(previous_bits));
+    auto checkpoint = global.device.CreateCommandEncoder();
+    checkpoint.CopyBufferToBuffer(proof->flags, 0, backup, save.undo_offset, sizeof(uint32_t));
+    auto checkpoint_commands = checkpoint.Finish();
+    global.queue.Submit(1, &checkpoint_commands);
+    global.queue.WriteBuffer(proof->flags, 0, &trial_bits, sizeof(trial_bits));
+
+    const auto restore_flag = [&](const auto & saved) {
+        const auto encoder = global.device.CreateCommandEncoder();
+        const bool restored = global.finite_kv.restore_checkpoint({&saved, 1}, backup, encoder, [&] {
+            const auto buffer = encoder.Finish();
+            global.queue.Submit(1, &buffer);
+            return true;
+        });
+        drain_queue(global.queue.Get());
+        return restored;
+    };
+    auto stale = save;
+    ++stale.generation;
+    BICORE_CHECK(!restore_flag(stale) && proof->flags.Get()->bytes[0] == trial_bits);
+    BICORE_CHECK(restore_flag(save) && proof->flags.Get()->bytes[0] == previous_bits);
+
     begin();
     // A raw restoration writes the sticky poison ahead of the payload.
     ggml_backend_webgpu_buffer_set_tensor(&arena, key_cache, &host_payload, 4, sizeof(host_payload));
@@ -150,6 +187,8 @@ static void tracked_attention_and_raw_restore() {
     BICORE_CHECK(std::none_of(commands.dispatches.begin(), commands.dispatches.end(),
                               [](const auto & dispatch) { return dispatch.arguments; }));
     end();
+    const auto before_restore = commands.copies;
+    BICORE_CHECK(restore_flag(save) && proof->flags.Get()->bytes[0] == trial_bits && commands.copies == before_restore);
 }
 
 } // namespace qsa_finite_kv_cases

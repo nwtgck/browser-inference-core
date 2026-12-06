@@ -78,7 +78,7 @@ const PHYSICAL_ROWS: u32 = 27u;
 const SCORE_REGISTERS: u32 = (TILE_ROWS + LANES - 1u) / LANES;
 const OUTPUT_REGISTERS: u32 = VECTOR_CHUNKS / LANES;
 
-var<workgroup> kv_shared: array<f16, PHYSICAL_ROWS * (DIMENSIONS + 2u)>;
+var<workgroup> kv_shared: array<u32, PHYSICAL_ROWS * (DIMENSIONS + 2u) / 2u>;
 var<workgroup> q_shared: array<f32, GROUPS * QUERIES * DIMENSIONS>;
 var<workgroup> p_shared: array<f16, GROUPS * QUERIES * TILE_ROWS>;
 var<workgroup> indexed_tile: vec3<u32>;
@@ -109,10 +109,9 @@ fn place_vec(index: u32, values: vec4<f16>, is_key: bool) {
     let row = index / VECTOR_CHUNKS;
     let col = (index % VECTOR_CHUNKS) * 4u;
     let offset = row * select(DIMENSIONS, DIMENSIONS + 2u, is_key) + col;
-    kv_shared[offset] = values.x;
-    kv_shared[offset + 1u] = values.y;
-    kv_shared[offset + 2u] = values.z;
-    kv_shared[offset + 3u] = values.w;
+    let packed = bitcast<vec2<u32>>(values);
+    kv_shared[offset / 2u] = packed.x;
+    kv_shared[offset / 2u + 1u] = packed.y;
 }
 
 // The common rank/finite passes publish the exact mask and F16 tile before us.
@@ -149,11 +148,8 @@ fn key_dot(q_base: u32, physical_row: u32) -> f32 {
             q_shared[q_off + 2u],
             q_shared[q_off + 3u]);
         let kv_off = physical_row * (DIMENSIONS + 2u) + chunk * 4u;
-        let kv = vec4<f16>(
-            kv_shared[kv_off],
-            kv_shared[kv_off + 1u],
-            kv_shared[kv_off + 2u],
-            kv_shared[kv_off + 3u]);
+        let kv = bitcast<vec4<f16>>(vec2<u32>(
+            kv_shared[kv_off / 2u], kv_shared[kv_off / 2u + 1u]));
         dot_val += dot(vec4<f32>(qv), vec4<f32>(kv));
     }
     return dot_val;
@@ -330,8 +326,8 @@ fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
                             }
                             let p = f32(p_shared[p_base + logical_row]);
                             let offset = row * DIMENSIONS + chunk * 4u;
-                            let v4 = vec4<f16>(kv_shared[offset], kv_shared[offset + 1u],
-                                               kv_shared[offset + 2u], kv_shared[offset + 3u]);
+                            let v4 = bitcast<vec4<f16>>(vec2<u32>(
+                                kv_shared[offset / 2u], kv_shared[offset / 2u + 1u]));
                             acc += p * vec4<f32>(v4);
                         }
                         out_regs[reg] = acc;

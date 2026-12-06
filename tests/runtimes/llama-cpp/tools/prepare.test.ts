@@ -55,7 +55,7 @@ test('concrete normal/profile recipes preserve order and isolate dedicated templ
   assert.ok(profile.findIndex(patch => patch.file === 'ggml-webgpu-q8-diagnostic.patch') < profile.findIndex(patch => patch.file === 'ggml-webgpu-matmul-vec4-layout-profile.patch'));
 });
 
-test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout: 120000 }, async () => {
+test('Wasm32 WebGPU prepares the sampling provider and embeds its canonical and dedicated shaders', { timeout: 120000 }, async () => {
   await using directory = {
     path: await mkdtemp(join(tmpdir(), 'llama-argsort-source-test-')),
     async [Symbol.asyncDispose]() {
@@ -65,7 +65,7 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
   const { receipt } = await prepareSources({
     inputs: { compileRoot: sourceRoot, upstreamRoots: { llama: join(sourceRoot, upstreamPath) } },
     output: join(directory.path, 'prepared'),
-    options: { target: 'native', webgpu: true, gpuProfile: false, fileRows: false, qsa: false, mtmdMode: 'cpu' },
+    options: { target: 'wasm', webgpu: true, gpuProfile: false, fileRows: false, qsa: true, mtmdMode: 'webgpu' },
     python: 'python3',
   });
   for (const name of ['argsort.wgsl', 'argsort_merge.wgsl', 'mul_mat_fwht_1024.wgsl', 'flash_attn_tile.wgsl',
@@ -156,6 +156,9 @@ test('WebGPU embeds use the prepared canonical and dedicated shaders', { timeout
   const rankedPostSubmit = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-ranked-prefill-post-submit.patch');
   const rankedPair = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-ranked-prefill-pair.patch');
   assert.ok(rankedPostSubmit >= 0 && rankedPair > rankedPostSubmit);
+  const sampling = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-qwen4-sampling-provider.patch');
+  const finiteKv = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-qsa-finite-kv.patch');
+  assert.ok(sampling >= 0 && finiteKv > sampling);
   assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-qwen4-q4-verifier-template.patch'));
   assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-qwen4-q4-verifier.patch'));
   assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-bf16-k2048-four-rows.patch'));
