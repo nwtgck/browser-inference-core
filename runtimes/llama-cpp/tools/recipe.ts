@@ -3046,6 +3046,23 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-qwen4-shared-four-columns-template.patch',
+    target: 'llama-webgpu',
+    reason: 'Keep the cooperative single-token SwiGLU reduction on each verification column.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl'],
+    modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-qwen4-shared-four-columns-webgpu.patch',
+    target: 'llama-webgpu',
+    reason: 'Fuse the marked Qwen4 shared expert gate, up, and SwiGLU on four columns.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-bf16-k2048-four-rows.patch',
     target: 'llama-webgpu',
     reason: 'Accumulate four BF16 output rows together in the original single-token dot order.',
@@ -3140,6 +3157,12 @@ export const modelPatches = {
     target: 'llama-webgpu',
     reason: 'Share Q4_K projection weights across four verification columns using the single-token accumulator.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'src/models/qwen4exp.cpp', 'src/llama-graph.h'],
+  },
+  webgpuQwen4VerificationSharedExpert: {
+    file: 'ggml-webgpu-qwen4-shared-four-columns-model.patch',
+    target: 'llama-webgpu',
+    reason: 'Mark the shared-expert SwiGLU belonging to a Qwen4 four-token verification graph.',
+    files: ['src/models/qwen4exp.cpp'],
   },
   webgpuQwen4VerificationAttention: {
     file: 'ggml-webgpu-qwen4-verification-attention.patch',

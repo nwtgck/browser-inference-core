@@ -4504,6 +4504,25 @@ transpose with equivalent precision and dispatch behavior.
   preceding activations and cache state to agree. Remove when upstream provides the equivalent short-batch
   kernel and eligibility behavior.
 
+## Shared-expert SwiGLU for four-token Qwen4 verification
+
+The `ggml-webgpu-qwen4-shared-four-columns-*.patch` stages extend the existing
+cooperative Q4_K gate/up fusion to a marked Qwen4 verification graph. The
+K2048/M512 gate and up blocks are read once for four F32 activations. Each
+column keeps the single-token lane order, the two subgroup reductions, and
+the SwiGLU epilogue. A workgroup uses 16 KiB of shared partial results and
+requires fixed SG16 or SG32. The variant uses the existing weight and
+activation bindings without an extra device allocation.
+
+The graph marker uses the same reuse condition as the verification
+projections. The encoder requires the original cooperative single-token key
+for both matmuls and rechecks layout, live readers, and bindings after
+optional pipeline creation. Other graphs and devices use their existing
+kernels. Compare with the original fused single-token shader, including
+partial reported subgroups, and check the storage limit and cold fallback
+with the native recorder. Remove the overlay when upstream provides this
+verified cooperative projection.
+
 ## Shared key and value loads for grouped vector Flash Attention
 
 `ggml-webgpu-qwen4-verification-attention.patch` also admits four-query

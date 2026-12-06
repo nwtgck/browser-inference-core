@@ -43,4 +43,16 @@ inline bool is_verifier_projection(const ggml_tensor & dst) {
     return dst.op == GGML_OP_MUL_MAT && dst.op_params[projection_hint_slot] == projection_hint;
 }
 
+// GLU uses the first two words for its operation and flags.
+inline constexpr size_t shared_swiglu_hint_slot = 6;
+inline constexpr int32_t shared_swiglu_hint = 0x51563447;
+
+inline void mark_shared_swiglu(ggml_tensor & dst) {
+    dst.op_params[shared_swiglu_hint_slot] = shared_swiglu_hint;
+}
+
+inline bool is_verifier_shared_swiglu(const ggml_tensor & dst) {
+    return dst.op == GGML_OP_GLU && dst.op_params[shared_swiglu_hint_slot] == shared_swiglu_hint;
+}
+
 } // namespace webgpu_qwen4_verification

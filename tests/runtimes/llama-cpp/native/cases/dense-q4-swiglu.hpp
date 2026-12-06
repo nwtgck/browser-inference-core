@@ -26,7 +26,9 @@ enum class Guard {
     cold_shape_change,
     cold_cooperative_storage_limit,
     rejection,
-    aligned_rejection
+    aligned_rejection,
+    unmarked_verification,
+    cold_direct_verification_reader
 };
 
 static void configure(transfer_cases::Backend & gpu, uint32_t subgroup, bool variable_subgroup = false) {
@@ -49,7 +51,7 @@ static void configure_requested16(transfer_cases::Backend & gpu) {
 }
 
 static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_width, int64_t m,
-                      unsigned warm_pipeline = 0, ggml_type weight_type = GGML_TYPE_Q4_K) {
+                      unsigned warm_pipeline = 0, ggml_type weight_type = GGML_TYPE_Q4_K, uint32_t columns = 1) {
     const bool q2 = weight_type == GGML_TYPE_Q2_0;
     auto & caps = gpu.context->global_ctx->capabilities;
     const bool requested = !q2 && caps.subgroup_size_control_enabled;
@@ -76,7 +78,7 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
     auto * gate_storage = ggml_new_tensor_2d(w, weight_type, k, m + 1);
     auto * gate_weight = ggml_view_2d(w, gate_storage, k, m, gate_storage->nb[1], prefix);
     auto * up_weight = ggml_new_tensor_2d(w, weight_type, k, m);
-    auto * input = ggml_new_tensor_1d(w, GGML_TYPE_F32, live_alias && !narrow_fixture ? m : k);
+    auto * input = ggml_new_tensor_2d(w, GGML_TYPE_F32, live_alias && !narrow_fixture ? m : k, columns);
     const auto persistent =
         transfer_cases::Buffer(ggml_backend_alloc_ctx_tensors_from_buft(w, &gpu.type), ggml_backend_buffer_free);
     BICORE_CHECK(persistent);
@@ -95,6 +97,9 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
         ggml_prec_set_acc(gate, GGML_PREC_F32);
     }
     auto * y = ggml_swiglu_split(ctx, gate, up);
+    if (columns == 4 && guard != Guard::unmarked_verification) {
+        webgpu_qwen4_verification::mark_shared_swiglu(*y);
+    }
     auto * consumer = ggml_dup(ctx, y);
     ggml_set_output(consumer);
     if (guard == Guard::observed_projection) {
@@ -235,7 +240,8 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
         const bool aligned_header = !q2 && input_width == 6656 && guard != Guard::aligned_rejection;
         const std::string prefix = q2 ? "dense_q2_swiglu_r4_sg" : "dense_q4_swiglu_r4_sg";
         const auto name = prefix + std::to_string(subgroup) + (cooperative ? "_cooperative" : "") +
-                          (requested ? "_requested16" : "") + (aligned_header ? "_aligned_header" : "");
+                          (columns == 4 ? "_cols4" : "") + (requested ? "_requested16" : "") +
+                          (aligned_header ? "_aligned_header" : "");
         const auto & code = first.pipeline.Get()->code;
         BICORE_CHECK((code.find("@subgroup_size(16)") != std::string::npos) == requested);
         BICORE_CHECK(first.pipeline.Get()->name == name && dispatch.x == workgroups && dispatch.y == 1 &&
@@ -263,7 +269,7 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
             offsets[1],
             offsets[3],
             uint32_t(m),
-            1,
+            columns,
             width,
             stride,
             width,
@@ -302,7 +308,8 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
     } else if (guard == Guard::cooperative_storage_limit || guard == Guard::cold_cooperative_storage_limit) {
         auto & limit = caps.limits.maxComputeWorkgroupStorageSize;
         const auto saved = limit;
-        const auto too_small = [&] { limit = webgpu_dense_q4_swiglu::cooperative_shared_bytes - 1; };
+        const auto needed = webgpu_dense_q4_swiglu::cooperative_shared_bytes * columns;
+        const auto too_small = [&] { limit = needed - 1; };
         if (guard == Guard::cold_cooperative_storage_limit) {
             on_wait_once = too_small;
         } else {
@@ -311,7 +318,7 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
         run(false);
         const auto expected = before + (guard == Guard::cold_cooperative_storage_limit ? 3 : 0);
         BICORE_CHECK(!on_wait_once && pushes == expected);
-        limit = webgpu_dense_q4_swiglu::cooperative_shared_bytes;
+        limit = needed;
         pipeline = run(true);
         BICORE_CHECK(pipeline && pushes == before + 3);
         limit = saved;
@@ -368,6 +375,13 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
         BICORE_CHECK(pushes == before + 6 && inject == WGPUErrorType_NoError);
         const auto created_after_cold = created;
         BICORE_CHECK(run(true) == pipeline && pushes == before + 6 && created == created_after_cold);
+    } else if (guard == Guard::cold_direct_verification_reader) {
+        // Keep the original use count while a visited node switches to the projection.
+        on_wait_once = [&] { consumer->src[0] = gate; };
+        run(false);
+        BICORE_CHECK(!on_wait_once && pushes == before + 3);
+        run(false);
+        BICORE_CHECK(pushes == before + 3);
     } else if (guard == Guard::cold_raw_view) {
         on_wait_once = [&] { append_late_reader(gate); };
         run(false);
@@ -596,6 +610,26 @@ static void all() {
     requested_cache_isolation();
     requested_graphs();
     for (const uint32_t subgroup : {16u, 32u}) {
+        {
+            transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+            configure(gpu, subgroup);
+            const auto ordinary = graph(gpu, Guard::ordinary, 2048, 512);
+            graph(gpu, Guard::unmarked_verification, 2048, 512, 0, GGML_TYPE_Q4_K, 4);
+            const auto verification = graph(gpu, Guard::ordinary, 2048, 512, 0, GGML_TYPE_Q4_K, 4);
+            BICORE_CHECK(ordinary && verification && ordinary != verification);
+            graph(gpu, Guard::ordinary, 2048, 512, verification, GGML_TYPE_Q4_K, 4);
+            graph(gpu, Guard::ordinary, 2048, 512, ordinary);
+        }
+        {
+            transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+            configure(gpu, subgroup);
+            graph(gpu, Guard::cold_cooperative_storage_limit, 2048, 512, 0, GGML_TYPE_Q4_K, 4);
+        }
+        {
+            transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+            configure(gpu, subgroup);
+            graph(gpu, Guard::cold_direct_verification_reader, 2048, 512, 0, GGML_TYPE_Q4_K, 4);
+        }
         {
             transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
             configure(gpu, subgroup);
