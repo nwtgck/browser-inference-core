@@ -4548,6 +4548,11 @@ the patch when upstream implements equivalent Q reuse.
   bits. An in-context undo restores the same physical rows from their earlier
   snapshot, with the sticky bits retained. Checked allocation failure leaves
   the cache on its existing path.
+- **Guarded capture** `ggml-webgpu-qwen4-capture-finite-kv.patch` checks
+  the same dispatch permissions without updating live proofs during guarded
+  recording. If an overlapping binding would invalidate a proof, the capture
+  is declined before submission. Ordinary encoding still applies invalidation
+  before the dispatch.
 - **Execution** Reuse the mask classifier to choose one of two indirect work
   grids. With a sufficiently sparse mask and valid proofs, skip masked dot
   products and value reads only where the existing accumulation is preserved.

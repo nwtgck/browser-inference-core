@@ -1,0 +1,68 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -689,6 +689,7 @@
+     webgpu_guarded_bind_group_cache qwen4_guarded_bind_groups;
+     webgpu_qwen4_t1::plan * qwen4_recording = nullptr;
+     bool qwen4_record_without_encoding = false;
++    bool qwen4_capture_before_submit = false;
+ #endif
+     wgpu::Buffer             set_rows_host_error_buf;
+     wgpu::CommandEncoder     active_command_encoder;
+@@ -1075,10 +1076,26 @@
+     }
+     auto * states = dispatch_count > local_states.size() ? batch_states.data() : local_states.data();
+ 
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++    const bool preflight = Record && ctx->qwen4_capture_before_submit;
++#endif
+     for (size_t i = 0; i < dispatch_count; i++) {
+         const auto & dispatch = dispatches[i];
+-        ctx->global_ctx->finite_kv.guard(ctx->global_ctx->queue, dispatch.pipeline.pipeline.Get(),
+-                                        dispatch.bind_group_entries, dispatch.finite_kv);
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++        if (preflight) {
++            // An abandoned capture must leave the parent KV proof intact.
++            // The normal fallback applies any necessary invalidation when it encodes.
++            if (!ctx->global_ctx->finite_kv.recordable(dispatch.pipeline.pipeline.Get(),
++                                                       dispatch.bind_group_entries, dispatch.finite_kv)) {
++                ctx->qwen4_recording->reject();
++                return result;
++            }
++        } else
++#endif
++        {
++            ctx->global_ctx->finite_kv.guard(ctx->global_ctx->queue, dispatch.pipeline.pipeline.Get(),
++                                            dispatch.bind_group_entries, dispatch.finite_kv);
++        }
+         const size_t                 param_size   = dispatch.params.size() * sizeof(uint32_t);
+         const size_t                 param_offset = ctx->param_arena.alloc_slot(param_size);
+ 
+@@ -8404,6 +8421,7 @@
+         webgpu_context_struct & ctx;
+         ~recording_scope() {
+             ctx.qwen4_recording = nullptr;
++            ctx.qwen4_capture_before_submit = false;
+             if (ctx.qwen4_record_without_encoding) {
+                 ctx.qwen4_record_without_encoding = false;
+                 ctx.param_arena.reset();
+@@ -8412,6 +8430,7 @@
+     } recording_scope{*ctx};
+     ctx->qwen4_recording = plan ? &*plan : nullptr;
+     ctx->qwen4_record_without_encoding = stage != nullptr;
++    ctx->qwen4_capture_before_submit = guarded_recording;
+     const auto record_batch = [&] {
+         if (plan && plan->is_recording()) {
+             const auto & arena = ctx->param_arena;
+@@ -8449,6 +8468,11 @@
+ #endif
+         }
+ 
++#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
++        if (guarded_recording && !plan->is_recording()) {
++            break;
++        }
++#endif
+         if (num_batched_kernels >= ctx->global_ctx->command_submit_batch_size) {
+             if (ctx->active_compute_pass) {
+                 ctx->active_compute_pass.End();

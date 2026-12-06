@@ -3164,6 +3164,12 @@ export const modelPatches = {
     reason: 'Track fresh QSA cache writes and select the exact finite-cache vector kernel for sparse single-token rows.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'src/llama-kv-cache.cpp'],
   },
+  webgpuQwen4CaptureFiniteKv: {
+    file: 'ggml-webgpu-qwen4-capture-finite-kv.patch',
+    target: 'llama-webgpu',
+    reason: 'Decline guarded captures that would invalidate a live QSA finite-cache proof before submission.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
   modelMemoryPlacement: {
     file: 'llama-bicore-memory-placement.patch',
     target: 'llama',

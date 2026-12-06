@@ -17,7 +17,9 @@ struct span {
     uint64_t offset;
     uint64_t size;
 
-    uint64_t end() const { return offset + size; }
+    uint64_t end() const {
+        return offset + size;
+    }
     bool operator==(const span &) const = default;
 };
 
@@ -88,8 +90,12 @@ class registry {
         }
     }
 
+    static bool contains(const owner & storage, span target) {
+        return target.offset <= storage.bytes && target.size <= storage.bytes - target.offset;
+    }
+
     void invalidate_locked(wgpu::Queue & queue, owner & storage, span target) {
-        if (target.offset > storage.bytes || target.size > storage.bytes - target.offset) {
+        if (!contains(storage, target)) {
             for (uint32_t word = 0; word < storage.pairs.size(); ++word) {
                 poison(queue, storage, word);
             }
@@ -109,8 +115,40 @@ class registry {
                            });
     }
 
-public:
-    bool empty() const { return active.load(std::memory_order_acquire) == 0; }
+    // Match exactly the bindings for which immediate encoding would require
+    // invalidation. The callback selects whether to apply or just test it.
+    template <typename Owners, typename Check>
+    static bool check_untracked(Owners & owners, WGPUComputePipeline pipeline,
+                                std::span<const wgpu::BindGroupEntry> entries, const permission * access,
+                                const Check & check) {
+        const bool authorized_pipeline = access && access->pipeline == pipeline;
+        for (const auto & entry : entries) {
+            if (!entry.size || (authorized_pipeline && is_readonly(entry, *access))) {
+                continue;
+            }
+            const auto found = owners.find(entry.buffer.Get());
+            if (found == owners.end()) {
+                continue;
+            }
+            auto & storage = found->second;
+            const span target{entry.offset, entry.size};
+            const auto * write = authorized_pipeline ? access->destination : nullptr;
+            if (write && entry.binding == access->destination_binding && write->backing == entry.buffer.Get() &&
+                write->destination == target && write->state.flags.Get() == storage.flags.Get() &&
+                write->state.word < storage.pairs.size() && !storage.pairs[write->state.word].unknown) {
+                continue;
+            }
+            if (!check(storage, target)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+  public:
+    bool empty() const {
+        return active.load(std::memory_order_acquire) == 0;
+    }
 
     bool register_fresh(WGPUBuffer backing, uint64_t bytes, uint64_t generation, std::span<const pair_spec> pairs,
                         const wgpu::Buffer & flags) {
@@ -200,25 +238,33 @@ public:
             return;
         }
         std::lock_guard lock(mutex);
-        const bool authorized_pipeline = access && access->pipeline == pipeline;
-        for (const auto & entry : entries) {
-            if (!entry.size || (authorized_pipeline && is_readonly(entry, *access))) {
-                continue;
-            }
-            const auto found = owners.find(entry.buffer.Get());
-            if (found == owners.end()) {
-                continue;
-            }
-            auto & storage = found->second;
-            const span target{entry.offset, entry.size};
-            const auto * write = authorized_pipeline ? access->destination : nullptr;
-            if (write && entry.binding == access->destination_binding && write->backing == entry.buffer.Get() &&
-                write->destination == target && write->state.flags.Get() == storage.flags.Get() &&
-                write->state.word < storage.pairs.size() && !storage.pairs[write->state.word].unknown) {
-                continue;
-            }
+        check_untracked(owners, pipeline, entries, access, [&](owner & storage, span target) {
             invalidate_locked(queue, storage, target);
+            return true;
+        });
+    }
+
+    bool recordable(WGPUComputePipeline pipeline, std::span<const wgpu::BindGroupEntry> entries,
+                    const permission * access) const {
+        if (empty()) {
+            return true;
         }
+        std::lock_guard lock(mutex);
+        return check_untracked(owners, pipeline, entries, access, [](const owner & storage, span target) {
+            if (!storage.remaining) {
+                return true;
+            }
+            if (!contains(storage, target)) {
+                return false;
+            }
+            for (auto entry = first_overlap(storage, target.offset);
+                 entry != storage.intervals.end() && entry->range.offset < target.end(); ++entry) {
+                if (!storage.pairs[entry->word].unknown) {
+                    return false;
+                }
+            }
+            return true;
+        });
     }
 
     void release(WGPUBuffer backing) {

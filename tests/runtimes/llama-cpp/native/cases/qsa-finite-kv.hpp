@@ -18,8 +18,7 @@ static void tracked_attention_and_raw_restore() {
     limits.maxStorageBufferBindingSize = limits.maxBufferSize = 96u * 1024 * 1024;
     ctx->param_arena.cleanup();
     ctx->param_arena.init(global.device, WEBGPU_PARAMS_BUF_SIZE_BYTES, 12, 256);
-    ggml_webgpu_create_buffer(global.device, ctx->set_rows_dev_error_buf, 4,
-                              wgpu::BufferUsage::Storage, "row errors");
+    ggml_webgpu_create_buffer(global.device, ctx->set_rows_dev_error_buf, 4, wgpu::BufferUsage::Storage, "row errors");
 
     std::unique_ptr<ggml_context, decltype(&ggml_free)> meta(ggml_init({32768, nullptr, true}), ggml_free);
     constexpr uint32_t visible = 2051;
@@ -62,10 +61,40 @@ static void tracked_attention_and_raw_restore() {
     const ggml_backend_finite_kv_pair_v1 pair{key_cache, value_cache};
     BICORE_CHECK(ggml_backend_webgpu_register_fresh_finite_kv(&pair, 1));
     BICORE_CHECK(!ggml_backend_webgpu_register_fresh_finite_kv(&pair, 1));
-    const auto proof = global.finite_kv.find_pair(raw,
-        {offsets[0], ggml_nbytes(key_cache)}, {offsets[1], ggml_nbytes(value_cache)},
-        global.optional_device->generation);
+    const auto proof =
+        global.finite_kv.find_pair(raw, {offsets[0], ggml_nbytes(key_cache)}, {offsets[1], ggml_nbytes(value_cache)},
+                                   global.optional_device->generation);
     BICORE_CHECK(proof && proof->word == 0);
+
+    {
+        commands = {};
+        const auto pipeline = wgpu::ComputePipeline::Acquire(new WGPUComputePipelineImpl{1, 1, "", "proof pass"});
+        const auto other = wgpu::ComputePipeline::Acquire(new WGPUComputePipelineImpl{1, 2, "", "other pass"});
+        const auto key_entry = ggml_webgpu_make_tensor_bind_group_entry(ctx, 0, key_cache);
+        const auto scratch_entry = ggml_webgpu_make_tensor_bind_group_entry(ctx, 1, kv_input);
+        const auto candidates = std::array{scratch_entry, key_entry};
+        const std::span<const wgpu::BindGroupEntry> key_entries{&key_entry, 1};
+        const auto writer_permission =
+            global.finite_kv.find_writer(raw, {offsets[0], ggml_nbytes(key_cache)}, global.optional_device->generation);
+        BICORE_CHECK(writer_permission);
+        const webgpu_finite_kv::permission reader{pipeline.Get(), key_entries};
+        const webgpu_finite_kv::permission writer{pipeline.Get(), {}, &*writer_permission, 0};
+        BICORE_CHECK(!global.finite_kv.recordable(pipeline.Get(), candidates, nullptr));
+        BICORE_CHECK(global.finite_kv.recordable(pipeline.Get(), candidates, &reader));
+        BICORE_CHECK(global.finite_kv.recordable(pipeline.Get(), candidates, &writer));
+        BICORE_CHECK(!global.finite_kv.recordable(other.Get(), candidates, &reader));
+        BICORE_CHECK(!global.finite_kv.recordable(other.Get(), candidates, &writer));
+        auto subrange = key_entry;
+        subrange.size -= 4;
+        BICORE_CHECK(!global.finite_kv.recordable(pipeline.Get(), {&subrange, 1}, &writer));
+        auto outside = scratch_entry;
+        outside.offset = UINT64_MAX;
+        BICORE_CHECK(!global.finite_kv.recordable(pipeline.Get(), {&outside, 1}, nullptr));
+        BICORE_CHECK(commands.writes.empty());
+        BICORE_CHECK(global.finite_kv.find_pair(raw, {offsets[0], ggml_nbytes(key_cache)},
+                                                {offsets[1], ggml_nbytes(value_cache)},
+                                                global.optional_device->generation));
+    }
 
     const auto begin = [&] {
         commands = {};
@@ -108,7 +137,7 @@ static void tracked_attention_and_raw_restore() {
     const auto & read_bindings = ctx->bind_group_cache.slots[4].bindings;
     BICORE_CHECK(read_bindings[7].buffer.Get() == proof->flags.Get());
     BICORE_CHECK(std::none_of(read_bindings.begin(), read_bindings.end(),
-                             [&](const auto & entry) { return entry.buffer.Get() == finite_split.arguments; }));
+                              [&](const auto & entry) { return entry.buffer.Get() == finite_split.arguments; }));
     end();
 
     begin();
@@ -119,7 +148,7 @@ static void tracked_attention_and_raw_restore() {
     const auto stock = ggml_webgpu_flash_attn(ctx, query, key, value, mask, nullptr, dst);
     BICORE_CHECK(stock.num_kernels == 3 && commands.dispatches.size() == 3);
     BICORE_CHECK(std::none_of(commands.dispatches.begin(), commands.dispatches.end(),
-                             [](const auto & dispatch) { return dispatch.arguments; }));
+                              [](const auto & dispatch) { return dispatch.arguments; }));
     end();
 }
 
