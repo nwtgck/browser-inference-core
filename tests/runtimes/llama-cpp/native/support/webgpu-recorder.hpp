@@ -132,6 +132,7 @@ struct CommandObserver {
     bool validate_storage_usage = false;
     std::vector<RecordedWrite> writes;
     std::vector<std::pair<uint32_t, uint32_t>> timestamp_pairs;
+    uint64_t timestamp_query_increment = 1;
     std::vector<std::string> pass_labels;
     std::vector<uint32_t> resolved_queries;
     std::vector<char> order;
@@ -447,7 +448,7 @@ void wgpuCommandEncoderResolveQuerySet(WGPUCommandEncoder encoder, WGPUQuerySet 
     encoder->operations->push_back([=] {
         BICORE_CHECK(!buffer.Get()->destroyed);
         for (uint32_t index = 0; index < count; ++index) {
-            const uint64_t timestamp = first + index;
+            const uint64_t timestamp = (first + index) * commands.timestamp_query_increment;
             std::memcpy(buffer.Get()->bytes.data() + offset + index * sizeof(timestamp), &timestamp, sizeof(timestamp));
         }
     });

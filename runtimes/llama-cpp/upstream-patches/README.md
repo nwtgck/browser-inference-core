@@ -294,22 +294,29 @@ is available upstream.
 ### GPU profile comparison of HC projection tiles
 
 `ggml-webgpu-hc-occupancy-template-profile.patch` extends the existing BF16
-matvec template before shader embedding. `ggml-webgpu-hc-occupancy-profile.patch`
-then enables the comparison for the first eligible projection on each GPU
-profile context. Admission requires the fused 8192-by-260 single-token
-projection, the four-row interleaved weight layout, fixed subgroup width 32,
-and room in the existing parameter and timestamp buffers.
+matvec template before shader embedding. The GPU Profile-only
+`ggml-webgpu-hc-occupancy-profile.patch` compares the full scale/SiLU
+projection for named 8192-by-260 single-token HC down/inject weights. The
+BF16 path requires the four-row interleaved layout and fixed subgroup width
+32. The Q8_0 path uses the actual quantized layout and fixed width 16 or 32.
 
-The probe repeats the complete projection and epilogue with the same inputs.
-It records 14 labelled warm-up and comparison passes followed by the ordinary
-eight-row pass that supplies the graph output. Revalidate consumers and
-bindings after optional pipeline creation. A rejected candidate uses the
-ordinary dispatch. Provider tests cover pass order, uniforms, and fallback.
-The sample compares warm-cache execution on the profiling device. Ordinary
-selector changes require separate measurements across the model's weights.
-Omit the profile overlays to keep the existing timestamp trace without the
-comparison. Remove both overlays when the upstream runtime provides an
-equivalent comparison.
+The probe times passes of 16, 32, 64, or 128 identical dispatches in A/A,
+ABBA and BAAB order after untimed warm-up. It compares one warm-cache weight
+and attention and FFN weights at layers 1, 19 and 39. All trial outputs stay
+in a 2064-byte context scratch buffer. The production BF16 R8 or Q8_0 R4
+pass writes the graph arena once. The first observed production pass for
+each weight is labelled separately so the consumer can report coverage.
+A later graph measures both variants separately for each of the 80 production
+weights, with one bounded 128-dispatch interval per variant. The order
+alternates across each weight family. Pair coverage distinguishes missing
+weights and short timestamp intervals from a complete comparison.
+A rejected pipeline or exhausted parameter/query budget leaves the
+production operation unchanged.
+
+Revalidate consumers and bindings after optional pipeline creation.
+Provider tests cover grouping, pass order, uniforms, scratch ownership,
+and fallback. This diagnostic does not change the ordinary tile selector.
+Remove both overlays when upstream provides an equivalent comparison.
 
 ## WebGPU recurrent state updates
 

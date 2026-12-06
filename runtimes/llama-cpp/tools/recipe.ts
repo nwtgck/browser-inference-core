@@ -3356,14 +3356,25 @@ export const modelPatches = {
       'ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp',
     ],
   },
+  webgpuPrefillAttribution: {
+    file: 'ggml-webgpu-prefill-attribution-profile.patch',
+    target: 'llama-webgpu',
+    reason: 'Attribute existing prefill timestamps to typed Qwen4 operation, graph and ubatch metadata.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp', 'ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp',
+      'src/llama-context.cpp', 'src/llama-graph.cpp', 'src/models/qwen4exp.cpp',
+    ],
+  },
   webgpuHcOccupancyProfile: {
     file: 'ggml-webgpu-hc-occupancy-profile.patch',
     target: 'llama-webgpu',
-    reason: 'Compare the eight-row and four-row HC projections using existing GPU profile timestamps.',
+    reason: 'Compare the eight-row and four-row HC projections with bounded repeated GPU profile intervals.',
     files: [
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-hc-occupancy-profile.hpp',
     ],
   },
   webgpuRankedPrefill: {

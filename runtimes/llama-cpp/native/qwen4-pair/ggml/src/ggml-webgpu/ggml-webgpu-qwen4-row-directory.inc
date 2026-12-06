@@ -1,5 +1,60 @@
 #include "ggml-webgpu-qwen4-row-directory-wgsl.inc"
 
+#if defined(__EMSCRIPTEN__) && defined(GGML_WEBGPU_GPU_PROFILE)
+#include <emscripten.h>
+
+EM_JS(void, bicore_profile_ple_upload, (int event, double bytes), {
+    const host = Module['hostGpuBufferOwnershipObserver'];
+    if (host && typeof host['pleUpload'] === 'function') {
+        try { host['pleUpload']({ event, bytes }); } catch {}
+    }
+});
+
+// Private diagnostics protocol. Only byte counts and fixed event IDs cross
+// into the host; scope and drain operations retain their existing ordering.
+enum class ggml_webgpu_ple_profile_event {
+    begin = 0, allocate = 1, allocate_failure = 2, allocate_oom = 3,
+    staging = 4, staging_oom = 5, read = 6, read_failure = 7,
+    write = 8, drain_start = 9, drain_end = 10, drain_failure = 11,
+    completed_window = 12, rejected_window = 13, uploaded = 14,
+    cancelled = 15, upload_cleanup = 16, committed = 17, device_limits = 18,
+    upload_oom = 19, unsupported = 20,
+    commit_start = 21, commit_failure = 22, commit_oom = 23,
+};
+#define GGML_WEBGPU_PLE_TRACE(event, bytes) \
+    bicore_profile_ple_upload(static_cast<int>(ggml_webgpu_ple_profile_event::event), double(bytes))
+
+struct ggml_webgpu_profile_ple_cleanup {
+    ~ggml_webgpu_profile_ple_cleanup() {
+        GGML_WEBGPU_PLE_TRACE(upload_cleanup, 0);
+    }
+};
+
+template<class Attempt>
+static bool ggml_webgpu_profile_ple_scope_oom(const Attempt & attempt) {
+    return std::any_of(attempt.scopes.begin(), attempt.scopes.end(), [](const auto & scope) {
+        return scope && scope->done.load(std::memory_order_acquire) &&
+               scope->status == wgpu::PopErrorScopeStatus::Success && scope->error == wgpu::ErrorType::OutOfMemory;
+    });
+}
+
+struct ggml_webgpu_profile_ple_commit {
+    bool pending;
+    explicit ggml_webgpu_profile_ple_commit(bool active) : pending(active) {
+        if (pending) {
+            GGML_WEBGPU_PLE_TRACE(commit_start, 0);
+        }
+    }
+    ~ggml_webgpu_profile_ple_commit() {
+        if (pending) {
+            GGML_WEBGPU_PLE_TRACE(commit_failure, 0);
+        }
+    }
+};
+#else
+#define GGML_WEBGPU_PLE_TRACE(event, bytes) ((void) 0)
+#endif
+
 static uint32_t ggml_webgpu_qwen4_packed_ple_row_bytes(ggml_webgpu_qwen4_ple_storage storage) {
     using type = ggml_webgpu_qwen4_ple_storage;
     switch (storage) {
@@ -15,15 +70,22 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
         ggml_webgpu_qwen4_exact_result * state, const void * owner, const ggml_webgpu_qwen4_row_config & config,
         ggml_webgpu_qwen4_ple_storage storage, const ggml_webgpu_qwen4_ple_source & source) {
     using setup = ggml_webgpu_qwen4_ple_setup;
+#if defined(__EMSCRIPTEN__) && defined(GGML_WEBGPU_GPU_PROFILE)
+    const ggml_webgpu_profile_ple_cleanup trace_cleanup;
+    uint64_t trace_window_bytes = 0;
+    GGML_WEBGPU_PLE_TRACE(begin, 0);
+#endif
     constexpr uint64_t model_budget = 24ull * 1024 * 1024 * 1024;
     constexpr uint64_t upload_chunk = 4 * 1024 * 1024;
     constexpr uint64_t upload_window = 64 * 1024 * 1024;
     const uint64_t row_bytes = ggml_webgpu_qwen4_packed_ple_row_bytes(storage);
     if (!state || !source.read || !config.physical_ple_rows || config.ple_words != 128 || !row_bytes) {
+        GGML_WEBGPU_PLE_TRACE(unsupported, 0);
         return {setup::unsupported, {}};
     }
     auto & global = *state->context->global_ctx;
     if (!state->matches(owner)) {
+        GGML_WEBGPU_PLE_TRACE(unsupported, 0);
         return {setup::upload_failure, {}};
     }
 
@@ -35,14 +97,17 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
                         : embedding.format == format::q8_0 ? GGML_TYPE_Q8_0 : GGML_TYPE_COUNT;
         if (type == GGML_TYPE_COUNT || !embedding.data || !embedding.bytes || !config.embedding_words ||
             config.embedding_words % ggml_blck_size(type) != 0) {
+            GGML_WEBGPU_PLE_TRACE(unsupported, 0);
             return {setup::unsupported, {}};
         }
         const uint64_t embedding_row_bytes = ggml_row_size(type, config.embedding_words);
         if (!embedding_row_bytes || embedding_row_bytes % 4 || embedding.bytes % embedding_row_bytes ||
             embedding.bytes / embedding_row_bytes != state->vocabulary) {
+            GGML_WEBGPU_PLE_TRACE(unsupported, 0);
             return {setup::unsupported, {}};
         }
     } else if (embedding.data || embedding.bytes) {
+        GGML_WEBGPU_PLE_TRACE(unsupported, 0);
         return {setup::unsupported, {}};
     }
 
@@ -52,6 +117,7 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
     const uint64_t rows_per_shard = std::min(rows, byte_limit / row_bytes);
     const uint64_t bytes = rows * row_bytes;
     if (!rows_per_shard || bytes > model_budget) {
+        GGML_WEBGPU_PLE_TRACE(device_limits, bytes + embedding.bytes);
         return {setup::device_limits, {}};
     }
     const uint64_t shard_count = (rows + rows_per_shard - 1) / rows_per_shard;
@@ -60,16 +126,19 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
         limits.maxStorageBuffersPerShaderStage < (full ? 4 : 6) + shard_count ||
         limits.maxBindingsPerBindGroup < 7 + shard_count ||
         embedding.bytes > std::min(byte_limit - tail_bytes, model_budget - bytes)) {
+        GGML_WEBGPU_PLE_TRACE(device_limits, bytes + embedding.bytes);
         return {setup::device_limits, {}};
     }
 
     const auto cancelled = [&] { return source.abort && source.abort(source.abort_data); };
     if (cancelled()) {
+        GGML_WEBGPU_PLE_TRACE(cancelled, 0);
         return {setup::cancelled, {}};
     }
 
     // These immutable weights have no GPU producer. Check allocations before
     // staging any bytes, and bound the pending uploads independently of shard size.
+    GGML_WEBGPU_PLE_TRACE(allocate, bytes + embedding.bytes);
     auto allocation = ggml_webgpu_checked_create(global, [&]() -> std::shared_ptr<ggml_webgpu_qwen4_resident_ple> {
         auto resident = std::make_shared<ggml_webgpu_qwen4_resident_ple>();
         resident->device = global.device;
@@ -95,6 +164,13 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
     });
     if (allocation.host_exception || allocation.outcome != ggml_webgpu_optional::Outcome::ready ||
         !allocation.pipeline || !state->matches(owner)) {
+#if defined(__EMSCRIPTEN__) && defined(GGML_WEBGPU_GPU_PROFILE)
+        if (ggml_webgpu_profile_ple_scope_oom(allocation)) {
+            GGML_WEBGPU_PLE_TRACE(allocate_oom, bytes + embedding.bytes);
+        } else {
+            GGML_WEBGPU_PLE_TRACE(allocate_failure, bytes + embedding.bytes);
+        }
+#endif
         return {setup::upload_failure, {}};
     }
 
@@ -103,18 +179,47 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
     std::vector<uint8_t> staging;
     try {
         staging.resize(chunk_rows * row_bytes);
+        GGML_WEBGPU_PLE_TRACE(staging, staging.capacity());
     } catch (const std::bad_alloc &) {
+        GGML_WEBGPU_PLE_TRACE(staging_oom, chunk_rows * row_bytes);
         return {setup::upload_failure, {}};
     }
     const auto upload = [&](auto write) {
         bool queued = false;
+#if defined(__EMSCRIPTEN__) && defined(GGML_WEBGPU_GPU_PROFILE)
+        trace_window_bytes = 0;
+#endif
         const auto writes = ggml_webgpu_checked_create(global, [&]() { return write(queued); });
+#if defined(__EMSCRIPTEN__) && defined(GGML_WEBGPU_GPU_PROFILE)
+        if (queued) {
+            GGML_WEBGPU_PLE_TRACE(write, trace_window_bytes);
+            GGML_WEBGPU_PLE_TRACE(drain_start, trace_window_bytes);
+        }
+#endif
         const bool drained = !queued || ggml_webgpu_drain_context_storage(ggml_backend_get_device(state->producer));
-        return !writes.host_exception && writes.outcome == ggml_webgpu_optional::Outcome::ready && writes.pipeline &&
-               drained && state->matches(owner);
+        const bool accepted = !writes.host_exception && writes.outcome == ggml_webgpu_optional::Outcome::ready &&
+                              writes.pipeline && drained && state->matches(owner);
+#if defined(__EMSCRIPTEN__) && defined(GGML_WEBGPU_GPU_PROFILE)
+        if (queued) {
+            if (drained) {
+                GGML_WEBGPU_PLE_TRACE(drain_end, trace_window_bytes);
+            } else {
+                GGML_WEBGPU_PLE_TRACE(drain_failure, trace_window_bytes);
+            }
+        }
+        if (accepted) {
+            GGML_WEBGPU_PLE_TRACE(completed_window, trace_window_bytes);
+        } else if (ggml_webgpu_profile_ple_scope_oom(writes)) {
+            GGML_WEBGPU_PLE_TRACE(upload_oom, trace_window_bytes);
+        } else {
+            GGML_WEBGPU_PLE_TRACE(rejected_window, trace_window_bytes);
+        }
+#endif
+        return accepted;
     };
     for (uint64_t first = 0; first < rows;) {
         if (cancelled()) {
+            GGML_WEBGPU_PLE_TRACE(cancelled, 0);
             return {setup::cancelled, {}};
         }
         if (!upload([&](bool & queued) {
@@ -125,10 +230,15 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
                 const uint64_t count = std::min({chunk_rows, last - first, rows_per_shard - local});
                 const size_t length = size_t(count * row_bytes);
                 if (!source.read(source.user, uint32_t(first), staging.data(), length)) {
+                    GGML_WEBGPU_PLE_TRACE(read_failure, length);
                     return false;
                 }
+                GGML_WEBGPU_PLE_TRACE(read, length);
                 queued = true;
                 global.queue.WriteBuffer(allocation.pipeline->buffers[shard], local * row_bytes, staging.data(), length);
+#if defined(__EMSCRIPTEN__) && defined(GGML_WEBGPU_GPU_PROFILE)
+                trace_window_bytes += length;
+#endif
                 first += count;
             }
             return true;
@@ -140,6 +250,7 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
     // through the file-backed staging buffer or holding extra queued windows.
     for (uint64_t offset = 0; offset < embedding.bytes;) {
         if (cancelled()) {
+            GGML_WEBGPU_PLE_TRACE(cancelled, 0);
             return {setup::cancelled, {}};
         }
         if (!upload([&](bool & queued) {
@@ -149,6 +260,9 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
                 queued = true;
                 global.queue.WriteBuffer(allocation.pipeline->buffers[shard_count - 1], tail_bytes + offset,
                                          embedding.data + offset, length);
+#if defined(__EMSCRIPTEN__) && defined(GGML_WEBGPU_GPU_PROFILE)
+                trace_window_bytes += length;
+#endif
                 offset += length;
             }
             return true;
@@ -157,8 +271,10 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
         }
     }
     if (cancelled()) {
+        GGML_WEBGPU_PLE_TRACE(cancelled, 0);
         return {setup::cancelled, {}};
     }
+    GGML_WEBGPU_PLE_TRACE(uploaded, bytes + embedding.bytes);
     return {setup::ready, std::move(allocation.pipeline), bytes, embedding.bytes};
 }
 
@@ -166,6 +282,9 @@ static bool ggml_webgpu_qwen4_configure_rows(ggml_webgpu_qwen4_exact_result * st
                                              const ggml_webgpu_qwen4_row_config & config,
                                              const std::shared_ptr<const ggml_webgpu_qwen4_resident_ple> & resident,
                                              ggml_abort_callback abort, void * abort_data, uint64_t & embedding_bytes) {
+#if defined(__EMSCRIPTEN__) && defined(GGML_WEBGPU_GPU_PROFILE)
+    ggml_webgpu_profile_ple_commit trace_commit{bool(resident)};
+#endif
     if (!state || !config.embedding_words || !config.ple_words || !config.heads_per_ngram ||
         config.heads_per_ngram > 8 || config.eos >= state->vocabulary || !config.physical_ple_rows) return false;
     auto & global = *state->context->global_ctx;
@@ -253,15 +372,30 @@ static bool ggml_webgpu_qwen4_configure_rows(ggml_webgpu_qwen4_exact_result * st
         return result;
     });
     if (attempt.host_exception || attempt.outcome != ggml_webgpu_optional::Outcome::ready || !attempt.pipeline ||
-        !state->matches(owner) || (resident && abort && abort(abort_data))) return false;
+        !state->matches(owner) || (resident && abort && abort(abort_data))) {
+#if defined(__EMSCRIPTEN__) && defined(GGML_WEBGPU_GPU_PROFILE)
+        if (trace_commit.pending && ggml_webgpu_profile_ple_scope_oom(attempt)) {
+            GGML_WEBGPU_PLE_TRACE(commit_oom, 0);
+            trace_commit.pending = false;
+        }
+#endif
+        return false;
+    }
     if (!full) {
         const std::array<uint32_t, 4> header{cache_type::generation, cache_type::generation, embeddings, ple};
         global.queue.WriteBuffer(attempt.pipeline->directory, 0, header.data(), sizeof(header));
     }
     state->rows = std::move(attempt.pipeline);
     embedding_bytes = full ? resident->embedding_bytes : 0;
+#if defined(__EMSCRIPTEN__) && defined(GGML_WEBGPU_GPU_PROFILE)
+    if (resident) {
+        GGML_WEBGPU_PLE_TRACE(committed, resident->embedding_bytes);
+        trace_commit.pending = false;
+    }
+#endif
     return true;
 }
+#undef GGML_WEBGPU_PLE_TRACE
 
 template<class Upload>
 static bool ggml_webgpu_qwen4_refill_row(ggml_webgpu_qwen4_row_directory & cache, wgpu::Queue & queue,

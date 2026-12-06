@@ -1,15 +1,63 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -553,6 +553,7 @@
+@@ -527,6 +527,28 @@
+ };
+ 
+ // All the base objects needed to run operations on a WebGPU device
++#ifdef GGML_WEBGPU_GPU_PROFILE
++namespace webgpu_hc_occupancy_profile {
++constexpr uint32_t weight_count = 80;
++struct pending_interval {
++    uint32_t first_query;
++    uint32_t ordinal;
++    uint8_t level;
++    bool warm;
++};
++
++struct state {
++    std::array<bool, weight_count> production_seen{};
++    std::array<uint8_t, weight_count> representative_level{};
++    std::array<bool, weight_count> census_attempted{};
++    std::optional<uint32_t> warm_ordinal;
++    uint8_t warm_level = 0;
++    std::vector<pending_interval> pending;
++    wgpu::Buffer scratch;
++};
++}
++#endif
++
+ struct webgpu_context_struct {
+     // Points to global instances owned by ggml_backend_webgpu_reg_context
+     webgpu_global_context global_ctx;
+@@ -578,6 +600,7 @@
      wgpu::QuerySet                          profile_timestamp_query_set;
      uint32_t                                profile_timestamp_query_count = 0;
      webgpu_profile_distributions            profile_distributions;
-+    bool                                    profile_hc_occupancy_attempted = false;
++    webgpu_hc_occupancy_profile::state      profile_hc_occupancy;
  #endif
  
      ~webgpu_context_struct() {
-@@ -982,6 +983,9 @@
+@@ -1000,6 +1023,18 @@
+ 
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+     for (size_t i = 0; i < dispatch_count; i++) {
++        if constexpr (requires { launch.untimed(i); }) {
++            if (launch.untimed(i)) {
++                wgpu::ComputePassDescriptor descriptor = {};
++                descriptor.label = dispatches[i].pipeline.profile_pass_label.c_str();
++                auto pass = ctx->active_command_encoder.BeginComputePass(&descriptor);
++                pass.SetPipeline(dispatches[i].pipeline.pipeline);
++                pass.SetBindGroup(0, states[i].group);
++                launch(pass, dispatches[i].workgroups, i);
++                pass.End();
++                continue;
++            }
++        }
+         GGML_ASSERT(ctx->profile_timestamp_query_count + 2 <= WEBGPU_MAX_PROFILE_QUERY_COUNT);
+         const uint32_t query_begin = ctx->profile_timestamp_query_count++;
+         const uint32_t query_end   = ctx->profile_timestamp_query_count++;
+@@ -1010,6 +1045,9 @@
          ts_writes.endOfPassWriteIndex         = query_end;
          wgpu::ComputePassDescriptor pass_desc = {};
          pass_desc.timestampWrites             = &ts_writes;
@@ -19,6 +67,24 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  
          wgpu::ComputePassEncoder pass = ctx->active_command_encoder.BeginComputePass(&pass_desc);
  
+@@ -7437,6 +7475,9 @@
+ #include "ggml-webgpu-rms-mul-add.hpp"
+ #include "ggml-webgpu-rms-sigmoid-gate.hpp"
+ #include "ggml-webgpu-hc-post-rms.hpp"
++#ifdef GGML_WEBGPU_GPU_PROFILE
++#    include "ggml-webgpu-hc-occupancy-profile.hpp"
++#endif
+ #include "ggml-webgpu-hc-projection-epilogue.hpp"
+ #include "ggml-webgpu-hc-pre-mix.hpp"
+ #include "ggml-webgpu-shared-expert-tail.hpp"
+@@ -8155,6 +8196,7 @@
+         ctx->shader_gpu_time_ms[pipeline_names[i]] += elapsed_ms;
+     }
+ 
++    webgpu_hc_occupancy_profile::settle(ctx->profile_hc_occupancy, ts_data, ctx->profile_timestamp_query_count);
+     ctx->profile_distributions.consume(ts_data);
+     ctx->profile_timestamp_host_buf.Unmap();
+ }
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
@@ -32,9 +98,9 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  };
  
  struct ggml_webgpu_generic_shader_decisions {
-@@ -2059,6 +2062,9 @@
+@@ -2060,6 +2063,9 @@
      enum class subgroup_mode_kind : uint32_t {
-         legacy, requested_size, compact_bf16, single_block_q8, single_block_q4_0, f32_projection_k2304, paired_bf16,
+         legacy, qwen4_four_column_reduction, requested_size, compact_bf16, single_block_q8, single_block_q4_0, f32_projection_k2304, paired_bf16,
          f32_gate_k4608, packed_q4_k, packed_q6_k_r8, vector_q6_k_r8, paired_bf16_k8192, bf16_four_row_scalar
 +#ifdef GGML_WEBGPU_GPU_PROFILE
 +        , profile_hc_k8192_r4
@@ -42,29 +108,40 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
      };
      subgroup_mode_kind subgroup_mode = subgroup_mode_kind::legacy;
      uint32_t requested_subgroup_size = 0;
-@@ -4792,6 +4798,35 @@
+@@ -4881,6 +4887,46 @@
          }, []() { return webgpu_pipeline{}; }).pipeline;
      }
  
 +#ifdef GGML_WEBGPU_GPU_PROFILE
-+    bool can_profile_hc_occupancy(const ggml_webgpu_shader_lib_context & context) const {
++    std::optional<ggml_webgpu_mul_mat_vec_pipeline_key> hc_occupancy_alternate_key(
++            const ggml_webgpu_shader_lib_context & context) const {
 +        using post_op = ggml_webgpu_shader_lib_context::matvec_post_op;
 +        using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
-+        if (!ggml_webgpu_matvec_post_supported(context, post_op::hc_scale_silu, false)) { return false; }
-+        const auto key = make_mul_mat_vec_key(context, false, true, false);
-+        return key.src0_type == GGML_TYPE_BF16 && key.src1_type == GGML_TYPE_F32 && key.qwen4_hc_interleaved &&
-+            key.subgroup_mode == mode::paired_bf16_k8192 && key.subgroup_size == 32 &&
-+            key.workgroup_size == 32 && !key.requested_subgroup_size && !key.use_mmvq && !key.src_overlap &&
-+            key.num_cols == 1;
++        if (context.dst->ne[1] != 1 ||
++            !ggml_webgpu_matvec_post_supported(context, post_op::hc_scale_silu, false)) { return {}; }
++        auto key = make_mul_mat_vec_key(context, false, true, false);
++        if (key.src1_type != GGML_TYPE_F32 || !key.subgroup_size || key.requested_subgroup_size ||
++            key.workgroup_size != key.subgroup_size || key.use_mmvq || key.src_overlap ||
++            key.num_cols != 1 || key.q8_rows_per_tile != 4) { return {}; }
++        if (key.src0_type == GGML_TYPE_BF16 && key.qwen4_hc_interleaved &&
++            key.subgroup_mode == mode::paired_bf16_k8192 && key.subgroup_size == 32) {
++            key.subgroup_mode = mode::profile_hc_k8192_r4;
++        } else if (key.src0_type == GGML_TYPE_Q8_0 && !key.qwen4_hc_interleaved &&
++                   key.subgroup_mode == mode::legacy && (key.subgroup_size == 16 || key.subgroup_size == 32)) {
++            // The quantized accumulator already guards the row tail and
++            // preserves the per-row block and reduction order for either tile.
++            key.q8_rows_per_tile = 8;
++        } else {
++            return {};
++        }
++        key.epilogue = post_op::hc_scale_silu;
++        return key;
 +    }
 +
-+    webgpu_pipeline get_hc_occupancy_r4_pipeline(const ggml_webgpu_shader_lib_context & context, bool & created) {
++    webgpu_pipeline get_hc_occupancy_alternate_pipeline(const ggml_webgpu_shader_lib_context & context,
++            const ggml_webgpu_mul_mat_vec_pipeline_key & key, bool & created) {
 +        created = false;
-+        if (!can_profile_hc_occupancy(context)) { return {}; }
 +        require_healthy_device();
-+        auto key = make_mul_mat_vec_key(context, false, true, false);
-+        key.epilogue = ggml_webgpu_shader_lib_context::matvec_post_op::hc_scale_silu;
-+        key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::profile_hc_k8192_r4;
 +        if (auto it = mul_mat_vec_pipelines.find(key); it != mul_mat_vec_pipelines.end()) { return it->second; }
 +        return optional_matvec->select(key, true, [&]() {
 +            created = true;
@@ -78,7 +155,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
      webgpu_pipeline get_mul_mat_vec_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap, bool vec4_aligned) {
          if (!ggml_webgpu_matvec_post_supported(context, context.matvec_epilogue, src_overlap)) { return {}; }
          require_healthy_device();
-@@ -5070,7 +5105,11 @@
+@@ -5163,7 +5209,11 @@
              variant += "_single_block";
          }
          const bool paired_bf16 = paired_bf16_k8192 ||
@@ -91,9 +168,9 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
          if (paired_bf16 || key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::compact_bf16) {
              defines.push_back("COMPACT_BF16_MATVEC");
              variant += "_compact";
-@@ -5081,6 +5120,12 @@
+@@ -5174,6 +5224,12 @@
                      defines.push_back("PAIRED_BF16_K8192_UNROLL4");
-                     variant += "_k8192_u4_r8";
+                     variant += key.num_cols == 1 ? "_k8192_u4_r8" : "_k8192_r8";
                  }
 +#ifdef GGML_WEBGPU_GPU_PROFILE
 +                if (key.subgroup_mode == mode::profile_hc_k8192_r4) {
@@ -107,7 +184,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
-@@ -30,6 +30,11 @@
+@@ -36,6 +36,11 @@
      }
      auto * input = mat->src[1];
      auto * scaled = graph.nodes[index + 1];
@@ -119,45 +196,54 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp b/ggml/
      const auto * prefix = graph.nodes[index + 2];
      const auto * silu = graph.nodes[index + 3];
      const int indices[] = {index, index + 1, index + 2, index + 3};
-@@ -125,6 +130,46 @@
-         dispatch = prepare(ctx, graph, index, views, true);
-         if (!dispatch || dispatch->weights->type != weight_type) { return std::nullopt; }
+@@ -143,6 +148,55 @@
+         const auto updated = ggml_webgpu_mat_context(ctx, dispatch->weights, dispatch->input, dispatch->scaled);
+         if (updated.qwen4_hc_interleaved != context.qwen4_hc_interleaved) { return std::nullopt; }
      }
 +#ifdef GGML_WEBGPU_GPU_PROFILE
-+    constexpr size_t profile_passes = 15;
-+    const auto profile_has_room = [&] {
-+        return ctx->param_arena.next_slot <= ctx->param_arena.slot_count &&
-+            ctx->param_arena.slot_count - ctx->param_arena.next_slot >= profile_passes &&
-+            ctx->profile_timestamp_query_count <= WEBGPU_MAX_PROFILE_QUERY_COUNT &&
-+            WEBGPU_MAX_PROFILE_QUERY_COUNT - ctx->profile_timestamp_query_count >= 2 * profile_passes &&
-+            uint64_t(limits.maxComputeWorkgroupsPerDimension) * limits.maxComputeWorkgroupsPerDimension >= CEIL_DIV(rows, 4u);
-+    };
-+    std::optional<webgpu_pipeline> profile_r4;
-+    // Profile builds normally disable pass batching. Do not put the probe in
-+    // a reusable direct command plan in a fixture or a future configuration.
-+    if (!ctx->profile_hc_occupancy_attempted && !ctx->batch_compute_passes && profile_has_room()) {
++    namespace probe = webgpu_hc_occupancy_profile;
++    auto & profile = ctx->profile_hc_occupancy;
++    const bool q8 = weight_type == GGML_TYPE_Q8_0;
++    const auto weight_ordinal = columns == 1 && !ctx->batch_compute_passes ? probe::ordinal(*dispatch->weights) : std::nullopt;
++    std::optional<probe::cohort> run;
++    uint8_t level = 0;
++    if (weight_ordinal) {
++        if ((!profile.warm_ordinal || profile.warm_ordinal == weight_ordinal) && profile.warm_level < probe::repetitions.size()) {
++            run = probe::cohort::warm;
++            level = profile.warm_level;
++        } else if (probe::representative(*weight_ordinal) &&
++                   profile.representative_level[*weight_ordinal] < probe::repetitions.size()) {
++            run = probe::cohort::representative;
++            level = profile.representative_level[*weight_ordinal];
++        } else if (profile.production_seen[*weight_ordinal] && !profile.census_attempted[*weight_ordinal]) {
++            run = probe::cohort::census;
++        }
++    }
++    webgpu_pipeline alternate;
++    if (run && probe::has_room(ctx, *run)) {
 +        auto profile_context = ggml_webgpu_mat_context(ctx, dispatch->weights, dispatch->input, dispatch->scaled);
-+        if (ctx->shader_lib->can_profile_hc_occupancy(profile_context)) {
-+            // Reserve one attempt per context, including optional rejection or
-+            // a graph invalidated by a suspended factory. Never retry on reset.
-+            ctx->profile_hc_occupancy_attempted = true;
++        if (const auto key = ctx->shader_lib->hc_occupancy_alternate_key(profile_context)) {
++            switch (*run) {
++                case probe::cohort::warm:
++                    profile.warm_ordinal = weight_ordinal;
++                    profile.warm_level = probe::repetitions.size();
++                    break;
++                case probe::cohort::representative:
++                    profile.representative_level[*weight_ordinal] = probe::repetitions.size();
++                    break;
++                case probe::cohort::census: profile.census_attempted[*weight_ordinal] = true; break;
++            }
 +            bool profile_created = false;
-+            auto candidate = ctx->shader_lib->get_hc_occupancy_r4_pipeline(profile_context, profile_created);
++            alternate = ctx->shader_lib->get_hc_occupancy_alternate_pipeline(profile_context, *key, profile_created);
 +            if (profile_created) {
 +                created = true;
 +                views.invalidate();
 +                dispatch = prepare(ctx, graph, index, views, true);
-+                if (!dispatch) { return std::nullopt; }
++                if (!dispatch || dispatch->weights->type != weight_type || dispatch->scaled->ne[1] != columns ||
++                    probe::ordinal(*dispatch->weights) != weight_ordinal) { return std::nullopt; }
 +                profile_context = ggml_webgpu_mat_context(ctx, dispatch->weights, dispatch->input, dispatch->scaled);
-+                if (!ctx->shader_lib->can_profile_hc_occupancy(profile_context)) {
++                if (ctx->shader_lib->hc_occupancy_alternate_key(profile_context) != key) {
 +                    return encode(ctx, graph, index, views, consumed, created);
-+                }
-+            }
-+            if (candidate.pipeline && profile_has_room()) {
-+                const auto & trial = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(candidate.context.get());
-+                if (trial.wg_size == 32 && trial.outputs_per_wg == 4 && trial.logical_subgroup_size == 32 &&
-+                    !trial.requested_subgroup_size) {
-+                    profile_r4 = std::move(candidate);
 +                }
 +            }
 +        }
@@ -166,44 +252,191 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp b/ggml/
      const auto & config = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(pipeline.context.get());
      const auto output_groups = CEIL_DIV(rows, config.outputs_per_wg);
      if (limits.maxComputeWorkgroupSizeX < config.wg_size ||
-@@ -139,6 +184,40 @@
+@@ -157,6 +211,34 @@
      uint32_t x, y;
      compute_2d_workgroups(output_groups, limits.maxComputeWorkgroupsPerDimension, x, y);
      consumed = operations;
 +#ifdef GGML_WEBGPU_GPU_PROFILE
-+    if (profile_r4 && config.wg_size == 32 && config.outputs_per_wg == 8 &&
-+        config.logical_subgroup_size == 32 && !config.requested_subgroup_size) {
-+        uint32_t trial_x, trial_y;
-+        compute_2d_workgroups(CEIL_DIV(rows, 4u), limits.maxComputeWorkgroupsPerDimension, trial_x, trial_y);
-+        // The same immutable weight/input feed every full fused projection.
-+        // Each pass overwrites both outputs; the last pass is the canonical R8.
-+        constexpr std::array<bool, profile_passes> use_r4{
-+            false, true, false, false, false, false, false, true, true, false, true, false, false, true, false,
-+        };
-+        constexpr std::array<const char *, profile_passes - 1> names{
-+            "profile_hc_k8192_m260_warm_r8", "profile_hc_k8192_m260_warm_r4",
-+            "profile_hc_k8192_m260_aa0_r8", "profile_hc_k8192_m260_aa1_r8",
-+            "profile_hc_k8192_m260_aa2_r8", "profile_hc_k8192_m260_aa3_r8",
-+            "profile_hc_k8192_m260_abba0_r8", "profile_hc_k8192_m260_abba1_r4",
-+            "profile_hc_k8192_m260_abba2_r4", "profile_hc_k8192_m260_abba3_r8",
-+            "profile_hc_k8192_m260_baab0_r4", "profile_hc_k8192_m260_baab1_r8",
-+            "profile_hc_k8192_m260_baab2_r8", "profile_hc_k8192_m260_baab3_r4",
-+        };
-+        std::array<webgpu_pipeline, profile_passes> pipelines;
-+        std::vector<webgpu_dispatch_view> probes;
-+        probes.reserve(profile_passes);
-+        for (size_t i = 0; i < profile_passes; ++i) {
-+            pipelines[i] = use_r4[i] ? *profile_r4 : pipeline;
-+            if (i < names.size()) {
-+                pipelines[i].name = names[i];
-+                pipelines[i].profile_pass_label = names[i];
++    if (alternate.pipeline && probe::has_room(ctx, *run)) {
++        const auto & trial = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(alternate.context.get());
++        if (config.outputs_per_wg == (q8 ? 4u : 8u) && trial.outputs_per_wg == (q8 ? 8u : 4u) &&
++            config.wg_size == trial.wg_size && config.logical_subgroup_size == trial.logical_subgroup_size &&
++            !config.requested_subgroup_size && !trial.requested_subgroup_size) {
++            if (!profile.scratch) {
++                wgpu::BufferDescriptor descriptor = {};
++                descriptor.label = "hc_occupancy_profile_scratch";
++                descriptor.size = probe::scratch_bytes;
++                descriptor.usage = wgpu::BufferUsage::Storage;
++                profile.scratch = ctx->global_ctx->device.CreateBuffer(&descriptor);
 +            }
-+            probes.push_back({pipelines[i], dispatch->params, entries,
-+                use_r4[i] ? std::pair{trial_x, trial_y} : std::pair{x, y}});
++            if (profile.scratch) {
++                return probe::encode(ctx, profile, pipeline, alternate, dispatch->params, entries, *weight_ordinal, *run, level, q8);
++            }
 +        }
-+        return ggml_backend_webgpu_build_impl<profile_passes>(ctx, probes.data(), probes.size());
++    }
++    if (weight_ordinal && !profile.production_seen[*weight_ordinal] && config.outputs_per_wg == (q8 ? 4u : 8u) &&
++        ctx->shader_lib->hc_occupancy_alternate_key(
++            ggml_webgpu_mat_context(ctx, dispatch->weights, dispatch->input, dispatch->scaled))) {
++        profile.production_seen[*weight_ordinal] = true;
++        auto production = pipeline;
++        production.profile_pass_label = std::string(probe::prefix) + (q8 ? "q8_0_" : "bf16_") +
++            "canonical_" + std::to_string(*weight_ordinal) + (q8 ? "_r4" : "_r8");
++        return ggml_backend_webgpu_build(ctx, production, dispatch->params, entries, x, y);
 +    }
 +#endif
      return ggml_backend_webgpu_build(ctx, pipeline, dispatch->params, entries, x, y);
  }
  
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-hc-occupancy-profile.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-hc-occupancy-profile.hpp
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-hc-occupancy-profile.hpp
+@@ -0,0 +1,148 @@
++#pragma once
++
++namespace webgpu_hc_occupancy_profile {
++
++constexpr std::string_view prefix = "profile_hc_v2_";
++constexpr uint32_t rows = 260;
++constexpr uint32_t silu_rows = 256;
++constexpr uint32_t scratch_bytes = (rows + silu_rows) * sizeof(float);
++constexpr std::array repetitions{16u, 32u, 64u, 128u};
++constexpr std::array sequences{"aa", "abba", "baab"};
++constexpr size_t timed_passes = sequences.size() * 4;
++constexpr uint64_t minimum_interval_ns = 2000000;
++constexpr uint64_t maximum_interval_ns = 10000000000u;
++constexpr size_t warmup_passes = 2;
++constexpr size_t pass_count = timed_passes + warmup_passes + 1;
++constexpr size_t census_pass_count = warmup_passes + 2 + 1;
++enum class cohort { warm, representative, census };
++
++static std::optional<uint32_t> ordinal(const ggml_tensor & weights) {
++    constexpr std::string_view layer_prefix = "blk.";
++    constexpr std::string_view attention_suffix = ".hc_attn_down_inject.weight";
++    constexpr std::string_view feed_forward_suffix = ".hc_ffn_down_inject.weight";
++    std::string_view name{ggml_get_name(&weights)};
++    if (!name.starts_with(layer_prefix)) { return {}; }
++    name.remove_prefix(layer_prefix.size());
++    const auto dot = name.find('.');
++    if (dot == name.npos || dot < 1 || dot > 2 || (dot == 2 && name[0] == '0')) { return {}; }
++    uint32_t layer = 0;
++    for (size_t i = 0; i < dot; ++i) {
++        if (name[i] < '0' || name[i] > '9') { return {}; }
++        layer = 10 * layer + uint32_t(name[i] - '0');
++    }
++    const auto suffix = name.substr(dot);
++    if (layer >= weight_count / 2 || (suffix != attention_suffix && suffix != feed_forward_suffix)) { return {}; }
++    return 2 * layer + uint32_t(suffix == feed_forward_suffix);
++}
++
++static bool representative(uint32_t ordinal) {
++    const uint32_t layer = ordinal / 2;
++    return layer == 1 || layer == 19 || layer == 39;
++}
++
++static bool has_room(const webgpu_context & ctx, cohort run) {
++    const size_t passes = run == cohort::census ? census_pass_count : pass_count;
++    return !ctx->batch_compute_passes && ctx->param_arena.next_slot <= ctx->param_arena.slot_count &&
++           ctx->param_arena.slot_count - ctx->param_arena.next_slot >= passes &&
++           ctx->profile_timestamp_query_count <= WEBGPU_MAX_PROFILE_QUERY_COUNT - 2 * (passes - warmup_passes) &&
++           ctx->global_ctx->capabilities.limits.maxComputeWorkgroupsPerDimension >= 65u;
++}
++
++static void settle(state & profile, const uint64_t * timestamps, uint32_t count) {
++    for (const auto & sample : profile.pending) {
++        if (sample.level + 1 >= repetitions.size() || sample.first_query + 2 * timed_passes > count) { continue; }
++        bool valid = true;
++        bool short_interval = false;
++        for (size_t pass = 0; pass < timed_passes; ++pass) {
++            const uint64_t begin = timestamps[sample.first_query + 2 * pass];
++            const uint64_t end = timestamps[sample.first_query + 2 * pass + 1];
++            if (end < begin || end - begin > maximum_interval_ns) {
++                valid = false;
++                break;
++            }
++            short_interval |= end - begin < minimum_interval_ns;
++        }
++        if (valid && short_interval) {
++            auto & level = sample.warm ? profile.warm_level : profile.representative_level[sample.ordinal];
++            level = sample.level + 1;
++        }
++    }
++    profile.pending.clear();
++}
++
++struct launch {
++    std::array<uint32_t, pass_count> rounds{};
++    bool untimed(size_t i) const { return i < warmup_passes; }
++
++    void operator()(wgpu::ComputePassEncoder & pass, const std::pair<uint32_t, uint32_t> & groups, size_t i) const {
++        for (uint32_t repeat = 0; repeat < rounds[i]; ++repeat) {
++            webgpu_dispatch_direct{}(pass, groups, i);
++        }
++    }
++};
++
++static webgpu_encoded_op encode(webgpu_context & ctx, state & profile, const webgpu_pipeline & canonical,
++                         const webgpu_pipeline & alternate, std::span<const uint32_t> params,
++                         std::span<const wgpu::BindGroupEntry> entries, uint32_t ordinal,
++                         cohort run, uint8_t level, bool q8) {
++    constexpr std::array use_r4{
++        false, false, false, false,
++        false, true, true, false,
++        true, false, false, true,
++    };
++    std::array<uint32_t, 19> scratch_params;
++    GGML_ASSERT(params.size() == scratch_params.size() && entries.size() == 3);
++    std::copy(params.begin(), params.end(), scratch_params.begin());
++    scratch_params[2] = 0;
++    scratch_params[16] = rows;
++    const std::array scratch_entries{entries[0], entries[1],
++        ggml_webgpu_make_bind_group_entry(2, profile.scratch, 0, scratch_bytes)};
++    const std::string label_base = std::string(prefix) + (q8 ? "q8_0_" : "bf16_");
++    const bool census = run == cohort::census;
++    const char * group = census ? "census_" : run == cohort::warm ? "warm_" : "representative_";
++    const std::string label_weight = label_base + group + std::to_string(ordinal) + "_";
++    const auto & r4 = q8 ? canonical : alternate;
++    const auto & r8 = q8 ? alternate : canonical;
++    const std::pair<uint32_t, uint32_t> r4_grid{CEIL_DIV(rows, 4u), 1};
++    const std::pair<uint32_t, uint32_t> r8_grid{CEIL_DIV(rows, 8u), 1};
++
++    std::array<webgpu_pipeline, pass_count> pipelines;
++    std::vector<webgpu_dispatch_view> passes;
++    const size_t count = census ? census_pass_count : pass_count;
++    passes.reserve(count);
++    launch dispatch;
++    // Each attention and FFN series alternates first variant as the layer advances.
++    const bool ba = (ordinal / 2 + ordinal % 2) % 2 != 0;
++    for (size_t i = 0; i < count - 1; ++i) {
++        const bool warmup = dispatch.untimed(i);
++        const size_t sequence_slot = warmup ? i : (i - warmup_passes) % use_r4.size();
++        // A always means R8, including for Q8 where the production variant is R4.
++        const bool four = warmup ? i == 1 : census ? (sequence_slot == 0) == ba : use_r4[sequence_slot];
++        pipelines[i] = four ? r4 : r8;
++        const auto variant = four ? "r4" : "r8";
++        dispatch.rounds[i] = warmup ? 2 : census ? repetitions.back() : repetitions[level];
++        if (warmup) {
++            pipelines[i].profile_pass_label = std::string(prefix) + "warmup";
++        } else {
++            const auto sequence = census ? (ba ? "ba" : "ab") : sequences[sequence_slot / 4];
++            pipelines[i].profile_pass_label = label_weight + sequence + std::to_string(sequence_slot % 4) +
++                "_" + variant + "_x" + std::to_string(dispatch.rounds[i]);
++        }
++        pipelines[i].name = pipelines[i].profile_pass_label;
++        passes.push_back({pipelines[i], scratch_params, scratch_entries, four ? r4_grid : r8_grid});
++    }
++    auto & production = pipelines[count - 1];
++    production = canonical;
++    if (!profile.production_seen[ordinal]) {
++        production.profile_pass_label = label_base + "canonical_" + std::to_string(ordinal) + (q8 ? "_r4" : "_r8");
++        profile.production_seen[ordinal] = true;
++    }
++    passes.push_back({production, params, entries, q8 ? r4_grid : r8_grid});
++    dispatch.rounds[count - 1] = 1;
++    if (!census) {
++        profile.pending.push_back({ctx->profile_timestamp_query_count, ordinal, level, run == cohort::warm});
++    }
++    return ggml_backend_webgpu_build_impl<pass_count>(ctx, passes.data(), passes.size(), dispatch);
++}
++
++} // namespace webgpu_hc_occupancy_profile

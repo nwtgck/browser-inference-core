@@ -505,17 +505,22 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefillPostSubmit }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefillPair }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQsaFiniteKv }));
-        if (gpuProfile) {
-          patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuHcOccupancyProfile }));
-        }
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4VerificationSharedDown }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4VerificationAttentionInputs }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4VerificationGdnCoefficients }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4VerificationHcDown }));
+        if (gpuProfile) {
+          patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuHcOccupancyProfile }));
+        }
         if (guardedQwen4) {
           patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4CaptureFiniteKv }));
           patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4RecordedCoverage }));
         }
+      }
+      if (webgpu && gpuProfile) {
+        const header = 'ggml-prefill-profile.hpp';
+        await copyCompanion({ source: join(owned, 'native/webgpu', header), destination: join(root, 'ggml/include', header) });
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuPrefillAttribution }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));
