@@ -363,6 +363,7 @@ test('host checks run with Dawn alone and the SDK checks can still run after a h
 const fs=require('node:fs');
 const path=require('node:path');
 fs.appendFileSync(process.env.CALLS,JSON.stringify({command:path.basename(process.argv[1]),args:process.argv.slice(2),environment:process.env.BICORE_EMSDK_ROOT?{sdk:process.env.BICORE_EMSDK_ROOT,node:process.env.BICORE_EMSDK_NODE,config:process.env.EM_CONFIG}:{}})+'\\n');
+if (process.env.FAIL_NATIVE_TEST === 'true' && process.argv.includes('build/tooling/tests/runtimes/llama-cpp/native-validation.test.js')) process.exit(137);
 `;
   for (const command of ['node', 'npm', 'python3']) {
     await executable({ root, name: command, source: recorder });
@@ -404,6 +405,10 @@ fs.appendFileSync(process.env.CALLS,JSON.stringify({command:path.basename(proces
   ]]);
   const sdkTests = calls.filter(call => call.args.includes('build/tooling/tests/tools/toolchain/tsd-sdk.test.js'));
   assert.deepEqual(sdkTests, [{ command: 'node', args: ['--test', 'build/tooling/tests/tools/abi/wasm.test.js', 'build/tooling/tests/tools/toolchain/tsd-sdk.test.js'], environment: { sdk, node: process.execPath, config: join(sdk, '.emscripten') } }]);
+  await assert.rejects(executeShell({ root, script: offlineScript({ step }), environment: { ...environment, FAIL_NATIVE_TEST: 'true' } }), {
+    exitCode: 137,
+    message: /Native validation exited at/u,
+  });
 });
 
 test('detailed regressions download the startup-checked package for the same runtime', async () => {

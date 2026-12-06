@@ -72,7 +72,13 @@ test('current native contracts use the production TypeScript preparation', { tim
         timeoutMs: 60_000,
       });
       // The ordinary CPU contracts also build the full llama library for the Inkling model fixture.
-      await runProcess({ command: 'cmake', args: ['--build', build, '--parallel', '2'], cwd: sourceRoot, timeoutMs: gpuProfile ? 240_000 : 600_000 });
+      await runProcess({
+        command: 'cmake',
+        args: ['--build', build, '--parallel', '2'],
+        cwd: sourceRoot,
+        capture: 'tee',
+        timeoutMs: gpuProfile ? 360_000 : 600_000,
+      });
       const result = await runProcess({ command: 'ctest', args: ['--test-dir', build, '--output-on-failure'], cwd: sourceRoot, timeoutMs: 120_000 });
       assert.match(result.stdout.toString(), /100% tests passed/u);
       const shaderRoot = join(build, 'webgpu-provider-shaders');

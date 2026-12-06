@@ -40,6 +40,11 @@ if(LCB_NATIVE_GPU_PROFILE)
 endif()
 native_contract(webgpu-readback readback.cpp)
 target_compile_definitions(webgpu-readback PRIVATE __EMSCRIPTEN__)
+# These fixtures each include the full WebGPU implementation. Keep their
+# compiler peaks separate while allowing the CPU fixtures to build in parallel.
+set_property(GLOBAL APPEND PROPERTY JOB_POOLS lcb_full_webgpu_compile=1)
+set_target_properties(webgpu-provider webgpu-transfer webgpu-readback PROPERTIES
+    JOB_POOL_COMPILE lcb_full_webgpu_compile)
 if(NOT LCB_NATIVE_GPU_PROFILE)
     native_contract(hc-admission hc-admission.cpp)
     add_executable(qwen4-pair-backoff qwen4-pair-backoff.cpp)
