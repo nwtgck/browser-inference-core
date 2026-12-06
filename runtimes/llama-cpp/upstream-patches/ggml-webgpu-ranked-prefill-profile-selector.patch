@@ -1,36 +1,50 @@
 diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_ranked_tile_select.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_ranked_tile_select.wgsl
 --- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_ranked_tile_select.wgsl
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_ranked_tile_select.wgsl
-@@ -12,8 +12,14 @@
+@@ -12,8 +12,26 @@
      y: u32,
      z: u32,
  };
++#ifdef BICORE_QSA_PREFILL_PROFILE_ROUTE
 +// The timestamp collector copies the four aggregate words after the grids.
 +// Both array element types align to four bytes, so route starts at byte 36.
 +struct SelectionResult {
 +    grids: array<Dispatch, 3>,
 +    route: array<u32, 4>,
 +};
++@group(0) @binding(1) var<storage, read_write> indirect: SelectionResult;
++#else
++@group(0) @binding(1) var<storage, read_write> indirect: array<Dispatch>;
++#endif
  @group(0) @binding(0) var<storage, read_write> aux: array<u32>;
 -@group(0) @binding(1) var<storage, read_write> indirect: array<Dispatch>;
-+@group(0) @binding(1) var<storage, read_write> indirect: SelectionResult;
++
++fn store_grid(index: u32, dispatch: Dispatch) {
++#ifdef BICORE_QSA_PREFILL_PROFILE_ROUTE
++    indirect.grids[index] = dispatch;
++#else
++    indirect[index] = dispatch;
++#endif
++}
  #ifdef BICORE_QSA_PREFILL_PAIRED_SELECT
  struct FallbackDispatch {
      x: atomic<u32>,
-@@ -46,12 +52,13 @@
+@@ -46,12 +64,15 @@
      // Experimental threshold for the measured key/tile distribution. It is
      // independent of the number of rows in completely hidden tiles.
      let sparse = unsupported == 0u && visited_rows > 0u && live_rows * 4u <= visited_rows * 3u;
 -    indirect[0] = Dispatch(select(params.attention_groups, 0u, sparse), 1u, 1u);
 -    indirect[1] = Dispatch(select(0u, params.tiles, sparse), 1u, 1u);
-+    indirect.grids[0] = Dispatch(select(params.attention_groups, 0u, sparse), 1u, 1u);
-+    indirect.grids[1] = Dispatch(select(0u, params.tiles, sparse), 1u, 1u);
++    store_grid(0u, Dispatch(select(params.attention_groups, 0u, sparse), 1u, 1u));
++    store_grid(1u, Dispatch(select(0u, params.tiles, sparse), 1u, 1u));
  #ifdef BICORE_QSA_PREFILL_PAIRED_SELECT
      let sparse_groups = params.attention_groups / 2u;
  #else
      let sparse_groups = params.attention_groups;
  #endif
 -    indirect[2] = Dispatch(select(0u, sparse_groups, sparse), 1u, 1u);
-+    indirect.grids[2] = Dispatch(select(0u, sparse_groups, sparse), 1u, 1u);
++    store_grid(2u, Dispatch(select(0u, sparse_groups, sparse), 1u, 1u));
++#ifdef BICORE_QSA_PREFILL_PROFILE_ROUTE
 +    indirect.route = array<u32, 4>(live_rows, visited_rows, unsupported, u32(sparse));
++#endif
  }

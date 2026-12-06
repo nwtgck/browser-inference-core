@@ -3163,8 +3163,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
          ctx->param_arena.reset();
      }
      ctx->active_command_encoder = nullptr;
-@@ -7930,7 +7976,7 @@
-     ggml_backend_webgpu_collect_profile_results(ctx, profile_pipeline_names, num_inflight_batches);
+@@ -7931,6 +7977,6 @@
  #endif
  
 -    if (contains_set_rows) {

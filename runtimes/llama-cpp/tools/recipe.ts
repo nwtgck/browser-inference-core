@@ -715,14 +715,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
     target: 'llama-webgpu',
     reason: 'share view source checks across the ordinary graph encoder',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
-    modes: ['normal'],
-  },
-  {
-    file: 'ggml-webgpu-fusion-view-sources-profile-encode.patch',
-    target: 'llama-webgpu',
-    reason: 'share view source checks across the profiled graph encoder',
-    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
-    modes: ['profile'],
+    modes: ['normal', 'profile'],
   },
   {
     file: 'ggml-webgpu-situ-packed.patch',
@@ -2176,16 +2169,9 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-relative-bias-host-normal.patch',
     target: 'llama-webgpu',
-    reason: 'Use the shared relative-bias encoder in the normal graph wrapper.',
+    reason: 'Use the shared relative-bias encoder in the graph wrapper.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
-    modes: ['normal'],
-  },
-  {
-    file: 'ggml-webgpu-relative-bias-host-profile.patch',
-    target: 'llama-webgpu',
-    reason: 'Use the shared relative-bias encoder in the profile graph wrapper.',
-    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
-    modes: ['profile'],
+    modes: ['normal', 'profile'],
   },
   {
     file: 'ggml-webgpu-router-sort.patch',
@@ -3593,6 +3579,27 @@ export const modelPatches = {
     target: 'llama-webgpu',
     reason: 'Avoid writing and rereading the private shared-expert sum before the Qwen4 HC update.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+  },
+  webgpuWindowProfileHost: {
+    file: 'llama-webgpu-window-profile-host.patch',
+    target: 'llama-webgpu',
+    reason: 'Observe normal sampler and logits phases alongside guarded WebGPU windows.',
+    files: ['src/llama-context.cpp', 'src/llama-sampler.cpp'],
+  },
+  webgpuProfileSharedGraph: {
+    file: 'ggml-webgpu-profile-shared-graph.patch',
+    target: 'llama-webgpu',
+    reason: 'Run Q8 probes through a scoped diagnostic encoder in the common graph path.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
+  webgpuProductionProfile: {
+    file: 'ggml-webgpu-production-profile.patch',
+    target: 'llama-webgpu',
+    reason: 'Select production Qwen4 batching on the profile artifact through the module startup contract.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+    ],
   },
   webgpuProfileLogitsTiming: {
     file: 'llama-webgpu-profile-logits-timing.patch',

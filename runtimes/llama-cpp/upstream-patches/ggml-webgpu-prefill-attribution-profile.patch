@@ -126,7 +126,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  #include "ggml-webgpu-hc.hpp"
  #include "ggml-webgpu-depth-mix.hpp"
  #include "ggml-webgpu-loop-controller.hpp"
-@@ -648,6 +649,7 @@
+@@ -807,6 +808,7 @@
                                                     const char *                             shader_code,
                                                     const char *                             label,
                                                     const std::vector<wgpu::ConstantEntry> & constants = {}) {
@@ -134,7 +134,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      wgpu::ShaderSourceWGSL shader_source;
      shader_source.code = shader_code;
  
-@@ -1011,8 +1013,14 @@
+@@ -1202,8 +1204,14 @@
          ts_writes.endOfPassWriteIndex         = query_end;
          wgpu::ComputePassDescriptor pass_desc = {};
          pass_desc.timestampWrites             = &ts_writes;
@@ -149,11 +149,35 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
          }
  
          wgpu::ComputePassEncoder pass = ctx->active_command_encoder.BeginComputePass(&pass_desc);
-@@ -8274,6 +8282,24 @@
+@@ -8317,6 +8325,22 @@
+     explicit webgpu_relative_bias_graph_encoder(const ggml_cgraph & graph) : views(graph) {}
+ 
+     std::optional<webgpu_encoded_op> operator()(webgpu_context ctx, ggml_cgraph * graph, int index, int & count) {
++        auto * profile = ggml_prefill_profile::active_ubatch;
++        if (!profile) {
++            return encode_node(ctx, graph, index, count);
++        }
++        ggml_prefill_profile::node node(*graph->nodes[index]);
++        if (ggml_prefill_profile::active_node) {
++            node.operation = ++profile->operations;
++        }
++        const auto started = profile->start();
++        auto encoded = encode_node(ctx, graph, index, count);
++        profile->encode_us += ggml_prefill_profile::elapsed(started);
++        return encoded;
++    }
++
++private:
++    std::optional<webgpu_encoded_op> encode_node(webgpu_context & ctx, ggml_cgraph * graph, int index, int & count) {
+         if (ctx->q8_diagnostic.graph == graph) {
+             auto * dst = graph->nodes[index];
+             count = 1;
+@@ -8635,6 +8659,25 @@
  #ifdef GGML_WEBGPU_GPU_PROFILE
      ctx->profile_timestamp_query_count = 0;
      ctx->profile_distributions = {};
-+    if (const auto * profile = ggml_prefill_profile::active_ubatch; profile && profile->tokens >= 32 && profile->tokens <= 128) {
++    if (const auto * profile = ggml_prefill_profile::active_ubatch;
++        !ctx->batch_compute_passes && profile && profile->tokens >= 32 && profile->tokens <= 128) {
 +        std::array<uint32_t, 256> layers{};
 +        size_t count = 0;
 +        for (int i = 0; i < cgraph->n_nodes && count < layers.size(); ++i) {
@@ -174,45 +198,23 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      std::vector<std::string> profile_pipeline_names;
  #endif
  
-@@ -8287,7 +8313,20 @@
-         if (cgraph->nodes[node_idx]->op == GGML_OP_SET_ROWS) {
-             contains_set_rows = true;
-         }
--        if (auto cmd = encode(ctx, cgraph, node_idx, num_encoded_ops)) {
-+        auto cmd = [&] {
-+            ggml_prefill_profile::node profile_node(*cgraph->nodes[node_idx]);
-+            auto * profile_batch = ggml_prefill_profile::active_ubatch;
-+            if (profile_batch && ggml_prefill_profile::active_node) {
-+                profile_node.operation = ++profile_batch->operations;
-+            }
-+            const auto profile_encode_start = profile_batch ? profile_batch->start() : 0;
-+            auto encoded = encode(ctx, cgraph, node_idx, num_encoded_ops);
-+            if (profile_batch) {
-+                profile_batch->encode_us += ggml_prefill_profile::elapsed(profile_encode_start);
-+            }
-+            return encoded;
-+        }();
-+        if (cmd) {
-             num_batched_kernels += cmd.value().num_kernels;
- #ifdef GGML_WEBGPU_GPU_PROFILE
-             profile_pipeline_names.insert(profile_pipeline_names.end(), cmd->pipeline_names.begin(),
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -1,4 +1,5 @@
- #include "llama-context.h"
+@@ -4,3 +4,4 @@
+ #include "llama-arch.h"
 +#include "ggml-prefill-profile.hpp"
- #include "ggml-backend-tensor-get-batch.h"
+ #include "llama-graph.h"
+ #include "llama-impl.h"
+@@ -1880,6 +1881,8 @@
+         return nullptr;
+     }
  
- #include "ggml.h"
-@@ -1865,6 +1866,7 @@
- llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype,
-                                                  llama_memory_context_i * mctx, ggml_status & ret,
-                                                  bool qwen4_t1_decode) {
 +    ggml_prefill_profile::ubatch profile_batch(ubatch.pos, ubatch.n_tokens);
-     if (const uint32_t limit = model.maximum_output_columns; limit > 0 && (ubatch.n_tokens > limit || n_outputs > limit)) {
-         LLAMA_LOG_ERROR("%s: ubatch has %u tokens and %u outputs, exceeds the output column limit (%u)\n",
-                 __func__, ubatch.n_tokens, n_outputs, limit);
++
+     auto * res = get_gf_res_prev();
+     auto * gf  = res->get_gf();
+ 
 @@ -1889,6 +1891,7 @@
          //LLAMA_LOG_DEBUG("%s: reusing previous graph\n", __func__);
  
@@ -221,55 +223,63 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
      } else {
          gf_res_prev_active = nullptr;
          res->reset();
-@@ -1898,7 +1901,9 @@
+@@ -1898,7 +1901,10 @@
  
          //const auto t_start_us = ggml_time_us();
  
 +        const auto profile_build_start = profile_batch.start();
          gf = model.build_graph(gparams);
 +        profile_batch.build_us = ggml_prefill_profile::elapsed(profile_build_start);
++        const auto profile_alloc_start = profile_batch.start();
  
          //LLAMA_LOG_INFO("graph build time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
  
-@@ -1908,7 +1913,10 @@
+@@ -1913,7 +1919,8 @@
              return nullptr;
          }
  
--        if (!ggml_backend_sched_alloc_graph(sched.get(), gf)) {
-+        const auto profile_alloc_start = profile_batch.start();
-+        const auto allocated = ggml_backend_sched_alloc_graph(sched.get(), gf);
 +        profile_batch.alloc_us = ggml_prefill_profile::elapsed(profile_alloc_start);
-+        if (!allocated) {
-             LLAMA_LOG_ERROR("%s: failed to allocate graph\n", __func__);
-             ret = GGML_STATUS_ALLOC_FAILED;
-             return nullptr;
-@@ -1935,7 +1943,10 @@
-             !cparams.embeddings && !cparams.embeddings_nextn && !cparams.embeddings_nextn_dev &&
-             !cparams.embeddings_layer_inp_dev && !cparams.moe_random_routing &&
-             sampling.samplers.empty() && loras->empty();
+         gf_res_prev_active = res;
+     }
+ 
+     // set the input data for the input tensors
+@@ -1924,4 +1931,5 @@
+     }
+ 
 +    const auto profile_graph_start = profile_batch.start();
-     const auto status = graph_compute(res->get_gf(), ubatch.n_tokens > 1, qwen4_t1);
+     const bool qwen4_t1 = qwen4_t1_decode && qwen4_t1_model_admitted && gtype == LLM_GRAPH_TYPE_DEFAULT &&
+             ubatch.n_tokens == 1 && ubatch.n_seqs == 1 && ubatch.n_seqs_unq == 1 && ubatch.n_seq_id[0] == 1 &&
+@@ -1937,6 +1945,8 @@
 +    profile_batch.graph_wall_us = ggml_prefill_profile::elapsed(profile_graph_start);
 +    profile_batch.succeeded = status == GGML_STATUS_SUCCESS;
      if (status != GGML_STATUS_SUCCESS) {
          LLAMA_LOG_ERROR("%s: failed to compute graph, compute status: %d\n", __func__, status);
          ret = status;
-@@ -2210,6 +2221,7 @@
- }
+         return nullptr;
+     }
  
- int llama_context::decode(const llama_batch_ext & batch_inp) {
-+    ggml_prefill_profile::call profile_call(model.arch == LLM_ARCH_QWEN4EXP && memory && !batch_inp.tokens.empty());
-     if (!memory) {
-         LLAMA_LOG_DEBUG("%s: cannot decode batches with this context (calling encode() instead)\n", __func__);
-         return encode(batch_inp);
+@@ -2218,6 +2229,8 @@
+         LLAMA_LOG_ERROR("%s: n_tokens == 0\n", __func__);
+         return -1;
+     }
+ 
++    ggml_prefill_profile::call profile_call(model.arch == LLM_ARCH_QWEN4EXP);
++
+     if (batch_inp.n_embd > 0 && batch_inp.n_embd != batch_inp.n_embd_inp) {
+         LLAMA_LOG_ERROR("%s: embd row width %zu does not match the decoder input %zu\n",
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
+@@ -1,3 +1,4 @@
+ #include "llama-graph.h"
++#include "ggml-prefill-profile.hpp"
+ 
+ #include "llama-impl.h"
 @@ -3322,6 +3322,9 @@
              webgpu_qwen4_verification::mark_attention(*cur, kq_mask);
          }
          ggml_prec_set_acc(cur, GGML_PREC_F32);
-+        if (model.arch == LLM_ARCH_QWEN4EXP) {
++        if (model.arch == LLM_ARCH_QWEN4EXP && ggml_prefill_profile::active_call) {
 +            cb(cur, "profile_qsa_attention", il);
 +        }
  
@@ -278,11 +288,16 @@ diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
+@@ -3,3 +3,4 @@
+ #include "llama-impl.h"
++#include "ggml-prefill-profile.hpp"
+ #include "llama-memory-hybrid-idx.h"
+ #include "llama-memory-recurrent.h"
 @@ -421,13 +421,16 @@
          ggml_tensor * lo_inject = w_down_inject->type == GGML_TYPE_BF16
              ? qwen4exp_verification_projection(*this, w_down_inject, xn)
              : build_lora_mm(w_down_inject, xn);
-+        cb(lo_inject, "profile_hc_down", il);
++        if (ggml_prefill_profile::active_call) cb(lo_inject, "profile_hc_down", il);
          // scale the combined rows before the split; both lo and inject use 1/hc
          lo_inject = ggml_scale(ctx0, lo_inject, 1.0f / (float) hc);
          lo     = ggml_view_2d(ctx0, lo_inject, n_lo, nt, lo_inject->nb[1], 0);
@@ -291,7 +306,7 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
      } else {
 -        lo = ggml_scale(ctx0, build_lora_mm(w_down, xn), 1.0f / (float) hc);
 +        lo = build_lora_mm(w_down, xn);
-+        cb(lo, "profile_hc_down", il);
++        if (ggml_prefill_profile::active_call) cb(lo, "profile_hc_down", il);
 +        lo = ggml_scale(ctx0, lo, 1.0f / (float) hc);
      }
      lo = ggml_silu(ctx0, lo);

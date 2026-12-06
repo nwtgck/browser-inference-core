@@ -191,7 +191,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp b/ggml/
 +#ifdef GGML_WEBGPU_GPU_PROFILE
 +    // The additional diagnostic factory can suspend after counts were built.
 +    // Keep a new direct reader visible on later warm encodes of the same graph.
-+    if (views.has_other_matmul_consumer(mat, scaled)) { return std::nullopt; }
++    if (!ctx->batch_compute_passes && views.has_other_matmul_consumer(mat, scaled)) { return std::nullopt; }
 +#endif
      const auto * prefix = graph.nodes[index + 2];
      const auto * silu = graph.nodes[index + 3];

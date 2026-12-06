@@ -3023,14 +3023,20 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
   separately. Remove both patches when upstream selects equivalent work
   directly from the mask with the same arithmetic and fallback.
 
-The GPU Profile recipe adds `ggml-webgpu-ranked-prefill-profile-selector.patch`
-and `ggml-webgpu-ranked-prefill-profile.patch`. The selector appends 16 bytes
-of aggregate counts and the chosen route after the dispatch grids. The first
-eligible operation per graph copies those counts before another operation can
-reuse the buffer. The existing timestamp readback reports the sample and its
-coverage. The standard recipe keeps the original selector bytes and 36-byte
-arguments. Remove the two profile overlays when this sample is no longer
-needed or when upstream provides equivalent telemetry in its profiling path.
+The GPU Profile kernel timing mode adds a 16-byte selector result with
+aggregate counts and the chosen route after the dispatch grids. The selected
+operation copies those counts before another operation can reuse the buffer.
+The existing timestamp readback reports the sample and its coverage. Prefill
+attribution associates those samples with native ubatches and encoded passes.
+The standard recipe and production scheduling mode use the 36-byte selector.
+Remove the profile overlays when upstream provides equivalent telemetry.
+
+The GPU Profile factory accepts `bicoreWebGpuProfileMode: 'production'` at
+initialization. It uses the ordinary WebGPU scheduling and guarded decode
+providers with resources available to a host-side pass observer. The default
+factory mode collects kernel timings. Hosts can check
+`bicoreWebGpuProductionProfilingVersion` on the initialized module to confirm
+that the factory supports the production schedule option.
 
 `ggml-webgpu-ranked-prefill-pair.patch` lets two query heads share the K/V
 loads for an indexed prefill tile. It keeps four query rows per head and

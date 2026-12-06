@@ -135,7 +135,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
   };
 }
 
-async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mode, python }: { source: string; original: string; scratch: string; patchRoot: string; runtime: string; mode: SourceMode; python: string }): Promise<{ patches: PatchReceipt[]; shaders: Record<string, Record<string, FileIdentity>> }> {
+async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mode, profileWindow, python }: { source: string; original: string; scratch: string; patchRoot: string; runtime: string; mode: SourceMode; profileWindow: boolean; python: string }): Promise<{ patches: PatchReceipt[]; shaders: Record<string, Record<string, FileIdentity>> }> {
   await copyCompanion({
     source: join(runtime, 'native/webgpu/ggml-webgpu-shared-expert-tail.hpp'),
     destination: join(source, webgpuBase, 'ggml-webgpu-shared-expert-tail.hpp'),
@@ -195,7 +195,8 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   const words = join(scratch, 'word-template');
   await copyInput({ source: join(original, shaderBase, 'common_decls.tmpl'), destination: join(words, shaderBase, 'common_decls.tmpl') });
   const patches: PatchReceipt[] = [];
-  const recipe = webgpuPatches({ mode });
+  const recipe = webgpuPatches({ mode }).filter(patch => !profileWindow ||
+    (patch.file !== 'llama-webgpu-profile-sample-phases.patch' && patch.file !== 'llama-webgpu-profile-grammar-rank.patch'));
   for (const patch of recipe.filter(entry => entry.target !== 'iq3s')) {
     const sourceRoot = patch.target === 'word-template' ? words : source;
     patches.push(await applyPatch({ sourceRoot, patchRoot, patch }));
@@ -297,6 +298,8 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
 /** Prepare one coherent complete upstream tree; checkout bytes are never edited. */
 export async function prepareSources({ inputs, output, options, python }: { inputs: CompileInputs; output: string; options: PreparationOptions; python: string }): Promise<PreparedSources> {
   const { target, webgpu, gpuProfile, fileRows, qsa, mtmdMode } = options;
+  const guardedQwen4 = webgpu && target === 'wasm' && fileRows && qsa;
+  const profileWindow = gpuProfile && guardedQwen4;
   const upstream = inputs.upstreamRoots['llama'];
   if (upstream === undefined) {
     throw new Error('Source preparation requires the llama upstream root');
@@ -372,7 +375,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         }
         const canonicalRoot = join(scratch.root, 'original');
         await cp(join(root, shaderBase), join(canonicalRoot, shaderBase), { recursive: true });
-        const result = await prepareWebgpu({ source: root, original: canonicalRoot, scratch: scratch.root, patchRoot, runtime: owned, mode: gpuProfile ? 'profile' : 'normal', python });
+        const result = await prepareWebgpu({ source: root, original: canonicalRoot, scratch: scratch.root, patchRoot, runtime: owned, mode: gpuProfile ? 'profile' : 'normal', profileWindow, python });
         patches.push(...result.patches);
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.inklingRowViews }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.indexedHalfCpu }));
@@ -410,7 +413,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuExpertStorageRetry }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuContextStorageRetry }));
       }
-      if (gpuProfile) {
+      if (gpuProfile && !profileWindow) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuProfileLogitsTiming }));
       }
       if (qsa) {
@@ -444,7 +447,6 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuPrivateUploads }));
       }
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.samplingDecodeApi }));
-      const guardedQwen4 = webgpu && !gpuProfile && target === 'wasm' && fileRows && qsa;
       if (guardedQwen4) {
         for (const path of qwen4PairSources) {
           await copyCompanion({ source: join(owned, 'native/qwen4-pair', path), destination: join(root, path) });
@@ -517,10 +519,17 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
           patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4RecordedCoverage }));
         }
       }
+      if (profileWindow) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuWindowProfileHost }));
+      }
       if (webgpu && gpuProfile) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuProfileSharedGraph }));
         const header = 'ggml-prefill-profile.hpp';
         await copyCompanion({ source: join(owned, 'native/webgpu', header), destination: join(root, 'ggml/include', header) });
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuPrefillAttribution }));
+      }
+      if (profileWindow) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuProductionProfile }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));

@@ -93,8 +93,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
              wgpu::CommandBuffer batch_commands = ctx->active_command_encoder.Finish();
  #ifdef GGML_WEBGPU_BATCH_PARAM_UPLOADS
              ctx->param_arena.flush(ctx->global_ctx->queue);
-@@ -7976,7 +7987,7 @@
-     ggml_backend_webgpu_collect_profile_results(ctx, profile_pipeline_names, num_inflight_batches);
+@@ -7977,6 +7988,6 @@
  #endif
  
 -    if (contains_set_rows && !selection) {

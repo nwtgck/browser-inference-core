@@ -183,6 +183,32 @@ test('Wasm32 WebGPU prepares the sampling provider and embeds its canonical and 
   assert.deepEqual(receipt.shaders['ggml-webgpu-f32-matvec-epilogue-shaders.hpp']?.[accumulator], receipt.inputs[accumulatorPath]);
 });
 
+test('GPU-profile Wasm64 prepares the production window and its profile-only encoder', { timeout: 120000 }, async () => {
+  await using directory = {
+    path: await mkdtemp(join(tmpdir(), 'llama-production-profile-source-test-')),
+    async [Symbol.asyncDispose]() {
+      await rm(this.path, { recursive: true, force: true });
+    },
+  };
+  const { receipt } = await prepareSources({
+    inputs: { compileRoot: sourceRoot, upstreamRoots: { llama: join(sourceRoot, upstreamPath) } },
+    output: join(directory.path, 'prepared'),
+    options: { target: 'wasm', webgpu: true, gpuProfile: true, fileRows: true, qsa: true, mtmdMode: 'webgpu' },
+    python: 'python3',
+  });
+  const names = receipt.patches.map(patch => patch.file);
+  const window = names.indexOf('ggml-webgpu-qwen4-window-provider.patch');
+  const production = names.indexOf('ggml-webgpu-production-profile.patch');
+  assert.ok(window >= 0 && production > window);
+  const shared = names.indexOf('ggml-webgpu-profile-shared-graph.patch');
+  const attribution = names.indexOf('ggml-webgpu-prefill-attribution-profile.patch');
+  assert.ok(shared > window && attribution > shared && production > attribution);
+  for (const name of ['llama-webgpu-window-profile-host.patch', 'ggml-webgpu-q8-diagnostic.patch']) {
+    assert.ok(names.includes(name));
+  }
+  assert.ok(receipt.outputs['ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-registry.inc']);
+});
+
 test('coherent source preparation preserves previous output and unchanged mtimes', { timeout: 120000 }, async () => {
   await using directory = {
     path: await mkdtemp(join(tmpdir(), 'llama-source-test-')),

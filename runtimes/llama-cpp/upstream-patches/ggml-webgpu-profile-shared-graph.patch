@@ -1,0 +1,46 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7668,4 +7668,13 @@
+ }
+ 
++struct webgpu_profile_operation_guard {
++    bool & busy;
++    bool acquired;
++    explicit webgpu_profile_operation_guard(bool & value) : busy(value), acquired(!value) { if (acquired) { busy = true; } }
++    ~webgpu_profile_operation_guard() { if (acquired) { busy = false; } }
++    webgpu_profile_operation_guard(const webgpu_profile_operation_guard &) = delete;
++    webgpu_profile_operation_guard & operator=(const webgpu_profile_operation_guard &) = delete;
++};
++
+ class webgpu_relative_bias_graph_encoder {
+ public:
+@@ -7672,6 +7672,15 @@
+     explicit webgpu_relative_bias_graph_encoder(const ggml_cgraph & graph) : views(graph) {}
+ 
+     std::optional<webgpu_encoded_op> operator()(webgpu_context ctx, ggml_cgraph * graph, int index, int & count) {
++        if (ctx->q8_diagnostic.graph == graph) {
++            auto * dst = graph->nodes[index];
++            count = 1;
++            auto encoded = ggml_webgpu_mul_mat_impl<true>(ctx, dst->src[0], dst->src[1], dst,
++                                                         ctx->q8_diagnostic.pipeline);
++            *ctx->q8_diagnostic.dispatches += encoded.num_kernels;
++            return encoded;
++        }
++
+         if (index == 0 && ctx->recheck_conv_reader_counts) {
+             views.preserve_uncounted_conv_readers();
+         }
+@@ -7781,4 +7799,12 @@
+     WEBGPU_LOG_DEBUG("ggml_backend_webgpu_graph_compute(" << cgraph->n_nodes << " nodes)");
+ 
+     ggml_backend_webgpu_context * backend_ctx = (ggml_backend_webgpu_context *) backend->context;
++    const auto & profile_context = backend_ctx->webgpu_ctx;
++    webgpu_profile_operation_guard operation(profile_context->operation_in_progress);
++    // The Q8 call already owns this context and can enter only with the exact
++    // stack graph it registered. Other requests retain the single-owner check.
++    if (!operation.acquired && profile_context->q8_diagnostic.graph != cgraph) {
++        return GGML_STATUS_FAILED;
++    }
++
+     webgpu_context                ctx         = backend_ctx->webgpu_ctx;

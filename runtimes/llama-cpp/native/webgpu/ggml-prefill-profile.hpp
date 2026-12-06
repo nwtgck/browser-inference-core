@@ -10,6 +10,10 @@
 #include <iterator>
 #include <string_view>
 
+#ifdef LCB_WEBGPU_PRODUCTION_PROFILE
+extern "C" int lcb_webgpu_profile_production_mode();
+#endif
+
 namespace ggml_prefill_profile {
 
 // These values are the versioned native/Naidan wire, independent of pipeline IDs.
@@ -39,6 +43,9 @@ struct call {
     call * previous = active_call;
     uint32_t serial = 0, ubatches = 0;
     explicit call(bool enabled) {
+#ifdef LCB_WEBGPU_PRODUCTION_PROFILE
+        enabled = enabled && lcb_webgpu_profile_production_mode() == 0;
+#endif
         active_call = enabled ? this : nullptr;
         if (enabled) {
             if (++last_call_serial == 0) {
