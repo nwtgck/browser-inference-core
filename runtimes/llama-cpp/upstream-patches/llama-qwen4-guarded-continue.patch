@@ -1,15 +1,6 @@
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -184,6 +184,8 @@
-     uint64_t selector_generation = 0;
-     uint64_t device_epoch = 0;
-     llama_qwen4_device_t1_receipt receipt;
-+    const ggml_cgraph * terminal_graph = nullptr;
-+    uint64_t terminal_graph_generation = 0;
-     const llama_sampler * guarded_sampler = nullptr;
-     llama_token sampled = LLAMA_TOKEN_NULL;
-     uint8_t sample_count = 0;
 @@ -1067,10 +1069,19 @@
          if (backend.get() != exact_output.backend && !ggml_backend_is_cpu(backend.get())) return false;
      }

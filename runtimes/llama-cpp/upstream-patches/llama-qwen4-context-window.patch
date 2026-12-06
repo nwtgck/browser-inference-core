@@ -1,24 +1,6 @@
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -13,6 +13,9 @@
- #include "llama-mmap.h"
- #include "llama-model.h"
- #include "llama-qwen4-device-t1.h"
-+#if defined(LCB_QWEN4_WINDOW_REGISTRY)
-+#include "llama-qwen4-window-webgpu.h"
-+#endif
- #include "llama-qwen4-t1-transaction.h"
- #include "llama-moe-cache.h"
- #include "llama-ext.h"
-@@ -181,6 +184,7 @@
-     uint64_t ticket = 0;
-     bool executing = false;
-     std::unique_ptr<llama_qwen4_device_t1> device;
-+    std::unique_ptr<llama_qwen4_window_pending> window;
-     uint64_t selector_generation = 0;
-     uint64_t device_epoch = 0;
-     llama_qwen4_device_t1_receipt receipt;
 @@ -683,7 +687,7 @@
  }
  
@@ -105,15 +87,10 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
          return false;
      }
      const bool interrupted = accept && abort_callback && abort_callback(abort_callback_data);
-@@ -2628,8 +2647,13 @@
+@@ -2628,8 +2647,8 @@
      }
  }
  
-+#include "llama-qwen4-window.inc"
-+#if defined(LCB_QWEN4_WINDOW_REGISTRY)
-+#include "llama-qwen4-window-webgpu.inc"
-+#endif
-+
  int llama_context::encode(const llama_batch_ext & batch_inp) {
 -    if (qwen4_device_blocked || (qwen4_pending && !discard_qwen4_t1())) {
 +    if (qwen4_device_blocked || has_qwen4_window() || (qwen4_pending && !discard_qwen4_t1())) {

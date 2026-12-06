@@ -3201,15 +3201,16 @@ export const qwen4PairSources = [
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-provider.hpp',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-registry.inc',
   'ggml/src/ggml-webgpu/guarded-plan.hpp',
+  'src/llama-qwen4-context-internal.hpp',
   'src/llama-qwen4-device-t1.h',
   'src/llama-qwen4-gpu-append.cpp',
   'src/llama-qwen4-input-plan.h',
   'src/llama-qwen4-t1-transaction.h',
-  'src/llama-qwen4-window-sealed.inc',
+  'src/llama-qwen4-window-sealed.cpp',
+  'src/llama-qwen4-window-webgpu.cpp',
   'src/llama-qwen4-window-webgpu.h',
-  'src/llama-qwen4-window-webgpu.inc',
+  'src/llama-qwen4-window.cpp',
   'src/llama-qwen4-window.h',
-  'src/llama-qwen4-window.inc',
 ] as const;
 
 export const modelPatches = {
@@ -3480,7 +3481,7 @@ export const modelPatches = {
     file: 'llama-qwen4-sealed-window-context.patch',
     target: 'llama-webgpu',
     reason: 'Seal the reserved Qwen4 contexts and connect them to the window provider.',
-    files: ['src/llama-context.cpp', 'src/llama-context.h'],
+    files: ['src/llama-context.h'],
   },
   qwen4RankedWindowHost: {
     file: 'llama-qwen4-ranked-window-host.patch',

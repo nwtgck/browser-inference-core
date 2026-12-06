@@ -19,16 +19,3 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +    bool qwen4_window_eog_ready = false;
 +#endif
  };
-diff --git a/src/llama-context.cpp b/src/llama-context.cpp
---- a/src/llama-context.cpp
-+++ b/src/llama-context.cpp
-@@ -2650,6 +2650,9 @@
- #include "llama-qwen4-window.inc"
- #if defined(LCB_QWEN4_WINDOW_REGISTRY)
- #include "llama-qwen4-window-webgpu.inc"
-+#if defined(LCB_QWEN4_WINDOW_SEALED_SCHEDULER)
-+#include "llama-qwen4-window-sealed.inc"
-+#endif
- #endif
- 
- int llama_context::encode(const llama_batch_ext & batch_inp) {

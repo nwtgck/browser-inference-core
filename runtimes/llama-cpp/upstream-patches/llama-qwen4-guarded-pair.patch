@@ -1,11 +1,14 @@
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
-@@ -15,6 +15,7 @@
+@@ -15,6 +15,10 @@
      llama-batch.cpp
      llama-chat.cpp
      llama-context.cpp
 +    llama-qwen4-gpu-append.cpp
++    llama-qwen4-window.cpp
++    llama-qwen4-window-webgpu.cpp
++    llama-qwen4-window-sealed.cpp
      llama-cparams.cpp
      llama-grammar.cpp
      llama-graph.cpp
@@ -51,16 +54,17 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
  #include "llama-arch.h"
  #include "llama-graph.h"
  #include "llama-impl.h"
-@@ -11,6 +12,8 @@
+@@ -11,6 +12,9 @@
  #include "llama-memory-hybrid-idx.h"
  #include "llama-mmap.h"
  #include "llama-model.h"
++#include "llama-qwen4-context-internal.hpp"
 +#include "llama-qwen4-device-t1.h"
 +#include "llama-qwen4-t1-transaction.h"
  #include "llama-moe-cache.h"
  #include "llama-ext.h"
  #include "ggml-webgpu-expert-storage.h"
-@@ -19,6 +22,7 @@
+@@ -19,6 +23,7 @@
  #include "ggml-backend-qwen4-t1.h"
  
  #include <algorithm>
@@ -68,33 +72,10 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
  #include <cinttypes>
  #include <cmath>
  #include <cstring>
-@@ -164,10 +168,34 @@
+@@ -164,10 +169,11 @@
      /*.n_tokens_per_seq =*/ 1,
  };
  
-+struct llama_context::qwen4_pending_t1 {
-+    struct saved_attention_row {
-+        ggml_tensor * tensor;
-+        size_t offset;
-+        std::vector<uint8_t> data;
-+    };
-+
-+    std::unique_ptr<llama_memory_hybrid_idx_context> owner;
-+    std::vector<saved_attention_row> attention;
-+    std::vector<float> logits;
-+    uint64_t ticket = 0;
-+    bool executing = false;
-+    std::unique_ptr<llama_qwen4_device_t1> device;
-+    uint64_t selector_generation = 0;
-+    uint64_t device_epoch = 0;
-+    llama_qwen4_device_t1_receipt receipt;
-+    const llama_sampler * guarded_sampler = nullptr;
-+    llama_token sampled = LLAMA_TOKEN_NULL;
-+    uint8_t sample_count = 0;
-+    int64_t begin_us = 0;
-+    int64_t independent_eval_us = 0;
-+};
-+
  llama_context::llama_context(
          const llama_model & model,
                llama_context_params params,
@@ -1988,7 +1969,7 @@ diff --git a/src/llama-memory-hybrid-idx.h b/src/llama-memory-hybrid-idx.h
                           const llama_ubatch * ubatch, ggml_tensor * new_pool_pos = nullptr) const;
  
  private:
-+    friend class llama_context;
++    friend struct llama_context;
 +    friend class llama_memory_hybrid_idx;
 +
 +    bool stage_qwen4_kv_append();

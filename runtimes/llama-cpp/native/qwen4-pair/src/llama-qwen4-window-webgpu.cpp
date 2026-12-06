@@ -1,4 +1,13 @@
+#if defined(LCB_QWEN4_WINDOW_REGISTRY)
+
 #include "llama-qwen4-window-webgpu.h"
+
+#include "llama-context.h"
+#include "llama-memory-hybrid-idx.h"
+
+#include <algorithm>
+#include <memory>
+#include <utility>
 
 namespace {
 
@@ -209,3 +218,5 @@ std::unique_ptr<llama_qwen4_window_device> llama_context::make_qwen4_registry_wi
     return std::make_unique<qwen4_registry_device>(*this, exact_output.backend, exact_output.state, *api,
                                                    *exact_output.append_api, exact_output.append_storage, seal);
 }
+
+#endif

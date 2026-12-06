@@ -1,3 +1,21 @@
+#include "llama-qwen4-context-internal.hpp"
+
+#include "llama-batch.h"
+#include "llama-model.h"
+#include "llama-qwen4-t1-transaction.h"
+#include "llama-sampler.h"
+
+#if defined(LCB_QWEN4_WINDOW_REGISTRY)
+#include "llama-qwen4-window-webgpu.h"
+#endif
+
+#include <algorithm>
+#include <exception>
+#include <limits>
+#include <memory>
+#include <utility>
+#include <vector>
+
 #if !defined(LCB_QWEN4_WINDOW_PROVIDER)
 std::unique_ptr<llama_qwen4_window_device> llama_make_qwen4_window_device(
         llama_context &, ggml_backend_t, ggml_webgpu_qwen4_exact_result *) {

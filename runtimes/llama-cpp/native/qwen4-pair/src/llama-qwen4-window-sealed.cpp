@@ -1,4 +1,14 @@
+#if defined(LCB_QWEN4_WINDOW_REGISTRY) && defined(LCB_QWEN4_WINDOW_SEALED_SCHEDULER)
+
+#include "llama-qwen4-context-internal.hpp"
+
 #include "ggml-backend-qwen4-t1.h"
+#include "llama-model.h"
+#include "llama-qwen4-window-webgpu.h"
+
+#include <algorithm>
+#include <array>
+#include <memory>
 
 namespace {
 
@@ -162,3 +172,5 @@ std::unique_ptr<llama_qwen4_window_device> llama_make_qwen4_window_device(
         return ctx.seal_qwen4_window_graphs(backend, request);
     });
 }
+
+#endif
