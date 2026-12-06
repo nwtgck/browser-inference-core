@@ -918,7 +918,6 @@ interface WasmModule {
   _ggml_backend_event_new(_0: bigint): Promise<bigint>;
   _ggml_backend_event_synchronize(_0: bigint): Promise<void>;
   _ggml_backend_sched_graph_compute_async(_0: bigint, _1: bigint): Promise<number>;
-  _llama_decode_bicore_with_sampler(_0: bigint, _1: bigint, _2: bigint): Promise<number>;
   _ggml_backend_event_wait(_0: bigint, _1: bigint): Promise<void>;
   _ggml_backend_event_record(_0: bigint, _1: bigint): Promise<void>;
   _ggml_backend_tensor_set_n(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint): Promise<void>;
@@ -949,6 +948,7 @@ interface WasmModule {
   _llama_state_load_file(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<number>;
   _llama_state_seq_save_file(_0: bigint, _1: bigint, _2: number, _3: bigint, _4: bigint): Promise<bigint>;
   _llama_state_seq_load_file(_0: bigint, _1: bigint, _2: number, _3: bigint, _4: bigint, _5: bigint): Promise<bigint>;
+  _llama_decode_bicore_with_sampler(_0: bigint, _1: bigint, _2: bigint): Promise<number>;
   _llama_decode_bicore_qwen4_pair(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<number>;
   _llama_finish_bicore_qwen4_pair(_0: bigint, _1: bigint, _2: number, _3: number): Promise<number>;
   _llama_finish_bicore_qwen4_pair_and_continue(_0: bigint, _1: bigint, _2: number, _3: bigint, _4: bigint): Promise<number>;
@@ -1136,10 +1136,10 @@ interface WasmModule {
   _ggml_prec_get_acc(_0: bigint): Promise<number>;
   _ggml_get_data_f32(_0: bigint): Promise<bigint>;
   _ggml_prec_get_src(_0: bigint, _1: number): Promise<number>;
-  _ggml_are_same_stride(_0: bigint, _1: bigint): Promise<number>;
-  _ggml_is_contiguously_allocated(_0: bigint): Promise<number>;
   _ggml_backend_buffer_get_alloc_size(_0: bigint, _1: bigint): Promise<bigint>;
+  _ggml_are_same_stride(_0: bigint, _1: bigint): Promise<number>;
   _ggml_unary_op_name(_0: number): Promise<bigint>;
+  _ggml_is_contiguously_allocated(_0: bigint): Promise<number>;
   _ggml_set_abort_callback(_0: bigint): Promise<bigint>;
   _ggml_status_to_string(_0: number): Promise<bigint>;
   _ggml_fp32_to_bf16_row_ref(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
