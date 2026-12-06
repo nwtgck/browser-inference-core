@@ -3236,6 +3236,12 @@ export const qwen4PairSources = [
 ] as const;
 
 export const modelPatches = {
+  webgpuIndexedQ4PrefillSwiglu: {
+    file: 'ggml-webgpu-indexed-q4-prefill-swiglu.patch',
+    target: 'llama-webgpu',
+    reason: 'Share indexed route gathering and exact F16 gate/up panels for the measured 32-token SwiGLU shape.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+  },
   webgpuQwen4TranslationUnit: {
     file: 'ggml-webgpu-qwen4-translation-unit.patch',
     target: 'llama-webgpu',

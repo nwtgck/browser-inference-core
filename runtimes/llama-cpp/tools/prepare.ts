@@ -148,6 +148,9 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
     'ggml-webgpu-situ-shaders.hpp': edited({ names: ['situ_packed.wgsl'] }),
     'ggml-webgpu-loop-controller-shaders.hpp': edited({ names: ['loop_controller.wgsl'] }),
     'ggml-webgpu-dense-q4-swiglu-shaders.hpp': edited({ names: ['dense_q4_swiglu.wgsl'] }),
+    'ggml-webgpu-indexed-q4-prefill-swiglu-shaders.hpp': edited({
+      names: ['indexed_q4_prefill_gather.wgsl', 'indexed_q4_prefill_swiglu.wgsl'],
+    }),
     'ggml-webgpu-q4-geglu-shaders.hpp': edited({ names: ['q4_geglu.wgsl'] }),
     'ggml-webgpu-q4-prefill-geglu-shaders.hpp': edited({ names: ['q4_prefill_geglu.wgsl'] }),
     'ggml-webgpu-mul-mat-id-gather-logical32-shaders.hpp': edited({ names: ['mul_mat_id_gather_logical32.wgsl'] }),
@@ -198,6 +201,7 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
     destination: join(source, webgpuBase, 'ggml-webgpu-qwen4-attention-gate.hpp'),
   });
   for (const name of [
+    'indexed_q4_prefill_gather.wgsl', 'indexed_q4_prefill_swiglu.wgsl',
     'qwen4_attention_gate.wgsl', 'qwen4_shared_expert_hc.wgsl',
     'flash_attn_finite_kv_select.wgsl',
     'flash_attn_ranked_tile_index.wgsl', 'flash_attn_ranked_tile_select.wgsl',
@@ -598,6 +602,9 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       }
       if (guardedQwen4) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4TranslationUnit }));
+      }
+      if (webgpu) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuIndexedQ4PrefillSwiglu }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));

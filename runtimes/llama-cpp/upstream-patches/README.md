@@ -4322,6 +4322,38 @@ transpose with equivalent precision and dispatch behavior.
 - **Removal:** use the separate indexed matrix operations and SwiGLU for short
   batches when equivalent upstream fusion is available.
 
+### Indexed Q4_K SwiGLU for 32-token prefill
+
+- **Patch:** `ggml-webgpu-indexed-q4-prefill-swiglu.patch` against llama.cpp
+  `78ab1ed`, after the existing indexed projection and fusion overlays.
+- **Scope:** fixed-SG32 Apple devices without subgroup matrices, K2048/M512,
+  256 experts, eight routes and exactly 32 tokens. Both Q4_K banks must each
+  fit one binding; the F32 activation must support aligned vec4 loads. Require
+  256-invocation workgroups and 20,752 bytes of workgroup storage. Other token
+  counts, split banks, precision requests, external readers and overlapping
+  live bindings retain their existing projection and SwiGLU implementations.
+- **Contract:** use the ordinary indexed matrix path's ascending-K F16
+  accumulation and split SwiGLU expression. Gather routes once and share the
+  two decoded weight panels and activation staging in a second dispatch. Tiles
+  with one to four columns use the same scalar K order with one row per lane.
+  Keep the original weight bytes and graph allocator's intermediate storage.
+- **Resources:** the two pipelines and one bounded route-scratch buffer form
+  one optional, device-generation cache entry. With 256-byte alignment the
+  buffer is 4,100 bytes. Recheck live graph, readers, placement and capabilities
+  after cold validation. Validation or allocation rejection is memoized and
+  selects the original path. Consecutive gather/consumer pairs reuse scratch
+  on the same ordered queue; ordinary warm execution adds no readback or wait.
+- **Validation:** native transfer checks both projection orders, exact binding
+  and parameter ranges, warm resource reuse, 2D grids, cold mutations and
+  rejection. Normal and diagnostic providers must emit the same measured
+  shaders. Physical Apple comparisons include gathering and SwiGLU on real
+  Q4_K weights with synthetic activations/routes; model prefill and time to
+  first token are separate, unmeasured contracts.
+- **Alternative and removal:** the upstream path already handles this graph
+  with two gathers, two projections and split SwiGLU. Use it unchanged when
+  the shape or device does not qualify, or remove the overlay when upstream
+  supplies equivalent exact fusion. No input rebatching is introduced.
+
 ### Packed single-token indexed Q4_K SwiGLU
 
 - **Patch:** `ggml-webgpu-indexed-q4-swiglu-packed-r8.patch` against llama.cpp

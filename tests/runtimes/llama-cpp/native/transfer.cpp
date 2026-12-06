@@ -13,6 +13,7 @@
 #include "cases/indexed-decode.hpp"
 #include "cases/indexed-iq3s-coacc.hpp"
 #include "cases/indexed-q4-swiglu.hpp"
+#include "cases/indexed-q4-prefill-swiglu.hpp"
 #include "cases/indexed-iq3s-hybrid.hpp"
 #include "cases/indexed-iq3s-hybrid-topology.hpp"
 #include "cases/indexed-live-grid.hpp"
@@ -57,6 +58,7 @@ int main(int argc, char ** argv) {
     indexed_decode_cases::all();
     indexed_iq3s_coacc_cases::all();
     indexed_q4_swiglu_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
+    indexed_q4_prefill_swiglu_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
     indexed_iq3s_hybrid_cases::all();
     indexed_iq3s_hybrid_topology::all();
     indexed_live_grid_cases::all();
