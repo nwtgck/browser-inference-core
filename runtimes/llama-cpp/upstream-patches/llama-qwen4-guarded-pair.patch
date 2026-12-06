@@ -3188,18 +3188,10 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  
  struct ggml_backend_webgpu_event_context {
      webgpu_global_context global_ctx;
-@@ -10360,7 +10426,26 @@
+@@ -10360,7 +10426,18 @@
      return &functions;
  }
  
-+#define GGML_WEBGPU_QWEN4_GUARDED_CALL
-+#include "ggml-webgpu-qwen4-exact.inc"
-+#undef GGML_WEBGPU_QWEN4_GUARDED_CALL
-+#if defined(GGML_WEBGPU_QWEN4_EXACT_GREEDY) && defined(__EMSCRIPTEN__) && defined(__wasm64__) && \
-+    defined(GGML_WEBGPU_QWEN4_T1_PLAN)
-+#include "ggml-webgpu-qwen4-device-storage.inc"
-+#endif
-+
  static void * ggml_backend_webgpu_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
 +#if defined(GGML_WEBGPU_QWEN4_EXACT_GREEDY) && defined(__EMSCRIPTEN__) && defined(__wasm64__) && \
 +    defined(GGML_WEBGPU_QWEN4_T1_PLAN)

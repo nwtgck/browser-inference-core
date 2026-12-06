@@ -3189,17 +3189,14 @@ export const qwen4PairSources = [
   'ggml/include/ggml-webgpu-qwen4-exact.h',
   'ggml/src/ggml-webgpu-qwen4-device-storage.h',
   'ggml/src/ggml-webgpu-qwen4-window.h',
+  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-backend.hpp',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-compact.hpp',
-  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-device-storage.inc',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-exact-output.hpp',
-  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-exact.inc',
-  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-row-directory.inc',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-shaders.cpp',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-shaders.h',
-  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-adapter.inc',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-contract.hpp',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-provider.hpp',
-  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-registry.inc',
+  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4.cpp',
   'ggml/src/ggml-webgpu/guarded-plan.hpp',
   'src/llama-qwen4-context-internal.hpp',
   'src/llama-qwen4-device-t1.h',
@@ -3214,6 +3211,13 @@ export const qwen4PairSources = [
 ] as const;
 
 export const modelPatches = {
+  webgpuQwen4TranslationUnit: {
+    file: 'ggml-webgpu-qwen4-translation-unit.patch',
+    target: 'llama-webgpu',
+    reason: 'Compile the Qwen4 provider independently using the existing WebGPU context and resource checks.',
+    files: ['ggml/src/ggml-webgpu/CMakeLists.txt', 'ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
   webgpuQwen4EmbeddedShaders: {
     file: 'ggml-webgpu-qwen4-embedded-shaders.patch',
     target: 'llama-webgpu',

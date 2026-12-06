@@ -1,0 +1,303 @@
+diff --git a/ggml/src/ggml-webgpu/CMakeLists.txt b/ggml/src/ggml-webgpu/CMakeLists.txt
+--- a/ggml/src/ggml-webgpu/CMakeLists.txt
++++ b/ggml/src/ggml-webgpu/CMakeLists.txt
+@@ -35,4 +35,5 @@
+     ggml-webgpu.cpp
+     ggml-webgpu-qwen4-shaders.cpp
++    ggml-webgpu-qwen4.cpp
+     ${SHADER_HEADER}
+     ../../include/ggml-webgpu.h
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp
+@@ -5,44 +5,7 @@
+ namespace webgpu_checked_tensor_binding {
+ 
+-static bool packed_bytes(const ggml_tensor * tensor, uint64_t & bytes) {
+-    const uint64_t block = ggml_blck_size(tensor->type);
+-    const uint64_t unit = ggml_type_size(tensor->type);
+-    if (tensor->ne[0] <= 0 || uint64_t(tensor->ne[0]) % block != 0 ||
+-        uint64_t(tensor->ne[0]) / block > UINT32_MAX / unit || tensor->nb[0] != unit) {
+-        return false;
+-    }
+-    bytes = uint64_t(tensor->ne[0]) / block * unit;
+-    for (int axis = 1; axis < GGML_MAX_DIMS; ++axis) {
+-        if (tensor->ne[axis] <= 0 || uint64_t(tensor->ne[axis]) > UINT32_MAX / bytes ||
+-            tensor->nb[axis] != bytes) {
+-            return false;
+-        }
+-        bytes *= uint64_t(tensor->ne[axis]);
+-    }
+-    return true;
+-}
+-
+-static bool shape(const ggml_tensor * tensor, ggml_type type, int64_t width, int64_t rows, int64_t planes = 1) {
+-    uint64_t bytes;
+-    return tensor && tensor->type == type && tensor->ne[0] == width && tensor->ne[1] == rows &&
+-        tensor->ne[2] == planes && tensor->ne[3] == 1 && packed_bytes(tensor, bytes);
+-}
+-
+-struct binding {
+-    wgpu::Buffer buffer;
+-    uint64_t offset = 0;
+-    uint64_t size = 0;
+-    uint32_t element_offset = 0;
+-};
+-
+-struct buffer_facts {
+-    WGPUBuffer handle = nullptr;
+-    uint64_t size = 0;
+-    bool storage = false;
+-};
+-
+-template<size_t N>
+-static bool get_backing_range(webgpu_context & ctx, const ggml_tensor * tensor, uint64_t bytes, uint64_t range_limit,
+-                              std::array<buffer_facts, N> & facts, binding & result) {
++template<class Facts>
++static bool get_backing_range(const webgpu_context & ctx, const ggml_tensor * tensor, uint64_t bytes, uint64_t range_limit,
++                              Facts & facts, binding & result) {
+     if (!bytes || bytes > UINT32_MAX) {
+         return false;
+@@ -129,10 +92,3 @@
+ }
+ 
+-static bool bindings_overlap(const binding & first, const binding & second) {
+-    // The binding ranges include the payload. Reject overlap by physical
+-    // handle even when the ggml buffer wrappers are distinct.
+-    return first.buffer.Get() == second.buffer.Get() &&
+-        first.offset < second.offset + second.size && second.offset < first.offset + first.size;
+-}
+-
+ }  // namespace webgpu_checked_tensor_binding
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -33,4 +33,5 @@
+ #include "ggml-webgpu-qwen4-hc-buft.h"
+ #include "ggml-webgpu-shader-lib.hpp"
++#include "ggml-webgpu-qwen4-backend.hpp"
+ #include "ggml-webgpu-dense-q2-row-windows.hpp"
+ #include "ggml-webgpu-indexed-vec-mask-shaders.hpp"
+@@ -120,6 +121,6 @@
+ #define WEBGPU_DEFAULT_COMMAND_SUBMIT_BATCH_SIZE 64u
+ #define WEBGPU_NUM_PARAM_SLOT_SAFETY_MARGIN      10u
+-#define WEBGPU_RUNTIME_WAIT_TIMEOUT_MS           30000u
+-#define WEBGPU_RUNTIME_WAIT_TIMEOUT_NS           (WEBGPU_RUNTIME_WAIT_TIMEOUT_MS * 1e6)
++#define WEBGPU_RUNTIME_WAIT_TIMEOUT_MS           ggml_webgpu_runtime_wait_timeout_ms
++#define WEBGPU_RUNTIME_WAIT_TIMEOUT_NS           ggml_webgpu_runtime_wait_timeout_ns
+ #define WEBGPU_PARAMS_BUF_SIZE_BYTES             256  // enough for 64 parameters
+ #define WEBGPU_SET_ROWS_ERROR_BUF_SIZE_BYTES     4
+@@ -909,16 +910,4 @@
+                                                          const ggml_webgpu_merged_binding_range & merged_range) {
+     return (uint32_t) ((ggml_webgpu_tensor_offset(tensor) - merged_range.offset) / ggml_type_size(tensor->type));
+-}
+-
+-static wgpu::BindGroupEntry ggml_webgpu_make_bind_group_entry(uint32_t     binding,
+-                                                              wgpu::Buffer buffer,
+-                                                              uint64_t     offset,
+-                                                              uint64_t     size) {
+-    wgpu::BindGroupEntry entry = {};
+-    entry.binding              = binding;
+-    entry.buffer               = std::move(buffer);
+-    entry.offset               = offset;
+-    entry.size                 = size;
+-    return entry;
+ }
+ 
+@@ -9568,41 +9557,5 @@
+ template<class Allocate>
+ static auto ggml_webgpu_checked_create(webgpu_global_context_struct & global, Allocate allocate, bool defer = false) {
+-    using resource_type = decltype(allocate());
+-    struct ops {
+-        using Pipeline = resource_type;
+-        webgpu_global_context_struct & global;
+-        Allocate & run;
+-        std::exception_ptr exception;
+-
+-        uint64_t now_ns() const noexcept {
+-            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+-                std::chrono::steady_clock::now().time_since_epoch()).count());
+-        }
+-        void push(wgpu::ErrorFilter filter) { global.device.PushErrorScope(filter); }
+-        Pipeline create() {
+-            try {
+-                return run();
+-            } catch (...) {
+-                exception = std::current_exception();
+-                return {};
+-            }
+-        }
+-        wgpu::Future pop(wgpu::CallbackMode mode,
+-                        void (*callback)(wgpu::PopErrorScopeStatus, wgpu::ErrorType, wgpu::StringView,
+-                                         ggml_webgpu_optional::Ticket *) noexcept,
+-                        ggml_webgpu_optional::Ticket * ticket) {
+-            return global.device.PopErrorScope(mode, callback, ticket);
+-        }
+-        wgpu::WaitStatus wait(wgpu::Future future, uint64_t timeout) { return global.instance.WaitAny(future, timeout); }
+-        bool valid(const Pipeline &) { return true; }
+-    } api{global, allocate, {}};
+-
+-    using namespace ggml_webgpu_optional;
+-    auto result = create_optional(api, global.optional_device->control, WEBGPU_RUNTIME_WAIT_TIMEOUT_NS,
+-                                  defer, WaitBudget::after_issue);
+-    if (api.exception) {
+-        result.host_exception = api.exception;
+-    }
+-    return result;
++    return ggml_webgpu_checked_create(global.device, global.instance, global.optional_device->control, allocate, defer);
+ }
+ 
+@@ -11322,4 +11275,153 @@
+ }
+ 
++
++#if defined(GGML_WEBGPU_QWEN4_EXACT_GREEDY) && defined(__EMSCRIPTEN__) && defined(__wasm64__)
++#if defined(GGML_WEBGPU_QWEN4_T1_PLAN) != defined(GGML_WEBGPU_QWEN4_ROUTE)
++#error "WebGPU guarded batch plan and Qwen4 route configuration disagree"
++#endif
++#endif
++
++#ifdef GGML_WEBGPU_QWEN4_ROUTE
++namespace qwen4_webgpu_backend {
++context lookup(ggml_backend_t backend) {
++    if (!backend || backend->iface.get_name != ggml_backend_webgpu_name || !backend->context) return {};
++    const auto & ctx = static_cast<ggml_backend_webgpu_context *>(backend->context)->webgpu_ctx;
++    return ctx && ctx->global_ctx ? ctx : context{};
++}
++
++context_view view(const context & owner) {
++    auto & global = *owner->global_ctx;
++    return {&global, global.device, global.instance, global.queue, global.capabilities.limits, global.mutex,
++            global.optional_device, global.get_tensor_staging_buf, global.finite_kv,
++            owner->active_command_encoder, owner->active_compute_pass};
++}
++
++std::optional<buffer_range> exact_logits_range(const context & owner, const ggml_tensor * logits) {
++    const auto buffer = logits->view_src ? logits->view_src->buffer : logits->buffer;
++    if (!buffer || !buffer->context || buffer->iface.get_tensor != ggml_backend_webgpu_buffer_get_tensor) return std::nullopt;
++    const auto * allocation = static_cast<const ggml_backend_webgpu_buffer_context *>(buffer->context);
++    if (allocation->global_ctx != owner->global_ctx) return std::nullopt;
++
++    const size_t offset = ggml_webgpu_tensor_offset(logits);
++    const size_t bytes = ggml_nbytes(logits);
++    if (offset < logits->view_offs || offset > buffer->size || bytes > buffer->size - offset) return std::nullopt;
++    return buffer_range{allocation->buffer, offset};
++}
++
++bool copy_range(const context & owner, const ggml_tensor * tensor, size_t offset, size_t bytes,
++                wgpu::BufferUsage usage, buffer_range & range) {
++    if (!tensor || !tensor->buffer || !tensor->buffer->context ||
++        tensor->buffer->iface.get_base != ggml_backend_webgpu_buffer_get_base || !bytes || bytes % 4 != 0) {
++        return false;
++    }
++    uint64_t logical_bytes;
++    using webgpu_checked_tensor_binding::packed_bytes;
++    if (!packed_bytes(tensor, logical_bytes) || offset > logical_bytes || bytes > logical_bytes - offset) {
++        return false;
++    }
++    const auto * root = tensor->view_src ? tensor->view_src : tensor;
++    const auto fake_base = reinterpret_cast<uintptr_t>(webgpu_ptr_base);
++    const auto root_data = reinterpret_cast<uintptr_t>(root->data);
++    if (root->buffer != tensor->buffer || root->view_src || root->view_offs || root_data < fake_base ||
++        root->type != tensor->type || tensor->view_offs > UINTPTR_MAX - root_data ||
++        reinterpret_cast<uintptr_t>(tensor->data) != root_data + tensor->view_offs) {
++        return false;
++    }
++    uint64_t root_bytes;
++    if (root != tensor && (!packed_bytes(root, root_bytes) || tensor->view_offs > root_bytes ||
++                           logical_bytes > root_bytes - tensor->view_offs)) {
++        return false;
++    }
++    const auto start = root_data + tensor->view_offs - fake_base;
++    const auto * allocation = static_cast<const ggml_backend_webgpu_buffer_context *>(tensor->buffer->context);
++    const auto & buffer = allocation->buffer;
++    if (allocation->global_ctx != owner->global_ctx || !buffer || (buffer.GetUsage() & usage) != usage ||
++        start > tensor->buffer->size || offset > tensor->buffer->size - start) {
++        return false;
++    }
++    const size_t physical = start + offset;
++    if (physical % 4 != 0 || bytes > tensor->buffer->size - physical ||
++        physical > buffer.GetSize() || bytes > buffer.GetSize() - physical) {
++        return false;
++    }
++    range = {buffer, physical};
++    return true;
++}
++
++bool get_binding_for_span(const context & ctx, const ggml_tensor * tensor, uint64_t bytes,
++                          std::span<webgpu_checked_tensor_binding::buffer_facts> facts,
++                          webgpu_checked_tensor_binding::binding & result) {
++    // The checked binder borrows the owner and mutates only the binding facts.
++    return webgpu_checked_tensor_binding::get_backing_range(
++        ctx, tensor, bytes, ctx->global_ctx->capabilities.limits.maxStorageBufferBindingSize, facts, result);
++}
++
++void create_buffer(wgpu::Device & device, wgpu::Buffer & buffer, size_t size, wgpu::BufferUsage usage,
++                   const char * label) {
++    ggml_webgpu_create_buffer(device, buffer, size, usage, label);
++}
++
++wgpu::ComputePipeline create_pipeline(wgpu::Device & device, const char * code, const char * label,
++                                      const std::vector<wgpu::ConstantEntry> & constants) {
++    return ggml_webgpu_create_pipeline(device, code, label, constants).pipeline;
++}
++
++bool drain_context_storage(ggml_backend_dev_t device) {
++    return ggml_webgpu_drain_context_storage(device);
++}
++
++ggml_status compute_guarded(ggml_backend_t backend, ggml_cgraph * graph,
++                            const qwen4_gpu_admission::selection_range & selection, uint32_t * batch_count) {
++    return ggml_backend_webgpu_graph_compute_guarded(backend, graph, selection,
++                                                    graph->bicore_qwen4_t1_generation, batch_count);
++}
++
++uint32_t stage_batches(const ggml_webgpu_qwen4_recorded_stage & stage) {
++    return stage.batches;
++}
++
++bool stage_current(context & ctx, const ggml_webgpu_qwen4_recorded_stage & stage,
++                   ggml_backend_t backend, const ggml_cgraph * graph, uint64_t generation) {
++    return ggml_backend_webgpu_qwen4_stage_current(ctx, stage, backend, graph, generation);
++}
++
++bool prepare_stage(ggml_backend_t backend, ggml_webgpu_qwen4_recorded_stage & stage, ggml_cgraph * graph,
++                   uint64_t generation, const qwen4_gpu_admission::selection_range & gate) {
++    return ggml_backend_webgpu_qwen4_prepare_stage(backend, stage, graph, generation, gate);
++}
++
++uint32_t execute_stage(ggml_backend_t backend, ggml_webgpu_qwen4_recorded_stage & stage, ggml_cgraph * graph,
++                       uint64_t generation, const qwen4_gpu_admission::selection_range & gate) {
++    return ggml_backend_webgpu_qwen4_execute_stage(backend, stage, graph, generation, gate);
++}
++
++uint32_t record_stage(ggml_backend_t producer, ggml_cgraph * graph, uint64_t generation,
++                              ggml_webgpu_qwen4_recorded_stage ** result) {
++    if (!result) return 0;
++    *result = nullptr;
++    try {
++        auto stage = ggml_backend_webgpu_qwen4_capture_stage(producer, graph, generation);
++        if (!stage) return 0;
++        const auto batches = stage->batches;
++        *result = stage.release();
++        return batches;
++    } catch (const std::exception &) {
++        return 0;
++    }
++}
++
++bool recorded_current(ggml_backend_t producer, const ggml_cgraph * graph, uint64_t generation,
++                             const ggml_webgpu_qwen4_recorded_stage * stage) {
++    if (!producer || !stage || producer != stage->producer) return false;
++    auto & ctx = static_cast<ggml_backend_webgpu_context *>(producer->context)->webgpu_ctx;
++    std::lock_guard<std::recursive_mutex> lock(ctx->global_ctx->mutex);
++    return ggml_backend_webgpu_qwen4_stage_current(ctx, *stage, producer, graph, generation);
++}
++
++void release_stage(ggml_webgpu_qwen4_recorded_stage * stage) { delete stage; }
++
++} // namespace qwen4_webgpu_backend
++#endif
++
+ static void * ggml_backend_webgpu_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
+ #if defined(GGML_WEBGPU_QWEN4_EXACT_GREEDY) && defined(__EMSCRIPTEN__) && defined(__wasm64__) && \

@@ -114,7 +114,7 @@ file(GLOB_RECURSE LCB_PREPARATION_DEPENDENCIES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/native/*.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/qwen4-pair/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/qwen4-pair/*.hpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/native/qwen4-pair/*.inc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/*.[iI][nN][cC]"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/qwen4-pair/wgsl/*.wgsl"
     "${CMAKE_CURRENT_SOURCE_DIR}/upstream-patches/*.patch"
     "${LCB_COMPILE_ROOT}/tools/abi/*.cmake"

@@ -1,4 +1,4 @@
-import { cp, copyFile, lstat, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { cp, copyFile, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { PreparationOptions, PreparationReceipt } from '#dto/llama-cpp';
 import type { FileIdentity } from '#dto/shared';
@@ -59,6 +59,46 @@ async function copySourceTree({ source, destination }: { source: string; destina
 function requireSeparate({ source, output }: { source: string; output: string }): void {
   if (isContained({ root: source, path: output }) || isContained({ root: output, path: source })) {
     throw new Error(`Preparation output overlaps its inputs: ${output}`);
+  }
+}
+
+async function rejectImplementationFragments({ owned, nativeFiles, patchRoot }: {
+  owned: string; nativeFiles: readonly string[]; patchRoot: string;
+}): Promise<void> {
+  const include = /^[ \t]*#[ \t]*include[ \t]*(?:"[^"\r\n]*\.inc"|<[^>\r\n]*\.inc>)/iu;
+  const addedFragment = /^diff --git [^\r\n]*\.inc"?\r?\nnew file mode /imu;
+  const reject = ({ location }: { location: string }) => {
+    throw new Error(`Implementation fragment (.inc) at ${location}. Use a compiled source file or a self-contained header.`);
+  };
+  for (const path of nativeFiles) {
+    if (/\.inc$/iu.test(path)) {
+      reject({ location: path });
+    }
+    if (!/\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx)$/iu.test(path)) {
+      continue;
+    }
+    const source = await readFile(join(owned, path), 'utf8');
+    const line = source.split(/\r?\n/u).findIndex(text => include.test(text));
+    if (line !== -1) {
+      reject({ location: `${path}:${line + 1}` });
+    }
+  }
+  // Scan authored additions for every profile. A context or removal line can
+  // refer to a fragment owned by the unmodified upstream checkout.
+  for (const name of (await readdir(patchRoot)).sort()) {
+    if (!name.endsWith('.patch')) {
+      continue;
+    }
+    const patch = await readFile(join(patchRoot, name), 'utf8');
+    const path = `${patchDirectory}/${name}`;
+    const addedFile = addedFragment.exec(patch);
+    if (addedFile) {
+      reject({ location: `${path}:${patch.slice(0, addedFile.index).split('\n').length}` });
+    }
+    const line = patch.split(/\r?\n/u).findIndex(text => text.startsWith('+') && include.test(text.slice(1)));
+    if (line !== -1) {
+      reject({ location: `${path}:${line + 1}` });
+    }
   }
 }
 
@@ -335,14 +375,15 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         throw new Error('Missing preparation output');
       }
       await using scratch = await temporaryDirectory({ prefix: join(dirname(prepared), '.llama-source-') });
-      const root = join(prepared, 'llama.cpp');
-      await copySourceTree({ source: original, destination: root });
-      const inputs = await regularFileIdentities({ root });
       const owned = join(scratch.root, 'owned');
       await cp(join(runtime, 'native'), join(owned, 'native'), { recursive: true });
       const runtimeInputs = await regularFileIdentities({ root: owned });
       const patchRoot = join(scratch.root, 'patches');
       await cp(join(runtime, patchDirectory), patchRoot, { recursive: true });
+      await rejectImplementationFragments({ owned, nativeFiles: Object.keys(runtimeInputs), patchRoot });
+      const root = join(prepared, 'llama.cpp');
+      await copySourceTree({ source: original, destination: root });
+      const inputs = await regularFileIdentities({ root });
       const patches: PatchReceipt[] = [];
       const selections: PreparationReceipt['selections'] = [];
       let shaders: Record<string, Record<string, FileIdentity>> = {};
@@ -553,6 +594,9 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
           break;
         case 'wasm': break;
         }
+      }
+      if (guardedQwen4) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4TranslationUnit }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -9,6 +9,53 @@ import { prepareSources, verifyPreparedSources } from '#runtimes/llama-cpp/tools
 import { patchDirectory, webgpuPatches } from '#runtimes/llama-cpp/tools/recipe';
 
 const sourceRoot = process.cwd();
+
+test('source preparation reports owned implementation fragments before applying patches', async () => {
+  await using directory = {
+    path: await mkdtemp(join(tmpdir(), 'llama-fragment-source-test-')),
+    async [Symbol.asyncDispose]() {
+      await rm(this.path, { recursive: true, force: true });
+    },
+  };
+  const runtime = join(directory.path, runtimePath);
+  const native = join(runtime, 'native');
+  const patches = join(runtime, patchDirectory);
+  await mkdir(native, { recursive: true });
+  await mkdir(patches, { recursive: true });
+  const upstream = join(directory.path, 'upstream');
+  await mkdir(upstream);
+  const prepare = () => prepareSources({
+    inputs: { compileRoot: directory.path, upstreamRoots: { llama: upstream } },
+    output: join(directory.path, 'prepared'),
+    options: { target: 'wasm', webgpu: false, gpuProfile: false, fileRows: false, qsa: false, mtmdMode: 'cpu' },
+    python: 'python3',
+  });
+  await writeFile(join(native, 'unreferenced.inc'), '');
+  await assert.rejects(prepare, /Implementation fragment .* at native\/unreferenced\.inc\./u);
+  await rename(join(native, 'unreferenced.inc'), join(native, 'provider.cpp'));
+  await writeFile(join(native, 'provider.cpp'), `\
+// Runtime implementation.
+# include "local/fragment.inc"
+`);
+  await assert.rejects(prepare, /Implementation fragment .* at native\/provider\.cpp:2\./u);
+  await writeFile(join(native, 'provider.cpp'), '');
+  await writeFile(join(patches, 'profile-optional.patch'), `\
+diff --git a/provider.cpp b/provider.cpp
+--- a/provider.cpp
++++ b/provider.cpp
+@@ -1,2 +1,2 @@
+ #include "existing-upstream.inc"
+-#include "removed-upstream.inc"
++# include <new-fragment.inc>
+`);
+  await assert.rejects(prepare, /Implementation fragment .* at .*profile-optional\.patch:7\./u);
+  await writeFile(join(patches, 'profile-optional.patch'), `\
+diff --git a/new.inc b/new.inc
+new file mode 100644
+index 0000000..e69de29
+`);
+  await assert.rejects(prepare, /Implementation fragment .* at .*profile-optional\.patch:1\./u);
+});
 
 test('concrete normal/profile recipes preserve order and isolate dedicated templates', () => {
   const normal = webgpuPatches({ mode: 'normal' });
@@ -214,7 +261,10 @@ test('GPU-profile Wasm64 prepares the production window and its profile-only enc
     assert.ok(receipt.shaders[shaderHeader]?.[source]);
     assert.deepEqual(receipt.shaders[shaderHeader][source], receipt.runtimeInputs[`native/qwen4-pair/wgsl/${source}`]);
   }
-  assert.ok(receipt.outputs['ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-registry.inc']);
+  assert.ok(names.indexOf('ggml-webgpu-qwen4-translation-unit.patch') > production);
+  const providerSource = 'ggml/src/ggml-webgpu/ggml-webgpu-qwen4.cpp';
+  assert.ok(receipt.runtimeInputs[`native/qwen4-pair/${providerSource}`]);
+  assert.deepEqual(receipt.outputs[providerSource], receipt.runtimeInputs[`native/qwen4-pair/${providerSource}`]);
 });
 
 test('coherent source preparation preserves previous output and unchanged mtimes', { timeout: 120000 }, async () => {
