@@ -4,7 +4,9 @@
 
 static void hc_projection_epilogue(const std::filesystem::path & output) {
     using namespace webgpu_hc_projection_epilogue;
-    for (const auto type : {GGML_TYPE_BF16, GGML_TYPE_Q8_0}) {
+    for (const auto [type, columns] :
+         {std::pair{GGML_TYPE_BF16, 1}, std::pair{GGML_TYPE_Q8_0, 1}, std::pair{GGML_TYPE_BF16, 4}}) {
+        const bool verification = columns == 4;
         transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
         auto & caps = gpu.context->global_ctx->capabilities;
         caps.supports_subgroups = true;
@@ -15,12 +17,15 @@ static void hc_projection_epilogue(const std::filesystem::path & output) {
         gpu.context->global_ctx->vendor = "apple";
         transfer_cases::Memory memory(ggml_init({65536, nullptr, true}), ggml_free);
         auto * weight = ggml_new_tensor_2d(memory.get(), type, input_width, rows);
-        auto * input = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, input_width, 1);
+        auto * input = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, input_width, columns);
         auto * raw = ggml_mul_mat(memory.get(), weight, input);
+        if (verification) {
+            webgpu_qwen4_verification::mark_projection(*raw);
+        }
         auto * scaled = ggml_scale(memory.get(), raw, 0.25f);
-        auto * prefix = ggml_view_2d(memory.get(), scaled, gate_rows, 1, scaled->nb[1], 0);
+        auto * prefix = ggml_view_2d(memory.get(), scaled, gate_rows, columns, scaled->nb[1], 0);
         auto * silu = ggml_silu(memory.get(), prefix);
-        auto * inject = ggml_view_2d(memory.get(), scaled, rows - gate_rows, 1, scaled->nb[1], gate_rows * 4);
+        auto * inject = ggml_view_2d(memory.get(), scaled, rows - gate_rows, columns, scaled->nb[1], gate_rows * 4);
         auto * graph = ggml_new_graph_custom(memory.get(), 32, false);
         ggml_set_output(silu);
         ggml_set_output(inject);
@@ -29,16 +34,17 @@ static void hc_projection_epilogue(const std::filesystem::path & output) {
         BICORE_CHECK(graph->n_nodes == operations + 1 && graph->nodes[0] == raw);
         transfer_cases::Buffer weights(ggml_backend_buft_alloc_buffer(&gpu.type, ggml_nbytes(weight) + 256),
                                        ggml_backend_buffer_free);
-        transfer_cases::Buffer arena(ggml_backend_buft_alloc_buffer(&gpu.type, 65536), ggml_backend_buffer_free);
+        transfer_cases::Buffer arena(ggml_backend_buft_alloc_buffer(&gpu.type, 262144), ggml_backend_buffer_free);
         const auto allocate = [](ggml_backend_buffer_t buffer, ggml_tensor * tensor, size_t offset) {
             auto * address = static_cast<char *>(ggml_backend_buffer_get_base(buffer)) + offset;
             BICORE_CHECK(ggml_backend_tensor_alloc(buffer, tensor, address) == GGML_STATUS_SUCCESS);
         };
         allocate(weights.get(), weight, 256);
-        allocate(arena.get(), input, 4096 + 16);
+        allocate(arena.get(), input, (verification ? 16384 : 4096) + 16);
         allocate(arena.get(), raw, 256 + 16);
         allocate(arena.get(), scaled, 256 + 16);
-        allocate(arena.get(), silu, 2304 + 32);
+        const size_t silu_offset = (verification ? 8192 : 2304) + 32;
+        allocate(arena.get(), silu, silu_offset);
         BICORE_CHECK(ggml_backend_view_init(prefix) == GGML_STATUS_SUCCESS);
         BICORE_CHECK(ggml_backend_view_init(inject) == GGML_STATUS_SUCCESS);
 
@@ -53,20 +59,33 @@ static void hc_projection_epilogue(const std::filesystem::path & output) {
         };
         webgpu_fusion_view_sources views(*graph);
         const auto planned = prepare(ctx, *graph, 0, views);
-        BICORE_CHECK(planned && planned->bindings[2].offset == 256 && planned->bindings[2].size == 3104);
-        BICORE_CHECK(planned->params[2] == 4 && planned->params[16] == 520);
+        BICORE_CHECK(planned && planned->bindings[2].offset == 256 &&
+                     planned->bindings[2].size == silu_offset + ggml_nbytes(silu) - 256);
+        BICORE_CHECK(planned->params[2] == 4 && planned->params[4] == uint32_t(columns) &&
+                     planned->params[7] == input_width && planned->params[16] == (silu_offset - 256) / sizeof(float));
         if (type == GGML_TYPE_BF16) {
+            auto interleaved_type = gpu.type;
+            interleaved_type.iface.get_name = ggml_backend_webgpu_qwen4_hc_name;
             bool changed_during_creation = false;
             resources.before_compute_pipeline_create = [&](const std::string & name) {
                 if (name.ends_with("_hc_scale_silu")) {
-                    raw->flags &= ~GGML_TENSOR_FLAG_COMPUTE;
+                    if (verification) {
+                        weights->buft = &interleaved_type;
+                    } else {
+                        raw->flags &= ~GGML_TENSOR_FLAG_COMPUTE;
+                    }
                     changed_during_creation = true;
                 }
             };
             int consumed = 1;
-            const auto stale = ggml_webgpu_encode(ctx, graph, 0, views, consumed);
+            bool created = false;
+            // The fixture changes only the buffer's layout tag. Test the fusion's
+            // refusal before the dispatcher tries the new layout's ordinary matvec.
+            const auto stale = verification ? encode(ctx, *graph, 0, views, consumed, created)
+                                            : ggml_webgpu_encode(ctx, graph, 0, views, consumed);
             resources.before_compute_pipeline_create = {};
             BICORE_CHECK(changed_during_creation && !stale && consumed == 1);
+            weights->buft = &gpu.type;
             raw->flags |= GGML_TENSOR_FLAG_COMPUTE;
         }
         run(1);
@@ -77,8 +96,9 @@ static void hc_projection_epilogue(const std::filesystem::path & output) {
 
         const auto save = [&](const webgpu_pipeline & pipeline, const char * name) {
             BICORE_CHECK(pipeline.pipeline);
+            const std::string suffix = verification ? "-cols4-" : "-";
             std::ofstream shader(output /
-                                 (std::string("hc-projection-") + ggml_type_name(type) + '-' + name + ".wgsl"));
+                                 (std::string("hc-projection-") + ggml_type_name(type) + suffix + name + ".wgsl"));
             shader << pipeline.pipeline.Get()->code;
             BICORE_CHECK(bool(shader));
         };
@@ -108,5 +128,25 @@ static void hc_projection_epilogue(const std::filesystem::path & output) {
         BICORE_CHECK(!prepare(ctx, *graph, 0, views));
         prefix->data = old;
         BICORE_CHECK(!prepare(ctx, ggml_graph_view(graph, 0, 3), 0, views));
+        if (verification) {
+            using namespace webgpu_qwen4_verification;
+            auto & hint = raw->op_params[projection_hint_slot];
+            hint = 0;
+            BICORE_CHECK(!prepare(ctx, *graph, 0, views));
+            hint = projection_hint;
+            prefix->nb[1] = gate_rows * sizeof(float);
+            BICORE_CHECK(!prepare(ctx, *graph, 0, views));
+            prefix->nb[1] = scaled->nb[1];
+            caps.min_subgroup_size = caps.max_subgroup_size = 16;
+            BICORE_CHECK(!prepare(ctx, *graph, 0, views));
+            caps.min_subgroup_size = caps.max_subgroup_size = 32;
+            // A reader in another graph slice can appear after a suspended pipeline creation.
+            inject->src[1] = raw;
+            views.invalidate();
+            BICORE_CHECK(!prepare(ctx, *graph, 0, views));
+            inject->src[1] = nullptr;
+            views.invalidate();
+            BICORE_CHECK(prepare(ctx, *graph, 0, views));
+        }
     }
 }

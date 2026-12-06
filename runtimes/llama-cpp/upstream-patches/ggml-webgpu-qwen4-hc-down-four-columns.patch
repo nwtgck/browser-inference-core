@@ -1,0 +1,186 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -36,6 +36,7 @@
+         half_gather_consumers_.reset();
+         depth_consumers_.reset();
+         fwht_sign_consumers_.reset();
++        qwen4_hc_down_consumers_.reset();
+         qwen4_gdn_coefficient_consumers_.reset();
+         gdn_uses_.reset();
+     }
+@@ -183,6 +184,12 @@
+             return tensor->type == GGML_TYPE_F32 && tensor->ne[3] == 1 &&
+                 (hc_scatter ? tensor->ne[0] == 4 && tensor->ne[2] == 1 && webgpu_hc_post_rms_tokens(tensor->ne[1]) :
+                               tensor->ne[0] == 2048 && tensor->ne[1] == 4 && webgpu_hc_post_rms_tokens(tensor->ne[2]));
++        });
++    }
++
++    bool has_other_qwen4_hc_down_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
++        return has_other_consumer(qwen4_hc_down_consumers_, source, allowed, [](const ggml_tensor * input) {
++            return webgpu_qwen4_verification::is_hc_down_projection(*input);
+         });
+     }
+ 
+@@ -357,6 +364,7 @@
+     consumer_index half_gather_consumers_;
+     consumer_index depth_consumers_;
+     consumer_index fwht_sign_consumers_;
++    consumer_index qwen4_hc_down_consumers_;
+     consumer_index qwen4_gdn_coefficient_consumers_;
+     std::optional<std::vector<gdn_use>> gdn_uses_;
+ };
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
+@@ -25,5 +25,11 @@
+     const auto * mat = graph.nodes[index];
++    const bool four_columns = webgpu_qwen4_verification::is_hc_down_projection(*mat);
++    const uint32_t columns = four_columns ? 4 : 1;
++    const auto & caps = ctx->global_ctx->capabilities;
++    if (four_columns && (!caps.supports_subgroups || caps.min_subgroup_size != 32 || caps.max_subgroup_size != 32)) {
++        return std::nullopt;
++    }
+     auto * weights = mat->src[0];
+     if (!weights || (weights->type != GGML_TYPE_BF16 && weights->type != GGML_TYPE_Q8_0) ||
+-        !shape(weights, weights->type, input_width, rows) || !shape(mat, GGML_TYPE_F32, rows, 1)) {
++        !shape(weights, weights->type, input_width, rows) || !shape(mat, GGML_TYPE_F32, rows, columns)) {
+         return std::nullopt;
+@@ -41,7 +47,14 @@
+         silu->src[0] != prefix || ggml_get_unary_op(silu) != GGML_UNARY_OP_SILU ||
+-        prefix->type != GGML_TYPE_F32 || prefix->ne[0] != gate_rows || !ggml_is_vector(prefix) ||
+-        prefix->nb[0] != sizeof(float) || !shape(input, GGML_TYPE_F32, input_width, 1) ||
+-        !shape(scaled, GGML_TYPE_F32, rows, 1) || !shape(silu, GGML_TYPE_F32, gate_rows, 1) || views.contains(mat) ||
+-        std::any_of(std::begin(mat->op_params), std::end(mat->op_params), [](int32_t word) { return word != 0; })) {
++        prefix->type != GGML_TYPE_F32 || prefix->ne[0] != gate_rows ||
++        prefix->ne[1] != columns || prefix->ne[2] != 1 || prefix->ne[3] != 1 ||
++        prefix->nb[0] != sizeof(float) || (four_columns && prefix->nb[1] != rows * sizeof(float)) ||
++        !shape(input, GGML_TYPE_F32, input_width, columns) || !shape(scaled, GGML_TYPE_F32, rows, columns) ||
++        !shape(silu, GGML_TYPE_F32, gate_rows, columns) || views.contains(mat) ||
++        (four_columns && views.has_other_qwen4_hc_down_consumer(mat, scaled))) {
+         return std::nullopt;
++    }
++    for (size_t i = 0; i < std::size(mat->op_params); ++i) {
++        using namespace webgpu_qwen4_verification;
++        const auto expected = four_columns && i == projection_hint_slot ? projection_hint : 0;
++        if (mat->op_params[i] != expected) { return std::nullopt; }
+     }
+@@ -56,3 +69,3 @@
+     }
+-    if (recheck_readers) {
++    if (recheck_readers && !four_columns) {
+         // A cold pipeline wait can expose graph changes before use counts are rebuilt.
+@@ -104,4 +117,4 @@
+         weight_binding.element_offset, activation.element_offset, offset_from_arena(scale_output),
+-        rows, 1, input_width, weight_stride, input_width, weight_stride * rows, input_width,
+-        weight_stride * rows, input_width, 1, 1, 1, 1, offset_from_arena(silu_output), scale, bias,
++        rows, columns, input_width, weight_stride, input_width, weight_stride * rows, input_width * columns,
++        weight_stride * rows, input_width * columns, 1, 1, 1, 1, offset_from_arena(silu_output), scale, bias,
+     }};
+@@ -115,2 +128,3 @@
+     const auto weight_type = dispatch->weights->type;
++    const auto columns = dispatch->scaled->ne[1];
+     bool attempted = false;
+@@ -125,3 +139,7 @@
+         dispatch = prepare(ctx, graph, index, views, true);
+-        if (!dispatch || dispatch->weights->type != weight_type) { return std::nullopt; }
++        if (!dispatch || dispatch->weights->type != weight_type || dispatch->scaled->ne[1] != columns) {
++            return std::nullopt;
++        }
++        const auto updated = ggml_webgpu_mat_context(ctx, dispatch->weights, dispatch->input, dispatch->scaled);
++        if (updated.qwen4_hc_interleaved != context.qwen4_hc_interleaved) { return std::nullopt; }
+     }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2519,3 +2519,7 @@
+             a->ne[0] == 8192 && a->ne[1] == 260 && b->ne[0] == 8192 && out->ne[0] == 260 &&
+-            a->ne[2] == 1 && a->ne[3] == 1 && ggml_is_vector(b) && ggml_is_vector(out);
++            a->ne[2] == 1 && a->ne[3] == 1 &&
++            ((ggml_is_vector(b) && ggml_is_vector(out)) ||
++             (a->type == GGML_TYPE_BF16 && b->ne[1] == 4 && out->ne[1] == 4 &&
++              ggml_is_matrix(b) && ggml_is_matrix(out) &&
++              ggml_is_contiguous(a) && ggml_is_contiguous(b) && ggml_is_contiguous(out)));
+     }
+@@ -4831,3 +4835,18 @@
+         // Q8 workgroup and the BF16 K8192 paired accumulator.
+-        auto key = make_mul_mat_vec_key(context, false, true, false);
++        auto key = [&] {
++            if (context.dst->ne[1] == 1) { return make_mul_mat_vec_key(context, false, true, false); }
++            auto input = *context.src1;
++            auto output = *context.dst;
++            input.ne[1] = output.ne[1] = 1;
++            input.nb[2] = input.nb[3] = input.nb[1];
++            output.nb[2] = output.nb[3] = output.nb[1];
++            auto single = context;
++            single.src1 = &input;
++            single.dst = &output;
++            auto key = make_mul_mat_vec_key(single, false, true, false);
++            key.num_cols = 4;
++            return key;
++        }();
++        using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
++        if (key.num_cols == 4 && key.subgroup_mode != mode::paired_bf16_k8192) { return {}; }
+         if (key.use_mmvq || (key.subgroup_size != 16 && key.subgroup_size != 32) ||
+@@ -5106,3 +5125,3 @@
+                     defines.push_back("PAIRED_BF16_K8192_UNROLL4");
+-                    variant += "_k8192_u4_r8";
++                    variant += key.num_cols == 1 ? "_k8192_u4_r8" : "_k8192_r8";
+                 }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7609,7 +7609,8 @@
+     bool created = false;
+     if (node->op == GGML_OP_MUL_MAT) {
+         bool hc_created = false;
+-        if (node->ne[0] == webgpu_hc_projection_epilogue::rows && node->ne[1] == 1) {
++        if ((node->ne[0] == webgpu_hc_projection_epilogue::rows && node->ne[1] == 1) ||
++            webgpu_qwen4_verification::is_hc_down_projection(*node)) {
+             if (auto fused = webgpu_hc_projection_epilogue::encode(ctx, *cgraph, node_idx, fusion_views,
+                                                                   num_encoded_ops, hc_created)) {
+                 return fused;
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -389,6 +389,9 @@
+     return ggml_scale(ctx, acc, 1.0f / (float) hc);
+ }
+ 
++static ggml_tensor * qwen4exp_verification_projection(
++        const llm_graph_context & graph, ggml_tensor * weight, ggml_tensor * input);
++
+ // Hyper-connections keep hc parallel residual streams [n_embd, hc, T] in place of layer norms.
+ // build_hc_mix returns the mixed [n_embd, T] stream and the [hc, T] scatter weights.
+ llama_model_qwen4exp::graph::hc_mix
+@@ -415,7 +418,9 @@
+     if (w_down_inject) {
+         // one matmul for both: the hc_down rows, then the hc_inject rows
+         const int64_t n_lo = w_down_inject->ne[1] - hc;
+-        ggml_tensor * lo_inject = build_lora_mm(w_down_inject, xn);
++        ggml_tensor * lo_inject = w_down_inject->type == GGML_TYPE_BF16
++            ? qwen4exp_verification_projection(*this, w_down_inject, xn)
++            : build_lora_mm(w_down_inject, xn);
+         // scale the combined rows before the split; both lo and inject use 1/hc
+         lo_inject = ggml_scale(ctx0, lo_inject, 1.0f / (float) hc);
+         lo     = ggml_view_2d(ctx0, lo_inject, n_lo, nt, lo_inject->nb[1], 0);
+@@ -713,9 +718,6 @@
+     cb(cur, "result_output", -1);
+     res->t_logits = cur;
+ }
+-
+-static ggml_tensor * qwen4exp_verification_projection(
+-        const llm_graph_context & graph, ggml_tensor * weight, ggml_tensor * input);
+ 
+ std::pair<ggml_tensor *, ggml_tensor *> llama_model_qwen4exp::graph::build_qkvz(
+                 ggml_tensor * input,
+@@ -1240,7 +1242,8 @@
+     const bool q6_input = weight->type == GGML_TYPE_Q6_K && weight->ne[0] == 2048 &&
+                           (weight->ne[1] == 512 || weight->ne[1] == 12288);
+     const bool gdn_coefficients = weight->type == GGML_TYPE_BF16 && weight->ne[0] == 2048 && weight->ne[1] == 64;
+-    if ((weight->type == GGML_TYPE_Q4_K || q6_input || gdn_coefficients) &&
++    const bool hc_down = weight->type == GGML_TYPE_BF16 && weight->ne[0] == 8192 && weight->ne[1] == 260;
++    if ((weight->type == GGML_TYPE_Q4_K || q6_input || gdn_coefficients || hc_down) &&
+         llm_is_qwen4_short_projection_batch(graph.cparams, graph.ubatch, graph.n_outputs) &&
+         dst->op == GGML_OP_MUL_MAT && dst->src[0] == weight && dst->src[1] == input &&
+         (llama_model_bicore_arch_optimizations(&graph.model) & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4)) {

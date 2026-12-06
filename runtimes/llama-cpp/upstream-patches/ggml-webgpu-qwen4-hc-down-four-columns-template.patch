@@ -1,0 +1,82 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -142,7 +142,45 @@
+     var lo_sum = vec4<f32>(0.0);
+     var hi_sum = vec4<f32>(0.0);
+ #endif
+-#ifdef PAIRED_BF16_K8192_UNROLL4
++#if defined(PAIRED_BF16_K8192_UNROLL4) && NUM_COLS > 1
++    var lo_upper: array<vec4<f32>, NUM_COLS>;
++    var hi_upper: array<vec4<f32>, NUM_COLS>;
++    let second_quad = row_base + 4u < params.m;
++    // Both quads retain their even/odd chains and visit K in the T1 lane order.
++    for (var k = 2u * thread_id; k < params.k; k += 2u * WG_SIZE) {
++#ifdef QWEN4_HC_INTERLEAVED
++        let packed = SRC0[word];
++#else
++        let packed = vec4<u32>(SRC0[word], SRC0[word + row_words],
++            SRC0[word + 2u * row_words], SRC0[word + 3u * row_words]);
++#endif
++        var packed_upper = vec4<u32>(0u);
++        if (second_quad) {
++#ifdef QWEN4_HC_INTERLEAVED
++            packed_upper = SRC0[word + row_words];
++#else
++            packed_upper = vec4<u32>(SRC0[word + 4u * row_words], SRC0[word + 5u * row_words],
++                SRC0[word + 6u * row_words], SRC0[word + 7u * row_words]);
++#endif
++        }
++        let lo = bitcast<vec4<f32>>(packed << vec4<u32>(16u));
++        let hi = bitcast<vec4<f32>>(packed & vec4<u32>(0xffff0000u));
++        let upper_lo = bitcast<vec4<f32>>(packed_upper << vec4<u32>(16u));
++        let upper_hi = bitcast<vec4<f32>>(packed_upper & vec4<u32>(0xffff0000u));
++        for (var col = 0u; col < NUM_COLS; col++) {
++            let offset = src1_idx_base + col * params.stride_11 + k;
++            let xlo = SRC1[offset];
++            let xhi = SRC1[offset + 1u];
++            lo_sum[col] += lo * xlo;
++            hi_sum[col] += hi * xhi;
++            if (second_quad) {
++                lo_upper[col] += upper_lo * xlo;
++                hi_upper[col] += upper_hi * xhi;
++            }
++        }
++        word += WG_SIZE;
++    }
++#elif defined(PAIRED_BF16_K8192_UNROLL4)
+     var lo_upper = vec4<f32>(0.0);
+     var hi_upper = vec4<f32>(0.0);
+     // The final tile contains the four injection rows only.
+@@ -207,7 +245,12 @@
+     var result: array<array<f32, OUTPUTS_PER_WG>, NUM_COLS>;
+     for (var col = 0u; col < NUM_COLS; col++) {
+         let sums = lo_sum[col] + hi_sum[col];
++#ifdef PAIRED_BF16_K8192_UNROLL4
++        let upper = lo_upper[col] + hi_upper[col];
++        result[col] = array<f32, OUTPUTS_PER_WG>(sums.x, sums.y, sums.z, sums.w, upper.x, upper.y, upper.z, upper.w);
++#else
+         result[col] = array<f32, OUTPUTS_PER_WG>(sums.x, sums.y, sums.z, sums.w);
++#endif
+     }
+     return result;
+ #else
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
+@@ -178,7 +178,15 @@
+         for (var row = 0u; row < OUTPUTS_PER_WG; row++) {
+             let total = subgroupAdd(acc[col][row]);
+             if (owns_rows && subgroup_invocation_id == 0u && row_base + row < params.m) {
++#ifdef HC_PROJECTION_SCALE_SILU
++                let scaled = total * params.scale + params.bias;
++                dst[dst_idx_base + col * params.m + row] = scaled;
++                if (row_base + row < 256u) {
++                    dst[params.offset_silu + col * 256u + row_base + row] = scaled / (1.0 + exp(-scaled));
++                }
++#else
+                 dst[dst_idx_base + col * params.m + row] = total;
++#endif
+             }
+         }
+     }

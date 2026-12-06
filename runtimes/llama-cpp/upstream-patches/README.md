@@ -4548,6 +4548,26 @@ pipelines. The recorder checks the compiled source, dispatch, cache identity,
 limits, and fallback after cold pipeline creation. Remove when upstream
 provides equivalent verification and fallback behavior.
 
+## HC down projection for four-token Qwen4 verification
+
+`ggml-webgpu-qwen4-hc-down-four-columns-template.patch` and
+`ggml-webgpu-qwen4-hc-down-four-columns.patch` extend the existing BF16
+HC down/inject fusion to the marked four-token graph. On a fixed reported
+SG32, each workgroup reads up to eight weight rows once for four input
+columns, in the single-token lane and reduction order. The fusion writes
+all 260 scaled rows per column, including the four inject rows, and writes
+the 256 SiLU outputs in their separate packed range. It accepts the raw
+and interleaved BF16 weight layouts.
+
+The encoder requires the original four-node graph, with no additional raw
+projection readers and with compatible bindings. After a pipeline creation
+wait, it checks the graph and weight layout again. A rejected fusion uses
+the existing projection and elementwise operations. The single-token
+kernels and large prefill selection are unchanged. The native fixture covers
+the dispatch, view stride, unmarked graph, unsupported subgroup, and layout
+change during compilation. Remove when upstream can share these weight
+reads and preserve both outputs with the same fallback.
+
 ## Attention input projections for four-token Qwen4 verification
 
 `ggml-webgpu-qwen4-verification-attention-inputs.patch` applies the existing

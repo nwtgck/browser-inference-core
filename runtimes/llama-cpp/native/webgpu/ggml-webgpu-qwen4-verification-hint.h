@@ -43,6 +43,11 @@ inline bool is_verifier_projection(const ggml_tensor & dst) {
     return dst.op == GGML_OP_MUL_MAT && dst.op_params[projection_hint_slot] == projection_hint;
 }
 
+inline bool is_hc_down_projection(const ggml_tensor & dst) {
+    return dst.ne[0] == 260 && dst.ne[1] == 4 && is_verifier_projection(dst) && dst.src[0] &&
+           dst.src[0]->type == GGML_TYPE_BF16 && dst.src[0]->ne[0] == 8192;
+}
+
 // GLU uses the first two words for its operation and flags.
 inline constexpr size_t shared_swiglu_hint_slot = 6;
 inline constexpr int32_t shared_swiglu_hint = 0x51563447;
