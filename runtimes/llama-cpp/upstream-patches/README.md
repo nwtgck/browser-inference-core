@@ -4832,6 +4832,18 @@ the patch when upstream implements equivalent Q reuse.
   Measure physical adapters independently. Remove the overlays when upstream
   provides the same validity boundaries and sparse execution.
 
+The optional finite-mask reuse overlays target llama.cpp `78ab1ed22` in
+both WebGPU modes. The template patch adds a lane-local mask to the selected
+finite split. The host patch limits selection to fixed-SG32 Apple adapters,
+the exact uploaded F32 scale `0.0625`, and a visible-row upper bound of 2,051.
+The existing GPU chooser still directs dense cases to the ordinary split.
+Incomplete subgroups keep the existing arithmetic and mask loads, the two
+finite pipelines share their bindings and scratch, and rejected optional
+creation retains the existing finite split. The topology diagnostic retains
+its dedicated pipeline. The provider fixture checks selection, rejection,
+binding identity and warm encoding. Remove the overlays when equivalent mask
+reuse and fallback are available upstream.
+
 ## Wider tiles for long BF16 prefill projections
 
 - **Patch** `ggml-webgpu-bf16-prefill-wide-columns.patch` against llama.cpp

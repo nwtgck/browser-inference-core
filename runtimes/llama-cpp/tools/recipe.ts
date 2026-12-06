@@ -3132,6 +3132,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-qsa-finite-mask-reuse-template.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse one lane-local mask across the exact full-SG32 finite KV split.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-f16-prefill-packed-kv.patch',
     target: 'llama-webgpu',
     reason: 'Keep F16 tile K/V in complete words while preserving arithmetic and padding.',
@@ -3328,6 +3335,12 @@ export const modelPatches = {
     target: 'llama-webgpu',
     reason: 'Track fresh QSA cache writes and select the exact finite-cache vector kernel for sparse single-token rows.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'src/llama-kv-cache.cpp'],
+  },
+  webgpuQsaFiniteMaskReuse: {
+    file: 'ggml-webgpu-qsa-finite-mask-reuse.patch',
+    target: 'llama-webgpu',
+    reason: 'Select the validated finite KV mask variant at the exact scale and preserve the existing split on rejection.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
   },
   webgpuQwen4CaptureFiniteKv: {
     file: 'ggml-webgpu-qwen4-capture-finite-kv.patch',

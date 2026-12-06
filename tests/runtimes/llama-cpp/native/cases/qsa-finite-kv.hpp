@@ -2,7 +2,7 @@
 
 namespace qsa_finite_kv_cases {
 
-static void tracked_attention_and_raw_restore() {
+static void tracked_attention_and_raw_restore(const std::filesystem::path & output) {
     auto ctx = recording_context();
     auto & global = *ctx->global_ctx;
     auto & capabilities = global.capabilities;
@@ -139,6 +139,67 @@ static void tracked_attention_and_raw_restore() {
     BICORE_CHECK(std::none_of(read_bindings.begin(), read_bindings.end(),
                               [&](const auto & entry) { return entry.buffer.Get() == finite_split.arguments; }));
     end();
+
+    const auto op = ggml_webgpu_flash_attn_prepare(ctx, query, key, value, mask, nullptr, dst);
+    bool optional_created = false;
+    const auto baseline = ctx->shader_lib->get_finite_kv_attention_pipeline(op.shader_lib_ctx, false, optional_created);
+    BICORE_CHECK(!optional_created && baseline.pipeline);
+    const auto finite_id = baseline.pipeline.Get()->id;
+    const auto encode_finite = [&](std::string_view vendor, float scale, uint32_t upper_bound) {
+        global.vendor = vendor;
+        ggml_set_op_params_f32(dst, 0, scale);
+        ggml_set_op_params_i32(dst, 4, upper_bound);
+        begin();
+        const auto encoded = ggml_webgpu_flash_attn(ctx, query, key, value, mask, nullptr, dst);
+        BICORE_CHECK(encoded.num_kernels == 5 && commands.dispatches.size() == 5);
+        const auto & dispatch = commands.dispatches[3];
+        BICORE_CHECK(dispatch.arguments && dispatch.argument_offset == 12);
+        const auto & bindings = ctx->bind_group_cache.slots[3].bindings;
+        BICORE_CHECK(bindings[7].buffer.Get() == proof->flags.Get());
+        BICORE_CHECK(commands.maps == 0 && commands.queue_waits == 0);
+        std::vector<std::tuple<WGPUBuffer, uint64_t, uint64_t>> storage;
+        for (const auto & binding : bindings) {
+            storage.emplace_back(binding.buffer.Get(), binding.offset, binding.size);
+        }
+        const auto result = std::make_pair(dispatch.pipeline, std::move(storage));
+        end();
+        return result;
+    };
+    const auto [old_id, old_bindings] = encode_finite("intel", 0.0625f, visible);
+    BICORE_CHECK(old_id == finite_id);
+    const auto [reuse_id, reuse_bindings] = encode_finite("apple", 0.0625f, visible);
+    BICORE_CHECK(reuse_id != finite_id && reuse_bindings == old_bindings);
+    const auto misses_before = std::tuple{created, pushes, waits};
+    BICORE_CHECK(encode_finite("apple", 0.0625f, visible).first == reuse_id);
+    BICORE_CHECK(encode_finite("apple", std::nextafter(0.0625f, 1.0f), visible).first == finite_id);
+    BICORE_CHECK(encode_finite("apple", 0.0625f, visible + 1).first == finite_id);
+    BICORE_CHECK(encode_finite("intel", 0.0625f, visible).first == finite_id);
+    BICORE_CHECK((std::tuple{created, pushes, waits} == misses_before));
+
+    auto rejected = recording_context();
+    inject = WGPUErrorType_Validation;
+    const auto rejected_first =
+        rejected->shader_lib->get_finite_kv_attention_pipeline(op.shader_lib_ctx, true, optional_created);
+    BICORE_CHECK(optional_created && !rejected_first.pipeline);
+    const auto rejected_next =
+        rejected->shader_lib->get_finite_kv_attention_pipeline(op.shader_lib_ctx, true, optional_created);
+    BICORE_CHECK(optional_created && rejected_next.pipeline);
+    const auto misses_after_rejection = std::tuple{created, pushes, waits};
+    const auto rejected_regular =
+        rejected->shader_lib->get_finite_kv_attention_pipeline(op.shader_lib_ctx, false, optional_created);
+    BICORE_CHECK(!optional_created && rejected_next.pipeline.Get() == rejected_regular.pipeline.Get());
+    const auto rejected_retry =
+        rejected->shader_lib->get_finite_kv_attention_pipeline(op.shader_lib_ctx, true, optional_created);
+    BICORE_CHECK(!optional_created && rejected_next.pipeline.Get() == rejected_retry.pipeline.Get());
+    BICORE_CHECK((std::tuple{created, pushes, waits} == misses_after_rejection));
+
+    const auto reused = ctx->shader_lib->get_finite_kv_attention_pipeline(op.shader_lib_ctx, true, optional_created);
+    BICORE_CHECK(!optional_created && reused.pipeline.Get()->id == reuse_id);
+    std::ofstream(output / "qsa-finite-mask-baseline.wgsl") << baseline.pipeline.Get()->code;
+    std::ofstream(output / "qsa-finite-mask-reuse.wgsl") << reused.pipeline.Get()->code;
+    ggml_set_op_params_f32(dst, 0, 0.0625f);
+    ggml_set_op_params_i32(dst, 4, visible);
+    global.vendor = "apple";
 
     // Restore GPU bits from the prefix without reviving a host-poisoned proof.
     const auto epoch = global.optional_device->generation;

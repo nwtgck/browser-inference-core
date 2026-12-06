@@ -498,7 +498,7 @@ int main(int argc, char ** argv) {
     vector_verification_attention_cases::all(argv[1]);
     q4_verification_projection_cases::all();
     profile_distribution_cases::indexed_q4();
-    qsa_finite_kv_cases::tracked_attention_and_raw_restore();
+    qsa_finite_kv_cases::tracked_attention_and_raw_restore(argv[1]);
     qsa_ranked_cases::admission();
     qsa_ranked_cases::stock_ties_all();
     qsa_ranked_cases::export_shaders(argv[1]);

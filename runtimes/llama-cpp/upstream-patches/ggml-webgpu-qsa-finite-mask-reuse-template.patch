@@ -1,0 +1,168 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+@@ -134,4 +134,36 @@
+ }
+ 
++#ifdef BICORE_VEC_REUSE_FINITE_MASK
++fn paired_tile_softmax_reuse_mask(score_base: u32, output_base: u32, kv_tile: u32, subgroup_size: u32,
++                                  lane: u32, selected_lane: bool, slope: f32, has_bias: bool,
++                                  apply_mask: bool, reuse_mask: bool, lane_mask: f32,
++                                  prev_max: f32, exp_sum: f32) -> vec2<f32> {
++    if (!reuse_mask) {
++        return paired_tile_softmax(score_base, output_base, kv_tile, subgroup_size, lane,
++                                   selected_lane, slope, has_bias, apply_mask, prev_max, exp_sum);
++    }
++    // A full SG32 covers this tile in one iteration. Keep the score private
++    // between the existing max and sum collectives.
++    let valid = kv_tile + lane < params.seq_len_kv;
++    let index = score_base + lane;
++    var term = FLOAT_MIN;
++    if (valid) {
++        term = inter_shmem[index] * params.scale + lane_mask;
++    }
++    let final_max = subgroupMax(max(prev_max, term));
++    var probability = 0.0;
++    if (valid) {
++        probability = exp(term - final_max);
++    }
++    let total_exp_term = 0.0 + subgroupAdd(probability);
++    inter_shmem[index] = probability;
++    let cur_exp = exp(prev_max - final_max);
++    for (var elem = lane; elem < 256u; elem += 32u) {
++        o_shmem[output_base + elem] = o_shmem[output_base + elem] * cur_exp;
++    }
++    return vec2<f32>(final_max, exp_sum * cur_exp + total_exp_term);
++}
++
++#endif
+ #ifdef BICORE_VEC_FINITE_KV
+ // Positive zero and finite-normal values are unchanged by adding either signed zero.
+@@ -559,4 +591,14 @@
+         let blk_state = blk_state_local;
+         let skip_tile = blk_state == 0u;
++#ifdef BICORE_VEC_REUSE_FINITE_MASK
++        let apply_mask = !skip_tile && blk_state != 2u;
++        let reuse_mask = apply_mask && full_subgroup && !has_bias && q_row_start < params.seq_len_q;
++        let lane_mask_valid = reuse_mask && kv_tile + sg_inv_id < params.seq_len_kv;
++        var lane_mask = 0.0;
++        if (lane_mask_valid) {
++            lane_mask = f32(mask[mask_global_offset + kv_tile + sg_inv_id]);
++        }
++        let reuse_k_mask = reuse_mask && inspect_keys && cached_k_finite;
++#endif
+ #ifdef BICORE_VEC_TWO_KEY_ROWS
+         // A complete tile's score slots are all written by stripe leaders.
+@@ -639,4 +681,15 @@
+                   let kv_b = kv_a + stripe_count;
+                   let valid_a = selected_lane && kv_a < KV_TILE && kv_tile + kv_a < params.seq_len_kv;
++#ifdef BICORE_VEC_REUSE_FINITE_MASK
++                  var need_a: bool;
++                  if (reuse_k_mask) {
++                      let mask_bits = subgroupShuffle(bitcast<u32>(lane_mask), kv_a & 31u);
++                      need_a = valid_a && !(q_can_skip && mask_bits == 0xff800000u);
++                  } else {
++                      need_a = paired_qk_needs_dot(kv_a, kv_tile, tx, ty, num_of_threads, first_lane, sg_inv_id,
++                                                  selected_lane, inspect_keys, q_can_skip, blk_state, mask_global_offset,
++                                                  cached_k_finite, k_head_offset);
++                  }
++#else
+                   let need_a = paired_qk_needs_dot(kv_a, kv_tile, tx, ty, num_of_threads, first_lane, sg_inv_id,
+                                                    selected_lane, inspect_keys, q_can_skip, blk_state, mask_global_offset,
+@@ -645,4 +698,5 @@
+ #endif
+                                                    k_head_offset);
++#endif
+                   var sum_0_a = 0.0;
+                   var sum_1_a = 0.0;
+@@ -654,4 +708,15 @@
+                   var sum_7_a = 0.0;
+                   let valid_b = selected_lane && kv_b < KV_TILE && kv_tile + kv_b < params.seq_len_kv;
++#ifdef BICORE_VEC_REUSE_FINITE_MASK
++                  var need_b: bool;
++                  if (reuse_k_mask) {
++                      let mask_bits = subgroupShuffle(bitcast<u32>(lane_mask), kv_b & 31u);
++                      need_b = valid_b && !(q_can_skip && mask_bits == 0xff800000u);
++                  } else {
++                      need_b = paired_qk_needs_dot(kv_b, kv_tile, tx, ty, num_of_threads, first_lane, sg_inv_id,
++                                                  selected_lane, inspect_keys, q_can_skip, blk_state, mask_global_offset,
++                                                  cached_k_finite, k_head_offset);
++                  }
++#else
+                   let need_b = paired_qk_needs_dot(kv_b, kv_tile, tx, ty, num_of_threads, first_lane, sg_inv_id,
+                                                    selected_lane, inspect_keys, q_can_skip, blk_state, mask_global_offset,
+@@ -660,4 +725,5 @@
+ #endif
+                                                    k_head_offset);
++#endif
+                   var sum_0_b = 0.0;
+                   var sum_1_b = 0.0;
+@@ -1057,6 +1123,10 @@
+       if (!full_masked_dot_subgroup && apply_mask) {
+ #else
++#ifdef BICORE_VEC_REUSE_FINITE_MASK
++      if (apply_mask && !reuse_mask) {
++#else
+       let apply_mask = !skip_tile && (blk_state != 2u);
+       if (apply_mask) {
++#endif
+ #endif
+           // load mask tile into shared memory for this KV block
+@@ -1078,4 +1148,38 @@
+ #ifdef BICORE_VEC_HEAD_PAIR
+       if (!skip_tile && query_subgroup && q_row_start < params.seq_len_q) {
++#ifdef BICORE_VEC_REUSE_FINITE_MASK
++          let first = paired_tile_softmax_reuse_mask(0u, 0u, kv_tile, subgroup_size, sg_inv_id,
++              selected_lane, slope, has_bias, apply_mask, reuse_mask, lane_mask, row_max, exp_sum);
++          let second = paired_tile_softmax_reuse_mask(32u, 256u, kv_tile, subgroup_size, sg_inv_id,
++              selected_lane, slope, has_bias, apply_mask, reuse_mask, lane_mask, second_max, second_sum);
++          row_max = first.x;
++          exp_sum = first.y;
++          second_max = second.x;
++          second_sum = second.y;
++          let stats_2 = paired_tile_softmax_reuse_mask(64u, 512u, kv_tile, subgroup_size, sg_inv_id,
++              selected_lane, slope, has_bias, apply_mask, reuse_mask, lane_mask, max_2, sum_2);
++          max_2 = stats_2.x;
++          sum_2 = stats_2.y;
++          let stats_3 = paired_tile_softmax_reuse_mask(96u, 768u, kv_tile, subgroup_size, sg_inv_id,
++              selected_lane, slope, has_bias, apply_mask, reuse_mask, lane_mask, max_3, sum_3);
++          max_3 = stats_3.x;
++          sum_3 = stats_3.y;
++          let stats_4 = paired_tile_softmax_reuse_mask(128u, 1024u, kv_tile, subgroup_size, sg_inv_id,
++              selected_lane, slope, has_bias, apply_mask, reuse_mask, lane_mask, max_4, sum_4);
++          max_4 = stats_4.x;
++          sum_4 = stats_4.y;
++          let stats_5 = paired_tile_softmax_reuse_mask(160u, 1280u, kv_tile, subgroup_size, sg_inv_id,
++              selected_lane, slope, has_bias, apply_mask, reuse_mask, lane_mask, max_5, sum_5);
++          max_5 = stats_5.x;
++          sum_5 = stats_5.y;
++          let stats_6 = paired_tile_softmax_reuse_mask(192u, 1536u, kv_tile, subgroup_size, sg_inv_id,
++              selected_lane, slope, has_bias, apply_mask, reuse_mask, lane_mask, max_6, sum_6);
++          max_6 = stats_6.x;
++          sum_6 = stats_6.y;
++          let stats_7 = paired_tile_softmax_reuse_mask(224u, 1792u, kv_tile, subgroup_size, sg_inv_id,
++              selected_lane, slope, has_bias, apply_mask, reuse_mask, lane_mask, max_7, sum_7);
++          max_7 = stats_7.x;
++          sum_7 = stats_7.y;
++#else
+           let first = paired_tile_softmax(0u, 0u, kv_tile, subgroup_size, sg_inv_id,
+                                          selected_lane, slope, has_bias, apply_mask, row_max, exp_sum);
+@@ -1114,4 +1218,5 @@
+ #endif
+ #endif
++#endif
+       }
+ #else
+@@ -1204,5 +1309,12 @@
+                       && all((maxima0 & exponent_mask) != exponent_mask)
+                       && all((maxima1 & exponent_mask) != exponent_mask);
++#ifdef BICORE_VEC_REUSE_FINITE_MASK
++                  if (reuse_mask && mask_only) {
++                      lane_p = select(0u, 1u << sg_inv_id,
++                                      lane_mask_valid && bitcast<u32>(lane_mask) != 0xff800000u);
++                  } else if (selected_lane) {
++#else
+                   if (selected_lane) {
++#endif
+                       for (var row = sg_inv_id; row < KV_TILE && kv_tile + row < params.seq_len_kv; row += subgroup_size) {
+                           var nonzero_p = false;

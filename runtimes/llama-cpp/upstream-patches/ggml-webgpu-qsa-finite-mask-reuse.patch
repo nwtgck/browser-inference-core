@@ -1,0 +1,97 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -7512,5 +7512,6 @@
+     }
+ 
+-    webgpu_pipeline get_finite_kv_attention_pipeline(const ggml_webgpu_shader_lib_context & context, bool & created) {
++    webgpu_pipeline get_finite_kv_attention_pipeline(const ggml_webgpu_shader_lib_context & context,
++                                                       bool prefer_mask_reuse, bool & created) {
+         // The caller has selected the ordinary 8-head SG32 two-key-row
+         // pipeline. Reuse its geometry and only add the finite-cache proof.
+@@ -7521,16 +7522,31 @@
+                 optional_device->control, optional_device->generation);
+         }
+-        return optional_finite_kv_attention->select(0u, true, [&] {
+-            created = true;
+-            const auto common = ggml_webgpu_flash_attn_make_common_pipeline_key(
+-                context, GGML_WEBGPU_FLASH_ATTN_TILE_KV_VEC_WIDTH, false);
+-            std::string variant = "flash_attn_vec";
+-            auto defines = ggml_webgpu_flash_attn_common_defines(common, variant, 1u, 32u, 32u);
+-            defines.insert(defines.end(), {"BLK", "D_SPLIT=4", "BICORE_MASK_BLOCK_BITSET", "BICORE_VEC_HEAD_PAIR",
+-                "BICORE_VEC_TWO_KEY_ROWS", "BICORE_VEC_FINITE_KV", "BICORE_VEC_PARTIAL_MASKED_DOT",
+-                "BICORE_VEC_GROUPED_HEADS=8", "BICORE_VEC_HEAD_COUNT=8u"});
+-            variant += "_blk_dsplit4_block_bitset_head_pair_sg32_finite_kv_partial_masked_dot_q8_two_key_rows";
+-            return create_scoped_pipeline(preprocessor.preprocess(wgsl_flash_attn_vec_split, defines), variant);
+-        }, [] { return webgpu_pipeline{}; }).pipeline;
++        const auto select = [&](bool mask_reuse) {
++            return optional_finite_kv_attention->select(mask_reuse ? 1u : 0u, true, [&] {
++                created = true;
++                const auto common = ggml_webgpu_flash_attn_make_common_pipeline_key(
++                    context, GGML_WEBGPU_FLASH_ATTN_TILE_KV_VEC_WIDTH, false);
++                std::string variant = "flash_attn_vec";
++                auto defines = ggml_webgpu_flash_attn_common_defines(common, variant, 1u, 32u, 32u);
++                defines.insert(defines.end(), {"BLK", "D_SPLIT=4", "BICORE_MASK_BLOCK_BITSET", "BICORE_VEC_HEAD_PAIR",
++                    "BICORE_VEC_TWO_KEY_ROWS", "BICORE_VEC_FINITE_KV", "BICORE_VEC_PARTIAL_MASKED_DOT",
++                    "BICORE_VEC_GROUPED_HEADS=8", "BICORE_VEC_HEAD_COUNT=8u"});
++                variant += "_blk_dsplit4_block_bitset_head_pair_sg32_finite_kv_partial_masked_dot_q8_two_key_rows";
++                if (mask_reuse) {
++                    defines.push_back("BICORE_VEC_REUSE_FINITE_MASK");
++                    variant += "_mask_reuse";
++                }
++                return create_scoped_pipeline(preprocessor.preprocess(wgsl_flash_attn_vec_split, defines), variant);
++            }, [] { return webgpu_pipeline{}; }).pipeline;
++        };
++        if (prefer_mask_reuse) {
++            auto reused = select(true);
++            // Scoped creation can yield even on rejection. The caller must
++            // recheck current operands before using the existing finite split.
++            if (created || reused.pipeline) {
++                return reused;
++            }
++        }
++        return select(false);
+     }
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -3724,4 +3724,5 @@
+     size_t                            kv_bind_offset = 0;
+     size_t                            kv_bind_size   = 0;
++    uint32_t                          scale_word     = 0;
+     bool                              has_mask       = false;
+     bool                              has_sinks      = false;
+@@ -4021,4 +4022,5 @@
+     op.shader_lib_ctx.max_subgroup_size        = ctx->global_ctx->capabilities.max_subgroup_size;
+ 
++    op.scale_word = ggml_webgpu_u32_from_f32(scale);
+     op.has_mask   = mask != nullptr;
+     op.has_sinks  = sinks != nullptr;
+@@ -4059,5 +4061,5 @@
+         op.has_mask ? (uint32_t) mask->ne[3] : 1u,  // mask batches, broadcast over the Q batches
+         (uint32_t) (Q->ne[2] / K->ne[2]),           // repeat factor for K/V in dim 2 (MHA/MQA/GQA)
+-        ggml_webgpu_u32_from_f32(scale),            // scale (possibly adjusted for logit softcap)
++        op.scale_word,                             // scale (possibly adjusted for logit softcap)
+         ggml_webgpu_u32_from_f32(max_bias),
+         ggml_webgpu_u32_from_f32(logit_softcap),
+@@ -4676,5 +4678,11 @@
+         }
+         if (auto proof = ggml_webgpu_flash_attn_finite_kv(ctx, op, paired)) {
+-            auto alternate = ctx->shader_lib->get_finite_kv_attention_pipeline(op.shader_lib_ctx, created);
++            const auto visible = uint32_t(ggml_get_op_params_i32(dst, 4));
++            // The finite-cache admission already establishes the fixed-SG32
++            // paired kernel and a positive upper bound on visible rows. Keep
++            // lane-local reuse in the sparse range covered by the QSA chooser.
++            const bool prefer_mask_reuse = ctx->global_ctx->vendor == "apple" &&
++                op.scale_word == 0x3d800000u && visible <= 2051u;
++            auto alternate = ctx->shader_lib->get_finite_kv_attention_pipeline(op.shader_lib_ctx, prefer_mask_reuse, created);
+             const auto * selector = !created && alternate.pipeline ?
+                 ggml_webgpu_finite_kv_selector(ctx, created) : nullptr;
+@@ -4688,5 +4696,5 @@
+             if (selector) {
+                 const ggml_webgpu_finite_kv_split finite{
+-                    *proof, std::move(alternate), selector, uint32_t(ggml_get_op_params_i32(dst, 4))};
++                    *proof, std::move(alternate), selector, visible};
+                 return ggml_webgpu_flash_attn_vec(ctx, Q, K, V, mask, sinks, dst, std::move(op), nullptr,
+                                                  std::move(paired), &finite);
