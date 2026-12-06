@@ -3273,6 +3273,12 @@ export const modelPatches = {
       'src/models/qwen4exp.cpp',
     ],
   },
+  webgpuBf16T4Reduction: {
+    file: 'ggml-webgpu-bf16-t4-reduction.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse four-column reduction for the BF16 projection on fixed-width Apple SG32.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
   webgpuQwen4VerificationAttention: {
     file: 'ggml-webgpu-qwen4-verification-attention.patch',
     target: 'llama-webgpu',
@@ -3290,6 +3296,12 @@ export const modelPatches = {
     target: 'llama-webgpu',
     reason: 'Share ranked prefill K/V across two heads and replay the indexed pipeline on incomplete subgroups.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+  },
+  webgpuRankedPrefillOctet: {
+    file: 'ggml-webgpu-ranked-prefill-octet.patch',
+    target: 'llama-webgpu',
+    reason: 'Stage packed K/V once per half-tile for long ranked prefill on fixed-width Apple SG32.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
   },
   webgpuQsaFiniteKvEligibility: {
     file: 'ggml-webgpu-qsa-finite-kv-eligibility.patch',

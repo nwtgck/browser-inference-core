@@ -1,6 +1,6 @@
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -5412,8 +5412,28 @@
+@@ -5412,8 +5412,30 @@
          const bool aligned_activations = context.indexed_src1_vec4_aligned && key.src1_type == GGML_TYPE_F32;
          // Count the uniform column word as a 16-byte workgroup allocation.
          static_assert(grouped_threads == 64 && wide_rows == 64 && cols == 32);
@@ -9,8 +9,10 @@
 +        constexpr uint32_t wide_k_shared = sizeof(ggml_fp16_t) * wide_tile_k * (wide_rows + cols) +
 +                                           2 * sizeof(uint32_t) * cols;
 +        constexpr uint32_t transposed_k_shared = wide_k_shared + 16u;
++        // Use the narrow indexed tile on Apple, where the wide Q8 down tile is slower.
 +        // Keep the scalar Q8 decoder and gather for the full expert down projection.
-+        if (key.src0_type == GGML_TYPE_Q8_0 && k == 512 && m == 2048 && tokens == 128 && key.n_experts == 256 &&
++        if (!context.prefer_narrow_indexed_k &&
++            key.src0_type == GGML_TYPE_Q8_0 && k == 512 && m == 2048 && tokens == 128 && key.n_experts == 256 &&
 +            !key.extra_weight_bindings && !key.f32_accumulator && context.indexed_src0_aligned &&
 +            !context.src0->view_src && !context.src0->view_offs &&
 +            context.src0->ne[3] == 1 && ggml_is_contiguous(context.src0) && key.src1_type == GGML_TYPE_F32 &&

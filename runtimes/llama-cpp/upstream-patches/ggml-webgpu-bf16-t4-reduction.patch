@@ -1,0 +1,144 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4680,2 +4680,42 @@
+ 
++    webgpu_pipeline get_optional_t4_projection_pipeline(const ggml_webgpu_shader_lib_context & context,
++            const ggml_webgpu_mul_mat_vec_pipeline_key & key, bool & created) {
++        if (auto it = mul_mat_vec_pipelines.find(key); it != mul_mat_vec_pipelines.end()) {
++            return it->second;
++        }
++        try {
++            return optional_matvec->select(key, true, [&]() {
++                created = true;
++                ggml_webgpu_optional::Attempt<webgpu_pipeline> attempt;
++                prepare_mul_mat_vec_pipeline_impl(context, key, &attempt);
++                return attempt;
++            }, [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional four-column projection pipeline is terminal: %s", error.what());
++        }
++    }
++
++    webgpu_pipeline get_bf16_t4_reduction_pipeline(const ggml_webgpu_shader_lib_context & context, bool & created) {
++        using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
++        using post_op = ggml_webgpu_shader_lib_context::matvec_post_op;
++        require_healthy_device();
++        // Start with the ordinary four-column key. The tuned single-column
++        // BF16 accumulator has a different layout.
++        auto key = make_mul_mat_vec_key(context, false, true, false);
++        if (context.vendor != "apple" || !context.supports_subgroups ||
++            context.min_subgroup_size != 32 || context.max_subgroup_size != 32 ||
++            key.src0_type != GGML_TYPE_BF16 || key.src1_type != GGML_TYPE_F32 || key.num_cols != 4 ||
++            context.src0->ne[0] != 2048 || context.src0->ne[1] != 12288 ||
++            context.src1->ne[0] != 2048 || context.src1->ne[1] != 4 ||
++            context.dst->type != GGML_TYPE_F32 || context.dst->ne[0] != 12288 ||
++            key.subgroup_mode != mode::legacy || key.subgroup_size || key.requested_subgroup_size ||
++            key.workgroup_size != 256 || key.use_mmvq || key.vectorized ||
++            key.paired_q6_storage || key.qwen4_hc_interleaved ||
++            key.epilogue != post_op::none || WEBGPU_MUL_MAT_VEC_FLOAT_OUTPUTS_PER_WG != 4) {
++            return {};
++        }
++        key.subgroup_mode = mode::qwen4_four_column_reduction;
++        return get_optional_t4_projection_pipeline(context, key, created);
++    }
++
+     webgpu_pipeline get_qwen4_verification_projection_pipeline(const ggml_webgpu_shader_lib_context & context, bool & created) {
+@@ -4714,15 +4754,3 @@
+         key.num_cols = context.dst->ne[1];
+-        if (auto it = mul_mat_vec_pipelines.find(key); it != mul_mat_vec_pipelines.end()) {
+-            return it->second;
+-        }
+-        try {
+-            return optional_matvec->select(key, true, [&]() {
+-                created = true;
+-                ggml_webgpu_optional::Attempt<webgpu_pipeline> attempt;
+-                prepare_mul_mat_vec_pipeline_impl(context, key, &attempt);
+-                return attempt;
+-            }, [] { return webgpu_pipeline{}; }).pipeline;
+-        } catch (const std::exception & error) {
+-            GGML_ABORT("ggml_webgpu: optional Qwen4 verification projection is terminal: %s", error.what());
+-        }
++        return get_optional_t4_projection_pipeline(context, key, created);
+     }
+@@ -5121,3 +5149,7 @@
+             defines.push_back("QWEN4_FOUR_COLUMN_REDUCTION");
+-            variant += wg_size == 32 ? "_qwen4_shared_down_cols4" : "_qwen4_attn_kv_cols4";
++            if (key.src0_type == GGML_TYPE_BF16) {
++                variant += "_four_column_reduction";
++            } else {
++                variant += wg_size == 32 ? "_qwen4_shared_down_cols4" : "_qwen4_attn_kv_cols4";
++            }
+         }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7718,7 +7718,7 @@
+ 
+ #include "ggml-webgpu-qsa-radix-topk.hpp"
+ 
+-static std::optional<webgpu_encoded_op> ggml_webgpu_qwen4_verification_projection(
++static std::optional<webgpu_encoded_op> ggml_webgpu_t4_projection(
+         webgpu_context & ctx, ggml_tensor * dst, bool & created) {
+     using namespace webgpu_checked_tensor_binding;
+     constexpr uint32_t columns = 4;
+@@ -7737,18 +7737,21 @@
+     const auto type = weight->type;
+     const bool q6_input = type == GGML_TYPE_Q6_K &&
+         (shared_down || attention_kv || (inner == 2048 && rows == 12288));
+-    if (type != GGML_TYPE_Q4_K && !q6_input) { return {}; }
++    const bool bf16_t4 = type == GGML_TYPE_BF16 && inner == 2048 && rows == 12288;
++    if (type != GGML_TYPE_Q4_K && !q6_input && !bf16_t4) { return {}; }
+     if (q6_input && ggml_backend_webgpu_is_paired_q6_buffer(weight->view_src ? weight->view_src->buffer : weight->buffer)) {
+         return {};
+     }
+-    const uint32_t workgroup = shared_down ? 32 : 128;
+-    const uint32_t reduction_bytes = (shared_down || attention_kv) ?
++    const uint32_t workgroup = bf16_t4 ? 256 : shared_down ? 32 : 128;
++    const uint32_t reduction_bytes = (bf16_t4 || shared_down || attention_kv) ?
+         4 * workgroup * columns * sizeof(float) : 0;
+     const auto & caps = ctx->global_ctx->capabilities;
+     const auto & limits = caps.limits;
+     const auto sg = caps.min_subgroup_size;
+     if (!caps.supports_subgroups || sg != caps.max_subgroup_size ||
+         (sg != 32 && (sg != 16 || attention_output)) ||
++        (bf16_t4 && (ctx->global_ctx->vendor != "apple" || sg != 32 ||
++                     limits.maxComputeWorkgroupsPerDimension < uint32_t(rows) / 4)) ||
+         limits.maxComputeInvocationsPerWorkgroup < workgroup || limits.maxComputeWorkgroupSizeX < workgroup ||
+         limits.maxComputeWorkgroupStorageSize < reduction_bytes ||
+         limits.maxStorageBuffersPerShaderStage < 3 ||
+@@ -7764,15 +7767,18 @@
+     binding w, x, out;
+     if (!get_binding(ctx, weight, facts, w) || !get_binding(ctx, input, facts, x) ||
+         !get_binding(ctx, dst, facts, out) || x.element_offset % 4 ||
++        (bf16_t4 && !ggml_webgpu_mul_mat_vec4_aligned(weight, w.element_offset, true)) ||
+         bindings_overlap(w, x) || bindings_overlap(w, out) || bindings_overlap(x, out)) {
+         return {};
+     }
+-    const auto pipeline = ctx->shader_lib->get_qwen4_verification_projection_pipeline(
+-        ggml_webgpu_mat_context(ctx, weight, input, dst), created);
++    const auto context = ggml_webgpu_mat_context(ctx, weight, input, dst);
++    const auto pipeline = bf16_t4 ? ctx->shader_lib->get_bf16_t4_reduction_pipeline(context, created) :
++                                   ctx->shader_lib->get_qwen4_verification_projection_pipeline(context, created);
+     // A cold optional pipeline can suspend. The caller re-reads the node
+     // and its bindings before encoding anything against the cached result.
+     if (created || !pipeline.pipeline) { return {}; }
+     const auto & geometry = *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(pipeline.context.get());
++    if (bf16_t4 && (geometry.wg_size != 256 || geometry.outputs_per_wg != 4)) { return {}; }
+     const auto groups = CEIL_DIV(static_cast<uint32_t>(rows), geometry.outputs_per_wg);
+     if (groups > limits.maxComputeWorkgroupsPerDimension) { return {}; }
+     const auto stride = [](const ggml_tensor * t, int axis) {
+@@ -7991,9 +7997,11 @@
+             if (auto fused = ggml_webgpu_router_tail(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
+             return ggml_webgpu_get_rows(ctx, src0, src1, node);
+         case GGML_OP_MUL_MAT:
+-            if (node->ne[1] == 4 && webgpu_qwen4_verification::is_verifier_projection(*node)) {
++            if (node->ne[1] == 4 &&
++                ((src0->type == GGML_TYPE_BF16 && src0->ne[0] == 2048 && node->ne[0] == 12288) ||
++                 webgpu_qwen4_verification::is_verifier_projection(*node))) {
+                 bool projection_created = false;
+-                if (auto projection = ggml_webgpu_qwen4_verification_projection(ctx, node, projection_created)) {
++                if (auto projection = ggml_webgpu_t4_projection(ctx, node, projection_created)) {
+                     return projection;
+                 }
+                 if (projection_created) {

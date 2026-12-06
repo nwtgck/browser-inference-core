@@ -1452,16 +1452,17 @@ distribution samples become available from upstream or are no longer needed.
   12,544 bytes of workgroup storage. The down projection reads eight
   activation columns per token.
 - **Alternative:** retain the existing M32/K32 tile. This remains the fallback
-  for gate/up, smaller batches, other layouts, explicit precision and lower
-  device limits. The wide tile uses the existing scalar decoder, ascending-K F16
+  for Apple adapters, gate/up, smaller batches, other layouts, explicit precision
+  and lower device limits. The wide tile uses the existing scalar decoder, ascending-K F16
   arithmetic, gather and buffer bindings. It adds no weight copies or scratch
   buffers. Upstream changes to the indexed geometry or accumulation order
   require revalidating the admission and numerical comparisons.
 - **Validation:** native normal and GPU-profile recorders check down admission,
-  gate/up fallback and the unchanged dispatch parameters and bindings.
+  Apple and gate/up fallback, and the unchanged dispatch parameters and bindings.
   Software WebGPU checks numerical parity using Q8_0 blocks from a
-  Qwen4 projection in reduced single-binding fixtures. Physical-device
-  timing, the full expert bank and split bindings are outside that comparison.
+  Qwen4 projection in reduced single-binding fixtures. Full-bank comparisons
+  in two physical Apple WebGPU runs matched numerically, with shorter times for
+  M32/K32 in both run orders. Split bindings are outside that comparison.
 - **Removal condition:** upstream selects equivalent tiles for the same shape
   with equivalent placement, numerical behavior and performance.
 
@@ -3112,6 +3113,17 @@ passes have separate names, and a recorded pass can have a zero-work grid.
 Remove the paired overlay when upstream provides equivalent K/V reuse with
 the same arithmetic and partial-subgroup coverage.
 
+`ggml-webgpu-ranked-prefill-octet.patch` optionally substitutes a packed
+half-tile kernel for the paired attention pass. On Apple fixed SG32 with
+32 query rows and at least 16,384 key rows, it uses the same selector,
+arguments, bindings, and indexed replay. It requires 23,056 bytes of
+workgroup storage. A pending or rejected compile uses the paired kernel.
+The compilation request is issued after a graph is submitted. Verify the
+retained dispatch and replay, threshold, and compile rejection with the
+native recorder. The physical comparison at 17,664 key rows matched the
+paired result for scattered and overlapping masks, with shorter GPU time.
+Remove the overlay when upstream provides equivalent packed reuse.
+
 ## Eight-row indexed Q8 expert down projection
 
 - **Patch:** `ggml-webgpu-indexed-q8-r8-admission.patch` against llama.cpp `78ab1ed222410777bc1431254de47f2fae04428f`.
@@ -4666,6 +4678,21 @@ and nonoverlapping bindings. Ordinary decode and prefill retain their existing
 pipelines. The recorder checks the compiled source, dispatch, cache identity,
 limits, and fallback after cold pipeline creation. Remove when upstream
 provides equivalent verification and fallback behavior.
+
+## Four-column BF16 projection on Apple WebGPU
+
+`ggml-webgpu-bf16-t4-reduction.patch` reuses the four-column reduction for
+the plain BF16 K2048/M12288 projection with four F32 inputs. It keeps the
+legacy 256-invocation tile and the same arithmetic order. Each workgroup
+reduces the four columns through 16 KiB of shared memory with one barrier.
+This applies to ordinary and verification graphs with the same bindings.
+
+Selection requires Apple fixed SG32, the original raw layout, default
+precision, and checked nonoverlapping bindings. The existing projection
+handles unsupported layouts and rejected optional pipelines. Revalidate
+bindings after a cold pipeline creation wait. Full projection-bank
+comparisons reproduced the same output and reduced time on Apple WebGPU.
+Remove when upstream supplies an equivalent four-column BF16 kernel.
 
 ## HC down projection for four-token Qwen4 verification
 

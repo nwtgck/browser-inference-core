@@ -417,8 +417,56 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, const 
         limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = subgroup * 8;
         record_graph(6);
 
-        // Record two pairs into one parameter arena and retire the host's
+        if (subgroup == 32 && keys >= 16384) {
+            const auto shared = limits.maxComputeWorkgroupStorageSize;
+            global.vendor = "apple";
+            ggml_webgpu_shader_lib_context shader{};
+            shader.src0 = q;
+            shader.src1 = k;
+            shader.min_subgroup_size = subgroup;
+            // The full ranked route also requires enough shared storage for indexed replay.
+            limits.maxComputeWorkgroupStorageSize = 23055;
+            BICORE_CHECK(!webgpu_qsa_prefill::can_dispatch_octet(ctx, shader));
+            limits.maxComputeWorkgroupStorageSize = 23056;
+            BICORE_CHECK(webgpu_qsa_prefill::can_dispatch_octet(ctx, shader));
+            limits.maxComputeWorkgroupStorageSize = shared;
+
+            // Require a validated pipeline before it can replace the paired dispatch.
+            size_t octet_compiles = 0;
+            bool reject_octet = true;
+            resources.before_compute_pipeline_create = [&](const std::string & label) {
+                if (label == "flash_attn_ranked_tile_octet_sg32") {
+                    BICORE_CHECK(commands.dispatches.size() == 6 && commands.submissions == 1 && commands.maps == 0);
+                    ++octet_compiles;
+                    if (reject_octet) { throw std::bad_alloc(); }
+                }
+            };
+            record_graph(6);
+            record_graph(6);
+            complete_scopes();
+            record_graph(6);
+            BICORE_CHECK(octet_compiles == 1 && ctx->ranked_prefill_octet->outcome == ggml_webgpu_optional::Outcome::rejected);
+            BICORE_CHECK(ctx->bind_group_cache.slots[4].pipeline.Get() == pair.attention.pipeline.Get());
+
+            reject_octet = false;
+            ctx->ranked_prefill_octet.reset();
+            record_graph(6);
+            BICORE_CHECK(octet_compiles == 2 && ctx->bind_group_cache.slots[4].pipeline.Get() == pair.attention.pipeline.Get());
+            complete_scopes();
+            record_graph(6);
+            const auto & octet = ctx->ranked_prefill_octet->pipeline.attention;
+            BICORE_CHECK(ctx->bind_group_cache.slots[4].pipeline.Get() == octet.pipeline.Get());
+            BICORE_CHECK(octet.pipeline.Get()->code == wgsl_flash_attn_ranked_tile_octet);
+            BICORE_CHECK(commands.dispatches[4].arguments == args && commands.dispatches[4].argument_offset == 24);
+            BICORE_CHECK(commands.dispatches[5].arguments == fallback && commands.dispatches[5].argument_offset == 0);
+            BICORE_CHECK(ctx->bind_group_cache.slots[4].bindings[4].buffer.Get() == scratch &&
+                         ctx->bind_group_cache.slots[4].bindings[5].buffer.Get() == fallback);
+            resources.before_compute_pipeline_create = {};
+        }
+
+        // Record two paired or octet dispatches and retire the host's
         // optional handles before the submitted command is allowed to run.
+        const auto & attention = ctx->ranked_prefill_octet ? ctx->ranked_prefill_octet->pipeline.attention : pair.attention;
         commands = {};
         commands.validate_storage_usage = true;
         ctx->param_arena.reset();
@@ -440,6 +488,8 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, const 
         }
         ctx->bind_group_cache.end_graph();
         BICORE_CHECK(ctx->param_arena.next_slot == 12 && commands.dispatches.size() == 12);
+        BICORE_CHECK(commands.dispatches[4].pipeline == attention.pipeline.Get()->id &&
+                     commands.dispatches[10].pipeline == attention.pipeline.Get()->id);
 #ifdef GGML_WEBGPU_GPU_PROFILE
         BICORE_CHECK(commands.passes == 12 && commands.timestamp_pairs.size() == 12);
 #else
@@ -471,6 +521,7 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, const 
         const auto command = ctx->active_command_encoder.Finish();
         global.queue.Submit(1, &command);
         BICORE_CHECK(commands.executed == 0);
+        ctx->ranked_prefill_octet.reset();
         ctx->ranked_prefill_pair.reset();
         ctx->bind_group_cache.slots.clear();
         drain_queue(global.queue.Get());

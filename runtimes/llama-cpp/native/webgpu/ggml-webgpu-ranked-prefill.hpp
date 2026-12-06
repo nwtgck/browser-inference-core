@@ -6,6 +6,7 @@ namespace webgpu_qsa_prefill {
 // independent error-scope records until all allocations are validated.
 static void issue(webgpu_context & ctx, uint32_t subgroup_width);
 static void issue_paired(webgpu_context & ctx, uint32_t subgroup_width);
+static void issue_octet(webgpu_context & ctx);
 
 static void issue_after_submit(webgpu_context & ctx) {
     if (ctx->ranked_prefill_requested) {
@@ -17,6 +18,11 @@ static void issue_after_submit(webgpu_context & ctx) {
     if (ctx->ranked_prefill_pair_requested) {
         ctx->ranked_prefill_pair_requested = false;
         issue_paired(ctx, ctx->global_ctx->capabilities.min_subgroup_size);
+        ctx->shader_lib->require_healthy_device();
+    }
+    if (ctx->ranked_prefill_octet_requested) {
+        ctx->ranked_prefill_octet_requested = false;
+        issue_octet(ctx);
         ctx->shader_lib->require_healthy_device();
     }
 }
@@ -189,6 +195,15 @@ static bool can_dispatch_paired(const webgpu_context & ctx) {
     return true;
 }
 
+static bool can_dispatch_octet(const webgpu_context & ctx, const ggml_webgpu_shader_lib_context & shader) {
+    const auto & global = *ctx->global_ctx;
+    // The measured long, 32-query batch runs with eight complete SG32s.
+    // The shader checks its topology again and can replay the indexed path.
+    constexpr size_t octet_shared_bytes = 23056;
+    return global.vendor == "apple" && shader.min_subgroup_size == 32 && shader.src0->ne[1] == 32 &&
+        shader.src1->ne[1] >= 16384 && global.capabilities.limits.maxComputeWorkgroupStorageSize >= octet_shared_bytes;
+}
+
 static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_webgpu_flash_attn_op & op,
                                                const webgpu_pipeline & stock, bool stock_sparse) {
     const auto & shader = op.shader_lib_ctx;
@@ -208,6 +223,9 @@ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_
                    paired->replay_args.Get() == resources->scratch.Get())) {
         paired = nullptr;
     }
+    const auto * octet = paired && can_dispatch_octet(ctx, shader) ?
+        ready(ctx, ctx->ranked_prefill_octet, ctx->ranked_prefill_octet_requested) : nullptr;
+    const auto & paired_attention = octet ? octet->attention : paired ? paired->attention : resources->indexed;
     const auto & g = *geometry;
     const auto & p = op.params;
     const std::array<uint32_t, 7> index_params{p[3], p[8], p[7], g.key_tiles, 0, g.list_offset, g.list_stride};
@@ -251,14 +269,14 @@ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_
     const auto stock_reads = ggml_webgpu_flash_attn_reads(stock, op.entries, false);
     const auto indexed_reads = ggml_webgpu_flash_attn_reads(resources->indexed, indexed_bindings, false);
     const auto paired_reads = paired ?
-        ggml_webgpu_flash_attn_reads(paired->attention, paired_bindings, false) : indexed_reads;
+        ggml_webgpu_flash_attn_reads(paired_attention, paired_bindings, false) : indexed_reads;
     const webgpu_dispatch_view dispatches[paired_kernels] = {
         {resources->index, index_params, index_bindings, {g.query_groups, 1}},
         {paired ? paired->select : resources->select, select_params,
          paired ? std::span<const wgpu::BindGroupEntry>(paired_select_bindings) : std::span<const wgpu::BindGroupEntry>(select_bindings), {1, 1}},
         {resources->finite, finite_params, finite_bindings, {g.key_tiles, 1}, &finite_reads},
         {stock, p, op.entries, {g.attention_groups(), 1}, &stock_reads},
-        {paired ? paired->attention : resources->indexed, indexed_params,
+        {paired_attention, indexed_params,
          paired ? paired_bindings : indexed_bindings, {g.attention_groups() / (paired ? paired_heads : 1u), 1}, &paired_reads},
         {resources->indexed, indexed_params, indexed_bindings, {g.attention_groups(), 1}, &indexed_reads},
     };

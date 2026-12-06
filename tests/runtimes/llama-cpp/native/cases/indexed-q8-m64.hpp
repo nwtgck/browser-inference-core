@@ -12,6 +12,10 @@ static void indexed_q8_m64(const std::filesystem::path & output) {
         int64_t input_columns;
         bool down;
     };
+    struct Adapter {
+        const char * vendor;
+        uint32_t shared;
+    };
     for (const auto shape : {Shape{2048, 512, 1, false}, Shape{512, 2048, 8, true}}) {
         auto ctx = recording_context();
         auto & limits = ctx->global_ctx->capabilities.limits;
@@ -23,7 +27,6 @@ static void indexed_q8_m64(const std::filesystem::path & output) {
         limits.maxStorageBuffersPerShaderStage = 8;
         limits.maxComputeWorkgroupSizeX = limits.maxComputeInvocationsPerWorkgroup = 1024;
         limits.maxComputeWorkgroupsPerDimension = 65535;
-        ctx->global_ctx->vendor = "apple";
 
         const auto graph = std::unique_ptr<ggml_context, decltype(&ggml_free)>(
             ggml_init({ggml_tensor_overhead() * 5, nullptr, true}), &ggml_free);
@@ -65,15 +68,21 @@ static void indexed_q8_m64(const std::filesystem::path & output) {
         selection.src2 = ids;
         selection.dst = dst;
         selection.max_wg_size = 1024;
-        selection.prefer_narrow_indexed_k = true;
         selection.indexed_src0_aligned = true;
         const auto pipeline = [&] { return ctx->shader_lib->get_mul_mat_id_pipeline(selection, false); };
 
         std::vector<uint8_t> narrow_params;
-        for (const bool enough_shared : {false, true}) {
-            const bool wide = enough_shared && shape.down;
-            limits.maxComputeWorkgroupStorageSize = enough_shared ? shared_bytes : shared_bytes - 1;
-            selection.wg_mem_limit_bytes = limits.maxComputeWorkgroupStorageSize;
+        for (const auto [vendor, shared] : {
+                 Adapter{"intel", shared_bytes - 1},
+                 Adapter{"intel", shared_bytes},
+                 Adapter{"apple", 32768},
+             }) {
+            ctx->global_ctx->vendor = vendor;
+            selection.prefer_narrow_indexed_k = ctx->global_ctx->vendor == "apple";
+            const bool enough_shared = shared >= shared_bytes;
+            const bool wide = enough_shared && shape.down && !selection.prefer_narrow_indexed_k;
+            limits.maxComputeWorkgroupStorageSize = shared;
+            selection.wg_mem_limit_bytes = shared;
             BICORE_CHECK(ggml_backend_webgpu_device_supports_op(&device, dst));
             const auto chosen = pipeline();
             const auto & tune = *static_cast<const ggml_webgpu_mul_mat_shader_decisions *>(chosen.context.get());
@@ -145,6 +154,8 @@ static void indexed_q8_m64(const std::filesystem::path & output) {
             BICORE_CHECK(bool(shader));
         }
 
+        ctx->global_ctx->vendor = "intel";
+        selection.prefer_narrow_indexed_k = false;
         const auto selected_pipeline = pipeline().pipeline.Get();
         const auto falls_back = [&] { BICORE_CHECK(pipeline().name == "mul_mat_id_q8_0_f32"); };
         selection.max_wg_size = 63;
