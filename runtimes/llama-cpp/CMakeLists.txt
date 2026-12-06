@@ -144,6 +144,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_finite.wgsl"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_pair.wgsl"
     "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_finite_kv_select.wgsl")
+if(GGML_WEBGPU_GPU_PROFILE)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/native/diagnostics/grammar-rank-observation.hpp")
+endif()
 
 # Flags affecting the ABI must also apply to the outer bridge target.
 if(EMSCRIPTEN)
