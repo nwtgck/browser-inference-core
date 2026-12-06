@@ -2,8 +2,8 @@
 
 enum class ranked_prefill_setup { ready, device_oom, host_exception, invalid_future, device_lost };
 
-static void ranked_prefill_dispatch(const std::filesystem::path & output, int64_t keys, uint32_t subgroup,
-                                    ranked_prefill_setup setup_result,
+static void ranked_prefill_dispatch(const std::filesystem::path & output, const std::filesystem::path & variant_output,
+                                    int64_t keys, uint32_t subgroup, ranked_prefill_setup setup_result,
                                     ranked_prefill_setup pair_result = ranked_prefill_setup::ready) {
     auto ctx = recording_context();
     auto & global = *ctx->global_ctx;
@@ -404,7 +404,8 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, int64_
         std::ofstream shader(output / ("flash-attn-ranked-prefill-pair-sg" + std::to_string(subgroup) + ".wgsl"));
         shader << pair.attention.pipeline.Get()->code;
         BICORE_CHECK(bool(shader));
-        std::ofstream selector(output / "flash-attn-ranked-prefill-pair-select.wgsl");
+        // The profiling recipe overlays the selector to report route statistics.
+        std::ofstream selector(variant_output / "flash-attn-ranked-prefill-pair-select.wgsl");
         selector << pair.select.pipeline.Get()->code;
         BICORE_CHECK(bool(selector));
         // Retain the working pair while this graph has room for only the old route.

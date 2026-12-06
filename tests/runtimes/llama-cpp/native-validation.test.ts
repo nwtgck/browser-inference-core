@@ -14,6 +14,43 @@ import { observeSource } from '#tools/source/capture';
 const sourceRoot = resolve(READ_ENV_BICORE_SOURCE_ROOT() ?? process.cwd());
 const dawn = resolve(READ_ENV_LCB_TEST_DAWN_PACKAGE() ?? join(sourceRoot, '.tools/emdawnwebgpu_pkg'));
 
+async function readProviderFixtures({ root }: { root: string }): Promise<Map<string, Buffer>> {
+  const fixtures = new Map<string, Buffer>();
+  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      continue;
+    }
+    const path = join(entry.parentPath, entry.name);
+    const name = relative(root, path);
+    assert.ok(entry.isFile(), `Unexpected provider fixture entry: ${name}`);
+    const bytes = await readFile(path);
+    assert.ok(bytes.length > 0 && !bytes.includes('#include'), `Unexpanded or empty provider fixture: ${name}`);
+    fixtures.set(name, bytes);
+  }
+  return fixtures;
+}
+
+function assertSharedProviderFixtures({ ordinary, diagnostic }: {
+  ordinary: ReadonlyMap<string, Buffer>;
+  diagnostic: ReadonlyMap<string, Buffer>;
+}): void {
+  assert.deepEqual([...diagnostic.keys()].sort(), [...ordinary.keys()].sort());
+  // Node's assertion diff expands both maps byte by byte on a mismatch.
+  // Compare exactly and bound failure output to the affected file name.
+  for (const [name, bytes] of ordinary) {
+    assert.ok(diagnostic.get(name)?.equals(bytes), `Ordinary and diagnostic providers emitted different fixtures at ${name}`);
+  }
+}
+
+test('a shared shader mismatch identifies the fixture without displaying shader bytes', () => {
+  const name = 'projection.wgsl';
+  const ordinary = new Map([[name, Buffer.from('const tile_size = 4u;')]]);
+  const diagnostic = new Map([[name, Buffer.from('const tile_size = 8u;')]]);
+  assert.throws(() => assertSharedProviderFixtures({ ordinary, diagnostic }), {
+    message: `Ordinary and diagnostic providers emitted different fixtures at ${name}`,
+  });
+});
+
 // Native declarations and deterministic external API doubles are not GPU or
 // browser execution. Required inputs must be explicit; never substitute history.
 test('current native contracts use the production TypeScript preparation', { timeout: 1_200_000 }, async context => {
@@ -37,7 +74,7 @@ test('current native contracts use the production TypeScript preparation', { tim
   const upstream = inputs.upstreamRoots['llama'];
   assert.ok(upstream);
   const fixture = join(inputs.compileRoot, 'tests/runtimes/llama-cpp/native');
-  let ordinaryShaders: Map<string, Buffer> | undefined;
+  let ordinaryFixtures: Map<string, Buffer> | undefined;
   for (const gpuProfile of [false, true]) {
     await context.test(gpuProfile ? 'diagnostic current provider' : 'ordinary current provider', async () => {
       const mode = gpuProfile ? 'profile' : 'normal';
@@ -81,27 +118,20 @@ test('current native contracts use the production TypeScript preparation', { tim
       });
       const result = await runProcess({ command: 'ctest', args: ['--test-dir', build, '--output-on-failure'], cwd: sourceRoot, timeoutMs: 120_000 });
       assert.match(result.stdout.toString(), /100% tests passed/u);
-      const shaderRoot = join(build, 'webgpu-provider-shaders');
-      const shaders = new Map<string, Buffer>();
-      for (const entry of await readdir(shaderRoot, { recursive: true, withFileTypes: true })) {
-        if (entry.isDirectory()) {
-          continue;
-        }
-        const path = join(entry.parentPath, entry.name);
-        const name = relative(shaderRoot, path);
-        assert.ok(entry.isFile(), `Unexpected shader fixture entry: ${name}`);
-        const bytes = await readFile(path);
-        assert.ok(!bytes.includes('#include'), name);
-        shaders.set(name, bytes);
-      }
-      assert.ok(shaders.size > 4);
+      const fixtureRoot = join(build, 'webgpu-provider-shaders');
+      const fixtures = await readProviderFixtures({ root: fixtureRoot });
+      assert.ok(fixtures.size > 4);
+      const variantFixtures = await readProviderFixtures({ root: `${fixtureRoot}-variants` });
+      assert.ok(variantFixtures.has('flash-attn-ranked-prefill-pair-select.wgsl'), 'Missing mode-specific ranked prefill selector');
       if (gpuProfile) {
-        assert.deepEqual(shaders, ordinaryShaders);
+        assert.ok(ordinaryFixtures);
+        assertSharedProviderFixtures({ ordinary: ordinaryFixtures, diagnostic: fixtures });
+        assert.ok(variantFixtures.size > 1, 'Missing diagnostic-only provider shader fixtures');
       } else {
-        ordinaryShaders = shaders;
+        ordinaryFixtures = fixtures;
       }
       for (const size of [32, 64, 128, 256]) {
-        const shader = await readFile(join(shaderRoot, `q8-${size}.wgsl`), 'utf8');
+        const shader = await readFile(join(fixtureRoot, `q8-${size}.wgsl`), 'utf8');
         assert.ok(shader.includes(`@workgroup_size(${size})`));
         assert.ok(!shader.includes('#include'));
       }
