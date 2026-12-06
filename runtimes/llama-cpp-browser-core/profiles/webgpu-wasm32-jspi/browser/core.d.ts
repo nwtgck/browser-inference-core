@@ -914,6 +914,12 @@ interface WasmModule {
   _llama_decode_bicore_qwen4_pair(_0: number, _1: number, _2: number, _3: number): Promise<number>;
   _llama_finish_bicore_qwen4_pair(_0: number, _1: bigint, _2: number, _3: number): Promise<number>;
   _llama_perf_context_print(_0: number): Promise<void>;
+  _llama_bicore_qwen4_ranked_window_capacity(_0: number, _1: number): number;
+  _llama_decode_bicore_qwen4_ranked_window(_0: number, _1: number, _2: number, _3: number, _4: number): Promise<number>;
+  _llama_sample_bicore_qwen4_ranked_window(_0: number, _1: bigint, _2: number, _3: number): number;
+  _llama_bicore_qwen4_window_capacity(_0: number, _1: number): number;
+  _llama_decode_bicore_qwen4_window(_0: number, _1: number, _2: number, _3: number, _4: number): Promise<number>;
+  _llama_finish_bicore_qwen4_window(_0: number, _1: bigint, _2: number, _3: number, _4: number): Promise<number>;
   _llama_opt_param_filter_all(_0: number, _1: number): Promise<number>;
   _llama_opt_epoch(_0: number, _1: number, _2: number, _3: number, _4: bigint, _5: number, _6: number): Promise<void>;
   _llama_finish_bicore_qwen4_pair_and_continue(_0: number, _1: bigint, _2: number, _3: number, _4: number): Promise<number>;
@@ -978,6 +984,8 @@ interface WasmModule {
   _ggml_backend_dev_buffer_from_host_ptr(_0: number, _1: number, _2: number, _3: number): Promise<number>;
   _ggml_backend_reg_dev_count(_0: number): Promise<number>;
   _ggml_backend_reg_dev_get(_0: number, _1: number): Promise<number>;
+  _llama_model_get_bicore_memory_placement_v1(_0: number, _1: number): Promise<number>;
+  _llama_model_get_bicore_memory_placement_v2(_0: number, _1: number): Promise<number>;
   _ggml_gated_delta_net_ext(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number, _6: number, _7: number, _8: number, _9: number, _10: number, _11: number): Promise<number>;
   _ggml_xielu(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number): Promise<number>;
   _ggml_dsv4_hc_pre_gated(_0: number, _1: number, _2: number, _3: number): Promise<number>;

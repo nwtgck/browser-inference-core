@@ -826,6 +826,7 @@ interface WasmModule {
   _ggml_swiglu_swapped(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_upscale(_0: bigint, _1: bigint, _2: number, _3: number): Promise<bigint>;
   _ggml_dsv4_hc_pre_gated(_0: bigint, _1: bigint, _2: bigint, _3: number): Promise<bigint>;
+  _llama_model_bicore_arch_optimizations(_0: bigint): number;
   _ggml_dsv4_hc_post(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<bigint>;
   _ggml_sgn(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_backend_dev_supports_op(_0: bigint, _1: bigint): number;
@@ -895,7 +896,6 @@ interface WasmModule {
   _llama_adapter_get_alora_invocation_tokens(_0: bigint): Promise<bigint>;
   _llama_batch_ext_add(_0: bigint, _1: number): Promise<number>;
   _llama_chat_builtin_templates(_0: bigint, _1: bigint): Promise<number>;
-  _llama_model_bicore_arch_optimizations(_0: bigint): number;
   _ggml_backend_dev_host_buffer_type(_0: bigint): Promise<bigint>;
   _llama_set_abort_callback(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_backend_buft_alloc_buffer(_0: bigint, _1: bigint): Promise<bigint>;
@@ -947,6 +947,12 @@ interface WasmModule {
   _llama_decode_bicore_qwen4_pair(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<number>;
   _llama_finish_bicore_qwen4_pair(_0: bigint, _1: bigint, _2: number, _3: number): Promise<number>;
   _llama_perf_context_print(_0: bigint): Promise<void>;
+  _llama_bicore_qwen4_ranked_window_capacity(_0: bigint, _1: bigint): number;
+  _llama_decode_bicore_qwen4_ranked_window(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: bigint): Promise<number>;
+  _llama_sample_bicore_qwen4_ranked_window(_0: bigint, _1: bigint, _2: bigint, _3: number): number;
+  _llama_bicore_qwen4_window_capacity(_0: bigint, _1: bigint): number;
+  _llama_decode_bicore_qwen4_window(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: bigint): Promise<number>;
+  _llama_finish_bicore_qwen4_window(_0: bigint, _1: bigint, _2: number, _3: number, _4: number): Promise<number>;
   _llama_opt_param_filter_all(_0: bigint, _1: bigint): Promise<number>;
   _llama_opt_epoch(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint): Promise<void>;
   _llama_finish_bicore_qwen4_pair_and_continue(_0: bigint, _1: bigint, _2: number, _3: bigint, _4: bigint): Promise<number>;
@@ -1000,6 +1006,8 @@ interface WasmModule {
   _ggml_backend_dev_buffer_from_host_ptr(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<bigint>;
   _ggml_backend_reg_dev_count(_0: bigint): Promise<bigint>;
   _ggml_backend_reg_dev_get(_0: bigint, _1: bigint): Promise<bigint>;
+  _llama_model_get_bicore_memory_placement_v1(_0: bigint, _1: bigint): Promise<number>;
+  _llama_model_get_bicore_memory_placement_v2(_0: bigint, _1: bigint): Promise<number>;
   _llama_model_n_head(_0: bigint): Promise<number>;
   _llama_model_n_head_kv(_0: bigint): Promise<number>;
   _llama_model_n_swa(_0: bigint): Promise<number>;
