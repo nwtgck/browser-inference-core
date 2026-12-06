@@ -7,9 +7,7 @@
 #include <vector>
 
 #ifdef GGML_WEBGPU_QWEN4_T1_BULK
-extern "C" uint32_t lcb_qwen4_t1_bulk_register(WGPUDevice device, const void * commands, uint32_t count);
-extern "C" int lcb_qwen4_t1_bulk_encode(uint32_t id, WGPUComputePassEncoder pass, uint32_t first, uint32_t count);
-extern "C" void lcb_qwen4_t1_bulk_release(uint32_t id);
+#include "ggml-webgpu-qwen4-bulk-commands.hpp"
 #endif
 
 namespace webgpu_qwen4_t1 {
@@ -125,7 +123,7 @@ class plan {
         }
         bulk_attempted = true;
         try {
-            std::vector<bulk_command> transfer;
+            std::vector<webgpu_qwen4_bulk::command> transfer;
             transfer.reserve(dispatches.size());
             for (const auto & entry : dispatches) {
                 transfer.push_back({entry.pipeline.Get(), entry.group.Get(), entry.x, entry.y, entry.indirect.Get(),
@@ -228,19 +226,6 @@ class plan {
     };
 
 #ifdef GGML_WEBGPU_QWEN4_T1_BULK
-    struct bulk_command {
-        WGPUComputePipeline pipeline;
-        WGPUBindGroup group;
-        uint32_t x;
-        uint32_t y;
-        WGPUBuffer indirect;
-        uint64_t indirect_offset;
-    };
-    static_assert(sizeof(void *) == 8 && sizeof(bulk_command) == 40 && alignof(bulk_command) == 8 &&
-                  offsetof(bulk_command, group) == 8 && offsetof(bulk_command, x) == 16 &&
-                  offsetof(bulk_command, y) == 20 && offsetof(bulk_command, indirect) == 24 &&
-                  offsetof(bulk_command, indirect_offset) == 32);
-
     void release_bulk() {
         if (bulk_id) {
             lcb_qwen4_t1_bulk_release(bulk_id);

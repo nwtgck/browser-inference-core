@@ -5,10 +5,15 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <new>
 #include <optional>
 #include <span>
 #include <utility>
 #include <vector>
+
+#ifdef GGML_WEBGPU_QWEN4_T1_BULK
+#include "ggml-webgpu-qwen4-bulk-commands.hpp"
+#endif
 
 namespace qwen4_gpu_admission {
 
@@ -212,9 +217,28 @@ class packet {
         std::vector<wgpu::CommandBuffer> finished;
         finished.reserve(batches.size());
         size_t next_dispatch = 0;
+#ifdef GGML_WEBGPU_QWEN4_T1_BULK
+        bulk_registration bulk{register_bulk()};
+#endif
         for (const auto & batch : batches) {
             check_device();
-            auto commands = encode_batch(batch, finished.size(), next_dispatch);
+            wgpu::CommandBuffer commands;
+#ifdef GGML_WEBGPU_QWEN4_T1_BULK
+            if (bulk.id) {
+                auto cursor = next_dispatch;
+                commands = encode_batch(batch, finished.size(), cursor, bulk.id);
+                if (commands) {
+                    next_dispatch = cursor;
+                } else {
+                    // Discard the partial encoder before retrying this unsubmitted batch.
+                    bulk.release();
+                    check_device();
+                }
+            }
+#endif
+            if (!commands) {
+                commands = encode_batch(batch, finished.size(), next_dispatch);
+            }
             if (!commands) {
                 return false;
             }
@@ -268,7 +292,45 @@ class packet {
     static constexpr size_t max_dispatches = 4096;
     static constexpr size_t max_uniform_bytes = 2 * 1024 * 1024;
 
-    wgpu::CommandBuffer encode_batch(const batch_end & batch, size_t index, size_t & next_dispatch) const {
+#ifdef GGML_WEBGPU_QWEN4_T1_BULK
+    struct bulk_registration {
+        uint32_t id;
+        explicit bulk_registration(uint32_t id) : id(id) {}
+        bulk_registration(const bulk_registration &) = delete;
+        bulk_registration & operator=(const bulk_registration &) = delete;
+        ~bulk_registration() {
+            release();
+        }
+
+        void release() {
+            if (id) {
+                lcb_qwen4_t1_bulk_release(id);
+                id = 0;
+            }
+        }
+    };
+
+    uint32_t register_bulk() const {
+        try {
+            std::vector<webgpu_qwen4_bulk::command> transfer;
+            transfer.reserve(launches.size());
+            for (size_t i = 0; i < launches.size(); ++i) {
+                const auto & item = launches[i];
+                auto args = item.indirect ? live_args.Get() : fixed_args.Get();
+                transfer.push_back({item.pipeline.Get(), item.group.Get(), 0, 0, args, offsets[i]});
+            }
+            return lcb_qwen4_t1_bulk_register(device.Get(), transfer.data(), uint32_t(transfer.size()));
+        } catch (const std::bad_alloc &) {
+            return 0;
+        }
+    }
+#endif
+
+    wgpu::CommandBuffer encode_batch(const batch_end & batch, size_t index, size_t & next_dispatch,
+                                     uint32_t bulk_id = 0) const {
+#ifndef GGML_WEBGPU_QWEN4_T1_BULK
+        (void)bulk_id;
+#endif
         auto encoder = device.CreateCommandEncoder();
         if (!encoder) {
             return {};
@@ -289,6 +351,21 @@ class packet {
             if (!pass) {
                 pass = encoder.BeginComputePass();
             }
+#ifdef GGML_WEBGPU_QWEN4_T1_BULK
+            if (bulk_id) {
+                // Each live grid needs its own gate pass before its consumer.
+                size_t last = next_dispatch + 1;
+                while (last < batch.dispatch && !launches[last].indirect) {
+                    ++last;
+                }
+                if (!lcb_qwen4_t1_bulk_encode(bulk_id, pass.Get(), uint32_t(next_dispatch),
+                                              uint32_t(last - next_dispatch))) {
+                    return {};
+                }
+                next_dispatch = last - 1;
+                continue;
+            }
+#endif
             pass.SetPipeline(item.pipeline);
             pass.SetBindGroup(0, item.group);
             pass.DispatchWorkgroupsIndirect(item.indirect ? live_args : fixed_args, offsets[next_dispatch]);

@@ -166,6 +166,7 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   }
   for (const name of [
     'ggml-webgpu-paired-q6-storage.hpp', 'ggml-webgpu-paired-q6-buffer.hpp', 'ggml-webgpu-qwen4-t1-plan.hpp',
+    'ggml-webgpu-qwen4-bulk-commands.hpp',
     'ggml-webgpu-qwen4-shared-expert-hc.hpp', 'ggml-webgpu-qwen4-hc-storage.hpp', 'ggml-webgpu-qwen4-hc-buffer.hpp',
     'ggml-webgpu-ranked-prefill-layout.hpp', 'ggml-webgpu-ranked-prefill.hpp',
     'ggml-webgpu-finite-kv.hpp',

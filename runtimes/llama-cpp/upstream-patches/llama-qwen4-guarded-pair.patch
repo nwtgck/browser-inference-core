@@ -2981,7 +2981,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp b/ggml/src/ggml-
 +#include "guarded-plan.hpp"
  
  #ifdef GGML_WEBGPU_QWEN4_T1_BULK
- extern "C" uint32_t lcb_qwen4_t1_bulk_register(WGPUDevice device, const void * commands, uint32_t count);
+ #include "ggml-webgpu-qwen4-bulk-commands.hpp"
 @@ -195,6 +197,63 @@
          return true;
      }

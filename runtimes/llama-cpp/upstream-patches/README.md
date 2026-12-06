@@ -231,6 +231,10 @@ comparisons, when retained by tests, own their reference inputs separately.
   and submits its buffers once after row selection and host input upload.
   Optional shader readiness is checked when sealing. Submission checks the
   identity and lifetime of the resources referenced by the sealed commands.
+  Wasm64 JSPI uses the existing Emdawn bulk encoder for consecutive launches
+  in each guarded compute pass. It preserves live-grid gates and the batch
+  completion copy. A partial encoder is discarded and the same batch is
+  recorded again before any queue submission.
   `llama-qwen4-sealed-window-context.patch` supplies position-specific inputs
   and physical undo ranges.
   Retired windows reuse device pipelines and bounded control buffers.
