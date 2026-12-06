@@ -14,7 +14,7 @@ static void projection(mode test, uint32_t inner, uint32_t rows, uint32_t subgro
     limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 256;
     limits.maxComputeWorkgroupsPerDimension = 65535;
     limits.minStorageBufferOffsetAlignment = 256;
-    limits.maxStorageBufferBindingSize = 16 * 1024 * 1024;
+    limits.maxStorageBufferBindingSize = 32 * 1024 * 1024;
     limits.maxStorageBuffersPerShaderStage = 3;
     limits.maxBindingsPerBindGroup = 4;
     limits.maxUniformBuffersPerShaderStage = 1;
@@ -41,7 +41,7 @@ static void projection(mode test, uint32_t inner, uint32_t rows, uint32_t subgro
         auto * raw = new WGPUBufferImpl;
         raw->logical_size = ggml_nbytes(tensors[i]) + 256;
         raw->usage = WGPUBufferUsage_Storage;
-        backing.emplace_back(wgpu::Buffer::Acquire(raw), "Q4_K verification projection", ctx->global_ctx);
+        backing.emplace_back(wgpu::Buffer::Acquire(raw), "Qwen4 verification projection", ctx->global_ctx);
         buffers[i].size = raw->logical_size;
         buffers[i].iface.get_base = ggml_backend_webgpu_buffer_get_base;
         buffers[i].context = &backing.back();
@@ -79,8 +79,12 @@ static void projection(mode test, uint32_t inner, uint32_t rows, uint32_t subgro
     const auto offset_input = reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(webgpu_ptr_base) + 4);
     unsigned attempts = 0;
     const bool shared_down = inner == 512;
+    const bool attention_kv = inner == 2048 && rows == 512;
+    const uint32_t reduction_storage = shared_down ? 2048 : attention_kv ? 8192 : 0;
+    const std::string wide_accumulator = type == GGML_TYPE_Q6_K ? "_packed_vec4_independent_sg" : "_independent_sg";
     const auto candidate_label = shared_down ? "_sg_reduce_wg32_qwen4_shared_down_cols4" :
-        "_independent_sg" + std::to_string(subgroup) + "_wg128_cols4";
+        attention_kv ? "_sg_reduce_wg128_qwen4_attn_kv_cols4" :
+        wide_accumulator + std::to_string(subgroup) + "_wg128_cols4";
     resources.before_compute_pipeline_create = [&](const std::string & label) {
         if (!label.ends_with(candidate_label)) {
             return;
@@ -97,10 +101,10 @@ static void projection(mode test, uint32_t inner, uint32_t rows, uint32_t subgro
     caps.max_subgroup_size = 32;
     BICORE_CHECK(dispatch(stock_groups) == stock && attempts == 0);
     caps.min_subgroup_size = caps.max_subgroup_size = subgroup;
-    if (shared_down) {
-        limits.maxComputeWorkgroupStorageSize = 2047;
+    if (reduction_storage) {
+        limits.maxComputeWorkgroupStorageSize = reduction_storage - 1;
         BICORE_CHECK(dispatch(stock_groups) == stock && attempts == 0);
-        limits.maxComputeWorkgroupStorageSize = 2048;
+        limits.maxComputeWorkgroupStorageSize = reduction_storage;
     }
     input->data = offset_input;
     BICORE_CHECK(dispatch(stock_groups) == stock && attempts == 0);
@@ -109,7 +113,7 @@ static void projection(mode test, uint32_t inner, uint32_t rows, uint32_t subgro
     const auto first = dispatch(selected ? selected_groups : stock_groups);
     BICORE_CHECK((first != stock) == selected && attempts == 1);
     BICORE_CHECK(dispatch(selected ? selected_groups : stock_groups) == first && attempts == 1);
-    if (shared_down && selected) {
+    if (reduction_storage && selected) {
         bool created = false;
         const auto pipeline = ctx->shader_lib->get_qwen4_verification_projection_pipeline(
             ggml_webgpu_mat_context(ctx, weight, input, dst), created);
@@ -117,6 +121,13 @@ static void projection(mode test, uint32_t inner, uint32_t rows, uint32_t subgro
         const auto & code = pipeline.pipeline.Get()->code;
         BICORE_CHECK(code.find("var<workgroup> column_partials:") != std::string::npos);
         BICORE_CHECK(code.find("partial_index") == std::string::npos);
+    }
+    if (type == GGML_TYPE_Q6_K && rows == 12288) {
+        auto paired = ggml_webgpu_mat_context(ctx, weight, input, dst);
+        paired.paired_q6_storage = true;
+        bool created = false;
+        const auto pipeline = ctx->shader_lib->get_qwen4_verification_projection_pipeline(paired, created);
+        BICORE_CHECK(!pipeline.pipeline && !created);
     }
     resources.before_compute_pipeline_create = {};
 }
@@ -135,6 +146,10 @@ static void all() {
     projection(mode::selected, 512, 2048, 32, 512, GGML_TYPE_Q6_K);
     projection(mode::rejected, 512, 2048, 16, 512, GGML_TYPE_Q6_K);
     projection(mode::moved_during_creation, 512, 2048, 32, 512);
+    projection(mode::selected, 2048, 512, 16, 128);
+    projection(mode::selected, 2048, 512, 32, 128, GGML_TYPE_Q6_K);
+    projection(mode::selected, 2048, 12288, 32, 768, GGML_TYPE_Q6_K);
+    projection(mode::rejected, 2048, 12288, 16, 384, GGML_TYPE_Q6_K);
 }
 
 } // namespace q4_verification_projection_cases

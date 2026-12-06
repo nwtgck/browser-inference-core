@@ -1,0 +1,120 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2055,3 +2055,3 @@
+     enum class subgroup_mode_kind : uint32_t {
+-        legacy, qwen4_shared_down, requested_size, compact_bf16, single_block_q8, single_block_q4_0, f32_projection_k2304, paired_bf16,
++        legacy, qwen4_four_column_reduction, requested_size, compact_bf16, single_block_q8, single_block_q4_0, f32_projection_k2304, paired_bf16,
+         f32_gate_k4608, packed_q4_k, packed_q6_k_r8, vector_q6_k_r8, paired_bf16_k8192, bf16_four_row_scalar
+@@ -4681,14 +4681,22 @@
+         using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
+-        if (key.use_mmvq) { return {}; }
+-        if (one.src0->ne[0] == 512 && one.dst->ne[0] == 2048) {
+-            // Keep the two 16-lane block groups selected by the T1 projection.
++        if (!context.supports_subgroups || context.dst->ne[1] != 4 ||
++            key.use_mmvq || key.paired_q6_storage || key.vectorized) {
++            return {};
++        }
++        const auto k = one.src0->ne[0];
++        const auto m = one.dst->ne[0];
++        const bool shared_down = k == 512 && m == 2048;
++        const bool attention_kv = k == 2048 && m == 512;
++        if (shared_down || attention_kv) {
++            // Keep the same block groups and lane ownership as the T1 projection.
+             if ((key.src0_type != GGML_TYPE_Q4_K && key.src0_type != GGML_TYPE_Q6_K) ||
+-                key.subgroup_mode != mode::legacy || key.subgroup_size || key.workgroup_size != 32 ||
+-                key.paired_q6_storage || key.vectorized || !context.supports_subgroups ||
+-                context.dst->ne[1] != 4) {
++                key.subgroup_mode != mode::legacy || key.subgroup_size ||
++                key.workgroup_size != (shared_down ? 32 : 128)) {
+                 return {};
+             }
+-            key.subgroup_mode = mode::qwen4_shared_down;
+-        } else if (key.src0_type != GGML_TYPE_Q4_K || !key.subgroup_size) {
+-            return {};
++            key.subgroup_mode = mode::qwen4_four_column_reduction;
++        } else {
++            const bool raw_q6_recurrent = key.src0_type == GGML_TYPE_Q6_K && k == 2048 && m == 12288 &&
++                key.q6_packed_vec4 && key.subgroup_mode == mode::legacy;
++            if (!key.subgroup_size || (key.src0_type != GGML_TYPE_Q4_K && !raw_q6_recurrent)) { return {}; }
+         }
+@@ -5060,5 +5068,5 @@
+         }
+-        if (key.subgroup_mode == mode::qwen4_shared_down) {
+-            defines.push_back("QWEN4_SHARED_DOWN");
+-            variant += "_qwen4_shared_down_cols4";
++        if (key.subgroup_mode == mode::qwen4_four_column_reduction) {
++            defines.push_back("QWEN4_FOUR_COLUMN_REDUCTION");
++            variant += wg_size == 32 ? "_qwen4_shared_down_cols4" : "_qwen4_attn_kv_cols4";
+         }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7529,19 +7529,26 @@
+     // K4096 attention/recurrent output retains its existing SG32 scope.
+     const bool short_input = inner == 2048 && (rows == 2048 || rows == 8192 || rows == 12288);
+     const bool attention_output = inner == 4096 && rows == 2048;
++    const bool attention_kv = inner == 2048 && rows == 512;
+     const bool shared_down = inner == 512 && rows == 2048;
+-    if (!short_input && !attention_output && !shared_down) { return {}; }
++    if (!short_input && !attention_output && !attention_kv && !shared_down) { return {}; }
+     const auto type = weight->type;
+-    if (type != GGML_TYPE_Q4_K && (!shared_down || type != GGML_TYPE_Q6_K)) { return {}; }
+-    constexpr uint32_t shared_down_bytes = 4 * 32 * 4 * sizeof(float);
++    const bool q6_input = type == GGML_TYPE_Q6_K &&
++        (shared_down || attention_kv || (inner == 2048 && rows == 12288));
++    if (type != GGML_TYPE_Q4_K && !q6_input) { return {}; }
++    if (q6_input && ggml_backend_webgpu_is_paired_q6_buffer(weight->view_src ? weight->view_src->buffer : weight->buffer)) {
++        return {};
++    }
+     const uint32_t workgroup = shared_down ? 32 : 128;
++    const uint32_t reduction_bytes = (shared_down || attention_kv) ?
++        4 * workgroup * columns * sizeof(float) : 0;
+     const auto & caps = ctx->global_ctx->capabilities;
+     const auto & limits = caps.limits;
+     const auto sg = caps.min_subgroup_size;
+     if (!caps.supports_subgroups || sg != caps.max_subgroup_size ||
+-        (sg != 32 && (sg != 16 || (!short_input && !shared_down))) ||
++        (sg != 32 && (sg != 16 || attention_output)) ||
+         limits.maxComputeInvocationsPerWorkgroup < workgroup || limits.maxComputeWorkgroupSizeX < workgroup ||
+-        (shared_down && limits.maxComputeWorkgroupStorageSize < shared_down_bytes) ||
++        limits.maxComputeWorkgroupStorageSize < reduction_bytes ||
+         limits.maxStorageBuffersPerShaderStage < 3 ||
+         limits.maxBindingsPerBindGroup < 4 || limits.maxUniformBuffersPerShaderStage == 0 ||
+         limits.maxUniformBufferBindingSize < WEBGPU_PARAMS_BUF_SIZE_BYTES ||
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -1237,7 +1237,9 @@
+ static ggml_tensor * qwen4exp_verification_projection(
+         const llm_graph_context & graph, ggml_tensor * weight, ggml_tensor * input) {
+     auto * dst = graph.build_lora_mm(weight, input);
+-    if (weight->type == GGML_TYPE_Q4_K &&
++    const bool q6_input = weight->type == GGML_TYPE_Q6_K && weight->ne[0] == 2048 &&
++                          (weight->ne[1] == 512 || weight->ne[1] == 12288);
++    if ((weight->type == GGML_TYPE_Q4_K || q6_input) &&
+         llm_is_qwen4_short_projection_batch(graph.cparams, graph.ubatch, graph.n_outputs) &&
+         dst->op == GGML_OP_MUL_MAT && dst->src[0] == weight && dst->src[1] == input &&
+         (llama_model_bicore_arch_optimizations(&graph.model) & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4)) {
+@@ -1262,7 +1264,7 @@
+     ggml_tensor * sel = qsa ? build_qsa_sel(mctx_hyb, inp_kpool, cur, inp_pos, il) : nullptr;
+ 
+     // Qwen3Next uses a single Q projection that outputs query + gate
+-    ggml_tensor * Qcur_full = build_lora_mm(model.layers[il].wq, cur); // [ (n_embd_head * 2) * n_head, n_tokens ]
++    ggml_tensor * Qcur_full = qwen4exp_verification_projection(*this, model.layers[il].wq, cur); // [ (n_embd_head * 2) * n_head, n_tokens ]
+     cb(Qcur_full, "Qcur_full", il);
+ 
+     ggml_tensor * Qcur = ggml_view_3d(ctx0, Qcur_full, n_embd_head, n_head, n_tokens,
+@@ -1273,10 +1275,10 @@
+     Qcur = build_norm(Qcur, model.layers[il].attn_q_norm, nullptr, LLM_NORM_RMS, il);
+     cb(Qcur, "Qcur_normed", il);
+ 
+-    ggml_tensor * Kcur = build_lora_mm(model.layers[il].wk, cur);
++    ggml_tensor * Kcur = qwen4exp_verification_projection(*this, model.layers[il].wk, cur);
+     cb(Kcur, "Kcur", il);
+ 
+-    ggml_tensor * Vcur = build_lora_mm(model.layers[il].wv, cur);
++    ggml_tensor * Vcur = qwen4exp_verification_projection(*this, model.layers[il].wv, cur);
+     cb(Vcur, "Vcur", il);
+ 
+     Kcur = ggml_reshape_3d(ctx0, Kcur, n_embd_head, n_head_kv, n_tokens);

@@ -3065,7 +3065,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-qwen4-shared-down-template.patch',
     target: 'llama-webgpu',
-    reason: 'Reduce the four verification columns together with the stock two-stage subgroup order.',
+    reason: 'Reduce four short projection columns together with the stock two-stage subgroup order.',
     files: ['ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl'],
     modes: ['normal', 'profile'],
   },
@@ -3175,6 +3175,16 @@ export const modelPatches = {
     file: 'ggml-webgpu-qwen4-shared-down-four-columns.patch',
     target: 'llama-webgpu',
     reason: 'Reuse the short shared-expert Q4_K and Q6_K down projection across four verified columns.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'src/models/qwen4exp.cpp',
+    ],
+  },
+  webgpuQwen4VerificationAttentionInputs: {
+    file: 'ggml-webgpu-qwen4-verification-attention-inputs.patch',
+    target: 'llama-webgpu',
+    reason: 'Keep the single-token attention-input projections when verifying four tokens together.',
     files: [
       'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',

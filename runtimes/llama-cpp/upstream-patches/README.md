@@ -4539,6 +4539,23 @@ pipelines. The recorder checks the compiled source, dispatch, cache identity,
 limits, and fallback after cold pipeline creation. Remove when upstream
 provides equivalent verification and fallback behavior.
 
+## Attention input projections for four-token Qwen4 verification
+
+`ggml-webgpu-qwen4-verification-attention-inputs.patch` applies the existing
+four-column admission to the marked Q4_K query and Q4_K/Q6_K key and value
+projections. K2048/M8192 shares the packed Q4_K single-token decoder across
+columns. K2048/M512 keeps the WG128 single-token block assignment and reduces
+the columns together using 8 KiB of workgroup memory. K2048/M12288 Q6_K shares
+the existing packed-input accumulator for raw GGUF weights. Paired Q6_K keeps
+its existing path, including when the graph marks it for verification.
+
+The short verification graph, contiguous buffers, default precision, fixed
+reported SG16 or SG32, and optional-pipeline fallback rules are the same as for
+the other marked projections. Ordinary T1 and prefill admission is unchanged.
+The native fixture exercises the new scratch limit and rejects a cold failed
+pipeline. Remove the overlay when upstream preserves the single-token order
+and layout across the four verification columns.
+
 ## Shared key and value loads for grouped vector Flash Attention
 
 `ggml-webgpu-qwen4-verification-attention.patch` also admits four-query

@@ -6,7 +6,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl b/ggml/src/ggml-
  #endif
  
 -#ifdef COMPACT_BF16_MATVEC
-+#ifdef QWEN4_SHARED_DOWN
++#ifdef QWEN4_FOUR_COLUMN_REDUCTION
 +// One row and subgroup per cell, with components in token order. Size for
 +// up to WG_SIZE subgroups so partial participation cannot index out of bounds.
 +var<workgroup> column_partials: array<array<vec4<f32>, WG_SIZE>, OUTPUTS_PER_WG>;
@@ -19,7 +19,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl b/ggml/src/ggml-
  #endif
  
 -#ifdef COMPACT_BF16_MATVEC
-+#ifdef QWEN4_SHARED_DOWN
++#ifdef QWEN4_FOUR_COLUMN_REDUCTION
 +    for (var row = 0u; row < OUTPUTS_PER_WG; row++) {
 +        let totals = subgroupAdd(vec4<f32>(acc[0][row], acc[1][row], acc[2][row], acc[3][row]));
 +        if (subgroup_invocation_id == 0u) {
