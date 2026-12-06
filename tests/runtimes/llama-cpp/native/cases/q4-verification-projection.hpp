@@ -4,12 +4,12 @@ namespace q4_verification_projection_cases {
 
 enum class mode { selected, rejected, moved_during_creation };
 
-static void projection(mode test) {
+static void projection(mode test, uint32_t inner, uint32_t rows, uint32_t subgroup, uint32_t selected_groups) {
     auto ctx = recording_context();
     auto & caps = ctx->global_ctx->capabilities;
     auto & limits = caps.limits;
     caps.supports_subgroups = true;
-    caps.min_subgroup_size = caps.max_subgroup_size = 32;
+    caps.min_subgroup_size = caps.max_subgroup_size = subgroup;
     limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 256;
     limits.maxComputeWorkgroupsPerDimension = 65535;
     limits.minStorageBufferOffsetAlignment = 256;
@@ -24,8 +24,8 @@ static void projection(mode test) {
 
     std::unique_ptr<ggml_context, decltype(&ggml_free)> meta(ggml_init({32768, nullptr, true}), ggml_free);
     BICORE_CHECK(bool(meta));
-    auto * weight = ggml_new_tensor_2d(meta.get(), GGML_TYPE_Q4_K, 4096, 2048);
-    auto * input = ggml_new_tensor_2d(meta.get(), GGML_TYPE_F32, 4096, 4);
+    auto * weight = ggml_new_tensor_2d(meta.get(), GGML_TYPE_Q4_K, inner, rows);
+    auto * input = ggml_new_tensor_2d(meta.get(), GGML_TYPE_F32, inner, 4);
     auto * dst = ggml_mul_mat(meta.get(), weight, input);
     auto * graph = ggml_new_graph_custom(meta.get(), 16, false);
     ggml_build_forward_expand(graph, dst);
@@ -71,12 +71,14 @@ static void projection(mode test) {
         BICORE_CHECK(actual.x == groups && actual.y == 1 && actual.z == 1);
         return actual.pipeline;
     };
-    const auto stock = dispatch(512);
+    const auto stock_groups = rows / 4;
+    const auto stock = dispatch(stock_groups);
     webgpu_qwen4_verification::mark_projection(*dst);
     const auto offset_input = reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(webgpu_ptr_base) + 4);
     unsigned attempts = 0;
+    const auto candidate_label = "_independent_sg" + std::to_string(subgroup) + "_wg128_cols4";
     resources.before_compute_pipeline_create = [&](const std::string & label) {
-        if (!label.ends_with("_packed_vec4_r8_independent_sg32_wg128_cols4")) {
+        if (!label.ends_with(candidate_label)) {
             return;
         }
         ++attempts;
@@ -88,22 +90,29 @@ static void projection(mode test) {
         }
     };
     caps.min_subgroup_size = 16;
-    BICORE_CHECK(dispatch(512) == stock && attempts == 0);
-    caps.min_subgroup_size = 32;
+    caps.max_subgroup_size = 32;
+    BICORE_CHECK(dispatch(stock_groups) == stock && attempts == 0);
+    caps.min_subgroup_size = caps.max_subgroup_size = subgroup;
     input->data = offset_input;
-    BICORE_CHECK(dispatch(512) == stock && attempts == 0);
+    BICORE_CHECK(dispatch(stock_groups) == stock && attempts == 0);
     input->data = webgpu_ptr_base;
     const bool selected = test == mode::selected;
-    const auto first = dispatch(selected ? 64 : 512);
+    const auto first = dispatch(selected ? selected_groups : stock_groups);
     BICORE_CHECK((first != stock) == selected && attempts == 1);
-    BICORE_CHECK(dispatch(selected ? 64 : 512) == first && attempts == 1);
+    BICORE_CHECK(dispatch(selected ? selected_groups : stock_groups) == first && attempts == 1);
     resources.before_compute_pipeline_create = {};
 }
 
 static void all() {
-    projection(mode::selected);
-    projection(mode::rejected);
-    projection(mode::moved_during_creation);
+    projection(mode::selected, 4096, 2048, 32, 64);
+    projection(mode::selected, 2048, 2048, 32, 128);
+    projection(mode::selected, 2048, 8192, 32, 256);
+    projection(mode::selected, 2048, 12288, 32, 384);
+    projection(mode::selected, 2048, 2048, 16, 64);
+    projection(mode::selected, 2048, 8192, 16, 128);
+    projection(mode::selected, 2048, 12288, 16, 192);
+    projection(mode::rejected, 2048, 8192, 32, 256);
+    projection(mode::moved_during_creation, 2048, 2048, 16, 64);
 }
 
 } // namespace q4_verification_projection_cases

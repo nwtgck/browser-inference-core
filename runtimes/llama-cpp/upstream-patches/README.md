@@ -4459,18 +4459,21 @@ transpose with equivalent precision and dispatch behavior.
   the same GPU Profile information is available upstream or the observation
   is retired.
 
-## Packed Q4_K output projections for four-token Qwen4 verification
+## Q4_K projections for four-token Qwen4 verification
 
 - **Patches** `ggml-webgpu-qwen4-q4-verifier-template.patch` before shader
   embedding and `ggml-webgpu-qwen4-q4-verifier.patch` after the verification
   attention overlay. Both WebGPU profiles use the same projection shader.
-- **Scope** The optimized Qwen4 graph marks its own Q4_K attention and
-  recurrent output projections in a single-sequence token verifier with four
-  reserved output rows and at least three rollback slots. The backend also
-  checks the 4096×2048 packed layout, fixed SG32, ordinary precision, physical
-  storage bindings, and device limits. Other matmuls and MMVQ retain their
-  existing selection.
-- **Contract** Each column keeps the packed single-token dot order. The shader
+- **Scope** The optimized Qwen4 graph marks its own Q4_K attention/recurrent
+  output projections, combined recurrent QKVZ projection and PLE key/value
+  projections in a single-sequence token verifier with four reserved output
+  rows and at least three rollback slots. The backend accepts 4096×2048 on
+  fixed SG32 and 2048×{2048,8192,12288} on fixed SG16 or SG32. It checks
+  ordinary precision, physical storage bindings, and device limits. Other
+  matmuls and MMVQ retain their existing selection.
+- **Contract** Each column keeps the ordinary single-token dot and subgroup
+  order, with the packed or scalar accumulator selected from the same key.
+  The shader
   decodes a Q4_K block once for the four activation columns. Pipeline rejection
   selects the previous four-column path. A cold attempt refreshes the graph
   node and binding checks before recording any work. A change in eligibility

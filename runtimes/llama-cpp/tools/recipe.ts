@@ -3131,7 +3131,7 @@ export const modelPatches = {
   webgpuQwen4VerificationProjection: {
     file: 'ggml-webgpu-qwen4-q4-verifier.patch',
     target: 'llama-webgpu',
-    reason: 'Use the packed four-column projection for admitted Qwen4 short verification graphs.',
+    reason: 'Share Q4_K projection weights across four verification columns using the single-token accumulator.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'src/models/qwen4exp.cpp', 'src/llama-graph.h'],
   },
   webgpuQwen4VerificationAttention: {
