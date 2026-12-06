@@ -504,6 +504,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         if (gpuProfile) {
           patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuHcOccupancyProfile }));
         }
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4VerificationSharedDown }));
         if (guardedQwen4) {
           patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4CaptureFiniteKv }));
         }

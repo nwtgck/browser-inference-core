@@ -1,0 +1,46 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl
+@@ -96,7 +96,11 @@
+ 
+ #endif
+ 
+-#ifdef COMPACT_BF16_MATVEC
++#ifdef QWEN4_SHARED_DOWN
++// One row and subgroup per cell, with components in token order. Size for
++// up to WG_SIZE subgroups so partial participation cannot index out of bounds.
++var<workgroup> column_partials: array<array<vec4<f32>, WG_SIZE>, OUTPUTS_PER_WG>;
++#elif defined(COMPACT_BF16_MATVEC)
+ // Subgroups can contain fewer active invocations than their advertised size.
+ var<workgroup> partial_sums: array<vec4<f32>, WG_SIZE>;
+ #else
+@@ -184,7 +188,28 @@
+     let acc = accumulate_vec_dot(thread_id, row_base, src0_batch_offset, src1_idx_base);
+ #endif
+ 
+-#ifdef COMPACT_BF16_MATVEC
++#ifdef QWEN4_SHARED_DOWN
++    for (var row = 0u; row < OUTPUTS_PER_WG; row++) {
++        let totals = subgroupAdd(vec4<f32>(acc[0][row], acc[1][row], acc[2][row], acc[3][row]));
++        if (subgroup_invocation_id == 0u) {
++            column_partials[row][subgroup_id] = totals;
++        }
++    }
++    workgroupBarrier();
++    for (var row = subgroup_id; row < OUTPUTS_PER_WG && row_base + row < params.m; row += num_subgroups) {
++        var row_acc = vec4<f32>(0.0);
++        // Keep the single-column projection's lane ownership and stride.
++        for (var k = subgroup_invocation_id; k < num_subgroups; k += subgroup_size) {
++            row_acc += column_partials[row][k];
++        }
++        let totals = subgroupAdd(row_acc);
++        if (subgroup_invocation_id == 0u) {
++            for (var col = 0u; col < NUM_COLS; col++) {
++                dst[dst_idx_base + col * params.m + row] = totals[col];
++            }
++        }
++    }
++#elif defined(COMPACT_BF16_MATVEC)
+     let totals = subgroupAdd(vec4<f32>(acc[0][0], acc[0][1], acc[0][2], acc[0][3]));
+     if (num_subgroups * subgroup_size != WG_SIZE) {
+         if (subgroupElect()) {

@@ -3063,6 +3063,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-qwen4-shared-down-template.patch',
+    target: 'llama-webgpu',
+    reason: 'Reduce the four verification columns together with the stock two-stage subgroup order.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl'],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-bf16-k2048-four-rows.patch',
     target: 'llama-webgpu',
     reason: 'Accumulate four BF16 output rows together in the original single-token dot order.',
@@ -3163,6 +3170,16 @@ export const modelPatches = {
     target: 'llama-webgpu',
     reason: 'Mark the shared-expert SwiGLU belonging to a Qwen4 four-token verification graph.',
     files: ['src/models/qwen4exp.cpp'],
+  },
+  webgpuQwen4VerificationSharedDown: {
+    file: 'ggml-webgpu-qwen4-shared-down-four-columns.patch',
+    target: 'llama-webgpu',
+    reason: 'Reuse the short shared-expert Q4_K and Q6_K down projection across four verified columns.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'src/models/qwen4exp.cpp',
+    ],
   },
   webgpuQwen4VerificationAttention: {
     file: 'ggml-webgpu-qwen4-verification-attention.patch',

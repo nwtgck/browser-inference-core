@@ -4523,6 +4523,22 @@ partial reported subgroups, and check the storage limit and cold fallback
 with the native recorder. Remove the overlay when upstream provides this
 verified cooperative projection.
 
+## Shared-expert down projection for four-token Qwen4 verification
+
+`ggml-webgpu-qwen4-shared-down-template.patch` adds the four-column
+reduction before shader embedding. `ggml-webgpu-qwen4-shared-down-four-columns.patch`
+marks the shared expert's K512/M2048 Q4_K or Q6_K projection in the existing
+short verification graph. The optional pipeline keeps the selected single-token
+WG32 block groups and both subgroup reductions. It stores the four columns in
+2 KiB of shared partials and uses one workgroup barrier.
+
+The marked projection requires fixed reported SG16 or SG32, the ordinary
+quantized weight layout, F32 activations without explicit precision or scales,
+and nonoverlapping bindings. Ordinary decode and prefill retain their existing
+pipelines. The recorder checks the compiled source, dispatch, cache identity,
+limits, and fallback after cold pipeline creation. Remove when upstream
+provides equivalent verification and fallback behavior.
+
 ## Shared key and value loads for grouped vector Flash Attention
 
 `ggml-webgpu-qwen4-verification-attention.patch` also admits four-query
