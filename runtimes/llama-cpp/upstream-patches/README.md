@@ -37,7 +37,7 @@ these workarounds as permanent.
   path, `llama-qwen4-resident-ple.patch` shares one immutable upload across
   contexts of a speed-priority model. The owned WebGPU source gathers packed
   width-128 Q5_0, Q8_0, and IQ4_NL rows directly, preserving their original
-  bit patterns until evaluation. With a compatible host Q4_K or Q8_0 token
+  bit patterns until evaluation. With a compatible host Q4_K, Q8_0, or BF16 token
   embedding, the existing lookup gathers both tables from the same shards.
   This variant replaces the writable row cache with reads of the model's
   original packed rows.

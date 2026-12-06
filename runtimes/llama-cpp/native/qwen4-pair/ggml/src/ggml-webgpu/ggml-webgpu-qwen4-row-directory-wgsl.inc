@@ -362,21 +362,24 @@ fn valid_ple_range(embeddings: u32) -> bool {
 )WGSL";
 
 static constexpr const char * qwen4_row_directory_resident_embedding = R"WGSL(
-override embedding_format: u32 = 0u; // 1 = Q4_K, 2 = Q8_0
+override embedding_format: u32 = 0u; // 1 = Q4_K, 2 = Q8_0, 3 = BF16
 override embedding_base_words: u32 = 0u;
 override resident_ple_rows: u32 = 0u;
 override resident_generation: u32 = 1u;
 var<workgroup> invalid_embedding_scale: array<u32, 64>;
 
 fn embedding_row_words() -> u32 {
+    if (embedding_format == 3u) {
+        return embedding_words / 2u;
+    }
     return select(36u * (embedding_words / 256u), 17u * (embedding_words / 64u), embedding_format == 2u);
 }
 
 fn valid_inputs() -> bool {
-    let alignment = select(256u, 64u, embedding_format == 2u);
+    let alignment = select(select(256u, 64u, embedding_format == 2u), 2u, embedding_format == 3u);
     let extent = embedding_extent();
     let words = embedding_row_words();
-    return (embedding_format == 1u || embedding_format == 2u) &&
+    return (embedding_format >= 1u && embedding_format <= 3u) &&
         embedding_words % alignment == 0u && words != 0u &&
         params.history.w == resident_ple_rows && params.selector.z == resident_generation &&
         params.selector.w == resident_generation && embedding_base_words <= extent &&
@@ -404,6 +407,10 @@ fn embedding_half_finite(location: PleLocation, offset: u32) -> bool {
 }
 
 fn check_embedding_scales(lane: u32) {
+    // BF16 has no scales, and conversion uses its exact bits.
+    if (embedding_format == 3u) {
+        return;
+    }
     let location = find_embedding_location(selector.token);
     var valid = location.shard != missing;
     let block_width = select(256u, 32u, embedding_format == 2u);
@@ -417,6 +424,9 @@ fn check_embedding_scales(lane: u32) {
 }
 
 fn embedding_scales_valid() -> bool {
+    if (embedding_format == 3u) {
+        return true;
+    }
     var invalid = 0u;
     for (var lane = 0u; lane < width; lane++) {
         invalid |= invalid_embedding_scale[lane];
@@ -425,6 +435,10 @@ fn embedding_scales_valid() -> bool {
 }
 
 fn embedding_bits(location: PleLocation, column: u32) -> u32 {
+    if (embedding_format == 3u) {
+        let packed = embedding_word(location.base + column / 2u);
+        return (packed >> (16u * (column % 2u))) << 16u;
+    }
     if (embedding_format == 2u) {
         let block = (column / 32u) * 34u;
         let q = embedding_byte(location, block + 2u + column % 32u);

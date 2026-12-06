@@ -94,7 +94,9 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
     const bool full = embedding.format != format::none;
     if (full) {
         const auto type = embedding.format == format::q4_k ? GGML_TYPE_Q4_K
-                        : embedding.format == format::q8_0 ? GGML_TYPE_Q8_0 : GGML_TYPE_COUNT;
+                        : embedding.format == format::q8_0 ? GGML_TYPE_Q8_0
+                        : embedding.format == format::bf16 ? GGML_TYPE_BF16
+                                                            : GGML_TYPE_COUNT;
         if (type == GGML_TYPE_COUNT || !embedding.data || !embedding.bytes || !config.embedding_words ||
             config.embedding_words % ggml_blck_size(type) != 0) {
             GGML_WEBGPU_PLE_TRACE(unsupported, 0);

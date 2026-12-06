@@ -26,6 +26,7 @@ ggml_webgpu_qwen4_embedding_source model_embedding_source(const llama_model & mo
     }
     const auto encoding = tensor->type == GGML_TYPE_Q4_K   ? format::q4_k
                           : tensor->type == GGML_TYPE_Q8_0 ? format::q8_0
+                          : tensor->type == GGML_TYPE_BF16 ? format::bf16
                                                            : format::none;
     if (encoding == format::none || tensor->ne[0] % ggml_blck_size(tensor->type) != 0) {
         return {};

@@ -28,7 +28,7 @@ struct ggml_webgpu_qwen4_staged_selection {
 
 enum class ggml_webgpu_qwen4_ple_storage : uint8_t { f32, q5_0_128, q8_0_128, iq4_nl_128 };
 enum class ggml_webgpu_qwen4_ple_setup : uint8_t { ready, unsupported, device_limits, upload_failure, cancelled };
-enum class ggml_webgpu_qwen4_embedding_format : uint8_t { none = 0, q4_k = 1, q8_0 = 2 };
+enum class ggml_webgpu_qwen4_embedding_format : uint8_t { none = 0, q4_k = 1, q8_0 = 2, bf16 = 3 };
 inline constexpr size_t GGML_WEBGPU_QWEN4_PLE_Q5_0_ROW_BYTES = 88;
 inline constexpr size_t GGML_WEBGPU_QWEN4_PLE_Q8_0_ROW_BYTES = 136;
 inline constexpr size_t GGML_WEBGPU_QWEN4_PLE_IQ4_NL_ROW_BYTES = 72;
