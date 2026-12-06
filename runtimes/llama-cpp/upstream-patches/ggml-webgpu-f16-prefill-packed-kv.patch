@@ -1,0 +1,191 @@
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl
+@@ -21,12 +21,19 @@
+ // pad K rows by one 32-bit bank: each lane reads its own K row, a power-of-two stride puts all lanes on the same bank
+ #define K_ROW_STRIDE (HEAD_DIM_QK + 2)
+ 
++#if defined(K_F16) && defined(V_F16) && defined(Q_F32) && defined(DST_F32) && defined(MASK) && !defined(K_DIRECT) && !defined(V_DIRECT) && !defined(FLASH_ATTN_SCALAR_KV) && !defined(BICORE_FLASH_ATTN_RANKED_TILE_INDEX) && !defined(BICORE_INDEXED_HALF_BIAS) && !defined(SINKS) && !defined(LOGIT_SOFTCAP) && HEAD_DIM_QK == 256 && HEAD_DIM_V == 256 && Q_TILE == 4 && KV_TILE == 54 && WG_SIZE == 128 && MIN_SUBGROUP_SIZE == MAX_SUBGROUP_SIZE && (MIN_SUBGROUP_SIZE == 16 || MIN_SUBGROUP_SIZE == 32)
++#define BICORE_FLASH_ATTN_PACKED_KV
++#endif
+ #if !defined(K_DIRECT) || !defined(V_DIRECT)
+ #define STAGING_SHMEM kv_shmem
+ #define STAGING_OUT_TYPE f16
+ #include "flash_attn_staging.tmpl"
+ const kv_shmem_size = KV_TILE * max(K_ROW_STRIDE, HEAD_DIM_V);
++#ifdef BICORE_FLASH_ATTN_PACKED_KV
++var<workgroup> kv_shmem: array<u32, kv_shmem_size / 2u>;
++#else
+ var<workgroup> kv_shmem: array<f16, kv_shmem_size>;
++#endif
+ #endif
+ 
+ var<workgroup> q_shmem: array<Q_TYPE, Q_TILE * HEAD_DIM_QK>;
+@@ -87,10 +94,16 @@
+             values = V[(head_offset + pos * params.stride_v1 + col) >> 2u];
+             offset = row * 256u + col;
+         }
++#ifdef BICORE_FLASH_ATTN_PACKED_KV
++        let packed_kv = bitcast<vec2<u32>>(vec4<f16>(values));
++        kv_shmem[offset / 2u] = packed_kv.x;
++        kv_shmem[offset / 2u + 1u] = packed_kv.y;
++#else
+         kv_shmem[offset] = values.x;
+         kv_shmem[offset + 1u] = values.y;
+         kv_shmem[offset + 2u] = values.z;
+         kv_shmem[offset + 3u] = values.w;
++#endif
+     }
+ }
+ #endif
+@@ -127,10 +140,16 @@
+             values = V[(head_offset + pos * params.stride_v1 + col) >> 2u];
+             offset = row * 256u + col;
+         }
++#ifdef BICORE_FLASH_ATTN_PACKED_KV
++        let packed_kv = bitcast<vec2<u32>>(vec4<f16>(values));
++        kv_shmem[offset / 2u] = packed_kv.x;
++        kv_shmem[offset / 2u + 1u] = packed_kv.y;
++#else
+         kv_shmem[offset] = values.x;
+         kv_shmem[offset + 1u] = values.y;
+         kv_shmem[offset + 2u] = values.z;
+         kv_shmem[offset + 3u] = values.w;
++#endif
+ 
+         // Strip the signs and add within each halfword. 0x7c00..0x7fff
+         // alone acquire a sign bit. The sum cannot carry across halfwords.
+@@ -153,11 +172,15 @@
+             q_shmem[q_off + 2u],
+             q_shmem[q_off + 3u]);
+         let kv_off = kv_local * K_ROW_STRIDE + chunk * 4u;
++#ifdef BICORE_FLASH_ATTN_PACKED_KV
++        let kv = bitcast<vec4<f16>>(vec2<u32>(kv_shmem[kv_off / 2u], kv_shmem[kv_off / 2u + 1u]));
++#else
+         let kv = vec4<f16>(
+             kv_shmem[kv_off + 0u],
+             kv_shmem[kv_off + 1u],
+             kv_shmem[kv_off + 2u],
+             kv_shmem[kv_off + 3u]);
++#endif
+         dot_val += dot(vec4<f32>(qv), vec4<f32>(kv));
+     }
+     return dot_val;
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_staging.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_staging.tmpl
+@@ -81,10 +81,16 @@
+         let k_vec_index = (k_head_offset + global_k_row * params.stride_k1 + chunk * 4u) >> 2u;
+         let k4 = K[k_vec_index];
+         let kv_off = kv_local * K_ROW_STRIDE + chunk * 4u;
++#ifdef BICORE_FLASH_ATTN_PACKED_KV
++        let packed_kv = bitcast<vec2<u32>>(vec4<STAGING_OUT_TYPE>(k4));
++        STAGING_SHMEM[kv_off / 2u] = packed_kv.x;
++        STAGING_SHMEM[kv_off / 2u + 1u] = packed_kv.y;
++#else
+         STAGING_SHMEM[kv_off + 0u] = STAGING_OUT_TYPE(k4.x);
+         STAGING_SHMEM[kv_off + 1u] = STAGING_OUT_TYPE(k4.y);
+         STAGING_SHMEM[kv_off + 2u] = STAGING_OUT_TYPE(k4.z);
+         STAGING_SHMEM[kv_off + 3u] = STAGING_OUT_TYPE(k4.w);
++#endif
+     }
+ #endif
+ }
+@@ -130,10 +136,16 @@
+         let v_vec_index = (v_head_offset + global_v_row * params.stride_v1 + chunk * 4u) >> 2u;
+         let v4 = V[v_vec_index];
+         let kv_off = kv_local * HEAD_DIM_V + chunk * 4u;
++#ifdef BICORE_FLASH_ATTN_PACKED_KV
++        let packed_kv = bitcast<vec2<u32>>(vec4<STAGING_OUT_TYPE>(v4));
++        STAGING_SHMEM[kv_off / 2u] = packed_kv.x;
++        STAGING_SHMEM[kv_off / 2u + 1u] = packed_kv.y;
++#else
+         STAGING_SHMEM[kv_off + 0u] = STAGING_OUT_TYPE(v4.x);
+         STAGING_SHMEM[kv_off + 1u] = STAGING_OUT_TYPE(v4.y);
+         STAGING_SHMEM[kv_off + 2u] = STAGING_OUT_TYPE(v4.z);
+         STAGING_SHMEM[kv_off + 3u] = STAGING_OUT_TYPE(v4.w);
++#endif
+     }
+ #endif
+ }
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile_body.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile_body.tmpl
+@@ -397,20 +397,36 @@
+                         q_shmem[q_off + 2u],
+                         q_shmem[q_off + 3u]);
+                     let offset_0 = (sg_inv_id + 0u) * K_ROW_STRIDE + chunk * 4u;
++#ifdef BICORE_FLASH_ATTN_PACKED_KV
++                    let k0 = bitcast<vec4<f16>>(vec2<u32>(kv_shmem[offset_0 / 2u], kv_shmem[offset_0 / 2u + 1u]));
++#else
+                     let k0 = vec4<f16>(kv_shmem[offset_0 + 0u], kv_shmem[offset_0 + 1u],
+                                              kv_shmem[offset_0 + 2u], kv_shmem[offset_0 + 3u]);
++#endif
+                     dots.x += dot(vec4<f32>(qv), vec4<f32>(k0));
+                     let offset_1 = (sg_inv_id + 16u) * K_ROW_STRIDE + chunk * 4u;
++#ifdef BICORE_FLASH_ATTN_PACKED_KV
++                    let k1 = bitcast<vec4<f16>>(vec2<u32>(kv_shmem[offset_1 / 2u], kv_shmem[offset_1 / 2u + 1u]));
++#else
+                     let k1 = vec4<f16>(kv_shmem[offset_1 + 0u], kv_shmem[offset_1 + 1u],
+                                              kv_shmem[offset_1 + 2u], kv_shmem[offset_1 + 3u]);
++#endif
+                     dots.y += dot(vec4<f32>(qv), vec4<f32>(k1));
+                     let offset_2 = (sg_inv_id + 32u) * K_ROW_STRIDE + chunk * 4u;
++#ifdef BICORE_FLASH_ATTN_PACKED_KV
++                    let k2 = bitcast<vec4<f16>>(vec2<u32>(kv_shmem[offset_2 / 2u], kv_shmem[offset_2 / 2u + 1u]));
++#else
+                     let k2 = vec4<f16>(kv_shmem[offset_2 + 0u], kv_shmem[offset_2 + 1u],
+                                              kv_shmem[offset_2 + 2u], kv_shmem[offset_2 + 3u]);
++#endif
+                     dots.z += dot(vec4<f32>(qv), vec4<f32>(k2));
+                     let offset_3 = (sg_inv_id + 48u) * K_ROW_STRIDE + chunk * 4u;
++#ifdef BICORE_FLASH_ATTN_PACKED_KV
++                    let k3 = bitcast<vec4<f16>>(vec2<u32>(kv_shmem[offset_3 / 2u], kv_shmem[offset_3 / 2u + 1u]));
++#else
+                     let k3 = vec4<f16>(kv_shmem[offset_3 + 0u], kv_shmem[offset_3 + 1u],
+                                              kv_shmem[offset_3 + 2u], kv_shmem[offset_3 + 3u]);
++#endif
+                     dots.w += dot(vec4<f32>(qv), vec4<f32>(k3));
+                 }
+             }
+@@ -449,11 +465,15 @@
+                             q_shmem[q_off + 2u],
+                             q_shmem[q_off + 3u]);
+                         let kv_off = kv_local * K_ROW_STRIDE + chunk * 4u;
++#ifdef BICORE_FLASH_ATTN_PACKED_KV
++                        let kv = bitcast<vec4<f16>>(vec2<u32>(kv_shmem[kv_off / 2u], kv_shmem[kv_off / 2u + 1u]));
++#else
+                         let kv = vec4<f16>(
+                             kv_shmem[kv_off + 0u],
+                             kv_shmem[kv_off + 1u],
+                             kv_shmem[kv_off + 2u],
+                             kv_shmem[kv_off + 3u]);
++#endif
+                         dot_val += dot(vec4<f32>(qv), vec4<f32>(kv));
+                     }
+ #endif
+@@ -605,11 +625,15 @@
+ #endif
+                     let p = f32(p_shmem[subgroup_p_offset + kv_local]);
+                     let kv_off = kv_local * HEAD_DIM_V + chunk * 4u;
++#ifdef BICORE_FLASH_ATTN_PACKED_KV
++                    let v4 = bitcast<vec4<f16>>(vec2<u32>(kv_shmem[kv_off / 2u], kv_shmem[kv_off / 2u + 1u]));
++#else
+                     let v4 = vec4<f16>(
+                         kv_shmem[kv_off + 0u],
+                         kv_shmem[kv_off + 1u],
+                         kv_shmem[kv_off + 2u],
+                         kv_shmem[kv_off + 3u]);
++#endif
+                     acc += p * vec4<f32>(v4);
+                 }
+                 out_regs[reg_idx] = acc;
+@@ -634,7 +658,11 @@
+                 for (var kv_local = 0u; kv_local < kv_count; kv_local += 1u) {
+                     let p = f32(p_shmem[subgroup_p_offset + kv_local]);
+                     let vo = kv_local * HEAD_DIM_V + chunk * 4u;
++#ifdef BICORE_FLASH_ATTN_PACKED_KV
++                    let v4 = bitcast<vec4<f16>>(vec2<u32>(kv_shmem[vo / 2u], kv_shmem[vo / 2u + 1u]));
++#else
+                     let v4 = vec4<f16>(kv_shmem[vo], kv_shmem[vo + 1u], kv_shmem[vo + 2u], kv_shmem[vo + 3u]);
++#endif
+                     acc += p * vec4<f32>(v4);
+                 }
+                 dst[output] = vec4<DST_TYPE>(acc);

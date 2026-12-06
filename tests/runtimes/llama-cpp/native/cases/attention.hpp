@@ -95,6 +95,41 @@ static void compact_flash_query_reuse() {
     }
 }
 
+static void packed_f16_tile_storage(const std::filesystem::path & output) {
+    constexpr std::string_view word_storage = "var<workgroup> kv_shmem: array<u32, kv_shmem_size / 2u>;";
+    for (const uint32_t subgroup : {16u, 32u}) {
+        for (const int64_t keys : {2048, 4096}) {
+            auto context = recording_context();
+            const Case input{.width = 256, .queries = 32, .keys = keys,
+                             .min_subgroup_size = subgroup, .max_subgroup_size = subgroup};
+            const auto pipeline = select(context, input);
+            const auto * decisions = static_cast<const ggml_webgpu_flash_attn_decisions *>(pipeline.context.get());
+            BICORE_CHECK(!decisions->use_sg_matrix && decisions->q_tile == 4 &&
+                         decisions->kv_tile == 54 && decisions->wg_size == 128);
+            BICORE_CHECK(skips_masked_tiles(pipeline));
+            const auto & code = pipeline.pipeline.Get()->code;
+            BICORE_CHECK(code.find(word_storage) != std::string::npos);
+            BICORE_CHECK(code.find("var<workgroup> kv_shmem: array<f16, kv_shmem_size>;") == std::string::npos);
+            std::ofstream shader(output / ("flash-attn-packed-stock-sg" + std::to_string(subgroup) +
+                                           "-kv" + std::to_string(keys) + ".wgsl"));
+            shader << code;
+            BICORE_CHECK(bool(shader));
+        }
+    }
+    for (const auto & input : std::array{
+             Case{.width = 256, .queries = 32, .keys = 2048, .max_subgroup_size = 32},
+             Case{.width = 256, .queries = 32, .keys = 2048, .min_subgroup_size = 8, .max_subgroup_size = 32},
+             Case{.width = 128, .queries = 32, .keys = 2048},
+             Case{.width = 256, .queries = 31, .keys = 2048},
+             Case{.width = 256, .queries = 32, .keys = 767},
+             Case{.width = 256, .queries = 32, .keys = 2048, .kv_type = GGML_TYPE_Q8_0},
+             Case{.width = 256, .queries = 32, .keys = 2048, .mask_layout = MaskLayout::absent},
+             Case{.width = 256, .queries = 32, .keys = 2048, .indexed_mode = GGML_WEBGPU_FLASH_INDEXED_HALF_BIAS}}) {
+        auto context = recording_context();
+        BICORE_CHECK(select(context, input).pipeline.Get()->code.find(word_storage) == std::string::npos);
+    }
+}
+
 static void vector_mask_dispatch(const std::filesystem::path & output) {
     auto ctx = recording_context();
     auto & capabilities = ctx->global_ctx->capabilities;
@@ -1033,6 +1068,8 @@ static void sparse_mask_dispatch(const std::filesystem::path & output, uint32_t 
         BICORE_CHECK(selected.Get() == first.Get());
     }
     if (cold_test == SparseMaskColdTest::success) {
+        BICORE_CHECK(selected.Get()->code.find("var<workgroup> kv_shmem: array<u32, kv_shmem_size / 2u>;") !=
+                     std::string::npos);
         std::ofstream shader(output / ("flash-attn-sparse-sg" + std::to_string(subgroup) + ".wgsl"));
         shader << selected.Get()->code;
         BICORE_CHECK(bool(shader));
@@ -1363,6 +1400,7 @@ static void all(const std::filesystem::path & output) {
     sparse_mask_dispatch(output, 16, SparseMaskColdTest::hint_changed);
     vector_mask_dispatch(output);
     compact_flash_query_reuse();
+    packed_f16_tile_storage(output);
     auto context = recording_context();
     const auto short_kv = select(context, {.keys = 767});
     const auto long_kv = select(context, {.keys = 768});

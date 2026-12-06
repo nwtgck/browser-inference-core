@@ -3145,6 +3145,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-f16-prefill-packed-kv.patch',
+    target: 'llama-webgpu',
+    reason: 'Keep F16 tile K/V in complete words while preserving arithmetic and padding.',
+    files: [
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_staging.tmpl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile_body.tmpl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
