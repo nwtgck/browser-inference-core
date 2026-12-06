@@ -1,0 +1,38 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -70,7 +70,7 @@
+     (*hi_sum)[3] += hi * SRC1[offset + 3u * params.stride_11 + 1u];
+ #endif
+ }
+-#elif defined(PAIRED_BF16_K8192_UNROLL4) || defined(HC_PRE_MIX_PAIR)
++#elif defined(PAIRED_BF16_K8192_UNROLL4) || defined(PROFILE_HC_K8192_ROWS4) || defined(HC_PRE_MIX_PAIR)
+ fn accumulate_bf16_quad(word: u32, row_words: u32, x: vec2<f32>,
+                         lo_sum: ptr<function, vec4<f32>>, hi_sum: ptr<function, vec4<f32>>) {
+ #ifdef QWEN4_HC_INTERLEAVED
+@@ -91,7 +91,7 @@
+     accumulate_bf16_quad(word, stream_words, x, lo_sum, hi_sum);
+     accumulate_bf16_quad(word + row_words, stream_words, x, lo_next, hi_next);
+ }
+-#else
++#elif defined(PAIRED_BF16_K8192_UNROLL4)
+ fn accumulate_bf16_octet(word: u32, row_words: u32, offset: u32, second_quad: bool,
+                         lo_sum: ptr<function, vec4<f32>>, hi_sum: ptr<function, vec4<f32>>,
+                         lo_upper: ptr<function, vec4<f32>>, hi_upper: ptr<function, vec4<f32>>) {
+@@ -155,6 +155,16 @@
+         accumulate_bf16_octet(word + 32u, row_words, offset + 64u, second_quad, &lo_sum, &hi_sum, &lo_upper, &hi_upper);
+         accumulate_bf16_octet(word + 64u, row_words, offset + 128u, second_quad, &lo_sum, &hi_sum, &lo_upper, &hi_upper);
+         accumulate_bf16_octet(word + 96u, row_words, offset + 192u, second_quad, &lo_sum, &hi_sum, &lo_upper, &hi_upper);
++        word += 128u;
++    }
++#elif defined(PROFILE_HC_K8192_ROWS4)
++    // Same K8192 traversal as the octet, with only the first quad.
++    for (var k = 2u * thread_id; k < 8192u; k += 256u) {
++        let offset = src1_idx_base + k;
++        accumulate_bf16_quad(word, row_words, vec2<f32>(SRC1[offset], SRC1[offset + 1u]), &lo_sum, &hi_sum);
++        accumulate_bf16_quad(word + 32u, row_words, vec2<f32>(SRC1[offset + 64u], SRC1[offset + 65u]), &lo_sum, &hi_sum);
++        accumulate_bf16_quad(word + 64u, row_words, vec2<f32>(SRC1[offset + 128u], SRC1[offset + 129u]), &lo_sum, &hi_sum);
++        accumulate_bf16_quad(word + 96u, row_words, vec2<f32>(SRC1[offset + 192u], SRC1[offset + 193u]), &lo_sum, &hi_sum);
+         word += 128u;
+     }
+ #elif defined(HC_PRE_MIX_K256_UNROLL4)

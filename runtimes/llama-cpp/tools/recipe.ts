@@ -3056,6 +3056,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-hc-occupancy-template-profile.patch',
+    target: 'llama-webgpu',
+    reason: 'Make the four-row HC projection available to the GPU profile.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl'],
+    modes: ['profile'],
+  },
+  {
     file: 'ggml-webgpu-ranked-prefill-profile-selector.patch',
     target: 'llama-webgpu',
     reason: 'Write aggregate ranked prefill selection fields only in the GPU-profile selector.',
@@ -3232,6 +3239,16 @@ export const modelPatches = {
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp',
+    ],
+  },
+  webgpuHcOccupancyProfile: {
+    file: 'ggml-webgpu-hc-occupancy-profile.patch',
+    target: 'llama-webgpu',
+    reason: 'Compare the eight-row and four-row HC projections using existing GPU profile timestamps.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp',
     ],
   },
   webgpuRankedPrefill: {

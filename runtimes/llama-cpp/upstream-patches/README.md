@@ -282,6 +282,26 @@ points and placement constraints on upstream updates. Remove the
 overlays and owned headers once equivalent layout and transfer support
 is available upstream.
 
+### GPU profile comparison of HC projection tiles
+
+`ggml-webgpu-hc-occupancy-template-profile.patch` extends the existing BF16
+matvec template before shader embedding. `ggml-webgpu-hc-occupancy-profile.patch`
+then enables the comparison for the first eligible projection on each GPU
+profile context. Admission requires the fused 8192-by-260 single-token
+projection, the four-row interleaved weight layout, fixed subgroup width 32,
+and room in the existing parameter and timestamp buffers.
+
+The probe repeats the complete projection and epilogue with the same inputs.
+It records 14 labelled warm-up and comparison passes followed by the ordinary
+eight-row pass that supplies the graph output. Revalidate consumers and
+bindings after optional pipeline creation. A rejected candidate uses the
+ordinary dispatch. Provider tests cover pass order, uniforms, and fallback.
+The sample compares warm-cache execution on the profiling device. Ordinary
+selector changes require separate measurements across the model's weights.
+Omit the profile overlays to keep the existing timestamp trace without the
+comparison. Remove both overlays when the upstream runtime provides an
+equivalent comparison.
+
 ## WebGPU recurrent state updates
 
 - `ggml-webgpu-gdn-cache-inplace.patch` applies to llama.cpp b12973. For one

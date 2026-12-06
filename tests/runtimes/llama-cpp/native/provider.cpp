@@ -401,6 +401,9 @@ static void encoding_and_upload() {
 #include "cases/readback.hpp"
 #include "cases/copy.hpp"
 #include "cases/profile-query.hpp"
+#ifdef GGML_WEBGPU_GPU_PROFILE
+#include "cases/hc-occupancy-profile.hpp"
+#endif
 #include "cases/subgroup.hpp"
 #include "cases/q4-narrow-encode.hpp"
 #include "cases/matrix.hpp"
@@ -451,6 +454,9 @@ int main(int argc, char ** argv) {
     bf16_four_row_matvec(argv[1]);
     bf16_few_column_matvec(argv[1]);
     hc_projection_epilogue(argv[1]);
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    hc_occupancy_profile_cases::all(argv[1]);
+#endif
     hc_pre_mix(argv[1]);
     q6_few_columns(argv[1]);
     export_q4_geglu_shaders(argv[1]);

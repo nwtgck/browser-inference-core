@@ -132,6 +132,7 @@ struct CommandObserver {
     bool validate_storage_usage = false;
     std::vector<RecordedWrite> writes;
     std::vector<std::pair<uint32_t, uint32_t>> timestamp_pairs;
+    std::vector<std::string> pass_labels;
     std::vector<uint32_t> resolved_queries;
     std::vector<char> order;
     std::vector<uint32_t> observed_params;
@@ -293,6 +294,7 @@ WGPUComputePassEncoder wgpuCommandEncoderBeginComputePass(WGPUCommandEncoder enc
     ExternalAllocation external;
     BICORE_CHECK(descriptor == nullptr || descriptor->nextInChain == nullptr);
     ++commands.passes;
+    commands.pass_labels.push_back(descriptor ? text(descriptor->label) : std::string{});
     commands.order.push_back('C');
     if (descriptor && descriptor->timestampWrites) {
         const auto & timestamps = *descriptor->timestampWrites;
