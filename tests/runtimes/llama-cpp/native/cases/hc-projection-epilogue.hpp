@@ -116,6 +116,49 @@ static void hc_projection_epilogue(const std::filesystem::path & output) {
         elementwise.dst = silu;
         save(ctx->shader_lib->get_unary_pipeline(elementwise), "silu");
 
+        if (type == GGML_TYPE_BF16 && columns == 1) {
+            // The recorder checks dispatch geometry. The lab exercises both
+            // kernels with the actual interleaved GGUF operands.
+            auto interleaved_type = gpu.type;
+            interleaved_type.iface.get_name = ggml_backend_webgpu_qwen4_hc_name;
+            weights->buft = &interleaved_type;
+            const bool original_batch = ctx->batch_compute_passes;
+            ctx->batch_compute_passes = true;
+            auto interleaved = ggml_webgpu_mat_context(ctx, weight, input, raw);
+            BICORE_CHECK(interleaved.qwen4_hc_interleaved);
+            run(1);
+            const auto r4 = commands.dispatches.front();
+            BICORE_CHECK(r4.x == 65 && r4.y == 1 && r4.pipeline != dispatch.pipeline);
+            save(ctx->shader_lib->get_hc_scale_silu_pipeline(interleaved, compiled, true), "apple-r4");
+            BICORE_CHECK(!compiled);
+            ctx->global_ctx->vendor = "other";
+            run(1);
+            BICORE_CHECK(commands.dispatches.front().x == 33 && commands.dispatches.front().pipeline != r4.pipeline);
+            ctx->global_ctx->vendor = "apple";
+#ifdef GGML_WEBGPU_GPU_PROFILE
+            ctx->batch_compute_passes = false;
+            run(1);
+            BICORE_CHECK(commands.dispatches.front().x == 33 && commands.dispatches.front().pipeline != r4.pipeline);
+#endif
+            ctx->batch_compute_passes = true;
+            ctx->shader_lib = std::make_unique<ggml_webgpu_shader_lib>(
+                ctx->global_ctx->device, ctx->global_ctx->instance, ctx->global_ctx->optional_device);
+            unsigned r4_attempts = 0;
+            resources.before_compute_pipeline_create = [&](const std::string & name) {
+                if (name.find("_hc_k8192_u4_r4") != std::string::npos) {
+                    ++r4_attempts;
+                    ::inject = WGPUErrorType_Validation;
+                }
+            };
+            // A cold rejection must rediscover the graph before selecting R8 on later calls.
+            run(3);
+            run(1);
+            BICORE_CHECK(commands.dispatches.front().x == 33 && r4_attempts == 1 && ::inject == WGPUErrorType_NoError);
+            resources.before_compute_pipeline_create = {};
+            ctx->batch_compute_passes = original_batch;
+            weights->buft = &gpu.type;
+        }
+
         ggml_set_output(raw);
         run(3);
         raw->flags &= ~GGML_TENSOR_FLAG_OUTPUT;

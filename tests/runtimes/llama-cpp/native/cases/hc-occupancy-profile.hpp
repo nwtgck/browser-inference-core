@@ -284,7 +284,7 @@ static void fallback(transfer_cases::Backend & gpu, Mutation mutation) {
     auto * hc_buft = fixture.weight->buffer->buft;
     unsigned attempts = 0;
     resources.before_compute_pipeline_create = [&](const std::string & name) {
-        if (name.find("_profile_hc_k8192_u4_r4") == std::string::npos) {
+        if (name.find("_hc_k8192_u4_r4") == std::string::npos) {
             return;
         }
         ++attempts;

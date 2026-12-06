@@ -3090,11 +3090,11 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
-    file: 'ggml-webgpu-hc-occupancy-template-profile.patch',
+    file: 'ggml-webgpu-hc-k8192-r4-template.patch',
     target: 'llama-webgpu',
-    reason: 'Make the four-row HC projection available to the GPU profile.',
+    reason: 'Share the four-row BF16 HC accumulator between ordinary execution and GPU Profile.',
     files: ['ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl'],
-    modes: ['profile'],
+    modes: ['normal', 'profile'],
   },
   {
     file: 'ggml-webgpu-ranked-prefill-profile-selector.patch',
@@ -3141,6 +3141,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
       'ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile_body.tmpl',
     ],
     modes: ['normal', 'profile'],
+  },
+  {
+    file: 'ggml-webgpu-indexed-q8-profile-shader.patch',
+    target: 'llama-webgpu',
+    reason: 'Provide bounded profile-only checks of indexed Q8 row occupancy on unchanged native weights.',
+    files: ['ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_vec.wgsl'],
+    modes: ['profile'],
   },
 ];
 
@@ -3352,6 +3359,15 @@ export const modelPatches = {
       'src/llama-context.cpp', 'src/llama-graph.cpp', 'src/models/qwen4exp.cpp',
     ],
   },
+  webgpuHcK8192Rows4: {
+    file: 'ggml-webgpu-hc-k8192-r4.patch',
+    target: 'llama-webgpu',
+    reason: 'Select the four-row singleton HC projection on Apple fixed-width SG32 after checking the interleaved weight layout.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp',
+    ],
+  },
   webgpuHcOccupancyProfile: {
     file: 'ggml-webgpu-hc-occupancy-profile.patch',
     target: 'llama-webgpu',
@@ -3361,6 +3377,17 @@ export const modelPatches = {
       'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-hc-occupancy-profile.hpp',
+    ],
+  },
+  webgpuIndexedQ8Profile: {
+    file: 'ggml-webgpu-indexed-q8-profile-host.patch',
+    target: 'llama-webgpu',
+    reason: 'Compare indexed Q8 row occupancy with same-input timing and bounded completion checks in the existing profile readback.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-indexed-q8-profile.hpp',
     ],
   },
   webgpuRankedPrefill: {
@@ -3590,6 +3617,12 @@ export const modelPatches = {
     file: 'ggml-webgpu-profile-shared-graph.patch',
     target: 'llama-webgpu',
     reason: 'Run Q8 probes through a scoped diagnostic encoder in the common graph path.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
+  },
+  webgpuProfileQueryNativeFixture: {
+    file: 'ggml-webgpu-profile-query-native-fixture.patch',
+    target: 'llama-webgpu',
+    reason: 'Drive chosen dispatch counts through the prepared native profile graph to exercise its timestamp limits.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
   },
   webgpuProductionProfile: {

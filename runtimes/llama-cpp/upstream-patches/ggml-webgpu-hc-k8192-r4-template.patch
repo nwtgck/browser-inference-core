@@ -6,7 +6,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/g
  #endif
  }
 -#elif defined(PAIRED_BF16_K8192_UNROLL4) || defined(HC_PRE_MIX_PAIR)
-+#elif defined(PAIRED_BF16_K8192_UNROLL4) || defined(PROFILE_HC_K8192_ROWS4) || defined(HC_PRE_MIX_PAIR)
++#elif defined(PAIRED_BF16_K8192_UNROLL4) || defined(PAIRED_BF16_K8192_ROWS4) || defined(HC_PRE_MIX_PAIR)
  fn accumulate_bf16_quad(word: u32, row_words: u32, x: vec2<f32>,
                          lo_sum: ptr<function, vec4<f32>>, hi_sum: ptr<function, vec4<f32>>) {
  #ifdef QWEN4_HC_INTERLEAVED
@@ -25,7 +25,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/g
          accumulate_bf16_octet(word + 96u, row_words, offset + 192u, second_quad, &lo_sum, &hi_sum, &lo_upper, &hi_upper);
 +        word += 128u;
 +    }
-+#elif defined(PROFILE_HC_K8192_ROWS4)
++#elif defined(PAIRED_BF16_K8192_ROWS4)
 +    // Same K8192 traversal as the octet, with only the first quad.
 +    for (var k = 2u * thread_id; k < 8192u; k += 256u) {
 +        let offset = src1_idx_base + k;

@@ -1,0 +1,102 @@
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_vec.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_vec.wgsl
+@@ -1,3 +1,26 @@
++#ifdef BICORE_INDEXED_Q8_PROFILE_COMPARE
++struct CompareParams { series: u32 };
++@group(0) @binding(0) var<storage, read_write> source_a: array<u32>;
++@group(0) @binding(1) var<storage, read_write> source_b: array<u32>;
++@group(0) @binding(2) var<storage, read_write> receipt: array<atomic<u32>>;
++@group(0) @binding(3) var<uniform> params: CompareParams;
++
++@compute @workgroup_size(128)
++fn main(@builtin(local_invocation_index) tid: u32) {
++    var different = 0u;
++    for (var i = tid; i < 16384u; i += 128u) {
++        different += u32(source_a[i] != source_b[i]);
++    }
++    atomicAdd(&receipt[1], different);
++    workgroupBarrier();
++    if (tid == 0u) {
++        atomicStore(&receipt[0], 0x51385031u);
++        atomicStore(&receipt[2], 16384u);
++        atomicStore(&receipt[7], params.series);
++        atomicOr(&receipt[6], 4u);
++    }
++}
++#else
+ #ifdef USE_SUBGROUP_REDUCTION
+ enable subgroups;
+ #endif
+@@ -48,7 +71,13 @@
+ @group(0) @binding(5) var<uniform> params: MulMatIdVecParams;
+ #endif
+ #else
++#ifdef BICORE_INDEXED_Q8_PROFILE_TOPOLOGY
++@group(0) @binding(4) var<storage, read_write> profile_receipt: array<atomic<u32>>;
++@group(0) @binding(5) var<uniform> params: MulMatIdVecParams;
++var<workgroup> profile_active: u32;
++#else
+ @group(0) @binding(4) var<uniform> params: MulMatIdVecParams;
++#endif
+ #endif
+ 
+ // Flattened as [row][thread] to keep each row's reduction contiguous in memory.
+@@ -83,6 +112,29 @@
+         return;
+     }
+ 
++#ifdef BICORE_INDEXED_Q8_PROFILE_TOPOLOGY
++    let live_lanes = subgroupAdd(1u);
++    if (thread_id == 0u) { profile_active = live_lanes; }
++    workgroupBarrier();
++    if (wg_linear == 0u) {
++#ifdef BICORE_INDEXED_Q8_PROFILE_A
++        let record_index = 4u;
++        let flag = 1u;
++#else
++        let record_index = 5u;
++        let flag = 2u;
++#endif
++        let width = max(profile_active, 1u);
++        if (live_lanes != profile_active || num_subgroups * width != WG_SIZE ||
++            subgroup_id != thread_id / width || subgroup_invocation_id != thread_id % width) {
++            atomicOr(&profile_receipt[3], flag);
++        }
++        if (thread_id == 0u) {
++            atomicStore(&profile_receipt[record_index], subgroup_size | (live_lanes << 8u) | (num_subgroups << 16u));
++            atomicOr(&profile_receipt[6], flag);
++        }
++    }
++#endif
+     let slot       = wg_linear / output_groups;
+     let own_expert = ids[params.offset_ids + slot];
+     let row_base   = (wg_linear % output_groups) * OUTPUTS_PER_WG;
+@@ -110,12 +162,23 @@
+ 
+     workgroupBarrier();
+ 
++#ifdef BICORE_INDEXED_Q8_VIRTUAL256
++    let virtual_subgroups = num_subgroups * (256u / WG_SIZE);
++#endif
+     for (var row = subgroup_id; (row < OUTPUTS_PER_WG) && (row_base + row < params.m); row += num_subgroups) {
+         let output_row = row_base + row;
+         var row_acc = 0.0f;
++#ifdef BICORE_INDEXED_Q8_VIRTUAL256
++        for (var k = subgroup_invocation_id; k < virtual_subgroups; k += subgroup_size) {
++            var partial = 0.0f;
++            if (k < num_subgroups) { partial = partial_sums[partial_index(row, k)]; }
++            row_acc += partial;
++        }
++#else
+         for (var k = subgroup_invocation_id; k < num_subgroups; k += subgroup_size) {
+             row_acc += partial_sums[partial_index(row, k)];
+         }
++#endif
+         let row_total = subgroupAdd(row_acc);
+         if (subgroup_invocation_id == 0) {
+             dst[dst_idx_base + row] = row_total;
+@@ -151,3 +214,4 @@
+     }
+ #endif
+ }
++#endif

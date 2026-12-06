@@ -98,18 +98,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  };
  
  struct ggml_webgpu_generic_shader_decisions {
-@@ -2060,6 +2063,9 @@
-     enum class subgroup_mode_kind : uint32_t {
-         legacy, qwen4_four_column_reduction, requested_size, compact_bf16, single_block_q8, single_block_q4_0, f32_projection_k2304, paired_bf16,
-         f32_gate_k4608, packed_q4_k, packed_q6_k_r8, vector_q6_k_r8, paired_bf16_k8192, bf16_four_row_scalar
-+#ifdef GGML_WEBGPU_GPU_PROFILE
-+        , profile_hc_k8192_r4
-+#endif
-     };
-     subgroup_mode_kind subgroup_mode = subgroup_mode_kind::legacy;
-     uint32_t requested_subgroup_size = 0;
 @@ -4881,6 +4887,46 @@
-         }, []() { return webgpu_pipeline{}; }).pipeline;
+         return select(key);
      }
  
 +#ifdef GGML_WEBGPU_GPU_PROFILE
@@ -125,7 +115,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +            key.num_cols != 1 || key.q8_rows_per_tile != 4) { return {}; }
 +        if (key.src0_type == GGML_TYPE_BF16 && key.qwen4_hc_interleaved &&
 +            key.subgroup_mode == mode::paired_bf16_k8192 && key.subgroup_size == 32) {
-+            key.subgroup_mode = mode::profile_hc_k8192_r4;
++            key.subgroup_mode = mode::hc_k8192_r4;
 +        } else if (key.src0_type == GGML_TYPE_Q8_0 && !key.qwen4_hc_interleaved &&
 +                   key.subgroup_mode == mode::legacy && (key.subgroup_size == 16 || key.subgroup_size == 32)) {
 +            // The quantized accumulator already guards the row tail and
@@ -155,32 +145,6 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
      webgpu_pipeline get_mul_mat_vec_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap, bool vec4_aligned) {
          if (!ggml_webgpu_matvec_post_supported(context, context.matvec_epilogue, src_overlap)) { return {}; }
          require_healthy_device();
-@@ -5163,7 +5209,11 @@
-             variant += "_single_block";
-         }
-         const bool paired_bf16 = paired_bf16_k8192 ||
--            key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16;
-+            key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16
-+#ifdef GGML_WEBGPU_GPU_PROFILE
-+            || key.subgroup_mode == mode::profile_hc_k8192_r4
-+#endif
-+            ;
-         if (paired_bf16 || key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::compact_bf16) {
-             defines.push_back("COMPACT_BF16_MATVEC");
-             variant += "_compact";
-@@ -5174,6 +5224,12 @@
-                     defines.push_back("PAIRED_BF16_K8192_UNROLL4");
-                     variant += key.num_cols == 1 ? "_k8192_u4_r8" : "_k8192_r8";
-                 }
-+#ifdef GGML_WEBGPU_GPU_PROFILE
-+                if (key.subgroup_mode == mode::profile_hc_k8192_r4) {
-+                    defines.push_back("PROFILE_HC_K8192_ROWS4");
-+                    variant += "_profile_hc_k8192_u4_r4";
-+                }
-+#endif
-                 if (key.num_cols > 1) {
-                     variant += "_cols" + std::to_string(key.num_cols);
-                 }
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp

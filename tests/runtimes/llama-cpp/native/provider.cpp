@@ -403,6 +403,7 @@ static void encoding_and_upload() {
 #include "cases/profile-query.hpp"
 #ifdef GGML_WEBGPU_GPU_PROFILE
 #include "cases/hc-occupancy-profile.hpp"
+#include "cases/indexed-q8-occupancy-profile.hpp"
 #endif
 #include "cases/subgroup.hpp"
 #include "cases/q4-narrow-encode.hpp"
@@ -456,6 +457,7 @@ int main(int argc, char ** argv) {
     hc_projection_epilogue(argv[1]);
 #ifdef GGML_WEBGPU_GPU_PROFILE
     hc_occupancy_profile_cases::all(argv[1]);
+    indexed_q8_occupancy_profile_cases::all();
 #endif
     hc_pre_mix(argv[1]);
     q6_few_columns(argv[1]);

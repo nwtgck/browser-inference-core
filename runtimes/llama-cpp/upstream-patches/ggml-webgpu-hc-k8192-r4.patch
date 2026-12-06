@@ -1,0 +1,98 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2054,7 +2054,7 @@
+ struct ggml_webgpu_mul_mat_vec_pipeline_key {
+     enum class subgroup_mode_kind : uint32_t {
+         legacy, qwen4_four_column_reduction, requested_size, compact_bf16, single_block_q8, single_block_q4_0, f32_projection_k2304, paired_bf16,
+-        f32_gate_k4608, packed_q4_k, packed_q6_k_r8, vector_q6_k_r8, paired_bf16_k8192, bf16_four_row_scalar
++        f32_gate_k4608, packed_q4_k, packed_q6_k_r8, vector_q6_k_r8, paired_bf16_k8192, bf16_four_row_scalar, hc_k8192_r4
+     };
+     subgroup_mode_kind subgroup_mode = subgroup_mode_kind::legacy;
+     uint32_t requested_subgroup_size = 0;
+@@ -4827,7 +4827,8 @@
+         }
+     }
+ 
+-    webgpu_pipeline get_hc_scale_silu_pipeline(const ggml_webgpu_shader_lib_context & context, bool & created) {
++    webgpu_pipeline get_hc_scale_silu_pipeline(const ggml_webgpu_shader_lib_context & context, bool & created,
++                                                 bool prefer_four_rows = false) {
+         using post_op = ggml_webgpu_shader_lib_context::matvec_post_op;
+         if (!ggml_webgpu_matvec_post_supported(context, post_op::hc_scale_silu, false)) { return {}; }
+         require_healthy_device();
+@@ -4852,15 +4853,28 @@
+         if (key.use_mmvq || (key.subgroup_size != 16 && key.subgroup_size != 32) ||
+             key.workgroup_size != key.subgroup_size || key.q8_rows_per_tile != 4) { return {}; }
+         key.epilogue = post_op::hc_scale_silu;
+-        if (auto it = mul_mat_vec_pipelines.find(key); it != mul_mat_vec_pipelines.end()) {
+-            return it->second;
+-        }
+-        return optional_matvec->select(key, true, [&]() {
+-            created = true;
+-            ggml_webgpu_optional::Attempt<webgpu_pipeline> attempt;
+-            prepare_mul_mat_vec_pipeline_impl(context, key, &attempt);
+-            return attempt;
+-        }, []() { return webgpu_pipeline{}; }).pipeline;
++        const auto select = [&](const auto & candidate) {
++            if (auto it = mul_mat_vec_pipelines.find(candidate); it != mul_mat_vec_pipelines.end()) {
++                return it->second;
++            }
++            return optional_matvec->select(candidate, true, [&]() {
++                created = true;
++                ggml_webgpu_optional::Attempt<webgpu_pipeline> attempt;
++                prepare_mul_mat_vec_pipeline_impl(context, candidate, &attempt);
++                return attempt;
++            }, []() { return webgpu_pipeline{}; }).pipeline;
++        };
++        if (prefer_four_rows && context.vendor == "apple" && key.num_cols == 1 &&
++            key.subgroup_mode == mode::paired_bf16_k8192 && key.subgroup_size == 32 &&
++            !key.requested_subgroup_size && key.qwen4_hc_interleaved) {
++            auto four_rows = key;
++            four_rows.subgroup_mode = mode::hc_k8192_r4;
++            auto pipeline = select(four_rows);
++            // Do not compile a second variant against bindings captured before
++            // a cold asynchronous pipeline creation. Warm rejection can use R8.
++            if (pipeline.pipeline || created) { return pipeline; }
++        }
++        return select(key);
+     }
+ 
+     webgpu_pipeline get_mul_mat_vec_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap, bool vec4_aligned) {
+@@ -5113,8 +5127,8 @@
+             defines.push_back("Q4_0_SINGLE_BLOCK_PER_LANE");
+             variant += "_single_block";
+         }
+-        const bool paired_bf16 = paired_bf16_k8192 ||
+-            key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::paired_bf16;
++        const bool paired_bf16 = paired_bf16_k8192 || key.subgroup_mode == mode::paired_bf16 ||
++                                 key.subgroup_mode == mode::hc_k8192_r4;
+         if (paired_bf16 || key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::compact_bf16) {
+             defines.push_back("COMPACT_BF16_MATVEC");
+             variant += "_compact";
+@@ -5124,6 +5138,9 @@
+                 if (paired_bf16_k8192) {
+                     defines.push_back("PAIRED_BF16_K8192_UNROLL4");
+                     variant += key.num_cols == 1 ? "_k8192_u4_r8" : "_k8192_r8";
++                } else if (key.subgroup_mode == mode::hc_k8192_r4) {
++                    defines.push_back("PAIRED_BF16_K8192_ROWS4");
++                    variant += "_hc_k8192_u4_r4";
+                 }
+                 if (key.num_cols > 1) {
+                     variant += "_cols" + std::to_string(key.num_cols);
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-hc-projection-epilogue.hpp
+@@ -129,7 +129,14 @@
+     const auto columns = dispatch->scaled->ne[1];
+     bool attempted = false;
+     auto context = ggml_webgpu_mat_context(ctx, dispatch->weights, dispatch->input, dispatch->scaled);
+-    const auto pipeline = ctx->shader_lib->get_hc_scale_silu_pipeline(context, attempted);
++    // The diagnostic schedule keeps the legacy R8 baseline for its R4/R8
++    // comparisons. Standard execution and production-schedule profiling agree.
++#ifdef GGML_WEBGPU_GPU_PROFILE
++    const bool prefer_four_rows = ctx->batch_compute_passes;
++#else
++    const bool prefer_four_rows = true;
++#endif
++    const auto pipeline = ctx->shader_lib->get_hc_scale_silu_pipeline(context, attempted, prefer_four_rows);
+     if (attempted) {
+         created = true;
+         views.invalidate();

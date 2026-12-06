@@ -291,10 +291,19 @@ points and placement constraints on upstream updates. Remove the
 overlays and owned headers once equivalent layout and transfer support
 is available upstream.
 
-### GPU profile comparison of HC projection tiles
+### HC projection tiles and GPU Profile comparison
 
-`ggml-webgpu-hc-occupancy-template-profile.patch` extends the existing BF16
-matvec template before shader embedding. The GPU Profile-only
+`ggml-webgpu-hc-k8192-r4-template.patch` extends the existing BF16
+matvec template before shader embedding in both modes.
+`ggml-webgpu-hc-k8192-r4.patch` chooses the four-row tile for one-column
+fused HC projections with interleaved BF16 weights on Apple fixed SG32.
+It keeps the same per-row accumulation order and output layout.
+The native recorder checks the 65-workgroup dispatch and the retained
+eight-row tile on other vendors. An Apple WebGPU comparison with 80
+real BF16 projections measured about 4.65 ms for R8 and 1.70 ms for R4.
+R4 outputs were bitwise equal in six checks across two weights.
+
+The GPU Profile-only
 `ggml-webgpu-hc-occupancy-profile.patch` compares the full scale/SiLU
 projection for named 8192-by-260 single-token HC down/inject weights. The
 BF16 path requires the four-row interleaved layout and fixed subgroup width
@@ -303,8 +312,10 @@ BF16 path requires the four-row interleaved layout and fixed subgroup width
 The probe times passes of 16, 32, 64, or 128 identical dispatches in A/A,
 ABBA and BAAB order after untimed warm-up. It compares one warm-cache weight
 and attention and FFN weights at layers 1, 19 and 39. All trial outputs stay
-in a 2064-byte context scratch buffer. The production BF16 R8 or Q8_0 R4
-pass writes the graph arena once. The first observed production pass for
+in a 2064-byte context scratch buffer. The kernel-timing schedule uses
+BF16 R8 or Q8_0 R4 for the graph write to preserve the comparison baseline.
+Production-scheduled profiling uses the same selection as ordinary
+execution. The first observed baseline pass for
 each weight is labelled separately so the consumer can report coverage.
 A later graph measures both variants separately for each of the 80 production
 weights, with one bounded 128-dispatch interval per variant. The order
@@ -3051,6 +3062,32 @@ route counts continue to describe the mask decision. The paired and replay
 passes have separate names, and a recorded pass can have a zero-work grid.
 Remove the paired overlay when upstream provides equivalent K/V reuse with
 the same arithmetic and partial-subgroup coverage.
+
+## Indexed Q8 expert placement in GPU Profile
+
+- **Patches:** `ggml-webgpu-indexed-q8-profile-shader.patch` and
+  `ggml-webgpu-indexed-q8-profile-host.patch` against llama.cpp
+  `78ab1ed222410777bc1431254de47f2fae04428f`.
+- **Scope:** The kernel-timing GPU Profile compares the ordinary 256-lane,
+  four-row kernel with a 64-lane, eight-row candidate. Both consume the
+  live Q8_0 expert bank, the selected experts, and F32 activations for
+  the 512-by-2,048, 256-expert projection with eight selected rows.
+- **Contract:** The candidate keeps the ordinary reduction's inactive
+  contributions. An A/A baseline and the two opposing A/B orders use
+  separate destinations from the actual graph output. Companion
+  dispatches check subgroup mapping and compare output bits. The
+  ordinary dispatch alone writes the actual graph output. The existing
+  timestamp readback carries a 32-byte receipt. Scratch buffers total
+  131,168 bytes. The standard and production-scheduled kernels continue
+  to follow their existing selection.
+- **Validation:** The native recorder covers execution order, scratch
+  isolation, timestamp capacity, parameter slots, and fallback after an
+  unsupported adapter or optional pipeline failure. Timing of the
+  repeated projection describes the selected tensor, with elapsed
+  generation measured separately.
+- **Removal condition:** Upstream supports equivalent dispatch geometry
+  and reduction behavior, or the diagnostic no longer serves a
+  comparison the supported backend needs.
 
 ## Scalar attention on partial WebGPU subgroups
 

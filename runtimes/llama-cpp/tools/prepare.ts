@@ -511,6 +511,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4VerificationAttentionInputs }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4VerificationGdnCoefficients }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4VerificationHcDown }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuHcK8192Rows4 }));
         if (gpuProfile) {
           patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuHcOccupancyProfile }));
         }
@@ -530,6 +531,15 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       }
       if (profileWindow) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuProductionProfile }));
+      }
+      if (webgpu && gpuProfile) {
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuIndexedQ8Profile }));
+        switch (target) {
+        case 'native':
+          patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuProfileQueryNativeFixture }));
+          break;
+        case 'wasm': break;
+        }
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));
