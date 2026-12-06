@@ -4341,6 +4341,25 @@ transpose with equivalent precision and dispatch behavior.
   measured separately from the shader replay.
 - **Removal:** remove the variant when upstream supplies its equivalent.
 
+### Paired weight loads in packed single-token Q4_K SwiGLU
+
+- **Patch:** `ggml-webgpu-indexed-q4-swiglu-raw-vec2.patch` against llama.cpp
+  `78ab1ed`, layered on the packed eight-row gate/up fusion.
+- **Scope:** read adjacent 32-bit words with `vec2<u32>` in the two original
+  Q4_K banks on the existing single-token SG32/WG128 path on Apple adapters,
+  where the load width was measured. Require 8-byte-aligned binding offsets
+  and lengths. Keep each 144-byte block in its original location, with the
+  same offsets, accumulation order and dispatch.
+- **Fallback:** use the packed scalar-weight shader on other adapters, when
+  either binding is unsuitable, or when the vector shader is rejected.
+  Recompute the graph plan and binding checks after a cold pipeline creation.
+  Existing four-row and unfused paths still handle graphs outside the packed
+  fusion contract.
+- **Verification:** exercise full-bank dispatch, warm cache, alignment
+  boundaries, cold binding changes, and pipeline rejection in both providers.
+  Measure physical device throughput separately from compiler and numeric checks.
+- **Removal:** remove this variant when upstream supplies equivalent loads.
+
 ### Independent indexed expert down projection for short batches
 
 - **Patch:** `ggml-webgpu-indexed-down-short-batch.patch` against llama.cpp

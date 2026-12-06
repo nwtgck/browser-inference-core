@@ -3046,6 +3046,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
+    file: 'ggml-webgpu-indexed-q4-swiglu-raw-vec2.patch',
+    target: 'llama-webgpu',
+    reason: 'Read native Q4_K gate and up blocks as adjacent 32-bit word pairs during the packed single-token fusion.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
+  {
     file: 'ggml-webgpu-qwen4-shared-four-columns-webgpu.patch',
     target: 'llama-webgpu',
     reason: 'Fuse the marked Qwen4 shared expert gate, up, and SwiGLU on four columns.',
