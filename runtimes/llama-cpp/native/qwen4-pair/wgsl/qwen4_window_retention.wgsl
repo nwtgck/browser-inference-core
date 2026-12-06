@@ -1,4 +1,4 @@
-inline constexpr char retention_shader[] = R"wgsl(
+
 // The producer and consumer run in distinct, ordered WebGPU passes. Bind grid
 // as writable storage only outside the copy pass, where it is an indirect arg.
 struct Capture {
@@ -103,4 +103,3 @@ fn finish_capture() {
     retained_stamp[14] += 1u;
     retained_stamp[15] += grid[0];
 }
-)wgsl";

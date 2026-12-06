@@ -1,5 +1,5 @@
 #if defined(GGML_WEBGPU_QWEN4_GUARDED_CALL)
-#include "ggml-webgpu-qwen4-window-wgsl.inc"
+#include "ggml-webgpu-qwen4-shaders.h"
 
 namespace qwen4_provider_window {
 
@@ -32,7 +32,7 @@ class exact_window {
         }
         auto attempt = ggml_webgpu_checked_create(global, [&]() -> std::unique_ptr<queue_window> {
             auto created = std::make_unique<queue_window>();
-            return created->prepare(global.device, global.capabilities.limits, qwen4_window_shader, exact_shader, exact.vocabulary)
+            return created->prepare(global.device, global.capabilities.limits, wgsl_qwen4_window_shader, wgsl_qwen4_exact, exact.vocabulary)
                 ? std::move(created) : nullptr;
         });
         if (attempt.outcome != ggml_webgpu_optional::Outcome::ready || attempt.host_exception || !attempt.pipeline || !matches(current))

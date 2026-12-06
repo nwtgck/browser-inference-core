@@ -136,7 +136,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
   };
 }
 
-async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mode, profileWindow, python }: { source: string; original: string; scratch: string; patchRoot: string; runtime: string; mode: SourceMode; profileWindow: boolean; python: string }): Promise<{ patches: PatchReceipt[]; shaders: Record<string, Record<string, FileIdentity>> }> {
+async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mode, guardedQwen4, profileWindow, python }: { source: string; original: string; scratch: string; patchRoot: string; runtime: string; mode: SourceMode; guardedQwen4: boolean; profileWindow: boolean; python: string }): Promise<{ patches: PatchReceipt[]; shaders: Record<string, Record<string, FileIdentity>> }> {
   await copyCompanion({
     source: join(runtime, 'native/webgpu/ggml-webgpu-shared-expert-tail.hpp'),
     destination: join(source, webgpuBase, 'ggml-webgpu-shared-expert-tail.hpp'),
@@ -209,6 +209,11 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
     patches.push(await applyPatch({ sourceRoot: iq3s, patchRoot, patch }));
   }
   const headers = shaderInputs({ original, patched: source, iq3s, words });
+  if (guardedQwen4) {
+    const guardedShaders = join(runtime, 'native/qwen4-pair/wgsl');
+    const names = (await readdir(guardedShaders)).filter(name => name.endsWith('.wgsl')).sort();
+    headers['ggml-webgpu-qwen4-embedded-shaders.hpp'] = Object.fromEntries(names.map(name => [name, join(guardedShaders, name)]));
+  }
   const canonical: Record<string, string> = {};
   for (const name of (await readdir(join(original, shaderBase))).sort()) {
     if (name.endsWith('.wgsl') || name.endsWith('.tmpl')) {
@@ -377,7 +382,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         }
         const canonicalRoot = join(scratch.root, 'original');
         await cp(join(root, shaderBase), join(canonicalRoot, shaderBase), { recursive: true });
-        const result = await prepareWebgpu({ source: root, original: canonicalRoot, scratch: scratch.root, patchRoot, runtime: owned, mode: gpuProfile ? 'profile' : 'normal', profileWindow, python });
+        const result = await prepareWebgpu({ source: root, original: canonicalRoot, scratch: scratch.root, patchRoot, runtime: owned, mode: gpuProfile ? 'profile' : 'normal', guardedQwen4, profileWindow, python });
         patches.push(...result.patches);
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.inklingRowViews }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.indexedHalfCpu }));
@@ -453,6 +458,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         for (const path of qwen4PairSources) {
           await copyCompanion({ source: join(owned, 'native/qwen4-pair', path), destination: join(root, path) });
         }
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQwen4EmbeddedShaders }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4GuardedPair }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4GuardedContinue }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4GuardedSuffixView }));

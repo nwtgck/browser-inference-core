@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ggml-webgpu-qwen4-window-contract.hpp"
+#include "ggml-webgpu-qwen4-shaders.h"
 #include <guarded-plan.hpp>
 
 #include <atomic>
@@ -11,8 +12,6 @@
 #include <span>
 
 namespace qwen4_provider_window {
-
-#include "ggml-webgpu-qwen4-window-capture.inc"
 
 struct region {
     wgpu::Buffer buffer;
@@ -172,7 +171,7 @@ class queue_window {
 
     std::unique_ptr<retention_resources> make_retention() const {
         auto out = std::make_unique<retention_resources>();
-        const auto module = shader(retention_shader);
+        const auto module = shader(wgsl_qwen4_window_retention);
         if (!module)
             return {};
         out->build = pipeline(module, "schedule_capture");

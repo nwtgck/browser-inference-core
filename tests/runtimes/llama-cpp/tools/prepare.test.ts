@@ -208,6 +208,12 @@ test('GPU-profile Wasm64 prepares the production window and its profile-only enc
   for (const name of ['llama-webgpu-window-profile-host.patch', 'ggml-webgpu-q8-diagnostic.patch']) {
     assert.ok(names.includes(name));
   }
+  const shaderHeader = 'ggml-webgpu-qwen4-embedded-shaders.hpp';
+  assert.ok(receipt.outputs[`ggml/src/ggml-webgpu/${shaderHeader}`]);
+  for (const source of ['qwen4_exact.wgsl', 'qwen4_row_directory_resident_embedding.wgsl', 'qwen4_window_retention.wgsl']) {
+    assert.ok(receipt.shaders[shaderHeader]?.[source]);
+    assert.deepEqual(receipt.shaders[shaderHeader][source], receipt.runtimeInputs[`native/qwen4-pair/wgsl/${source}`]);
+  }
   assert.ok(receipt.outputs['ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-registry.inc']);
 });
 

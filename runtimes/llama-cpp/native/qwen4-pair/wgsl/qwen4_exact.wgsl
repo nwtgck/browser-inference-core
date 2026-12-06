@@ -1,4 +1,4 @@
-static constexpr const char * exact_shader = R"WGSL(struct Pair {
+struct Pair {
     key: u32,
     inverse_id: u32,
 }
@@ -110,4 +110,3 @@ fn following_two(@builtin(local_invocation_index) lane: u32) {
         result[1] = (params.padding << 18u) | result[0];
     }
 }
-)WGSL";

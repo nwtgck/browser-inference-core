@@ -1,4 +1,4 @@
-static constexpr char qwen4_window_shader[] = R"WGSL(
+
 const SLOT_WORDS = 83u;
 const HEADER_WORDS = 16u;
 const PROGRESS_WORDS = 67u;
@@ -105,4 +105,3 @@ fn certify() {
     receipts[offset + 13u] = count;
     for (var i = 0u; i < count; i++) { receipts[offset + HEADER_WORDS + i] = progress[plan_word(33u) + i]; }
 }
-)WGSL";

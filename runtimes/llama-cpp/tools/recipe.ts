@@ -3189,21 +3189,17 @@ export const qwen4PairSources = [
   'ggml/include/ggml-webgpu-qwen4-exact.h',
   'ggml/src/ggml-webgpu-qwen4-device-storage.h',
   'ggml/src/ggml-webgpu-qwen4-window.h',
-  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-compact-wgsl.inc',
-  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-compact-proposal-wgsl.inc',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-compact.hpp',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-device-storage.inc',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-exact-output.hpp',
-  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-exact-wgsl.inc',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-exact.inc',
-  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-row-directory-wgsl.inc',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-row-directory.inc',
+  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-shaders.cpp',
+  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-shaders.h',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-adapter.inc',
-  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-capture.inc',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-contract.hpp',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-provider.hpp',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-registry.inc',
-  'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-window-wgsl.inc',
   'ggml/src/ggml-webgpu/guarded-plan.hpp',
   'src/llama-qwen4-device-t1.h',
   'src/llama-qwen4-gpu-append.cpp',
@@ -3217,6 +3213,12 @@ export const qwen4PairSources = [
 ] as const;
 
 export const modelPatches = {
+  webgpuQwen4EmbeddedShaders: {
+    file: 'ggml-webgpu-qwen4-embedded-shaders.patch',
+    target: 'llama-webgpu',
+    reason: 'Link the shared Qwen4 shader embedding in one independent translation unit.',
+    files: ['ggml/src/ggml-webgpu/CMakeLists.txt'],
+  },
   webgpuQwen4VerificationProjection: {
     file: 'ggml-webgpu-qwen4-q4-verifier.patch',
     target: 'llama-webgpu',

@@ -1,7 +1,6 @@
 #pragma once
 
-#include "ggml-webgpu-qwen4-compact-proposal-wgsl.inc"
-#include "ggml-webgpu-qwen4-compact-wgsl.inc"
+#include "ggml-webgpu-qwen4-shaders.h"
 
 #include <algorithm>
 #include <array>
@@ -62,7 +61,7 @@ class compact_ranker {
             make("Qwen4 compact logits mailbox", packet_bytes, wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead);
         if (!lists[0] || !lists[1] || !invalid || !maxima || !cutoff || !params || !packet || !mailbox)
             return false;
-        ordinary = create_pipelines(device, qwen4_compact_shader, false);
+        ordinary = create_pipelines(device, wgsl_qwen4_compact_shader, false);
         if (ordinary)
             physical = device.Get();
         return bool(ordinary);
@@ -77,7 +76,7 @@ class compact_ranker {
             return false;
 
         // The ordinary ranker never compiles or binds the guarded entries.
-        const std::string source = std::string(qwen4_compact_shader) + qwen4_compact_following_entries;
+        const std::string source = std::string(wgsl_qwen4_compact_shader) + wgsl_qwen4_compact_following_entries;
         following = create_pipelines(device, source.c_str(), true);
         return bool(following);
     }
@@ -99,7 +98,7 @@ class compact_ranker {
             return false;
         }
         const std::string source =
-            std::string(qwen4_compact_shader) + qwen4_compact_following_entries + qwen4_compact_proposal_entries;
+            std::string(wgsl_qwen4_compact_shader) + wgsl_qwen4_compact_following_entries + wgsl_qwen4_compact_proposal_entries;
         const auto module = create_module(device, source.c_str());
         if (!module)
             return false;

@@ -1,4 +1,4 @@
-static constexpr const char * qwen4_compact_proposal_entries = R"WGSL(
+
 const token_mask = 0x3ffffu;
 
 struct Request {
@@ -122,4 +122,3 @@ fn following_pack_and_propose(@builtin(local_invocation_index) lane: u32) {
         }
     }
 }
-)WGSL";

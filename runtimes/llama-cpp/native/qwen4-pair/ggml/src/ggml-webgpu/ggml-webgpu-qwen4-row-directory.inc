@@ -1,4 +1,4 @@
-#include "ggml-webgpu-qwen4-row-directory-wgsl.inc"
+#include "ggml-webgpu-qwen4-shaders.h"
 
 #if defined(__EMSCRIPTEN__) && defined(GGML_WEBGPU_GPU_PROFILE)
 #include <emscripten.h>
