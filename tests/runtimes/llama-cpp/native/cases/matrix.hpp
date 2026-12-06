@@ -321,7 +321,8 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                                                                               suffix + (shared_k4 ? "_k4" : ""));
         const bool four_shared = pipeline.code.find("var<workgroup> shmem: array<vec4<f16>,") != std::string::npos;
         BICORE_CHECK(four_shared == shared_k4);
-        if (shared_k4 && n % columns_per_group) {
+        // Q6 keeps the masked scalar loads of the original paired tile.
+        if (shared_k4 && n % columns_per_group && shape.type != GGML_TYPE_Q6_K) {
             BICORE_CHECK(pipeline.code.find("var values = vec4<f16>(0.0h);") != std::string::npos);
             BICORE_CHECK(pipeline.code.find("if (global_n < params.n)") != std::string::npos);
             BICORE_CHECK(pipeline.code.find("if (global_col < params.n)") != std::string::npos);
@@ -771,6 +772,39 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                      stock);
     }
     BICORE_CHECK(run_short(long_k_q6, 128, 64) == q6_n64);
+
+    constexpr Shape q6_long_down{19968, 6656, GGML_TYPE_Q6_K};
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 64;
+    limits.maxComputeWorkgroupStorageSize = 6143;
+    const auto two_value_staging = run_short(q6_long_down, 37, 32, "q6-long-down-n37-stock");
+    BICORE_CHECK(run_short(q6_long_down, 98, 32, "q6-long-down-n98-stock") == two_value_staging);
+    ++limits.maxComputeWorkgroupStorageSize;
+    const auto four_value_staging =
+        run(q6_long_down, 37, 0, false, true, "q6-long-down-n37-k4", Precision::automatic, 32, true);
+    BICORE_CHECK(four_value_staging != two_value_staging);
+    BICORE_CHECK(run(q6_long_down, 98, 0, false, true, "q6-long-down-n98-k4", Precision::automatic, 32, true) ==
+                 four_value_staging);
+    for (const auto n : {32, 33, 127, 128}) {
+        BICORE_CHECK(run(q6_long_down, n, 210, false, true, nullptr, Precision::automatic, 32, true, 12, 32) ==
+                     four_value_staging);
+    }
+    BICORE_CHECK(run_short(q6_long_down, 129, 32) == two_value_staging);
+    BICORE_CHECK(run_short({19712, 6656, GGML_TYPE_Q6_K}, 37, 32) == two_value_staging);
+    BICORE_CHECK(run_short({19968, 6592, GGML_TYPE_Q6_K}, 37, 32) == two_value_staging);
+    BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::input) == two_value_staging);
+    BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::accumulator) == two_value_staging);
+    BICORE_CHECK(run(q6_long_down, 37, 0, true, false, nullptr) != four_value_staging);
+    BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, true) ==
+                 two_value_staging);
+    BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) ==
+                 two_value_staging);
+    --limits.maxComputeWorkgroupSizeX;
+    BICORE_CHECK(run_short(q6_long_down, 37, 32) == two_value_staging);
+    ++limits.maxComputeWorkgroupSizeX;
+    --limits.maxComputeInvocationsPerWorkgroup;
+    BICORE_CHECK(run_short(q6_long_down, 37, 32) == two_value_staging);
+    ++limits.maxComputeInvocationsPerWorkgroup;
+    BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::automatic, 32, true) == four_value_staging);
 }
 
 static void compact_bf16_matvec(const std::filesystem::path & output) {

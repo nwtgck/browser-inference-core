@@ -1,0 +1,145 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -161,6 +161,7 @@
+     bool        supports_q2_paired_prefill = false;
+     bool        supports_q2_paired_m128 = false;
+     bool        supports_q6_paired_n64 = false;
++    bool        supports_q6_shared_k4 = false;
+     bool        supports_qk_paired_n128 = false;
+     bool        supports_iq4_xs_paired_prefill = false;
+     bool        bf16_few_column_matvec = false;
+@@ -2156,6 +2157,7 @@
+     bool      qwen4_hc_interleaved = false;
+     bool      dense_q4_shared_k4 = false;
+     bool      dense_q2_shared_k4 = false;
++    bool      dense_q6_shared_k4 = false;
+     uint32_t  f32_shared_weight_k = 0;
+ 
+     bool operator==(const ggml_webgpu_mul_mat_pipeline_key & other) const {
+@@ -2169,7 +2171,7 @@
+                packed_direct == other.packed_direct && paired_q6_storage == other.paired_q6_storage &&
+                qwen4_hc_interleaved == other.qwen4_hc_interleaved &&
+                dense_row_windows == other.dense_row_windows && dense_q4_shared_k4 == other.dense_q4_shared_k4 &&
+-               dense_q2_shared_k4 == other.dense_q2_shared_k4 &&
++               dense_q2_shared_k4 == other.dense_q2_shared_k4 && dense_q6_shared_k4 == other.dense_q6_shared_k4 &&
+                f32_shared_weight_k == other.f32_shared_weight_k;
+     }
+ };
+@@ -2201,6 +2203,9 @@
+         }
+         if (key.dense_q2_shared_k4) {
+             ggml_webgpu_hash_combine(seed, key.dense_q2_shared_k4);
++        }
++        if (key.dense_q6_shared_k4) {
++            ggml_webgpu_hash_combine(seed, key.dense_q6_shared_k4);
+         }
+         ggml_webgpu_hash_combine(seed, key.src0_type);
+         ggml_webgpu_hash_combine(seed, key.src1_type);
+@@ -5580,6 +5585,7 @@
+             ((n == 128 && (key.shared_mode == shared_mode::half_pairs_q2_m128 ||
+                           (key.shared_mode == shared_mode::half_pairs_m8 && k == 5120 && (m == 6144 || m == 10240)))) ||
+              (n == 90 && k == 5120 && m == 17408 && key.shared_mode == shared_mode::half_pairs_m8_partial_n));
++        key.dense_q6_shared_k4 = key.shared_mode == shared_mode::half_pairs_m8 && context.supports_q6_shared_k4;
+ 
+         auto it = mul_mat_fast_pipelines.find(key);
+         if (it != mul_mat_fast_pipelines.end()) {
+@@ -5817,6 +5823,9 @@
+         } else if (key.dense_q2_shared_k4) {
+             defines.push_back("DENSE_Q2_SHARED_K4");
+             defines.push_back("DENSE_Q2_SHARED_K4_ROWS=" + std::to_string(wg_m * tile_m) + "u");
++            variant += "_k4";
++        } else if (key.dense_q6_shared_k4) {
++            defines.push_back("DENSE_Q6_SHARED_K4");
+             variant += "_k4";
+         }
+ 
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2709,18 +2709,25 @@
+         }
+         const auto & limits = ctx->global_ctx->capabilities.limits;
+         const bool packed_projection_shape = src0->ne[0] == 2048 && src0->ne[1] == 12288;
+-        const bool q6_paired_n64 = src0->type == GGML_TYPE_Q6_K &&
++        const auto columns = dst->ne[1];
++        const bool q6_paired_n64 = src0->type == GGML_TYPE_Q6_K && columns == 128 &&
+             (packed_projection_shape || (src0->ne[0] == 6144 && src0->ne[1] == 2560)) &&
+             limits.maxComputeInvocationsPerWorkgroup >= 128 && limits.maxComputeWorkgroupSizeX >= 128 &&
+             limits.maxComputeWorkgroupStorageSize >= 8192;
+-        const bool qk_paired_n128 = packed_projection_shape &&
++        const bool qk_paired_n128 = packed_projection_shape && columns == 128 &&
+             (src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q6_K) &&
+             limits.maxComputeInvocationsPerWorkgroup >= 256 && limits.maxComputeWorkgroupSizeX >= 256 &&
+             limits.maxComputeWorkgroupStorageSize >= 12288;
+-        if (q6_paired_n64 || qk_paired_n128) {
+-            const bool layout_ok = dst->ne[0] == src0->ne[1] && dst->ne[1] == 128 &&
++        // Long Q6 FFN down uses the existing 64 x 32 x 32 paired tile, with
++        // four values staged together and the same 6144 bytes of workgroup storage.
++        const bool q6_shared_k4 = src0->type == GGML_TYPE_Q6_K && !shader_lib_ctx.paired_q6_storage &&
++            src0->ne[0] == 19968 && src0->ne[1] == 6656 && columns >= 32 && columns <= 128 &&
++            limits.maxComputeInvocationsPerWorkgroup >= 64 && limits.maxComputeWorkgroupSizeX >= 64 &&
++            limits.maxComputeWorkgroupStorageSize >= 6144;
++        if (q6_paired_n64 || qk_paired_n128 || q6_shared_k4) {
++            const bool layout_ok = dst->ne[0] == src0->ne[1] &&
+                 src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
+-                src1->ne[0] == src0->ne[0] && src1->ne[1] == 128 &&
++                src1->ne[0] == src0->ne[0] && src1->ne[1] == columns &&
+                 ggml_is_matrix(src0) && ggml_is_matrix(src1) && ggml_is_matrix(dst) &&
+                 ggml_is_contiguous(src0) && ggml_is_contiguous(src1) && ggml_is_contiguous(dst) &&
+                 ggml_prec_get_acc(dst) == GGML_PREC_UNDEFINED && ggml_prec_get_src(dst, 1) == GGML_PREC_UNDEFINED &&
+@@ -2729,6 +2736,7 @@
+                 !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst);
+             shader_lib_ctx.supports_q6_paired_n64 = q6_paired_n64 && layout_ok;
+             shader_lib_ctx.supports_qk_paired_n128 = qk_paired_n128 && layout_ok;
++            shader_lib_ctx.supports_q6_shared_k4 = q6_shared_k4 && layout_ok;
+         }
+         const auto row_elements = src0->ne[0];
+         const bool one_f32_row = src0->type == GGML_TYPE_F32 && src0->ne[1] == 1 &&
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
+@@ -12,7 +12,10 @@
+ #if defined(DENSE_Q2_SHARED_K4) && defined(INIT_SRC0_SHMEM_Q2_0) && defined(SCALAR) && !defined(SRC_OVERLAP)
+ #define DENSE_Q2_SHARED_K4_ENABLED
+ #endif
+-#if defined(DENSE_Q4_SHARED_K4_ENABLED) || defined(DENSE_Q2_SHARED_K4_ENABLED)
++#if defined(DENSE_Q6_SHARED_K4) && defined(INIT_SRC0_SHMEM_Q6_K) && defined(SCALAR) && !defined(SRC_OVERLAP) && !defined(PAIRED_PARTIAL_N_TILE)
++#define DENSE_Q6_SHARED_K4_ENABLED
++#endif
++#if defined(DENSE_Q4_SHARED_K4_ENABLED) || defined(DENSE_Q2_SHARED_K4_ENABLED) || defined(DENSE_Q6_SHARED_K4_ENABLED)
+ #define DENSE_SHARED_K4_ENABLED
+ #endif
+ #ifndef BICORE_Q4_K_PREFILL_SWIGLU
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
+@@ -65,12 +65,23 @@
+         let tile_n = elem_idx / TILE_K;
+         let tile_k = elem_idx % TILE_K;
+         let global_n = offset_n + tile_n;
++#ifdef DENSE_Q6_SHARED_K4_ENABLED
++        // Keep the original scalar loads and tail masks of the paired Q6 kernel.
++        let global_k = k_outer + tile_k;
++        let src1_idx = batch_offset + global_n * params.stride_11 + global_k;
++        let x0 = select(f32(0.0), src1[src1_idx], global_n < params.n && global_k < params.k);
++        let x1 = select(f32(0.0), src1[src1_idx + 1u], global_n < params.n && global_k + 1u < params.k);
++        let x2 = select(f32(0.0), src1[src1_idx + 2u], global_n < params.n && global_k + 2u < params.k);
++        let x3 = select(f32(0.0), src1[src1_idx + 3u], global_n < params.n && global_k + 3u < params.k);
++        let values = vec4<f16>(f16(x0), f16(x1), f16(x2), f16(x3));
++#else
+         var values = vec4<f16>(0.0h);
+         if (global_n < params.n) {
+             let src1_idx = batch_offset + global_n * params.stride_11 + k_outer + tile_k;
+             values = vec4<f16>(f16(src1[src1_idx]), f16(src1[src1_idx + 1u]),
+                                f16(src1[src1_idx + 2u]), f16(src1[src1_idx + 3u]));
+         }
++#endif
+         shmem[(TILE_WEIGHTS_SHMEM + elem_idx) / 4u] = values;
+     }
+ #else
+@@ -376,7 +387,7 @@
+ const NQ = 4u;
+ 
+ fn store_shmem_kquants(val: vec4<f16>, idx: u32) {
+-#ifdef DENSE_Q4_SHARED_K4_ENABLED
++#if defined(DENSE_Q4_SHARED_K4_ENABLED) || defined(DENSE_Q6_SHARED_K4_ENABLED)
+     shmem[idx / 4u] = val;
+ #else
+     shmem[idx / 2u] = val.xy;

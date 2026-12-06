@@ -90,6 +90,29 @@ limits and removal condition. Current compilation uses the final composition,
 not a chain of historical generated-header fixtures. Historical numerical
 comparisons, when retained by tests, own their reference inputs separately.
 
+## Four-value staging for the long Q6_K prefill projection
+
+- **Scope.** `ggml-webgpu-q6-prefill-shared-k4.patch` selects four-value
+  F16 workgroup staging for the existing paired-half M64/N32/K32 tile on
+  contiguous ordinary Q6_K K19968/M6656 projections with 32–128 input
+  columns. It retains ascending-K F32 accumulation and the original
+  activation tail masks. Explicit precision or scaling overrides, aliased
+  bindings, row-strided layouts and other geometries retain their previous
+  selection.
+- **Coupling.** The provider cache key distinguishes the staging layouts.
+  Both variants use 64 invocations and 6144 bytes of workgroup memory. Weight
+  storage, parameter and bind-group layouts, dispatch count, and device-wide
+  allocation stay the same. The shader needs `shader-f16` and uses no
+  subgroup instructions. Recheck the Q6_K decoder and the shared-tile
+  template at the next upstream pin update.
+- **Validation.** The bounded Apple WebGPU comparison used the complete
+  K19968/M6656 tensor and full output grid for 37 and 98 columns, with
+  deterministic activations. All outputs matched bit-for-bit. This was a
+  dispatch comparison, with runtime prefill and other adapters subject to
+  separate measurements.
+- **Removal.** Retire the overlay when the upstream WebGPU provider offers
+  equivalent workgroup staging or supersedes this tile for the same shapes.
+
 ## Prepared Qwen4 WebGPU decode
 
 - `qwen4exp-webgpu-t1-request.patch` gives the WebGPU backend an explicit
