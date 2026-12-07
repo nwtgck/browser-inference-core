@@ -119,6 +119,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
       ],
     }),
     'ggml-webgpu-iq3s-coacc-shaders.hpp': edited({ names: ['iq3s_coacc.wgsl'] }),
+    'ggml-webgpu-indexed-iq3s-swiglu-shaders.hpp': edited({ names: ['indexed_iq3s_swiglu.wgsl'] }),
     'ggml-webgpu-iq3s-prefill-shaders.hpp': edited({
       names: [
         'mul_mat_id_iq3s_hybrid_gather.wgsl', 'mul_mat_id_iq3s_hybrid_main.wgsl', 'mul_mat_id_iq3xxs_hybrid_main.wgsl', 'iq3_paired_prefill_body.tmpl',
@@ -203,6 +204,7 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
   });
   for (const name of [
     'indexed_q4_prefill_gather.wgsl', 'indexed_q4_prefill_swiglu.wgsl',
+    'indexed_iq3s_swiglu.wgsl',
     'qwen4_attention_gate.wgsl', 'qwen4_shared_expert_hc.wgsl',
     'flash_attn_finite_kv_select.wgsl',
     'flash_attn_finite_kv_private_select.wgsl', 'flash_attn_vec_private_o.wgsl',
@@ -609,6 +611,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefill256 }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuIndexedQ4PrefillSwiglu }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQsaPrivateOutput }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuIndexedIq3sSwiglu }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));

@@ -12,6 +12,7 @@
 #include "cases/raw-view-fusions.hpp"
 #include "cases/indexed-decode.hpp"
 #include "cases/indexed-iq3s-coacc.hpp"
+#include "cases/indexed-iq3s-swiglu.hpp"
 #include "cases/indexed-q4-swiglu.hpp"
 #include "cases/indexed-q4-prefill-swiglu.hpp"
 #include "cases/indexed-iq3s-hybrid.hpp"
@@ -57,6 +58,8 @@ int main(int argc, char ** argv) {
     raw_view_fusion_cases::all();
     indexed_decode_cases::all();
     indexed_iq3s_coacc_cases::all();
+    indexed_iq3s_swiglu_cases::all(argc > 1 ? std::filesystem::path(argv[1]) / "indexed-iq3s-swiglu"
+                                            : std::filesystem::path{});
     indexed_q4_swiglu_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
     indexed_q4_prefill_swiglu_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
     indexed_iq3s_hybrid_cases::all();

@@ -158,6 +158,7 @@ test('Wasm32 WebGPU prepares the sampling provider and embeds its canonical and 
     ['mul_mat_id_vec.wgsl', 'ggml-webgpu-aligned-word-load-shaders.hpp'],
     ['iq3s_id_subgroup.wgsl', 'ggml-webgpu-iq3s-id-subgroup-shaders.hpp'],
     ['iq3s_coacc.wgsl', 'ggml-webgpu-iq3s-coacc-shaders.hpp'],
+    ['indexed_iq3s_swiglu.wgsl', 'ggml-webgpu-indexed-iq3s-swiglu-shaders.hpp'],
     ['mul_mat_id_group.wgsl', 'ggml-webgpu-mul-mat-id-group-shaders.hpp'],
     ['mul_mat_id_group_decls.tmpl', 'ggml-webgpu-mul-mat-id-group-shaders.hpp'],
     ['qsa_radix_topk.wgsl', 'ggml-webgpu-qsa-ranked-shaders.hpp'],
@@ -186,6 +187,7 @@ test('Wasm32 WebGPU prepares the sampling provider and embeds its canonical and 
     ['ggml/include', 'ggml-webgpu-qwen4-verification-hint.h'],
     ['ggml/src/ggml-webgpu', 'ggml-webgpu-qwen4-attention-gate.hpp'],
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'qwen4_attention_gate.wgsl'],
+    ['ggml/src/ggml-webgpu/wgsl-shaders', 'indexed_iq3s_swiglu.wgsl'],
     ['ggml/src/ggml-webgpu', 'ggml-webgpu-qwen4-t1-plan.hpp'],
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'flash_attn_ranked_tile_index.wgsl'],
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'flash_attn_ranked_tile_select.wgsl'],
@@ -202,6 +204,7 @@ test('Wasm32 WebGPU prepares the sampling provider and embeds its canonical and 
     assert.deepEqual(output, receipt.runtimeInputs[`native/webgpu/${name}`]);
   }
   assert.ok(receipt.patches.some(entry => entry.file === 'qwen4exp-attention-gate-fusion-hint.patch'));
+  assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-indexed-iq3s-swiglu.patch'));
   assert.ok(receipt.patches.some(entry => entry.file === 'ggml-webgpu-qwen4-verification-attention.patch'));
   const rankedPostSubmit = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-ranked-prefill-post-submit.patch');
   const rankedPair = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-ranked-prefill-pair.patch');

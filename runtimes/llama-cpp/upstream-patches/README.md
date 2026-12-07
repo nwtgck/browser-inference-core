@@ -73,6 +73,31 @@ these workarounds as permanent.
   upstream updates. Remove this patch when the upstream factory selects an
   equivalent variant.
 
+## Indexed IQ3_S gate, up and SwiGLU on Apple WebGPU
+
+- **Patch and source.** `ggml-webgpu-indexed-iq3s-swiglu.patch` against
+  llama.cpp `78ab1ed222410777bc1431254de47f2fae04428f` with the owned
+  `native/webgpu/indexed_iq3s_swiglu.wgsl` embedded by the standard tooling.
+- **Scope.** A single-token broadcast F32 activation, shared top-eight input
+  to two IQ3_S 2,048 × 512 × 256 banks, and a split F32 SwiGLU, on Apple
+  WebGPU reporting fixed subgroup width 32. The ordinary projections must
+  qualify for the same independent SG32 path. The fusion keeps the two
+  packed weight views and their offsets, uses the original expert IDs, and
+  writes only the final output. It introduces no additional weight storage.
+- **Safety.** Check the full storage spans and their owning device, including
+  the binding prefix of each bank and the eight-ID view within its wider sort
+  tensor. Same-buffer ranges may be disjoint. Overlap, split weights, another
+  consumer of an intermediate, and an unsupported or rejected optional
+  pipeline retain the ordinary sequence. Recheck the graph, including
+  newly attached intermediate readers, after a cold pipeline attempt.
+- **Validation and removal.** Native normal and profile tests check actual
+  dispatches, bank offsets, optional failure and graph mutation. The
+  dedicated shader preserves the packed IQ3_S lane arithmetic, its fixed
+  quantization codebook and the subgroup reduction order. Recheck them against
+  the ordinary independent IQ3_S shader on upstream updates. Production
+  performance must be measured on physical WebGPU. Remove when upstream
+  can combine the same graph with equivalent coverage and fallback.
+
 ## WebGPU allocation snapshot
 
 - **Scope.** The synchronous `bicore_llama_get_webgpu_memory_v1` wrapper reads

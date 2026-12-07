@@ -3237,6 +3237,12 @@ export const qwen4PairSources = [
 ] as const;
 
 export const modelPatches = {
+  webgpuIndexedIq3sSwiglu: {
+    file: 'ggml-webgpu-indexed-iq3s-swiglu.patch',
+    target: 'llama-webgpu',
+    reason: 'Fuse the checked single-token IQ3_S expert projections and split SwiGLU on Apple SG32.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+  },
   webgpuIndexedQ4PrefillSwiglu: {
     file: 'ggml-webgpu-indexed-q4-prefill-swiglu.patch',
     target: 'llama-webgpu',
