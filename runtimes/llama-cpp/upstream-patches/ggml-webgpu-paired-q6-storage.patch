@@ -56,7 +56,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 -                } else if (ggml_webgpu_matvec_long_down_shape(context)) {
 +                } else if (ggml_webgpu_matvec_long_down_shape(context) ||
 +                           (key.paired_q6_storage && key.num_cols == 1 && key.subgroup_size == 32 &&
-+                            k == 2048 && (m == 12288 || m == 248320))) {
++                            k == 2048 && (m == 248320 || (m == 12288 && context.vendor != "apple")))) {
                      key.q6_packed_vec4 = true;
                      key.subgroup_mode = mode::packed_q6_k_r8;
 @@ -4530,5 +4535,5 @@

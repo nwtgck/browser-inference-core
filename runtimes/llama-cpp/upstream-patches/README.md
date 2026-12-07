@@ -511,8 +511,12 @@ multipliers adjacent. The buffer exposes standard Q6_K bytes to callers and
 translates uploads, readback, and copies in bounded bands. Its physical
 layout is part of the dense WebGPU pipeline keys. Supported dense paths
 share this allocation across token generation and multiple output rows.
-On fixed-width subgroup 32 devices, a single token in either packed projection
-shares each activation load across eight independent output rows.
+On fixed-width subgroup 32 devices, the single-token vocabulary projection
+shares each activation load across eight independent output rows. The recurrent
+projection uses four rows on Apple and eight on other fixed-width subgroup 32
+devices. The Apple comparison covered all 14 eligible Q6_K recurrent matrices in an official
+Qwen4 Q4_K_M file. Both comparison orders were 1.07–1.11× faster for four rows,
+with bit-identical outputs under finite and wide inputs.
 The merged recurrent projections can reuse the packed weights across two
 to four activation columns on fixed-width subgroup 16 and 32 devices.
 Each column retains the corresponding single-token dot and reduction order.

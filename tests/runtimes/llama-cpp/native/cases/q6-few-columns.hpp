@@ -20,6 +20,7 @@ static void q6_few_columns(const std::filesystem::path & output) {
         bool subgroup_matrix = false;
         bool dot_product = false;
         bool paired_storage = false;
+        std::string_view vendor;
         size_t dispatches = 1;
     };
     const auto run = [&](const Case & test) {
@@ -35,9 +36,7 @@ static void q6_few_columns(const std::filesystem::path & output) {
         input.wg_mem_limit_bytes = 32 * 1024;
         input.supports_dot_product = test.dot_product;
         input.paired_q6_storage = test.paired_storage;
-        if (test.dot_product) {
-            input.vendor = "intel";
-        }
+        input.vendor = test.dot_product ? "intel" : test.vendor;
         if (test.subgroup_matrix) {
             input.supports_subgroup_matrix = true;
             input.sg_mat_m = input.sg_mat_n = input.sg_mat_k = 8;
@@ -79,7 +78,7 @@ static void q6_few_columns(const std::filesystem::path & output) {
     auto [single, single_name] = run({.columns = 1});
     BICORE_CHECK(single_name == "mul_mat_vec_q6_K_f32_packed_vec4_independent_sg32_wg128");
     store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(single, false, true), "independent-1");
-    const auto [vocabulary, vocabulary_name] = run({.columns = 1, .paired_storage = true});
+    const auto [vocabulary, vocabulary_name] = run({.columns = 1, .paired_storage = true, .vendor = "apple"});
     BICORE_CHECK(vocabulary_name == "mul_mat_vec_q6_paired_storage_q6_K_f32_packed_vec4_r8_independent_sg32_wg128");
     BICORE_CHECK(commands.dispatches.front().x == 970 && commands.dispatches.front().y == 8);
     store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(vocabulary, false, true), "vocabulary-sg32-paired-1");
@@ -158,6 +157,11 @@ static void q6_few_columns(const std::filesystem::path & output) {
             store_shader(pipeline, prefix + "candidate-" + std::to_string(columns));
         }
     }
+    const auto [apple_recurrent, apple_recurrent_name] =
+        run({.columns = 1, .rows = 12288, .paired_storage = true, .vendor = "apple"});
+    BICORE_CHECK(apple_recurrent_name == "mul_mat_vec_q6_paired_storage_q6_K_f32_packed_vec4_independent_sg32_wg128");
+    BICORE_CHECK(commands.dispatches.front().x == 768 && commands.dispatches.front().y == 1);
+    store_shader(backend->shader_lib->get_mul_mat_vec_pipeline(apple_recurrent, false, true), "recurrent-apple-sg32-1");
     BICORE_CHECK(run({.columns = 1, .rows = 12288}).second.find("_r8") == std::string::npos);
     BICORE_CHECK(
         run({.columns = 1, .rows = 12288, .activation_offset = 4, .paired_storage = true}).second.find("_r8") ==
