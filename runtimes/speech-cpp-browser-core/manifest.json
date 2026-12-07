@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "speech-cpp",
   "abiVersion": 3,
-  "sourceCommit": "84d6cea930e8d178d423aa9ee3ad5ed6370dcb01",
+  "sourceCommit": "4a0bdfa61ec3b077ab30621bd395f1ea92745da9",
   "schemaSha256": "7e57ea606a8d6795f8452c8d4f4644329cdcc4d1092e5ebd0fed3c18d125d914",
   "upstreams": {
     "speech": {
@@ -496,7 +496,7 @@
           "runtime": "speech-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "84d6cea930e8d178d423aa9ee3ad5ed6370dcb01",
+          "sourceCommit": "4a0bdfa61ec3b077ab30621bd395f1ea92745da9",
           "sourceDirty": false,
           "upstreams": {
             "speech": {
@@ -644,7 +644,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "84d6cea930e8d178d423aa9ee3ad5ed6370dcb01",
+            "sourceCommit": "4a0bdfa61ec3b077ab30621bd395f1ea92745da9",
             "files": {
               "runtimes/speech-cpp/CMakeLists.txt": {
                 "bytes": 8159,
@@ -2672,7 +2672,7 @@
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "dc1f305d1983118a7053a57621c1b52d",
+            "identity": "8e3018a13bc93ae99e56812789385a17",
             "compilerWrapper": "ccache"
           },
           "validation": {
@@ -2686,7 +2686,7 @@
           "runtime": "speech-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "84d6cea930e8d178d423aa9ee3ad5ed6370dcb01",
+          "sourceCommit": "4a0bdfa61ec3b077ab30621bd395f1ea92745da9",
           "sourceDirty": false,
           "upstreams": {
             "speech": {
@@ -2834,7 +2834,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "84d6cea930e8d178d423aa9ee3ad5ed6370dcb01",
+            "sourceCommit": "4a0bdfa61ec3b077ab30621bd395f1ea92745da9",
             "files": {
               "runtimes/speech-cpp/CMakeLists.txt": {
                 "bytes": 8159,
@@ -4878,7 +4878,7 @@
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "42e73de92e1e3e68988bf9770592f228",
+            "identity": "c4f2933e2de5defad2eee061f9eb2c11",
             "compilerWrapper": "ccache"
           },
           "validation": {
