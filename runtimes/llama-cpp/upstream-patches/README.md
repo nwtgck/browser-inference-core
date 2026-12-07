@@ -3196,6 +3196,24 @@ replay and fits the existing uniform slot. Keep the 75% crossover on other
 shapes or when the packed pair is unavailable. Recheck both density limits
 and the per-group bound when updating the mask index or paired kernel.
 
+`ggml-webgpu-ranked-prefill-midcontext.patch` applies after the ranked
+prefill and production-profile overlays. It admits 128 query rows with
+4,608, 6,144, or 7,424 physical key rows on Apple fixed SG32 when the
+operation has the 2,051-row visibility hint and the packed pair supports
+the checked bindings and launch limits. The existing selector uses the
+75% crossover. Dense or unsupported masks run the stock kernel, and
+incomplete paired workgroups retain the indexed replay. Stock is used
+while paired resources are pending or rejected. The measured shapes bind
+100,096 to 160,256 bytes of the initial 702,464-byte scratch. They can
+initialize the existing scratch and argument buffers earlier in a session
+without growing their reservations. On physical Apple SG32, all nine isolated
+masks matched the same-width stock result. The cases include both sides of
+the 75% boundary and NaN in V. Sparse masks measured 1.74–2.14× across
+both timing orders. Full-model time, first-use pipeline cost, resident
+memory and generation require separate measurements.
+Remove this admission overlay when upstream handles the same layouts
+without the downstream selector and its fallbacks.
+
 `ggml-webgpu-ranked-prefill-octet.patch` optionally substitutes a packed
 half-tile kernel for the paired attention pass. On Apple fixed SG32 with
 32 query rows and at least 16,128 key rows, or 64/128 query rows and at least

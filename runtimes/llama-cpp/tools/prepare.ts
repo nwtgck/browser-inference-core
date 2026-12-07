@@ -609,6 +609,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       }
       if (webgpu) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefill256 }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefillMidcontext }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuIndexedQ4PrefillSwiglu }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQsaPrivateOutput }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuIndexedIq3sSwiglu }));

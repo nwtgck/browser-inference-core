@@ -3368,6 +3368,14 @@ export const modelPatches = {
       'ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill-layout.hpp',
     ],
   },
+  webgpuRankedPrefillMidcontext: {
+    file: 'ggml-webgpu-ranked-prefill-midcontext.patch',
+    target: 'llama-webgpu',
+    reason: 'Admit three measured 128-query mid-context layouts to paired attention on Apple SG32.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp', 'ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill-layout.hpp',
+    ],
+  },
   webgpuQsaFiniteKvEligibility: {
     file: 'ggml-webgpu-qsa-finite-kv-eligibility.patch',
     target: 'llama-webgpu',

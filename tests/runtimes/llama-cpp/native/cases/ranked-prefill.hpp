@@ -192,6 +192,110 @@ static void ranked_prefill_scratch_growth(bool reject_growth) {
     resources.buffer_error = {};
 }
 
+static void ranked_prefill_midcontext(const std::filesystem::path & output, bool reject_pair) {
+    using namespace webgpu_qsa_prefill;
+    static_assert(plan(128, 4608)->bytes == 100096);
+    static_assert(plan(128, 6144)->bytes == 132352);
+    static_assert(plan(128, 7424)->bytes == 160256);
+    static_assert(!plan(127, 6144) && !plan(129, 6144) && !plan(256, 6144));
+    static_assert(!plan(128, 4352) && !plan(128, 4864) && !plan(128, 7680));
+
+    ranked_prefill_recorder recorder(32);
+    auto & ctx = recorder.ctx;
+    auto & global = *ctx->global_ctx;
+    auto & caps = global.capabilities;
+    auto & limits = caps.limits;
+    ranked_prefill_graph warm(ctx, 128, 6144);
+    const auto record = [&](ranked_prefill_graph & input, int32_t hint, size_t dispatches) {
+        ggml_flash_attn_ext_set_n_kv_max(input.dst, hint);
+        recorder.record(input.graph, dispatches);
+    };
+    const auto complete_scopes = [] {
+        while (!spontaneous_scopes.empty()) {
+            auto entry = spontaneous_scopes.extract(spontaneous_scopes.begin());
+            entry.mapped().complete();
+        }
+    };
+
+    global.vendor = "apple";
+    record(warm, 2051, 1); // A 128-invocation device cannot run the measured packed pair.
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 256;
+    record(warm, 2050, 1);
+    record(warm, 0, 1);
+    global.vendor = "intel";
+    record(warm, 2051, 1);
+    global.vendor = "apple";
+    caps.min_subgroup_size = caps.max_subgroup_size = 16;
+    record(warm, 2051, 1);
+    caps.min_subgroup_size = caps.max_subgroup_size = 32;
+    ranked_prefill_graph other_width(ctx, 127, 6144);
+    ranked_prefill_graph other_length(ctx, 128, 7680);
+    record(other_width, 2051, 1);
+    record(other_length, 2051, 1);
+    BICORE_CHECK(!ctx->ranked_prefill && !ctx->ranked_prefill_pair && spontaneous_scopes.empty());
+
+    record(warm, 2051, 1);
+    BICORE_CHECK(ctx->ranked_prefill && !ctx->ranked_prefill_pair && spontaneous_scopes.size() == 3);
+    complete_scopes();
+    unsigned pair_allocations = 0;
+    resources.buffer_error = [&](uint64_t bytes) {
+        if (bytes != indirect_stride) {
+            return WGPUErrorType_NoError;
+        }
+        ++pair_allocations;
+        BICORE_CHECK(commands.submissions == 1 && commands.maps == 0 && commands.executed == 0);
+        return reject_pair ? WGPUErrorType_OutOfMemory : WGPUErrorType_NoError;
+    };
+    record(warm, 2051, 1);
+    record(warm, 2051, 1);
+    BICORE_CHECK(ctx->ranked_prefill_pair && spontaneous_scopes.size() == 3 && pair_allocations == 1);
+    complete_scopes();
+    resources.buffer_error = {};
+    if (reject_pair) {
+        record(warm, 2051, 1);
+        BICORE_CHECK(ctx->ranked_prefill_pair->outcome == ggml_webgpu_optional::Outcome::rejected);
+        // The existing long route can still use the base indexed resource after a pair rejection.
+        ranked_prefill_graph long_context(ctx, 128, 8192);
+        record(long_context, 2051, 5);
+        return;
+    }
+
+    for (const int64_t keys : {4608, 6144, 7424}) {
+        ranked_prefill_graph input(ctx, 128, keys);
+        record(input, 2051, paired_kernels);
+        const auto geometry = *plan(128, keys);
+        const auto & slots = ctx->bind_group_cache.slots;
+        const auto & common = ctx->ranked_prefill->pipeline;
+        const auto & pair = ctx->ranked_prefill_pair->pipeline;
+        BICORE_CHECK(common.scratch.GetSize() == scratch_bytes && !ctx->ranked_prefill_wide_scratch);
+        BICORE_CHECK(commands.dispatches[0].x == 32 && commands.dispatches[1].x == 1);
+        BICORE_CHECK(slots[3].pipeline.Get()->name.ends_with("_maskskip_kv54"));
+        BICORE_CHECK(slots[4].pipeline.Get() == pair.attention.pipeline.Get() &&
+                     slots[5].pipeline.Get() == common.indexed.pipeline.Get());
+        BICORE_CHECK(slots[4].bindings[4].buffer.Get() == common.scratch.Get() &&
+                     slots[4].bindings[4].size == geometry.bytes && slots[4].bindings[4].offset == 0);
+        const auto & uniform = slots[1].bindings.back();
+        const std::array<uint32_t, 6> expected{geometry.list_offset,  geometry.list_stride,        geometry.key_tiles,
+                                               geometry.query_groups, geometry.attention_groups(), 0};
+        BICORE_CHECK(
+            std::memcmp(uniform.buffer.Get()->bytes.data() + uniform.offset, expected.data(), sizeof(expected)) == 0);
+        for (size_t i = 2; i < 5; ++i) {
+            BICORE_CHECK(commands.dispatches[i].arguments == common.args.Get());
+        }
+        BICORE_CHECK(commands.dispatches[2].argument_offset == 12 && commands.dispatches[3].argument_offset == 0 &&
+                     commands.dispatches[4].argument_offset == 24 && commands.dispatches[5].argument_offset == 0 &&
+                     commands.dispatches[5].arguments == pair.replay_args.Get());
+        if (keys == 6144) {
+            const std::array names{"index", "select", "finite", "stock", "pair", "replay"};
+            for (size_t i = 0; i < names.size(); ++i) {
+                std::ofstream shader(output / (std::string("midcontext-") + names[i] + ".wgsl"));
+                shader << slots[i].pipeline.Get()->code;
+                BICORE_CHECK(bool(shader));
+            }
+        }
+    }
+}
+
 static void ranked_prefill_octet_admission() {
     auto ctx = recording_context();
     auto & global = *ctx->global_ctx;

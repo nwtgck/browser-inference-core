@@ -211,13 +211,19 @@ test('Wasm32 WebGPU prepares the sampling provider and embeds its canonical and 
   assert.ok(rankedPostSubmit >= 0 && rankedPair > rankedPostSubmit);
   const rankedWide = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-ranked-prefill-256.patch');
   assert.ok(rankedWide > rankedPair);
+  const midcontext = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-ranked-prefill-midcontext.patch');
+  assert.ok(midcontext > rankedWide);
   for (const name of ['ggml-webgpu-ranked-prefill.hpp', 'ggml-webgpu-ranked-prefill-layout.hpp']) {
     const path = `ggml/src/ggml-webgpu/${name}`;
     const record = receipt.patches[rankedWide]?.files.find(entry => entry.path === path);
     assert.ok(record);
+    const mid = receipt.patches[midcontext]?.files.find(entry => entry.path === path);
+    assert.ok(mid);
     assert.equal(record.beforeSha256, receipt.runtimeInputs[`native/webgpu/${name}`]?.sha256);
-    assert.equal(record.afterSha256, receipt.outputs[path]?.sha256);
+    assert.equal(mid.beforeSha256, record.afterSha256);
+    assert.equal(mid.afterSha256, receipt.outputs[path]?.sha256);
     assert.notEqual(record.beforeSha256, record.afterSha256);
+    assert.notEqual(mid.beforeSha256, mid.afterSha256);
   }
   const sampling = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-qwen4-sampling-provider.patch');
   const finiteKv = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-qsa-finite-kv.patch');
@@ -264,6 +270,7 @@ test('GPU-profile Wasm64 prepares the production window and its profile-only enc
   const attribution = names.indexOf('ggml-webgpu-prefill-attribution-profile.patch');
   assert.ok(shared > window && attribution > shared && production > attribution);
   assert.ok(names.indexOf('ggml-webgpu-ranked-prefill-256.patch') > production);
+  assert.ok(names.indexOf('ggml-webgpu-ranked-prefill-midcontext.patch') > names.indexOf('ggml-webgpu-ranked-prefill-256.patch'));
   for (const name of ['llama-webgpu-window-profile-host.patch', 'ggml-webgpu-q8-diagnostic.patch']) {
     assert.ok(names.includes(name));
   }
