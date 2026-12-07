@@ -3157,6 +3157,26 @@ paired, as do 256-query batches and other widths. These isolated comparisons
 do not establish model prefill time.
 Remove the overlay when upstream provides equivalent packed reuse.
 
+`ggml-webgpu-qsa-private-output.patch` optionally keeps the running output in
+registers for single-query, finite-cache attention on Apple fixed SG32. It
+retains the existing D256, 16 query heads / 2 KV heads, exact scale 1/16,
+visible-row upper bound 2,051 and physical finite-cache contract, and requires
+17,664–32,768 key rows aligned to 32, WG256, 25,872 bytes of shared storage and
+eight storage bindings. The selector keeps the existing actual-tile density
+test and requires both K and V proofs. Dense or poisoned inputs use the ordinary
+split. A workgroup checks eight complete physical SG32s before computing; a
+rejected topology requests complete ordinary replay before the unchanged reduce.
+The output arithmetic and physical tile order match the measured private-output
+variant. Compile or replay-resource rejection retains the existing finite kernel.
+The five-dispatch route adds no host readback or warm wait. Its separate 12-byte
+replay arguments cannot alias the candidate's indirect input; retaining both old
+and new selectors adds at most 36 bytes of GPU argument storage. The existing
+typed indirect plan retains each buffer/offset pair for normal replay. Verify
+selection, optional rejection, argument ownership, repeated queued operations,
+captured replay and raw-restore invalidation with the native recorder, and
+topology rejection with a real WebGPU implementation. Remove the overlay when
+upstream provides equivalent exact register reuse and safe topology fallback.
+
 ## Eight-row indexed Q8 expert down projection
 
 - **Patch:** `ggml-webgpu-indexed-q8-r8-admission.patch` against llama.cpp `78ab1ed222410777bc1431254de47f2fae04428f`.

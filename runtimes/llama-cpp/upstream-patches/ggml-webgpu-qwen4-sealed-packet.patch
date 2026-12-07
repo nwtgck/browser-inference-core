@@ -21,7 +21,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 -                if constexpr (std::is_same_v<Launch, webgpu_dispatch_indexed_indirect>) {
 -                    if (i != 0) {
 -                        ctx->qwen4_t1->add_indirect(dispatches[i].pipeline.pipeline, states[i].group,
--                                                   launch.args, launch.offset(i));
+-                                                   launch.indirect_buffer(i), launch.offset(i));
 -                        continue;
 +    if (auto * recording = ctx->qwen4_recording) {
 +        if (recording->is_recording()) {
@@ -31,7 +31,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +                    if constexpr (std::is_same_v<Launch, webgpu_dispatch_indexed_indirect>) {
 +                        if (i != 0) {
 +                            recording->add_indirect(dispatches[i].pipeline.pipeline, states[i].group,
-+                                                       launch.args, launch.offset(i));
++                                                       launch.indirect_buffer(i), launch.offset(i));
 +                            continue;
 +                        }
                      }

@@ -1,12 +1,20 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -865,11 +865,15 @@
+@@ -865,11 +865,23 @@
  struct webgpu_dispatch_indexed_indirect {
      const wgpu::Buffer & args;
++    const wgpu::Buffer * replay_args = nullptr;
  
-+    static uint64_t offset(size_t index) {
++    uint64_t offset(size_t index) const {
++        if (replay_args) {
++            return index == 1 ? WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES : 0;
++        }
 +        return (index - 1) * WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES;
++    }
++
++    const wgpu::Buffer & indirect_buffer(size_t index) const {
++        return replay_args && index == 2 ? *replay_args : args;
 +    }
 +
      void operator()(wgpu::ComputePassEncoder & pass, const std::pair<uint32_t, uint32_t> & groups, size_t index) const {
@@ -14,7 +22,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
              webgpu_dispatch_direct{}(pass, groups, index);
          } else {
 -            pass.DispatchWorkgroupsIndirect(args, (index - 1) * WEBGPU_INDEXED_LIVE_GRID_ARGS_BYTES);
-+            pass.DispatchWorkgroupsIndirect(args, offset(index));
++            pass.DispatchWorkgroupsIndirect(indirect_buffer(index), offset(index));
          }
      }
  };
@@ -31,7 +39,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +                if constexpr (std::is_same_v<Launch, webgpu_dispatch_indexed_indirect>) {
 +                    if (i != 0) {
 +                        ctx->qwen4_t1->add_indirect(dispatches[i].pipeline.pipeline, states[i].group,
-+                                                   launch.args, launch.offset(i));
++                                                   launch.indirect_buffer(i), launch.offset(i));
 +                        continue;
 +                    }
 +                }

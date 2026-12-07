@@ -111,6 +111,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
     'ggml-webgpu-indexed-vec-mask-shaders.hpp': edited({ names: ['indexed_vec_mask.wgsl', 'indexed_vec_mask_block.wgsl'] }),
     'ggml-webgpu-flash-attn-gqa-shaders.hpp': edited({ names: ['flash_attn_gqa.wgsl'] }),
     'ggml-webgpu-finite-kv-select-shaders.hpp': edited({ names: ['flash_attn_finite_kv_select.wgsl'] }),
+    'ggml-webgpu-qsa-private-o-shaders.hpp': edited({ names: ['flash_attn_finite_kv_private_select.wgsl', 'flash_attn_vec_private_o.wgsl'] }),
     'ggml-webgpu-flash-attn-ranked-tile-shaders.hpp': edited({
       names: [
         'flash_attn_ranked_tile_index.wgsl', 'flash_attn_ranked_tile_select.wgsl', 'flash_attn_ranked_tile_finite.wgsl', 'flash_attn_ranked_tile_pair.wgsl',
@@ -204,6 +205,7 @@ async function prepareWebgpu({ source, original, scratch, patchRoot, runtime, mo
     'indexed_q4_prefill_gather.wgsl', 'indexed_q4_prefill_swiglu.wgsl',
     'qwen4_attention_gate.wgsl', 'qwen4_shared_expert_hc.wgsl',
     'flash_attn_finite_kv_select.wgsl',
+    'flash_attn_finite_kv_private_select.wgsl', 'flash_attn_vec_private_o.wgsl',
     'flash_attn_ranked_tile_index.wgsl', 'flash_attn_ranked_tile_select.wgsl',
     'flash_attn_ranked_tile_finite.wgsl', 'flash_attn_ranked_tile_pair.wgsl',
     'flash_attn_ranked_tile_octet.wgsl',
@@ -606,6 +608,7 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
       if (webgpu) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuRankedPrefill256 }));
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuIndexedQ4PrefillSwiglu }));
+        patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.webgpuQsaPrivateOutput }));
       }
       for (const patch of mtmdPatches({ mode: mtmdMode })) {
         patches.push(await applyPatch({ sourceRoot: join(root, 'tools/mtmd'), patchRoot, patch }));

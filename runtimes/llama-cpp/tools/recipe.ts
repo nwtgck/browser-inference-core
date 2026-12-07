@@ -3369,6 +3369,12 @@ export const modelPatches = {
     reason: 'Select the validated finite KV mask variant at the exact scale and preserve the existing split on rejection.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
   },
+  webgpuQsaPrivateOutput: {
+    file: 'ggml-webgpu-qsa-private-output.patch',
+    target: 'llama-webgpu',
+    reason: 'Keep exact single-token finite-cache outputs in registers on fixed-width Apple SG32 with GPU topology replay.',
+    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+  },
   webgpuQwen4CaptureFiniteKv: {
     file: 'ggml-webgpu-qwen4-capture-finite-kv.patch',
     target: 'llama-webgpu',

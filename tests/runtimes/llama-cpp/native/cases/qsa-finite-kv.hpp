@@ -145,6 +145,10 @@ static void tracked_attention_and_raw_restore(const std::filesystem::path & outp
     const auto baseline = ctx->shader_lib->get_finite_kv_attention_pipeline(op.shader_lib_ctx, false, optional_created);
     BICORE_CHECK(!optional_created && baseline.pipeline);
     const auto finite_id = baseline.pipeline.Get()->id;
+    // Keep the independent lane-local finite variant covered below its larger
+    // private-output successor's shared-memory requirement.
+    const auto full_shared = limits.maxComputeWorkgroupStorageSize;
+    limits.maxComputeWorkgroupStorageSize = 25871;
     const auto encode_finite = [&](std::string_view vendor, float scale, uint32_t upper_bound) {
         global.vendor = vendor;
         ggml_set_op_params_f32(dst, 0, scale);
@@ -197,9 +201,133 @@ static void tracked_attention_and_raw_restore(const std::filesystem::path & outp
     BICORE_CHECK(!optional_created && reused.pipeline.Get()->id == reuse_id);
     std::ofstream(output / "qsa-finite-mask-baseline.wgsl") << baseline.pipeline.Get()->code;
     std::ofstream(output / "qsa-finite-mask-reuse.wgsl") << reused.pipeline.Get()->code;
+    limits.maxComputeWorkgroupStorageSize = full_shared;
     ggml_set_op_params_f32(dst, 0, 0.0625f);
     ggml_set_op_params_i32(dst, 4, visible);
     global.vendor = "apple";
+
+    auto admission = op;
+    BICORE_CHECK(ggml_webgpu_finite_kv_private_output_eligible(ctx, admission, visible));
+    for (const int64_t rows : {16384, 17663, 32769, 32736}) {
+        const auto saved = key->ne[1];
+        key->ne[1] = rows;
+        BICORE_CHECK(ggml_webgpu_finite_kv_private_output_eligible(ctx, admission, visible) == (rows == 32736));
+        key->ne[1] = saved;
+    }
+    for (const auto * vendor : {"intel", "qualcomm", ""}) {
+        global.vendor = vendor;
+        BICORE_CHECK(!ggml_webgpu_finite_kv_private_output_eligible(ctx, admission, visible));
+    }
+    global.vendor = "apple";
+    admission.shader_lib_ctx.max_subgroup_size = 64;
+    BICORE_CHECK(!ggml_webgpu_finite_kv_private_output_eligible(ctx, admission, visible));
+    admission = op;
+    admission.shader_lib_ctx.min_subgroup_size = 16;
+    BICORE_CHECK(!ggml_webgpu_finite_kv_private_output_eligible(ctx, admission, visible));
+    admission = op;
+    admission.scale_word++;
+    BICORE_CHECK(!ggml_webgpu_finite_kv_private_output_eligible(ctx, admission, visible));
+    BICORE_CHECK(!ggml_webgpu_finite_kv_private_output_eligible(ctx, op, 0));
+    BICORE_CHECK(!ggml_webgpu_finite_kv_private_output_eligible(ctx, op, visible + 1));
+    for (auto * capability : {&limits.maxComputeInvocationsPerWorkgroup, &limits.maxComputeWorkgroupSizeX,
+                              &limits.maxComputeWorkgroupStorageSize, &limits.maxStorageBuffersPerShaderStage,
+                              &limits.maxBindingsPerBindGroup}) {
+        const auto saved = *capability;
+        *capability = capability == &limits.maxComputeWorkgroupStorageSize    ? 25871
+                      : capability == &limits.maxStorageBuffersPerShaderStage ? 7
+                      : capability == &limits.maxBindingsPerBindGroup         ? 8
+                                                                              : 255;
+        BICORE_CHECK(!ggml_webgpu_finite_kv_private_output_eligible(ctx, op, visible));
+        *capability = saved;
+    }
+
+    begin();
+    bool private_cold = false;
+    BICORE_CHECK(ggml_webgpu_flash_attn(ctx, query, key, value, mask, nullptr, dst, &private_cold).num_kernels == 5);
+    BICORE_CHECK(private_cold && commands.dispatches.size() == 5);
+    const auto private_pipeline = ctx->bind_group_cache.slots[2].pipeline;
+    const auto private_args = ctx->finite_kv_private_select->pipeline.args;
+    const auto replay_args = ctx->finite_kv_private_select->pipeline.replay_args;
+    BICORE_CHECK(private_pipeline.Get()->name == "flash_attn_vec_finite_kv_private_o_sg32");
+    BICORE_CHECK(private_args.GetSize() == 24 && replay_args.GetSize() == 12 &&
+                 private_args.Get() != replay_args.Get());
+    BICORE_CHECK(commands.dispatches[2].arguments == private_args.Get() &&
+                 commands.dispatches[2].argument_offset == 12);
+    BICORE_CHECK(commands.dispatches[3].arguments == replay_args.Get() && commands.dispatches[3].argument_offset == 0);
+    BICORE_CHECK(ctx->bind_group_cache.slots[1].bindings[3].buffer.Get() == replay_args.Get());
+    BICORE_CHECK(ctx->bind_group_cache.slots[2].bindings[7].buffer.Get() == replay_args.Get());
+    BICORE_CHECK(std::none_of(ctx->bind_group_cache.slots[2].bindings.begin(),
+                              ctx->bind_group_cache.slots[2].bindings.end(),
+                              [&](const auto & binding) { return binding.buffer.Get() == private_args.Get(); }));
+    end();
+    std::ofstream(output / "qsa-finite-private-output.wgsl") << private_pipeline.Get()->code;
+    std::ofstream(output / "qsa-finite-private-stock.wgsl") << ctx->bind_group_cache.slots[3].pipeline.Get()->code;
+    std::ofstream(output / "qsa-finite-private-reduce.wgsl") << ctx->bind_group_cache.slots[4].pipeline.Get()->code;
+    std::ofstream(output / "qsa-finite-private-select.wgsl")
+        << ctx->finite_kv_private_select->pipeline.choose.pipeline.Get()->code;
+
+    const auto private_misses = std::tuple{created, pushes, waits};
+    begin();
+    for (int i = 0; i < 2; ++i) {
+        bool cold = false;
+        BICORE_CHECK(ggml_webgpu_flash_attn(ctx, query, key, value, mask, nullptr, dst, &cold).num_kernels == 5 &&
+                     !cold);
+    }
+    BICORE_CHECK(commands.dispatches.size() == 10 && commands.maps == 0 && commands.queue_waits == 0);
+    BICORE_CHECK((std::tuple{created, pushes, waits} == private_misses));
+    unsigned choices = 0;
+    commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+        if (group.bindings.size() != 5 || group.bindings[1].buffer != private_args.Get()) {
+            return;
+        }
+        // Simulate first an admitted launch, then a GPU request for complete
+        // stock replay; the real topology guard is exercised by Dawn.
+        const std::array<uint32_t, 6> launch{0, 1, 1, 64, 1, 1};
+        const std::array<uint32_t, 3> replay{choices++ == 0 ? 0u : 64u, 1, 1};
+        std::memcpy(private_args.Get()->bytes.data(), launch.data(), sizeof(launch));
+        std::memcpy(replay_args.Get()->bytes.data(), replay.data(), sizeof(replay));
+    };
+    end();
+    commands.on_direct_dispatch = {};
+    const std::vector<std::array<uint32_t, 3>> private_grids{{64, 1, 1}, {0, 1, 1}, {64, 1, 1}, {64, 1, 1}};
+    BICORE_CHECK(choices == 2 && commands.indirect_grids == private_grids);
+
+#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+    const webgpu_qwen4_t1::epoch capture_epoch{};
+    ctx->qwen4_t1.emplace(capture_epoch);
+    begin();
+    BICORE_CHECK(ggml_webgpu_flash_attn(ctx, query, key, value, mask, nullptr, dst).num_kernels == 5);
+    BICORE_CHECK(ctx->qwen4_t1->is_recording());
+    const auto & parameter_arena = ctx->param_arena;
+    ctx->qwen4_t1->close_batch(parameter_arena.upload_data.data(),
+                               parameter_arena.slot_stride * parameter_arena.next_slot, parameter_arena.next_slot);
+    ctx->qwen4_t1->finish(capture_epoch, false);
+    BICORE_CHECK(ctx->qwen4_t1->is_ready());
+    end();
+    commands = {};
+    commands.validate_storage_usage = true;
+    BICORE_CHECK(ctx->qwen4_t1->execute(
+        ctx.get(), global.device, global.queue, ctx->param_arena.buffer, [] {},
+        [&](const auto & command) { global.queue.Submit(1, &command); }));
+    drain_queue(global.queue.Get());
+    BICORE_CHECK(commands.dispatches.size() == 5);
+    BICORE_CHECK(commands.dispatches[2].arguments == private_args.Get() &&
+                 commands.dispatches[2].argument_offset == 12);
+    BICORE_CHECK(commands.dispatches[3].arguments == replay_args.Get() && commands.dispatches[3].argument_offset == 0);
+    ctx->qwen4_t1.reset();
+#endif
+
+    // A rejected replay allocation must retain the already working finite
+    // pipeline, and rejection stays memoized after the fault is removed.
+    ctx->finite_kv_private_select.reset();
+    resources.buffer_error = [](uint64_t bytes) {
+        return bytes == 12 ? WGPUErrorType_OutOfMemory : WGPUErrorType_NoError;
+    };
+    BICORE_CHECK(encode_finite("apple", 0.0625f, visible).first == reuse_id);
+    resources.buffer_error = {};
+    const auto rejected_private_misses = std::tuple{created, pushes, waits};
+    BICORE_CHECK(encode_finite("apple", 0.0625f, visible).first == reuse_id);
+    BICORE_CHECK((std::tuple{created, pushes, waits} == rejected_private_misses));
 
     // Restore GPU bits from the prefix without reviving a host-poisoned proof.
     const auto epoch = global.optional_device->generation;
