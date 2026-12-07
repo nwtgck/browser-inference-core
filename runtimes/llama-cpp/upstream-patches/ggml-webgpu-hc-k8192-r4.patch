@@ -43,7 +43,7 @@
 +                return attempt;
 +            }, []() { return webgpu_pipeline{}; }).pipeline;
 +        };
-+        if (prefer_four_rows && context.vendor == "apple" && key.num_cols == 1 &&
++        if (prefer_four_rows && context.vendor == "apple" && (key.num_cols == 1 || key.num_cols == 4) &&
 +            key.subgroup_mode == mode::paired_bf16_k8192 && key.subgroup_size == 32 &&
 +            !key.requested_subgroup_size && key.qwen4_hc_interleaved) {
 +            auto four_rows = key;
@@ -68,12 +68,18 @@
          if (paired_bf16 || key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::compact_bf16) {
              defines.push_back("COMPACT_BF16_MATVEC");
              variant += "_compact";
-@@ -5124,6 +5138,9 @@
+@@ -5124,6 +5138,15 @@
                  if (paired_bf16_k8192) {
                      defines.push_back("PAIRED_BF16_K8192_UNROLL4");
                      variant += key.num_cols == 1 ? "_k8192_u4_r8" : "_k8192_r8";
 +                } else if (key.subgroup_mode == mode::hc_k8192_r4) {
 +                    defines.push_back("PAIRED_BF16_K8192_ROWS4");
++                    if (key.num_cols == 4) {
++                        // The retained helper uses the singleton shape. The
++                        // entry point selects the shared four-column accumulator.
++                        defines.push_back("NUM_COLS=1");
++                        defines.push_back("HC_PROJECTION_R4_FOUR_COLUMNS");
++                    }
 +                    variant += "_hc_k8192_u4_r4";
                  }
                  if (key.num_cols > 1) {

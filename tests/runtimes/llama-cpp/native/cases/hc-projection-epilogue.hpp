@@ -116,9 +116,9 @@ static void hc_projection_epilogue(const std::filesystem::path & output) {
         elementwise.dst = silu;
         save(ctx->shader_lib->get_unary_pipeline(elementwise), "silu");
 
-        if (type == GGML_TYPE_BF16 && columns == 1) {
-            // The recorder checks dispatch geometry. The lab exercises both
-            // kernels with the actual interleaved GGUF operands.
+        if (type == GGML_TYPE_BF16) {
+            // Both graph widths can use R4 on the production schedule. The
+            // native recorder checks geometry and fallback through the encoder.
             auto interleaved_type = gpu.type;
             interleaved_type.iface.get_name = ggml_backend_webgpu_qwen4_hc_name;
             weights->buft = &interleaved_type;
@@ -141,8 +141,30 @@ static void hc_projection_epilogue(const std::filesystem::path & output) {
             BICORE_CHECK(commands.dispatches.front().x == 33 && commands.dispatches.front().pipeline != r4.pipeline);
 #endif
             ctx->batch_compute_passes = true;
-            ctx->shader_lib = std::make_unique<ggml_webgpu_shader_lib>(
-                ctx->global_ctx->device, ctx->global_ctx->instance, ctx->global_ctx->optional_device);
+            const auto reset_shader_cache = [&] {
+                ctx->shader_lib = std::make_unique<ggml_webgpu_shader_lib>(
+                    ctx->global_ctx->device, ctx->global_ctx->instance, ctx->global_ctx->optional_device);
+            };
+            if (verification) {
+                reset_shader_cache();
+                auto * const original_silu_data = silu->data;
+                bool moved_during_creation = false;
+                resources.before_compute_pipeline_create = [&](const std::string & name) {
+                    if (name.find("_hc_k8192_u4_r4_cols4") != std::string::npos) {
+                        silu->data = scaled->data;
+                        moved_during_creation = true;
+                    }
+                };
+                int consumed = 1;
+                bool created = false;
+                const auto stale = encode(ctx, *graph, 0, views, consumed, created);
+                resources.before_compute_pipeline_create = {};
+                silu->data = original_silu_data;
+                BICORE_CHECK(created && moved_during_creation && !stale && consumed == 1);
+                run(1);
+                BICORE_CHECK(commands.dispatches.front().x == 65);
+            }
+            reset_shader_cache();
             unsigned r4_attempts = 0;
             resources.before_compute_pipeline_create = [&](const std::string & name) {
                 if (name.find("_hc_k8192_u4_r4") != std::string::npos) {

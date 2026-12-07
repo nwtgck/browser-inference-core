@@ -64,7 +64,87 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/g
 diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
 --- a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
-@@ -178,7 +178,15 @@
+@@ -34,7 +34,12 @@
+     broadcast3: u32,
+     offset_silu: u32,
+     scale: f32,
++#ifdef HC_PROJECTION_R4_FOUR_COLUMNS
++    bias: f32,
++    weight_stride_words: u32
++#else
+     bias: f32
++#endif
+ #elif defined(HC_PRE_MIX)
+     broadcast3: u32,
+     offset_normalized: u32,
+@@ -79,6 +84,30 @@
+ }
+ #endif
+ 
++#ifdef HC_PROJECTION_R4_FOUR_COLUMNS
++fn shared_dot(thread_id: u32, row_base: u32, src0_batch_offset: u32, src1_idx_base: u32) -> array<vec4<f32>, 4> {
++    let row_words = params.stride_01 / 2u;
++    var word = src0_batch_offset / 8u + row_base / 4u * row_words + thread_id;
++    var lo_sum: array<vec4<f32>, 4>;
++    var hi_sum: array<vec4<f32>, 4>;
++    for (var k = 2u * thread_id; k < 8192u; k += 256u) {
++        // Each step corresponds to the next call in native T1's four-call unroll.
++        for (var step = 0u; step < 4u; step++) {
++            let packed = src0[word + 32u * step];
++            let lo = bitcast<vec4<f32>>(packed << vec4<u32>(16u));
++            let hi = bitcast<vec4<f32>>(packed & vec4<u32>(0xffff0000u));
++            for (var col = 0u; col < 4u; col++) {
++                let offset = src1_idx_base + k + 64u * step + col * params.stride_11;
++                lo_sum[col] += lo * src1[offset];
++                hi_sum[col] += hi * src1[offset + 1u];
++            }
++        }
++        word += 128u;
++    }
++    return array<vec4<f32>, 4>(lo_sum[0] + hi_sum[0], lo_sum[1] + hi_sum[1],
++        lo_sum[2] + hi_sum[2], lo_sum[3] + hi_sum[3]);
++}
++#endif
+ @compute @workgroup_size(Q8_SUBGROUP_WORKGROUP_SIZE)
+ #ifdef REQUESTED_SUBGROUP_SIZE
+ @subgroup_size(REQUESTED_SUBGROUP_SIZE)
+@@ -116,6 +145,35 @@
+     let src1_idx_base = params.offset_src1 + dst3_idx * params.stride_13 + dst2_idx * params.stride_12;
+     let dst_idx_base = params.offset_dst + dst3_idx * dst3_stride + dst2_idx * dst2_stride + row_base;
+ 
++#ifdef HC_PROJECTION_R4_FOUR_COLUMNS
++    let owns_rows = subgroup_id == 0u;
++    var acc: array<vec4<f32>, 4>;
++    if (num_subgroups == 1u) {
++        acc = shared_dot(subgroup_invocation_id, row_base, src0_batch_offset, src1_idx_base);
++    } else {
++        let active_count = subgroupAdd(1u);
++        if (owns_rows) {
++            for (var lane = subgroup_invocation_id; lane < 32u; lane += active_count) {
++                let partial = shared_dot(lane, row_base, src0_batch_offset, src1_idx_base);
++                for (var col = 0u; col < 4u; col++) {
++                    acc[col] += partial[col];
++                }
++            }
++        }
++    }
++    for (var col = 0u; col < 4u; col++) {
++    for (var row = 0u; row < 4; row++) {
++        let total = subgroupAdd(acc[col][row]);
++        if (owns_rows && subgroup_invocation_id == 0u && row_base + row < params.m) {
++            let scaled = total * params.scale + params.bias;
++            dst[dst_idx_base + col * params.m + row] = scaled;
++            if (row_base + row < 256u) {
++                dst[params.offset_silu + col * 256u + row_base + row] = scaled / (1.0 + exp(-scaled));
++            }
++        }
++    }
++    }
++#else
+     let expected_subgroups: u32 = Q8_SUBGROUP_WORKGROUP_SIZE / WG_SIZE;
+     let owns_rows = subgroup_id < expected_subgroups;
+     var acc: array<array<f32, OUTPUTS_PER_WG>, NUM_COLS>;
+@@ -178,7 +236,15 @@
          for (var row = 0u; row < OUTPUTS_PER_WG; row++) {
              let total = subgroupAdd(acc[col][row]);
              if (owns_rows && subgroup_invocation_id == 0u && row_base + row < params.m) {
@@ -80,3 +160,9 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl b/ggml/sr
              }
          }
      }
+@@ -205,4 +271,5 @@
+         }
+     }
+ #endif
++#endif
+ }
