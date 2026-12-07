@@ -3216,7 +3216,7 @@ Remove the overlay when upstream provides equivalent packed reuse.
 registers for single-query, finite-cache attention on Apple fixed SG32. It
 retains the existing D256, 16 query heads / 2 KV heads, exact scale 1/16,
 visible-row upper bound 2,051 and physical finite-cache contract, and requires
-17,664–32,768 key rows aligned to 32, WG256, 25,872 bytes of shared storage and
+16,384–32,768 key rows aligned to 32, WG256, 25,872 bytes of shared storage and
 eight storage bindings. The selector keeps the existing actual-tile density
 test and requires both K and V proofs. Dense or poisoned inputs use the ordinary
 split. A workgroup checks eight complete physical SG32s before computing; a
@@ -3229,7 +3229,11 @@ and new selectors adds at most 36 bytes of GPU argument storage. The existing
 typed indirect plan retains each buffer/offset pair for normal replay. Verify
 selection, optional rejection, argument ownership, repeated queued operations,
 captured replay and raw-restore invalidation with the native recorder, and
-topology rejection with a real WebGPU implementation. Remove the overlay when
+topology rejection with a real WebGPU implementation. Physical 16,384-key
+comparisons matched the existing result for scattered masks and for the
+ordinary split selected when the live tiles were densely occupied. The
+scattered comparison reduced the isolated attention-chain time in both orders.
+Remove the overlay when
 upstream provides equivalent exact register reuse and safe topology fallback.
 
 ## Eight-row indexed Q8 expert down projection

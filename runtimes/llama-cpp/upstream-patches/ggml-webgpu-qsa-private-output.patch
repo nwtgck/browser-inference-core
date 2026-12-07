@@ -43,7 +43,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    return ctx->global_ctx->vendor == "apple" && shader.supports_subgroups &&
 +        shader.min_subgroup_size == 32 && shader.max_subgroup_size == 32 &&
 +        shader.src0->ne[0] == 256 && shader.src0->ne[1] == 1 && shader.src0->ne[2] == 16 && shader.src0->ne[3] == 1 &&
-+        shader.src1->ne[0] == 256 && shader.src1->ne[1] >= 17664 && shader.src1->ne[1] <= 32768 &&
++        shader.src1->ne[0] == 256 && shader.src1->ne[1] >= 16384 && shader.src1->ne[1] <= 32768 &&
 +        shader.src1->ne[1] % 32 == 0 && shader.src1->ne[2] == 2 && shader.src1->ne[3] == 1 &&
 +        op.scale_word == 0x3d800000u && visible > 0 && visible <= 2051u &&
 +        limits.maxComputeInvocationsPerWorkgroup >= 256 && limits.maxComputeWorkgroupSizeX >= 256 &&

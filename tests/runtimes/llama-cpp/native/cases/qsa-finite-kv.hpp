@@ -23,6 +23,7 @@ static void tracked_attention_and_raw_restore(const std::filesystem::path & outp
     std::unique_ptr<ggml_context, decltype(&ggml_free)> meta(ggml_init({32768, nullptr, true}), ggml_free);
     constexpr uint32_t visible = 2051;
     constexpr uint32_t keys = 17664;
+    constexpr uint32_t private_min_keys = 16384;
     constexpr uint32_t capacity = 32768;
     auto * key_cache = ggml_new_tensor_2d(meta.get(), GGML_TYPE_F16, 512, capacity);
     auto * value_cache = ggml_dup_tensor(meta.get(), key_cache);
@@ -208,10 +209,19 @@ static void tracked_attention_and_raw_restore(const std::filesystem::path & outp
 
     auto admission = op;
     BICORE_CHECK(ggml_webgpu_finite_kv_private_output_eligible(ctx, admission, visible));
-    for (const int64_t rows : {16384, 17663, 32769, 32736}) {
+    for (const auto [rows, expected] : std::array<std::pair<int64_t, bool>, 8>{{
+             {16352, false},
+             {16383, false},
+             {16384, true},
+             {16385, false},
+             {16416, true},
+             {17664, true},
+             {32768, true},
+             {32769, false},
+         }}) {
         const auto saved = key->ne[1];
         key->ne[1] = rows;
-        BICORE_CHECK(ggml_webgpu_finite_kv_private_output_eligible(ctx, admission, visible) == (rows == 32736));
+        BICORE_CHECK(ggml_webgpu_finite_kv_private_output_eligible(ctx, admission, visible) == expected);
         key->ne[1] = saved;
     }
     for (const auto * vendor : {"intel", "qualcomm", ""}) {
@@ -241,9 +251,28 @@ static void tracked_attention_and_raw_restore(const std::filesystem::path & outp
         *capability = saved;
     }
 
+    // Exercise real views and a mask of the newly admitted size. The other
+    // cases retain 17,664 rows so visible+1 still tests the finite split.
+    auto * short_key_view = ggml_view_3d(meta.get(), key_cache, 256, 2, private_min_keys, 512, 1024, 0);
+    auto * short_value_view = ggml_view_3d(meta.get(), value_cache, 256, 2, private_min_keys, 512, 1024, 0);
+    auto * short_key = ggml_permute(meta.get(), short_key_view, 0, 2, 1, 3);
+    auto * short_value = ggml_permute(meta.get(), short_value_view, 0, 2, 1, 3);
+    auto * short_mask = ggml_new_tensor_2d(meta.get(), GGML_TYPE_F16, private_min_keys, 1);
+    auto * short_dst = ggml_flash_attn_ext(meta.get(), query, short_key, short_value, short_mask, 0.0625f, 0.0f, 0.0f);
+    ggml_set_op_params_i32(short_dst, 4, visible);
+    short_mask->buffer = mask->buffer;
+    short_mask->data = mask->data;
+    short_dst->buffer = dst->buffer;
+    short_dst->data = dst->data;
+    for (auto * view : {short_key_view, short_value_view, short_key, short_value}) {
+        BICORE_CHECK(ggml_backend_view_init(view) == GGML_STATUS_SUCCESS);
+    }
+
     begin();
     bool private_cold = false;
-    BICORE_CHECK(ggml_webgpu_flash_attn(ctx, query, key, value, mask, nullptr, dst, &private_cold).num_kernels == 5);
+    BICORE_CHECK(
+        ggml_webgpu_flash_attn(ctx, query, short_key, short_value, short_mask, nullptr, short_dst, &private_cold)
+            .num_kernels == 5);
     BICORE_CHECK(private_cold && commands.dispatches.size() == 5);
     const auto private_pipeline = ctx->bind_group_cache.slots[2].pipeline;
     const auto private_args = ctx->finite_kv_private_select->pipeline.args;
