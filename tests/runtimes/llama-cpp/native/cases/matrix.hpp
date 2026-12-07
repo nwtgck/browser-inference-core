@@ -410,6 +410,15 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(lfm3_pairs != e2b_k4);
     BICORE_CHECK(run(lfm3_down, 129, 36, false, true, nullptr, Precision::automatic, 32, false, 12, 32) == lfm3_pairs);
 
+    constexpr Shape qwen27_projection{5120, 17408, GGML_TYPE_Q4_K};
+    const auto qwen27_k4 =
+        run(qwen27_projection, 128, 288, false, true, "qwen27-q4-k4-n128", Precision::automatic, 32, true, 12, 32);
+    const auto qwen27_pairs =
+        run(qwen27_projection, 127, 288, false, true, nullptr, Precision::automatic, 32, false, 12, 32);
+    BICORE_CHECK(qwen27_k4 != qwen27_pairs);
+    BICORE_CHECK(run(qwen27_projection, 129, 288, false, true, nullptr, Precision::automatic, 32, false, 12, 32) ==
+                 qwen27_pairs);
+
     // The K/V projection reuses the K4 cache entry, including its N112 tail.
     constexpr Shape kv{2048, 512, GGML_TYPE_Q4_0};
     BICORE_CHECK(run(kv, 112, 36, false, true, "q4-zero-kv-n112-k4", Precision::automatic, 32, true, 12, 32) == e2b_k4);
