@@ -1003,6 +1003,9 @@ class exact_window {
         if (window || !matches(current)) return false;
         if (exact.idle_window) {
             window = std::move(exact.idle_window);
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+            reused_profile_window = true;
+#endif
             return true;
         }
         auto attempt = ggml_webgpu_checked_create(global, [&]() -> std::unique_ptr<queue_window> {
@@ -1025,8 +1028,18 @@ class exact_window {
         }
     }
 
-    queue_window::submission submit(plan request, uint64_t seed_generation, std::span<const graph_stage> graphs,
-                                    snapshot_fn snapshot, current_fn live, void * user, const wgpu::Buffer & isolated) {
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+    bool profile_window_reused() const {
+        return reused_profile_window;
+    }
+
+#endif
+    queue_window::submission submit(
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+        qwen4_window_profile::provider & profile,
+#endif
+        plan request, uint64_t seed_generation, std::span<const graph_stage> graphs, snapshot_fn snapshot,
+        current_fn live, void * user, const wgpu::Buffer & isolated) {
         using status = queue_window::submission;
         const auto & global = exact.resources;
         std::lock_guard<std::recursive_mutex> lock(global.mutex);
@@ -1048,6 +1061,9 @@ class exact_window {
         if (!admissible(request)) return status::rejected;
 
         if (ranked && window->begin_ranked_setup()) {
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+            qwen4_window_profile::phase ranked_setup(profile, profile.ranked_setup_us);
+#endif
             auto attempt = ggml_webgpu_checked_create(global, [&] {
                 auto storage = window->make_ranked();
                 if (!storage || !ranked->ranker->prepare_proposals(global.device))
@@ -1065,6 +1081,9 @@ class exact_window {
         }
 
         if (request.count && window->begin_capture_setup()) {
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+            qwen4_window_profile::phase retention_setup(profile, profile.retention_setup_us);
+#endif
             // Recoverable optional creation errors leave the stock settlement available.
             auto attempt = ggml_webgpu_checked_create(global, [&] { return window->make_retention(); });
             if (!matches(request.key) || !live(user, request.key)) return status::rejected;
@@ -1072,6 +1091,9 @@ class exact_window {
                 window->attach_retention(std::move(attempt.pipeline));
         }
 
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+        qwen4_window_profile::phase bind(profile, profile.bind_us);
+#endif
         directory_binding directory;
         std::array<phase_binding, max_steps> bindings{};
         if (request.count) {
@@ -1098,6 +1120,10 @@ class exact_window {
             }
         }
 
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+        bind.finish();
+        qwen4_window_profile::phase encode_submit(profile, profile.encode_submit_us);
+#endif
         const auto submitted = window->submit(request, {seed->values, 0, 8}, directory, {bindings.data(), request.count},
             [&](const wgpu::CommandEncoder & encoder) { return snapshot && snapshot(user, encoder); },
             [&](unsigned i, const phase & phase, const qwen4_gpu_admission::selection_range & gate) -> uint32_t {
@@ -1108,15 +1134,26 @@ class exact_window {
             },
             [&] { return matches(request.key) && live(user, request.key); }, isolated,
             ranked ? ranked->ranker : nullptr, ranked ? ranked->packets : wgpu::Buffer{});
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+        encode_submit.finish();
+#endif
         if (submitted == status::pending) queued_seed = {seed_generation, seed->tag};
         return submitted;
     }
 
-    result collect(const identity & current, current_fn live, void * user) {
+    result collect(
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+        qwen4_window_profile::provider & profile,
+#endif
+        const identity & current, current_fn live, void * user) {
         const auto & global = exact.resources;
         std::lock_guard<std::recursive_mutex> lock(global.mutex);
         if (!window || !live || !queued_seed) return {};
-        auto result = window->collect(current, global.instance, ggml_webgpu_runtime_wait_timeout_ns,
+        auto result = window->collect(
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+            profile,
+#endif
+            current, global.instance, ggml_webgpu_runtime_wait_timeout_ns,
             [&] { return matches(current) && live(user, current); });
         if (!result.base) return {};
         const auto seed = *queued_seed;
@@ -1184,6 +1221,9 @@ class exact_window {
     std::unique_ptr<queue_window> window;
     struct seed_hold { uint64_t generation; uint32_t tag; };
     std::optional<seed_hold> queued_seed;
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+    bool reused_profile_window = false;
+#endif
 };
 
 } // namespace qwen4_provider_window
@@ -1718,7 +1758,13 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
         return status::declined;
     auto & buffers = state->buffers;
     const auto & global = buffers.resources;
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+    qwen4_window_profile::provider profile(request->transaction, request->count);
+#endif
     std::lock_guard<std::recursive_mutex> lock(global.mutex);
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+    profile.reused = state->commands.profile_window_reused();
+#endif
     if (!buffers.healthy()) return status::device_lost;
     if (state->issued || !request->is_current(request->user, request->prefix_revision)) return status::declined;
 
@@ -1746,6 +1792,9 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
     }
     if (request->count) {
         size_t undo_bytes;
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+        qwen4_window_profile::phase undo(profile, profile.undo_us);
+#endif
         if (!check_snapshot_rows(&buffers, request->undo_rows, request->n_undo, rows, storage::max_window_undo_bytes) ||
             !check_finite_checkpoint(buffers, {rows.data(), request->n_undo}, sidecar, undo_bytes) ||
             !begin_use(&buffers, buffers.producer)) return status::declined;
@@ -1759,12 +1808,17 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
     };
     queue_window::submission submitted = queue_window::submission::rejected;
     try {
-        submitted = state->commands.submit(schedule, request->seed_generation, {graphs.data(), request->count},
+        submitted = state->commands.submit(
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+            profile,
+#endif
+            schedule, request->seed_generation, {graphs.data(), request->count},
             +[](void * user, const wgpu::CommandEncoder & encoder) -> bool {
                 const auto & input = *static_cast<const snapshot_request *>(user);
                 encode_checkpoint(input.buffers, encoder, {input.rows.data(), input.count}, input.sidecar);
                 return true;
-            }, is_live, &snapshot, buffers.logits);
+            },
+            is_live, &snapshot, buffers.logits);
     } catch (const std::exception &) {
         if (state->commands.checkpoint_ordered(id)) submitted = queue_window::submission::needs_retirement;
         else state->commands.retire(id);
@@ -1794,7 +1848,17 @@ static status submit_and_wait(window * state, const ggml_webgpu_qwen4_window_req
 
     if (submitted == queue_window::submission::pending) {
         try {
-            const auto outcome = state->commands.collect(id, is_live, &snapshot);
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+            qwen4_window_profile::phase collect(profile, profile.collect_us);
+#endif
+            const auto outcome = state->commands.collect(
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+                profile,
+#endif
+                id, is_live, &snapshot);
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+            collect.finish();
+#endif
             if (outcome.base) result->base_token = result->ids[0] = int32_t(*outcome.base);
             if (outcome.prefix) {
                 const auto & prefix = *outcome.prefix;

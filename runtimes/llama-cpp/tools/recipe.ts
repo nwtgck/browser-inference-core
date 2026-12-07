@@ -3214,6 +3214,7 @@ export const qwen4PairSources = [
   'ggml/include/ggml-webgpu-qwen4-exact.h',
   'ggml/src/ggml-webgpu-qwen4-device-storage.h',
   'ggml/src/ggml-webgpu-qwen4-window.h',
+  'ggml/src/ggml-webgpu-qwen4-window-profile.hpp',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-backend.hpp',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-compact.hpp',
   'ggml/src/ggml-webgpu/ggml-webgpu-qwen4-exact-output.hpp',

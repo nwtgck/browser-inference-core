@@ -5,6 +5,10 @@
 #include "llama-qwen4-t1-transaction.h"
 #include "llama-sampler.h"
 
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+#include "ggml-webgpu-qwen4-window-profile.hpp"
+#endif
+
 #if defined(LCB_QWEN4_WINDOW_REGISTRY)
 #include "llama-qwen4-window-webgpu.h"
 #endif
@@ -135,9 +139,18 @@ int llama_context::decode_qwen4_window(const llama_batch & batch, llama_sampler 
         return ordinary();
     }
 
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+    qwen4_window_profile::context profile(max_evaluated, ranked);
+#endif
     std::unique_ptr<llama_qwen4_window_pending> window;
     try {
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+        qwen4_window_profile::phase factory(profile, profile.factory_us);
+#endif
         auto device = create(*this, exact_output.backend, exact_output.state);
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+        factory.finish();
+#endif
         if (!device || (ranked && !device->supports_ranked()) ||
             !device->device_epoch() || device->producer() != exact_output.backend ||
             (qwen4_device_epoch && device->device_epoch() != qwen4_device_epoch)) return ordinary();
@@ -148,7 +161,13 @@ int llama_context::decode_qwen4_window(const llama_batch & batch, llama_sampler 
         return ordinary();
     }
 
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+    qwen4_window_profile::phase base_phase(profile, profile.base_us);
+#endif
     const auto code = decode(batch, ranked ? llama_qwen4_pick::queued_compact : llama_qwen4_pick::queued);
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+    base_phase.finish();
+#endif
     if (code) {
         if (exact_output.queued) {
             exact_output.queued = false;
@@ -167,8 +186,17 @@ int llama_context::decode_qwen4_window(const llama_batch & batch, llama_sampler 
     }
     const auto position = last + 1;
     uint64_t ticket = 0;
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+    qwen4_window_profile::phase reserve(profile, profile.reserve_us);
+#endif
     const auto admission = prepare_qwen4_t1(position, ticket);
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+    profile.ticket = ticket;
+#endif
     if (admission != LCB_QWEN4_T1_READY) {
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+        reserve.finish();
+#endif
         const auto settled = settle_qwen4_window_base(LLAMA_TOKEN_NULL, ranked);
         if (!settled && admission == LCB_QWEN4_T1_ABORTED) {
             qwen4_device_blocked = true;
@@ -184,6 +212,9 @@ int llama_context::decode_qwen4_window(const llama_batch & batch, llama_sampler 
     request.views[0] = &owner;
 
     const auto abandon_plan = [&] {
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+        reserve.finish();
+#endif
         discard_qwen4_t1();
         qwen4_pair_rejected();
         return settle_qwen4_window_base(LLAMA_TOKEN_NULL, ranked);
@@ -217,12 +248,22 @@ int llama_context::decode_qwen4_window(const llama_batch & batch, llama_sampler 
         return abandon_plan();
     }
 
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+    reserve.finish();
+#endif
     window->sampler = sampler;
     pending.window = std::move(window);
     qwen4_device_epoch = epoch;
     pending.executing = true;
     auto & attached = *pending.window;
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+    qwen4_window_profile::phase device_phase(profile, profile.device_us);
+#endif
     attached.receipt = attached.device->run(request);
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+    device_phase.finish();
+    qwen4_window_profile::phase finalize(profile, profile.finalize_us);
+#endif
     pending.executing = false;
     gf_res_prev_active = nullptr;
     const auto & receipt = attached.receipt;
@@ -253,6 +294,10 @@ int llama_context::decode_qwen4_window(const llama_batch & batch, llama_sampler 
     }
     result.ticket = ticket;
     result.evaluated = receipt.evaluated;
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+    profile.evaluated = receipt.evaluated;
+    profile.published = true;
+#endif
     std::copy_n(receipt.ids.data(), receipt.evaluated + 1, result.ids);
     if (ranked) result.ids[receipt.evaluated] = LLAMA_TOKEN_NULL;
     return 0;

@@ -5,6 +5,10 @@
 #include "llama-context.h"
 #include "llama-memory-hybrid-idx.h"
 
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+#include "ggml-webgpu-qwen4-window-profile.hpp"
+#endif
+
 #include <algorithm>
 #include <memory>
 #include <utility>
@@ -79,11 +83,20 @@ class qwen4_registry_device final : public llama_qwen4_window_device {
 
     llama_qwen4_window_receipt run(const llama_qwen4_window_request & request) noexcept override {
         llama_qwen4_window_receipt result{};
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+        qwen4_window_profile::registry profile(request.stamp.ticket, request.count);
+#endif
         issued = request;
         memory = ctx.get_memory();
         try {
             if (!seal || device_epoch() != issued.stamp.epoch) return result;
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+            qwen4_window_profile::phase seal_phase(profile, profile.seal_us);
+#endif
             plan = seal(ctx, backend, issued);
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+            seal_phase.finish();
+#endif
             if (!plan || !live(issued.stamp.ticket)) return result;
             if (plan->eog.size() > 16) return result;
             for (uint32_t i = 0; i < issued.count; ++i) {
@@ -91,7 +104,13 @@ class qwen4_registry_device final : public llama_qwen4_window_device {
                 if (!stage.graph || !stage.graph_generation || !stage.expected_batches ||
                     stage.position != issued.stamp.position + static_cast<llama_pos>(i)) return result;
             }
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+            qwen4_window_profile::phase create(profile, profile.create_us);
+#endif
             lease->handle = lease->api.create(backend, exact, lease->storage.get(), &ctx);
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+            create.finish();
+#endif
             if (!lease->handle || device_epoch() != issued.stamp.epoch) return result;
             pending_output = std::make_unique<qwen4_registry_output>(lease, issued.stamp.ticket);
 
@@ -112,7 +131,13 @@ class qwen4_registry_device final : public llama_qwen4_window_device {
             };
             ggml_webgpu_qwen4_window_receipt observed{};
             attempted = true;
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+            qwen4_window_profile::phase submit_wait(profile, profile.submit_wait_us);
+#endif
             const auto status = lease->api.submit_and_wait(lease->handle, &queued, plan->stages.data(), &observed);
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+            submit_wait.finish();
+#endif
             if (status == ggml_webgpu_qwen4_window_status::declined) {
                 attempted = false;
                 return result;

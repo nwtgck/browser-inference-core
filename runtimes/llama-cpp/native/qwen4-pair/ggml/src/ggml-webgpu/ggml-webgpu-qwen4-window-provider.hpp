@@ -2,6 +2,10 @@
 
 #include "ggml-webgpu-qwen4-window-contract.hpp"
 #include "ggml-webgpu-qwen4-shaders.h"
+
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+#include "ggml-webgpu-qwen4-window-profile.hpp"
+#endif
 #include <guarded-plan.hpp>
 
 #include <atomic>
@@ -483,7 +487,11 @@ class queue_window {
     }
 
     template <class Healthy>
-    result collect(const identity & current, const wgpu::Instance & instance, uint64_t timeout, Healthy healthy) {
+    result collect(
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+        qwen4_window_profile::provider & profile,
+#endif
+        const identity & current, const wgpu::Instance & instance, uint64_t timeout, Healthy healthy) {
         if (!pending || !awaiting_map || pending->key != current || !healthy())
             return {};
         awaiting_map = false;
@@ -496,7 +504,14 @@ class queue_window {
                                    [mapped](wgpu::MapAsyncStatus status, wgpu::StringView) {
                                        mapped->store(status == wgpu::MapAsyncStatus::Success);
                                    });
+#if defined(LCB_WEBGPU_PRODUCTION_PROFILE)
+        qwen4_window_profile::phase map_wait(profile, profile.map_wait_us);
+        const auto waited = instance.WaitAny(future, timeout);
+        map_wait.finish();
+        if (waited != wgpu::WaitStatus::Success) {
+#else
         if (instance.WaitAny(future, timeout) != wgpu::WaitStatus::Success) {
+#endif
             result_buffer.Unmap();
             return {};
         }
