@@ -27,9 +27,10 @@ enum class Guard {
     buffer_reject,
     precision,
     disjoint_weights,
+    cold_width,
 };
 
-static void run(Guard guard, const std::filesystem::path & output) {
+static void run(Guard guard, const std::filesystem::path & output, uint32_t requested_tokens = 32) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     auto & global = *gpu.context->global_ctx;
     auto & caps = global.capabilities;
@@ -47,7 +48,8 @@ static void run(Guard guard, const std::filesystem::path & output) {
     const uint32_t count = guard == Guard::short_batch  ? 31
                            : guard == Guard::long_batch ? 33
                            : guard == Guard::full_batch ? 128
-                                                        : 32;
+                                                        : requested_tokens;
+    uint32_t live_tokens = count;
     const transfer_cases::Memory memory(ggml_init({256 * 1024, nullptr, true}), ggml_free);
     auto * ctx = memory.get();
     auto * gate_weight = ggml_new_tensor_3d(ctx, GGML_TYPE_Q4_K, 2048, 512, 256);
@@ -145,6 +147,17 @@ static void run(Guard guard, const std::filesystem::path & output) {
     if (guard == Guard::cold_rebase) {
         on_wait_once = [&] { up_weight->data = address(432); };
     }
+    if (guard == Guard::cold_width) {
+        BICORE_CHECK(count == 36);
+        on_wait_once = [&] {
+            live_tokens = 32;
+            for (auto * tensor : {input, gate, up, dst}) {
+                tensor->ne[2] = live_tokens;
+                tensor->nb[3] = tensor->nb[2] * live_tokens;
+            }
+            ids->ne[1] = live_tokens;
+        };
+    }
     if (guard == Guard::late_reader) {
         on_wait_once = [&] { observer->src[0] = up; };
     }
@@ -152,15 +165,16 @@ static void run(Guard guard, const std::filesystem::path & output) {
         inject = WGPUErrorType_Validation;
     }
     if (guard == Guard::buffer_reject) {
-        resources.buffer_error = [](uint64_t bytes) {
-            return bytes == 4100 ? WGPUErrorType_OutOfMemory : WGPUErrorType_NoError;
+        resources.buffer_error = [count](uint64_t bytes) {
+            return bytes == (count == 36 ? 4368 : 4100) ? WGPUErrorType_OutOfMemory : WGPUErrorType_NoError;
         };
     }
-    const bool eligible = guard == Guard::ordinary || guard == Guard::reverse || guard == Guard::cold_rebase ||
-                          guard == Guard::disjoint_weights;
+    const bool eligible = (count == 32 || count == 36) &&
+                          (guard == Guard::ordinary || guard == Guard::reverse || guard == Guard::cold_rebase ||
+                           guard == Guard::disjoint_weights || guard == Guard::cold_width);
     WGPUBuffer scratch = nullptr;
     unsigned main_pipeline = 0;
-    for (unsigned iteration = 0; iteration < 2; ++iteration) {
+    for (unsigned iteration = 0; iteration < (guard == Guard::cold_width ? 3u : 2u); ++iteration) {
         commands = {};
         if (iteration) {
             limits.maxComputeWorkgroupsPerDimension = 97;
@@ -172,12 +186,20 @@ static void run(Guard guard, const std::filesystem::path & output) {
 #ifndef GGML_WEBGPU_GPU_PROFILE
         BICORE_CHECK(commands.maps == 0 && commands.copies == 0);
 #endif
-        const size_t expected = eligible ? 2 : 5;
+        const bool fused = eligible && (guard != Guard::cold_width || iteration > 0);
+        const size_t expected = fused ? 2 : 5;
+        if (commands.dispatches.size() != expected || commands.executed != expected) {
+            std::cerr << "indexed prefill guard=" << int(guard) << " tokens=" << live_tokens
+                      << " iteration=" << iteration << " expected=" << expected
+                      << " recorded=" << commands.dispatches.size() << " executed=" << commands.executed << '\n';
+        }
         BICORE_CHECK(commands.dispatches.size() == expected && commands.executed == expected);
 #ifdef GGML_WEBGPU_GPU_PROFILE
         BICORE_CHECK(commands.timestamp_pairs.size() == expected);
 #endif
-        if (iteration) {
+        if (guard == Guard::cold_width && iteration == 1) {
+            BICORE_CHECK(pushes == before_pushes + 3 && commands.buffers_created == 1);
+        } else if (iteration) {
             BICORE_CHECK(pushes == before_pushes && commands.buffers_created == 0);
         }
         const auto & cache = gpu.context->bind_group_cache.slots;
@@ -192,25 +214,34 @@ static void run(Guard guard, const std::filesystem::path & output) {
                 shader << slot->pipeline.Get()->code;
                 BICORE_CHECK(bool(shader));
             }
-            if (!eligible) {
+            if (!fused) {
                 BICORE_CHECK(!slot->pipeline.Get()->name.starts_with("indexed_q4_prefill_swiglu"));
+                if (!output.empty() && guard == Guard::pipeline_reject && i == 1) {
+                    std::ofstream shader(output /
+                                         ("indexed-q4-prefill-stock-t" + std::to_string(live_tokens) + ".wgsl"));
+                    shader << slot->pipeline.Get()->code;
+                    BICORE_CHECK(bool(shader));
+                }
                 continue;
             }
             const bool gather = i == 0;
-            BICORE_CHECK(slot->pipeline.Get()->name == (gather ? "indexed_q4_prefill_swiglu_gather_e256_t32"
-                                                               : "indexed_q4_prefill_swiglu_e256_t32_m64_wg128"));
+            const auto suffix = "e256_t" + std::to_string(live_tokens);
+            BICORE_CHECK(slot->pipeline.Get()->name == (gather ? "indexed_q4_prefill_swiglu_gather_" + suffix
+                                                               : "indexed_q4_prefill_swiglu_" + suffix + "_m64_wg128"));
             const auto & bindings = slot->bindings;
             BICORE_CHECK(bindings.size() == (gather ? 5 : 7));
             const auto & positions = bindings[gather ? 1 : 3];
             const auto & tiles = bindings[gather ? 2 : 4];
+            const bool t36 = live_tokens == 36;
             BICORE_CHECK(positions.buffer.Get() == tiles.buffer.Get() && positions.offset == 0 &&
-                         positions.size == 1024 && tiles.offset == 1024 && tiles.size == 3076 &&
-                         positions.buffer.Get()->bytes.size() == 4100);
+                         positions.size == (t36 ? 1152 : 1024) && tiles.offset == (t36 ? 1280 : 1024) &&
+                         tiles.size == (t36 ? 3088 : 3076) &&
+                         positions.buffer.Get()->bytes.size() == (t36 ? 4368 : 4100));
             BICORE_CHECK(!scratch || positions.buffer.Get() == scratch);
             scratch = positions.buffer.Get();
             if (gather) {
                 BICORE_CHECK(command.x == 1 && command.y == 1 && command.z == 1);
-                const std::array<uint32_t, 7> params{3, 21, 256, 8, 32, 256, 512};
+                const std::array<uint32_t, 7> params{3, 21, 256, 8, live_tokens, 256, 512};
                 const auto & uniform = bindings.back();
                 BICORE_CHECK(std::memcmp(uniform.buffer.Get()->bytes.data() + uniform.offset, params.data(),
                                          sizeof(params)) == 0);
@@ -218,7 +249,7 @@ static void run(Guard guard, const std::filesystem::path & output) {
                 BICORE_CHECK(!main_pipeline || main_pipeline == slot->pipeline.Get()->id);
                 main_pipeline = slot->pipeline.Get()->id;
                 uint32_t x, y;
-                compute_2d_workgroups(2048, limits.maxComputeWorkgroupsPerDimension, x, y);
+                compute_2d_workgroups(t36 ? 2056 : 2048, limits.maxComputeWorkgroupsPerDimension, x, y);
                 BICORE_CHECK(command.x == x && command.y == y && command.z == 1);
                 const std::array bound{gate_weight, input, dst, up_weight};
                 constexpr std::array<size_t, 4> indices{0, 1, 2, 5};
@@ -230,8 +261,8 @@ static void run(Guard guard, const std::filesystem::path & output) {
                 }
                 const auto & uniform = bindings.back();
                 const uint32_t up_offset = guard == Guard::cold_rebase ? 3 : 2;
-                const std::array<uint32_t, 14> params{1,  4, 21, 2048, 512,  256,  8,
-                                                      32, 1, 8,  2048, 4096, 2048, up_offset};
+                const std::array<uint32_t, 14> params{1,           4, 21, 2048, 512,  256,  8,
+                                                      live_tokens, 1, 8,  2048, 4096, 2048, up_offset};
                 BICORE_CHECK(std::memcmp(uniform.buffer.Get()->bytes.data() + uniform.offset, params.data(),
                                          sizeof(params)) == 0);
             }
@@ -251,9 +282,14 @@ static void all(const std::filesystem::path & output) {
           Guard::different_ids,   Guard::raw_view,      Guard::observed_gate, Guard::late_reader,
           Guard::cold_input,      Guard::cold_subgroup, Guard::cold_split,    Guard::cold_rebase,
           Guard::pipeline_reject, Guard::buffer_reject, Guard::precision,     Guard::disjoint_weights}) {
-        run(guard, output);
+        run(guard, output, 32);
+        run(guard, output, 36);
     }
-    std::cout << "indexed Q4 T32 prefill SwiGLU selection, reentry, resource and dispatch contracts passed\n";
+    for (const uint32_t tokens : {17u, 35u, 37u, 61u}) {
+        run(Guard::ordinary, output, tokens);
+    }
+    run(Guard::cold_width, output, 36);
+    std::cout << "indexed Q4 T32/T36 prefill SwiGLU selection, reentry, resource and dispatch contracts passed\n";
 }
 
 } // namespace indexed_q4_prefill_swiglu_cases

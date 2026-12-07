@@ -1,7 +1,7 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -7399,6 +7399,210 @@
+@@ -7399,6 +7399,229 @@
  #include "ggml-webgpu-rms-scale-mul.hpp"
  #include "ggml-webgpu-dense-q4-swiglu.hpp"
  #include "ggml-webgpu-indexed-q4-swiglu.hpp"
@@ -13,20 +13,18 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +constexpr uint32_t output_width = 512;
 +constexpr uint32_t experts = 256;
 +constexpr uint32_t routes = 8;
-+constexpr uint32_t tokens = 32;
 +constexpr uint32_t gather_workgroup = 256;
 +constexpr uint32_t shared_bytes = 20752;
-+constexpr uint32_t slots_bytes = tokens * routes * sizeof(uint32_t);
-+constexpr uint32_t tiles_bytes = (1 + 3 * experts) * sizeof(uint32_t);
-+constexpr uint32_t groups = experts * (output_width / 64);
 +constexpr int operations = 3;
++
++static bool supported_tokens(int64_t count) { return count == 32 || count == 36; }
 +
 +static bool default_params(const ggml_tensor * tensor, size_t skip) {
 +    return std::all_of(std::begin(tensor->op_params) + skip, std::end(tensor->op_params),
 +                       [](int32_t value) { return value == 0; });
 +}
 +
-+static bool projection(const ggml_tensor * node) {
++static bool projection(const ggml_tensor * node, uint32_t tokens) {
 +    return node && node->op == GGML_OP_MUL_MAT_ID && (node->flags & GGML_TENSOR_FLAG_COMPUTE) &&
 +           !node->view_src && !node->view_offs && shape(node, GGML_TYPE_F32, output_width, routes, tokens) &&
 +           default_params(node, 0) &&
@@ -37,6 +35,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    ggml_tensor * gate;
 +    ggml_tensor * up;
 +    ggml_tensor * output;
++    uint32_t tokens;
 +};
 +
 +static std::optional<pattern> match(const ggml_cgraph & graph, int index) {
@@ -46,7 +45,11 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    auto * first = graph.nodes[index];
 +    auto * second = graph.nodes[index + 1];
 +    auto * output = graph.nodes[index + 2];
-+    if (!projection(first) || !projection(second) || first == second || !output ||
++    if (!output || !supported_tokens(output->ne[2])) {
++        return std::nullopt;
++    }
++    const auto tokens = uint32_t(output->ne[2]);
++    if (!projection(first, tokens) || !projection(second, tokens) || first == second ||
 +        output->op != GGML_OP_GLU || ggml_get_glu_op(output) != GGML_GLU_OP_SWIGLU ||
 +        !default_params(output, 1) || output->view_src || output->view_offs ||
 +        !shape(output, GGML_TYPE_F32, output_width, routes, tokens) ||
@@ -73,7 +76,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    if (!ggml_can_fuse_subgraph_ext(&graph, indices, operations, ops, outputs, 1)) {
 +        return std::nullopt;
 +    }
-+    return pattern{gate, up, output};
++    return pattern{gate, up, output, tokens};
 +}
 +
 +struct dispatch_plan {
@@ -81,6 +84,9 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    std::array<binding, 5> bindings;
 +    std::array<uint32_t, 7> gather_params;
 +    std::array<uint32_t, 14> main_params;
++    uint32_t tokens;
++    uint32_t slots_bytes;
++    uint32_t tiles_bytes;
 +    uint32_t workgroups_x;
 +    uint32_t workgroups_y;
 +};
@@ -95,7 +101,6 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +        limits.maxComputeWorkgroupSizeX < gather_workgroup || limits.maxComputeWorkgroupStorageSize < shared_bytes ||
 +        limits.maxStorageBuffersPerShaderStage < 6 || limits.maxBindingsPerBindGroup < 7 ||
 +        limits.maxUniformBuffersPerShaderStage < 1 || !limits.maxComputeWorkgroupsPerDimension ||
-+        uint64_t(limits.maxComputeWorkgroupsPerDimension) * limits.maxComputeWorkgroupsPerDimension < groups ||
 +        ctx->param_arena.slot_size < 14 * sizeof(uint32_t) ||
 +        limits.maxUniformBufferBindingSize < ctx->param_arena.slot_size ||
 +        ctx->param_arena.slot_count - ctx->param_arena.next_slot < 2) {
@@ -107,12 +112,23 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    }
 +#endif
 +    const auto matched = match(graph, index);
-+    if (!matched || views.contains(matched->gate) || views.contains(matched->up) ||
++    if (!matched) {
++        return std::nullopt;
++    }
++    // Use the same conservative tile capacity as the ordinary indexed gather.
++    const uint32_t max_tiles = ggml_webgpu_mul_mat_id_max_tiles(matched->gate);
++    const uint32_t groups = max_tiles * (output_width / 64);
++    if (uint64_t(limits.maxComputeWorkgroupsPerDimension) * limits.maxComputeWorkgroupsPerDimension < groups ||
++        views.contains(matched->gate) || views.contains(matched->up) ||
 +        views.has_other_matmul_consumer(matched->gate, matched->output) ||
 +        views.has_other_matmul_consumer(matched->up, matched->output)) {
 +        return std::nullopt;
 +    }
 +    dispatch_plan result{};
++    const auto tokens = matched->tokens;
++    result.tokens = tokens;
++    result.slots_bytes = tokens * routes * sizeof(uint32_t);
++    result.tiles_bytes = (1 + 3 * max_tiles) * sizeof(uint32_t);
 +    const std::array tensors{matched->gate->src[0], matched->gate->src[1], matched->output,
 +                            matched->up->src[0], matched->gate->src[2]};
 +    const uint64_t id_stride = tensors[4]->nb[1];
@@ -160,6 +176,9 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    if (!dispatch) {
 +        return std::nullopt;
 +    }
++    const auto tokens = dispatch->tokens;
++    const auto slots_bytes = dispatch->slots_bytes;
++    const auto tiles_bytes = dispatch->tiles_bytes;
 +    const auto alignment = ctx->global_ctx->capabilities.limits.minStorageBufferOffsetAlignment;
 +    if (alignment < 4 || (alignment & (alignment - 1)) || alignment > UINT32_MAX - slots_bytes) {
 +        return std::nullopt;
@@ -171,12 +190,12 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +        return std::nullopt;
 +    }
 +    const auto resources = ctx->shader_lib->get_indexed_q4_prefill_swiglu_resources(
-+        uint32_t(scratch_bytes), created);
++        tokens, uint32_t(scratch_bytes), created);
 +    if (created) {
 +        views.invalidate();
 +        dispatch = plan(ctx, graph, index, views);
 +    }
-+    if (!resources.valid() || !dispatch ||
++    if (!resources.valid() || !dispatch || dispatch->tokens != tokens ||
 +        ctx->global_ctx->capabilities.limits.minStorageBufferOffsetAlignment != alignment) {
 +        return std::nullopt;
 +    }
@@ -212,14 +231,15 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  #include "ggml-webgpu-iq3s-coacc.hpp"
  #include "ggml-webgpu-iq3s-prefill.hpp"
  #include "ggml-webgpu-q4-geglu.hpp"
-@@ -7690,6 +7894,16 @@
+@@ -7690,6 +7913,17 @@
          }
          created |= hc_created || dense_created;
      } else if (node->op == GGML_OP_MUL_MAT_ID) {
 +        bool prefill_created = false;
 +        // Keep graph-wide fusion checks and optional GPU resources off all
 +        // other token counts, including ordinary decode and full prefill.
-+        if (node->ne[0] == 512 && node->ne[1] == 8 && node->ne[2] == 32 &&
++        if (node->ne[0] == 512 && node->ne[1] == 8 &&
++            webgpu_indexed_q4_prefill_swiglu::supported_tokens(node->ne[2]) &&
 +            node->src[0] && node->src[0]->type == GGML_TYPE_Q4_K && node->src[0]->ne[0] == 2048) {
 +            if (auto fused = webgpu_indexed_q4_prefill_swiglu::encode(ctx, *cgraph, node_idx, fusion_views,
 +                                                                     num_encoded_ops, prefill_created)) {
@@ -229,7 +249,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
          bool indexed_created = false;
          if (auto fused = webgpu_indexed_q4_swiglu::encode(ctx, *cgraph, node_idx, fusion_views,
                                                          num_encoded_ops, indexed_created)) {
-@@ -7698,7 +7912,7 @@
+@@ -7698,7 +7932,7 @@
          if (auto fused = webgpu_iq3s_coacc::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
              return fused;
          }
@@ -249,9 +269,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  #include "ggml-webgpu-q4-geglu-shaders.hpp"
  #include "ggml-webgpu-q4-prefill-geglu-shaders.hpp"
  #include "ggml-webgpu-loop-controller-shaders.hpp"
-@@ -2602,8 +2603,16 @@
- 
- enum class ggml_webgpu_indexed_q4_swiglu_kind : uint32_t {
+@@ -2604,6 +2605,14 @@
      single_token, short_batch, split_short_batch, packed_single_token, packed_single_token_raw_vec2
  };
  
@@ -266,17 +284,17 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  class ggml_webgpu_shader_lib {
      std::unordered_map<ggml_webgpu_group_norm_pipeline_key, webgpu_pipeline, ggml_webgpu_group_norm_pipeline_key_hash>
          group_norm_pipelines;
-@@ -2618,6 +2627,9 @@
+@@ -2620,6 +2629,9 @@
      std::unique_ptr<dense_swiglu_cache_type> optional_dense_swiglu;
      std::unique_ptr<dense_swiglu_cache_type> optional_dense_q2_swiglu;
      std::unique_ptr<dense_swiglu_cache_type> optional_indexed_q4_swiglu;
 +    using indexed_q4_prefill_cache_type = ggml_webgpu_optional::OptionalCache<
-+        ggml_webgpu_indexed_q4_prefill_swiglu_resources, uint32_t, std::hash<uint32_t>>;
++        ggml_webgpu_indexed_q4_prefill_swiglu_resources, uint64_t, std::hash<uint64_t>>;
 +    std::unique_ptr<indexed_q4_prefill_cache_type> optional_indexed_q4_prefill_swiglu;
      std::unique_ptr<dense_swiglu_cache_type> optional_iq3s_coacc;
      using iq4_binned_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline,
          ggml_webgpu_iq4_binned_pipeline_key, ggml_webgpu_iq4_binned_pipeline_key_hash>;
-@@ -3735,6 +3747,36 @@
+@@ -3737,6 +3749,38 @@
                  [] { return webgpu_pipeline{}; }).pipeline;
          } catch (const std::exception & error) {
              GGML_ABORT("ggml_webgpu: optional dense Q2 SwiGLU pipeline is terminal: %s", error.what());
@@ -284,7 +302,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +    }
 +
 +    ggml_webgpu_indexed_q4_prefill_swiglu_resources get_indexed_q4_prefill_swiglu_resources(
-+            uint32_t scratch_bytes, bool & created) {
++            uint32_t tokens, uint32_t scratch_bytes, bool & created) {
 +        created = false;
 +        require_healthy_device();
 +        if (!optional_indexed_q4_prefill_swiglu) {
@@ -292,7 +310,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +                optional_device->control, optional_device->generation);
 +        }
 +        try {
-+            return optional_indexed_q4_prefill_swiglu->select(scratch_bytes, true, [&] {
++            const uint64_t key = (uint64_t(tokens) << 32) | scratch_bytes;
++            return optional_indexed_q4_prefill_swiglu->select(key, true, [&] {
 +                created = true;
 +                return create_scoped([&] {
 +                    ggml_webgpu_indexed_q4_prefill_swiglu_resources out;
@@ -301,10 +320,11 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +                    buffer.usage = wgpu::BufferUsage::Storage;
 +                    buffer.label = "indexed Q4 prefill route scratch";
 +                    out.scratch = device.CreateBuffer(&buffer);
++                    const auto width = std::to_string(tokens);
 +                    out.gather = ggml_webgpu_create_pipeline(device, wgsl_indexed_q4_prefill_gather,
-+                        "indexed_q4_prefill_swiglu_gather_e256_t32");
++                        "indexed_q4_prefill_swiglu_gather_e256_t" + width);
 +                    out.main = ggml_webgpu_create_pipeline(device, wgsl_indexed_q4_prefill_swiglu,
-+                        "indexed_q4_prefill_swiglu_e256_t32_m64_wg128");
++                        "indexed_q4_prefill_swiglu_e256_t" + width + "_m64_wg128");
 +                    return out;
 +                }, [](const auto & resources) { return resources.valid(); });
 +            }, [] { return ggml_webgpu_indexed_q4_prefill_swiglu_resources{}; }).pipeline;
