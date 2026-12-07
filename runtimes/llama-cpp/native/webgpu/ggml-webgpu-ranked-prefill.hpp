@@ -197,11 +197,14 @@ static bool can_dispatch_paired(const webgpu_context & ctx) {
 
 static bool can_dispatch_octet(const webgpu_context & ctx, const ggml_webgpu_shader_lib_context & shader) {
     const auto & global = *ctx->global_ctx;
-    // The measured long, 32-query batch runs with eight complete SG32s.
+    // Keep the eight-SG32 variant within the measured query-width/key ranges.
     // The shader checks its topology again and can replay the indexed path.
     constexpr size_t octet_shared_bytes = 23056;
-    return global.vendor == "apple" && shader.min_subgroup_size == 32 && shader.src0->ne[1] == 32 &&
-        shader.src1->ne[1] >= 16384 && global.capabilities.limits.maxComputeWorkgroupStorageSize >= octet_shared_bytes;
+    const auto queries = shader.src0->ne[1];
+    const auto keys = shader.src1->ne[1];
+    const bool measured = (queries == 32 && keys >= 16128) || ((queries == 64 || queries == 128) && keys >= 17664);
+    return global.vendor == "apple" && shader.min_subgroup_size == 32 && shader.max_subgroup_size == 32 && measured &&
+           global.capabilities.limits.maxComputeWorkgroupStorageSize >= octet_shared_bytes;
 }
 
 static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_webgpu_flash_attn_op & op,

@@ -3143,13 +3143,18 @@ the same arithmetic and partial-subgroup coverage.
 
 `ggml-webgpu-ranked-prefill-octet.patch` optionally substitutes a packed
 half-tile kernel for the paired attention pass. On Apple fixed SG32 with
-32 query rows and at least 16,384 key rows, it uses the same selector,
+32 query rows and at least 16,128 key rows, or 64/128 query rows and at least
+17,664 key rows, it uses the same selector,
 arguments, bindings, and indexed replay. It requires 23,056 bytes of
 workgroup storage. A pending or rejected compile uses the paired kernel.
 The compilation request is issued after a graph is submitted. Verify the
 retained dispatch and replay, threshold, and compile rejection with the
-native recorder. The physical comparison at 17,664 key rows matched the
-paired result for scattered and overlapping masks, with shorter GPU time.
+native recorder. Physical comparisons matched the paired result in both
+timing orders for scattered masks at 32/16,128, 64/17,664 and 128/17,664
+query/key rows, with shorter GPU time; the compact 128-query control also
+matched. The 8,192-key comparison had incomplete clock evidence and remains
+paired, as do 256-query batches and other widths. These isolated comparisons
+do not establish model prefill time.
 Remove the overlay when upstream provides equivalent packed reuse.
 
 ## Eight-row indexed Q8 expert down projection

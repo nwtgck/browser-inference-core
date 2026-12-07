@@ -447,8 +447,15 @@ int main(int argc, char ** argv) {
     variant_output += "-variants";
     std::filesystem::create_directories(variant_output);
     BICORE_CHECK(run_q8_short_cases(argc, argv) == 0);
+    ranked_prefill_octet_admission();
     ranked_prefill_dispatch(output, variant_output, 8192, 16, ranked_prefill_setup::ready);
+    ranked_prefill_dispatch(output, variant_output, 8192, 32, ranked_prefill_setup::ready);
+    ranked_prefill_dispatch(output, variant_output, 16128, 32, ranked_prefill_setup::ready);
     ranked_prefill_dispatch(output, variant_output, 16384, 32, ranked_prefill_setup::ready);
+    ranked_prefill_dispatch(output, variant_output, 17664, 32, ranked_prefill_setup::ready, ranked_prefill_setup::ready,
+                            64);
+    ranked_prefill_dispatch(output, variant_output, 17664, 32, ranked_prefill_setup::ready, ranked_prefill_setup::ready,
+                            128);
     ranked_prefill_dispatch(output, variant_output, 8192, 16, ranked_prefill_setup::device_oom);
     ranked_prefill_dispatch(output, variant_output, 8192, 16, ranked_prefill_setup::host_exception);
     ranked_prefill_dispatch(output, variant_output, 8192, 16, ranked_prefill_setup::invalid_future);

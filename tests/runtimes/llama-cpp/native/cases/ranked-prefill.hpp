@@ -192,9 +192,55 @@ static void ranked_prefill_scratch_growth(bool reject_growth) {
     resources.buffer_error = {};
 }
 
+static void ranked_prefill_octet_admission() {
+    auto ctx = recording_context();
+    auto & global = *ctx->global_ctx;
+    global.vendor = "apple";
+    global.capabilities.limits.maxComputeWorkgroupStorageSize = 23056;
+    ggml_tensor q{}, k{};
+    ggml_webgpu_shader_lib_context shader{};
+    shader.src0 = &q;
+    shader.src1 = &k;
+    shader.min_subgroup_size = shader.max_subgroup_size = 32;
+    struct admission_case {
+        int64_t queries;
+        int64_t keys;
+        bool expected;
+    };
+    for (const auto & test : std::initializer_list<admission_case>{
+             {32, 8192, false},   {32, 16127, false}, {32, 16128, true},  {32, 16384, true},   {32, 32768, true},
+             {64, 8192, false},   {64, 17663, false}, {64, 17664, true},  {64, 32768, true},   {128, 8192, false},
+             {128, 17663, false}, {128, 17664, true}, {128, 32768, true}, {16, 32768, false},  {31, 32768, false},
+             {33, 32768, false},  {63, 32768, false}, {65, 32768, false}, {127, 32768, false}, {129, 32768, false},
+             {256, 32768, false}}) {
+        q.ne[1] = test.queries;
+        k.ne[1] = test.keys;
+        BICORE_CHECK(webgpu_qsa_prefill::can_dispatch_octet(ctx, shader) == test.expected);
+    }
+    q.ne[1] = 64;
+    k.ne[1] = 17664;
+    for (const auto * vendor : {"intel", "qualcomm", ""}) {
+        global.vendor = vendor;
+        BICORE_CHECK(!webgpu_qsa_prefill::can_dispatch_octet(ctx, shader));
+    }
+    global.vendor = "apple";
+    for (const auto & subgroup : std::initializer_list<std::pair<uint32_t, uint32_t>>{{16, 16}, {16, 32}, {32, 64}}) {
+        shader.min_subgroup_size = subgroup.first;
+        shader.max_subgroup_size = subgroup.second;
+        BICORE_CHECK(!webgpu_qsa_prefill::can_dispatch_octet(ctx, shader));
+    }
+    shader.min_subgroup_size = shader.max_subgroup_size = 32;
+    global.capabilities.limits.maxComputeWorkgroupStorageSize = 23055;
+    BICORE_CHECK(!webgpu_qsa_prefill::can_dispatch_octet(ctx, shader));
+    global.capabilities.limits.maxComputeWorkgroupStorageSize = 23056;
+    BICORE_CHECK(webgpu_qsa_prefill::can_dispatch_octet(ctx, shader));
+    BICORE_CHECK(!webgpu_qsa_prefill::plan(128, 32769));
+}
+
 static void ranked_prefill_dispatch(const std::filesystem::path & output, const std::filesystem::path & variant_output,
                                     int64_t keys, uint32_t subgroup, ranked_prefill_setup setup_result,
-                                    ranked_prefill_setup pair_result = ranked_prefill_setup::ready) {
+                                    ranked_prefill_setup pair_result = ranked_prefill_setup::ready,
+                                    int64_t queries = 32) {
     ranked_prefill_recorder recorder(subgroup);
     auto & ctx = recorder.ctx;
     auto & global = *ctx->global_ctx;
@@ -204,7 +250,6 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, const 
         global.command_submit_batch_size = 1;
         recorder.warm_sparse(subgroup);
     }
-    constexpr int64_t queries = 32;
     const auto geometry = *webgpu_qsa_prefill::plan(queries, keys);
     ranked_prefill_graph input(ctx, queries, keys);
     auto * q = input.q;
@@ -539,51 +584,66 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, const 
         limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = subgroup * 8;
         record_graph(6);
 
-        if (subgroup == 32 && keys >= 16384) {
+        if (subgroup == 32) {
             const auto shared = limits.maxComputeWorkgroupStorageSize;
             global.vendor = "apple";
             ggml_webgpu_shader_lib_context shader{};
             shader.src0 = q;
             shader.src1 = k;
-            shader.min_subgroup_size = subgroup;
-            // The full ranked route also requires enough shared storage for indexed replay.
-            limits.maxComputeWorkgroupStorageSize = 23055;
-            BICORE_CHECK(!webgpu_qsa_prefill::can_dispatch_octet(ctx, shader));
-            limits.maxComputeWorkgroupStorageSize = 23056;
-            BICORE_CHECK(webgpu_qsa_prefill::can_dispatch_octet(ctx, shader));
-            limits.maxComputeWorkgroupStorageSize = shared;
+            shader.min_subgroup_size = shader.max_subgroup_size = subgroup;
+            if (!webgpu_qsa_prefill::can_dispatch_octet(ctx, shader)) {
+                record_graph(6);
+                BICORE_CHECK(!ctx->ranked_prefill_octet && !ctx->ranked_prefill_octet_requested);
+                BICORE_CHECK(ctx->bind_group_cache.slots[4].pipeline.Get() == pair.attention.pipeline.Get());
+            } else {
+                // The full ranked route also requires enough shared storage for indexed replay.
+                limits.maxComputeWorkgroupStorageSize = 23055;
+                BICORE_CHECK(!webgpu_qsa_prefill::can_dispatch_octet(ctx, shader));
+                limits.maxComputeWorkgroupStorageSize = 23056;
+                BICORE_CHECK(webgpu_qsa_prefill::can_dispatch_octet(ctx, shader));
+                limits.maxComputeWorkgroupStorageSize = shared;
 
-            // Require a validated pipeline before it can replace the paired dispatch.
-            size_t octet_compiles = 0;
-            bool reject_octet = true;
-            resources.before_compute_pipeline_create = [&](const std::string & label) {
-                if (label == "flash_attn_ranked_tile_octet_sg32") {
-                    BICORE_CHECK(commands.dispatches.size() == 6 && commands.submissions == 1 && commands.maps == 0);
-                    ++octet_compiles;
-                    if (reject_octet) { throw std::bad_alloc(); }
-                }
-            };
-            record_graph(6);
-            record_graph(6);
-            complete_scopes();
-            record_graph(6);
-            BICORE_CHECK(octet_compiles == 1 && ctx->ranked_prefill_octet->outcome == ggml_webgpu_optional::Outcome::rejected);
-            BICORE_CHECK(ctx->bind_group_cache.slots[4].pipeline.Get() == pair.attention.pipeline.Get());
+                // Require a validated pipeline before it can replace the paired dispatch.
+                size_t octet_compiles = 0;
+                bool reject_octet = true;
+                resources.before_compute_pipeline_create = [&](const std::string & label) {
+                    if (label == "flash_attn_ranked_tile_octet_sg32") {
+                        BICORE_CHECK(commands.dispatches.size() == 6 && commands.submissions == 1 &&
+                                     commands.maps == 0);
+                        ++octet_compiles;
+                        if (reject_octet) {
+                            throw std::bad_alloc();
+                        }
+                    }
+                };
+                record_graph(6);
+                record_graph(6);
+                complete_scopes();
+                record_graph(6);
+                BICORE_CHECK(octet_compiles == 1 &&
+                             ctx->ranked_prefill_octet->outcome == ggml_webgpu_optional::Outcome::rejected);
+                BICORE_CHECK(ctx->bind_group_cache.slots[4].pipeline.Get() == pair.attention.pipeline.Get());
 
-            reject_octet = false;
-            ctx->ranked_prefill_octet.reset();
-            record_graph(6);
-            BICORE_CHECK(octet_compiles == 2 && ctx->bind_group_cache.slots[4].pipeline.Get() == pair.attention.pipeline.Get());
-            complete_scopes();
-            record_graph(6);
-            const auto & octet = ctx->ranked_prefill_octet->pipeline.attention;
-            BICORE_CHECK(ctx->bind_group_cache.slots[4].pipeline.Get() == octet.pipeline.Get());
-            BICORE_CHECK(octet.pipeline.Get()->code == wgsl_flash_attn_ranked_tile_octet);
-            BICORE_CHECK(commands.dispatches[4].arguments == args && commands.dispatches[4].argument_offset == 24);
-            BICORE_CHECK(commands.dispatches[5].arguments == fallback && commands.dispatches[5].argument_offset == 0);
-            BICORE_CHECK(ctx->bind_group_cache.slots[4].bindings[4].buffer.Get() == scratch &&
-                         ctx->bind_group_cache.slots[4].bindings[5].buffer.Get() == fallback);
-            resources.before_compute_pipeline_create = {};
+                reject_octet = false;
+                ctx->ranked_prefill_octet.reset();
+                record_graph(6);
+                BICORE_CHECK(octet_compiles == 2 &&
+                             ctx->bind_group_cache.slots[4].pipeline.Get() == pair.attention.pipeline.Get());
+                complete_scopes();
+                record_graph(6);
+                const auto & octet = ctx->ranked_prefill_octet->pipeline.attention;
+                BICORE_CHECK(ctx->bind_group_cache.slots[4].pipeline.Get() == octet.pipeline.Get());
+                BICORE_CHECK(octet.pipeline.Get()->code == wgsl_flash_attn_ranked_tile_octet);
+                std::ofstream octet_shader(output / "flash-attn-ranked-prefill-octet-sg32.wgsl");
+                octet_shader << octet.pipeline.Get()->code;
+                BICORE_CHECK(bool(octet_shader));
+                BICORE_CHECK(commands.dispatches[4].arguments == args && commands.dispatches[4].argument_offset == 24);
+                BICORE_CHECK(commands.dispatches[5].arguments == fallback &&
+                             commands.dispatches[5].argument_offset == 0);
+                BICORE_CHECK(ctx->bind_group_cache.slots[4].bindings[4].buffer.Get() == scratch &&
+                             ctx->bind_group_cache.slots[4].bindings[5].buffer.Get() == fallback);
+                resources.before_compute_pipeline_create = {};
+            }
         }
 
         // Record two paired or octet dispatches and retire the host's
