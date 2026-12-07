@@ -3080,30 +3080,37 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 
 ## Mask tile selection for long scalar Flash Attention prefill
 
-- **Patches:** `ggml-webgpu-ranked-prefill-template.patch` and
-  `ggml-webgpu-ranked-prefill.patch` against llama.cpp `78ab1ed222`, in both
+- **Patches:** `ggml-webgpu-ranked-prefill-template.patch`,
+  `ggml-webgpu-ranked-prefill.patch`, and `ggml-webgpu-ranked-prefill-256.patch`
+  against llama.cpp `78ab1ed222`, in both
   WebGPU modes after the sparse-mask and partial-subgroup overlays.
 - **Scope:** The 4-query by 54-key scalar tile with 256-wide F32 queries and
   output, F16 K/V, 16 query heads, 2 K/V heads, and one stream. Admit 32 to
-  128 queries and 8,192 to 32,768 keys on fixed subgroup widths of 16 or 32.
+  256 queries and 8,192 to 32,768 keys on fixed subgroup widths of 16 or 32.
   Require checked tensor bindings and the existing sparse visibility hint.
 - **Contract:** The GPU classifies the live mask and selects the ordinary or
   the indexed attention dispatch. The indexed route scans F16 K/V for
   nonfinite values and retains tile order and the existing exceptional-value
-  arithmetic. Use at most 702,464 bytes of scratch and 36 bytes of indirect
-  arguments per participating backend context. Pass boundaries separate
-  writes to indirect arguments from their consumption. No host readback or
-  wait participates in the selection. `ggml-webgpu-ranked-prefill-post-submit.patch`
+  arithmetic. The initial scratch is 702,464 bytes. An eligible wider layout
+  can expand it after submission to at most 1,402,112 bytes. Pending and
+  rejected expansions retain the initial allocation and fall back to stock
+  for larger layouts. The two scratch buffers can temporarily occupy
+  2,104,576 bytes while queued work retains the original allocation. Pass
+  boundaries separate writes to indirect arguments from their consumption.
+  No host readback or wait participates in selection. `ggml-webgpu-ranked-prefill-post-submit.patch`
   queues the first eligible ordinary batch before creating resources, so the
   driver can overlap preparation with that batch. Unsupported resources and
   layouts use the existing path. Terminal device errors remain visible to the
   caller even when the first eligible batch is the last batch in the graph.
 - **Validation and removal:** Verify the five dispatches, ordinary fallback,
-  consecutive operations, and profile timestamp bounds in both providers.
+  consecutive operations, scratch growth and allocation rejection, and
+  profile timestamp bounds in both providers.
   Software WebGPU replays cover scattered masks, exceptional values and
-  partial subgroups. Confirm full-model timing and physical SG32 behavior
-  separately. Remove both patches when upstream selects equivalent work
-  directly from the mask with the same arithmetic and fallback.
+  partial subgroups. On physical Apple SG32, four isolated 256-query sparse
+  attention comparisons matched stock bit for bit. Full-model timing and
+  quality require separate validation. Remove the overlays when upstream
+  selects equivalent work directly from the mask with the same arithmetic
+  and fallback.
 
 The GPU Profile kernel timing mode adds a 16-byte selector result with
 aggregate counts and the chosen route after the dispatch grids. The selected

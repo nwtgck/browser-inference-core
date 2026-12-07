@@ -187,8 +187,6 @@ test('Wasm32 WebGPU prepares the sampling provider and embeds its canonical and 
     ['ggml/src/ggml-webgpu', 'ggml-webgpu-qwen4-attention-gate.hpp'],
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'qwen4_attention_gate.wgsl'],
     ['ggml/src/ggml-webgpu', 'ggml-webgpu-qwen4-t1-plan.hpp'],
-    ['ggml/src/ggml-webgpu', 'ggml-webgpu-ranked-prefill.hpp'],
-    ['ggml/src/ggml-webgpu', 'ggml-webgpu-ranked-prefill-layout.hpp'],
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'flash_attn_ranked_tile_index.wgsl'],
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'flash_attn_ranked_tile_select.wgsl'],
     ['ggml/src/ggml-webgpu/wgsl-shaders', 'flash_attn_ranked_tile_finite.wgsl'],
@@ -208,6 +206,16 @@ test('Wasm32 WebGPU prepares the sampling provider and embeds its canonical and 
   const rankedPostSubmit = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-ranked-prefill-post-submit.patch');
   const rankedPair = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-ranked-prefill-pair.patch');
   assert.ok(rankedPostSubmit >= 0 && rankedPair > rankedPostSubmit);
+  const rankedWide = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-ranked-prefill-256.patch');
+  assert.ok(rankedWide > rankedPair);
+  for (const name of ['ggml-webgpu-ranked-prefill.hpp', 'ggml-webgpu-ranked-prefill-layout.hpp']) {
+    const path = `ggml/src/ggml-webgpu/${name}`;
+    const record = receipt.patches[rankedWide]?.files.find(entry => entry.path === path);
+    assert.ok(record);
+    assert.equal(record.beforeSha256, receipt.runtimeInputs[`native/webgpu/${name}`]?.sha256);
+    assert.equal(record.afterSha256, receipt.outputs[path]?.sha256);
+    assert.notEqual(record.beforeSha256, record.afterSha256);
+  }
   const sampling = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-qwen4-sampling-provider.patch');
   const finiteKv = receipt.patches.findIndex(entry => entry.file === 'ggml-webgpu-qsa-finite-kv.patch');
   assert.ok(sampling >= 0 && finiteKv > sampling);
@@ -252,6 +260,7 @@ test('GPU-profile Wasm64 prepares the production window and its profile-only enc
   const shared = names.indexOf('ggml-webgpu-profile-shared-graph.patch');
   const attribution = names.indexOf('ggml-webgpu-prefill-attribution-profile.patch');
   assert.ok(shared > window && attribution > shared && production > attribution);
+  assert.ok(names.indexOf('ggml-webgpu-ranked-prefill-256.patch') > production);
   for (const name of ['llama-webgpu-window-profile-host.patch', 'ggml-webgpu-q8-diagnostic.patch']) {
     assert.ok(names.includes(name));
   }

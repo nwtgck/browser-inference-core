@@ -1,0 +1,106 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill-layout.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill-layout.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill-layout.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill-layout.hpp
+@@ -10,3 +10,4 @@
+ inline constexpr uint32_t key_tile = 54;
+-inline constexpr uint32_t max_queries = 128;
++inline constexpr uint32_t baseline_queries = 128;
++inline constexpr uint32_t max_queries = 256;
+ inline constexpr uint32_t max_keys = 32768;
+@@ -62,4 +63,6 @@
+ 
+-inline constexpr auto scratch_bytes = plan(max_queries, max_keys)->bytes;
++inline constexpr auto scratch_bytes = plan(baseline_queries, max_keys)->bytes;
++inline constexpr auto wide_scratch_bytes = plan(max_queries, max_keys)->bytes;
+ static_assert(scratch_bytes <= 1024 * 1024);
++static_assert(wide_scratch_bytes <= 2 * 1024 * 1024);
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp
+@@ -9,2 +9,3 @@
+ static void issue_octet(webgpu_context & ctx);
++static void issue_wide_scratch(webgpu_context & ctx);
+ 
+@@ -27,2 +28,7 @@
+     }
++    if (ctx->ranked_prefill_wide_scratch_requested) {
++        ctx->ranked_prefill_wide_scratch_requested = false;
++        issue_wide_scratch(ctx);
++        ctx->shader_lib->require_healthy_device();
++    }
+ }
+@@ -30,4 +36,4 @@
+ template<class Resource>
+-static const Resource * ready(webgpu_context & ctx, std::optional<ggml_webgpu_optional::Attempt<Resource>> & stored,
+-                              bool & request) {
++static Resource * ready(webgpu_context & ctx, std::optional<ggml_webgpu_optional::Attempt<Resource>> & stored,
++                        bool & request) {
+     using ggml_webgpu_optional::Outcome;
+@@ -60,2 +66,17 @@
+ 
++static const webgpu_ranked_prefill_resources * ready_for_layout(webgpu_context & ctx, const layout & geometry) {
++    auto * resources = ready(ctx, ctx->ranked_prefill, ctx->ranked_prefill_requested);
++    if (!resources || geometry.bytes <= resources->scratch.GetSize()) {
++        return resources;
++    }
++    auto * expanded = ready(ctx, ctx->ranked_prefill_wide_scratch, ctx->ranked_prefill_wide_scratch_requested);
++    if (!expanded || geometry.bytes > expanded->scratch.GetSize()) {
++        return nullptr;
++    }
++    // Existing bind groups keep the old buffer alive until queued uses retire.
++    resources->scratch = std::move(expanded->scratch);
++    ctx->ranked_prefill_wide_scratch.reset();
++    return resources;
++}
++
+ struct launch {
+@@ -160,4 +181,5 @@
+         limits.maxBindGroups < 1 || limits.maxStorageBuffersPerShaderStage < 6 || limits.maxBindingsPerBindGroup < 7 ||
+-        limits.maxUniformBuffersPerShaderStage < 1 || limits.maxBufferSize < scratch_bytes ||
+-        limits.maxStorageBufferBindingSize < scratch_bytes || arena.slot_size < 34 * sizeof(uint32_t) ||
++        limits.maxUniformBuffersPerShaderStage < 1 || limits.maxBufferSize < std::max(scratch_bytes, buffer.bytes) ||
++        limits.maxStorageBufferBindingSize < std::max(scratch_bytes, buffer.bytes) ||
++        arena.slot_size < 34 * sizeof(uint32_t) ||
+         arena.slot_size > limits.maxUniformBufferBindingSize || arena.next_slot > arena.slot_count ||
+@@ -214,3 +236,3 @@
+     }
+-    const auto * resources = ready(ctx, ctx->ranked_prefill, ctx->ranked_prefill_requested);
++    const auto * resources = ready_for_layout(ctx, *geometry);
+     if (!resources) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -513,2 +513,8 @@
+ 
++struct webgpu_ranked_prefill_scratch_resources {
++    wgpu::Buffer scratch;
++
++    bool valid() const { return bool(scratch); }
++};
++
+ struct webgpu_ranked_prefill_pair_resources {
+@@ -558,2 +564,4 @@
+     bool ranked_prefill_requested = false;
++    std::optional<ggml_webgpu_optional::Attempt<webgpu_ranked_prefill_scratch_resources>> ranked_prefill_wide_scratch;
++    bool ranked_prefill_wide_scratch_requested = false;
+     std::optional<ggml_webgpu_optional::Attempt<webgpu_ranked_prefill_pair_resources>> ranked_prefill_pair;
+@@ -8387,2 +8395,3 @@
+     ctx->ranked_prefill_requested = false;
++    ctx->ranked_prefill_wide_scratch_requested = false;
+     ctx->ranked_prefill_pair_requested = false;
+@@ -9391,2 +9400,14 @@
+         return out;
++    }, true));
++}
++
++void webgpu_qsa_prefill::issue_wide_scratch(webgpu_context & ctx) {
++    auto & global = *ctx->global_ctx;
++    const auto & limits = global.capabilities.limits;
++    const auto size = std::min<uint64_t>({wide_scratch_bytes, limits.maxBufferSize, limits.maxStorageBufferBindingSize});
++    ctx->ranked_prefill_wide_scratch.emplace(ggml_webgpu_checked_create(global, [&] {
++        webgpu_ranked_prefill_scratch_resources out;
++        ggml_webgpu_create_buffer(global.device, out.scratch, size, wgpu::BufferUsage::Storage,
++                                  "ranked prefill attention wide scratch");
++        return out;
+     }, true));

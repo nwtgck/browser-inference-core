@@ -457,6 +457,8 @@ int main(int argc, char ** argv) {
                             ranked_prefill_setup::device_oom);
     ranked_prefill_dispatch(output, variant_output, 8192, 16, ranked_prefill_setup::ready,
                             ranked_prefill_setup::host_exception);
+    ranked_prefill_scratch_growth(false);
+    ranked_prefill_scratch_growth(true);
     BICORE_CHECK(run_quant_matvec_cases(argc, argv) == 0);
     bf16_four_row_matvec(argv[1]);
     bf16_few_column_matvec(argv[1]);

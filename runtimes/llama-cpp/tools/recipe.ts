@@ -3342,6 +3342,15 @@ export const modelPatches = {
     reason: 'Stage packed K/V once per half-tile for long ranked prefill on fixed-width Apple SG32.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
   },
+  webgpuRankedPrefill256: {
+    file: 'ggml-webgpu-ranked-prefill-256.patch',
+    target: 'llama-webgpu',
+    reason: 'Use ranked attention for up to 256 prefill queries with a bounded, optional scratch expansion.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill-layout.hpp',
+    ],
+  },
   webgpuQsaFiniteKvEligibility: {
     file: 'ggml-webgpu-qsa-finite-kv-eligibility.patch',
     target: 'llama-webgpu',

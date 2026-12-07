@@ -2,76 +2,87 @@
 
 enum class ranked_prefill_setup { ready, device_oom, host_exception, invalid_future, device_lost };
 
-static void ranked_prefill_dispatch(const std::filesystem::path & output, const std::filesystem::path & variant_output,
-                                    int64_t keys, uint32_t subgroup, ranked_prefill_setup setup_result,
-                                    ranked_prefill_setup pair_result = ranked_prefill_setup::ready) {
-    auto ctx = recording_context();
-    auto & global = *ctx->global_ctx;
-    auto & caps = global.capabilities;
-    caps.supports_subgroups = true;
-    caps.min_subgroup_size = caps.max_subgroup_size = subgroup;
-    auto & limits = caps.limits;
-    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 128;
-    limits.maxComputeWorkgroupStorageSize = 32768;
-    limits.maxComputeWorkgroupsPerDimension = 65535;
-    limits.minStorageBufferOffsetAlignment = 256;
-    limits.maxBufferSize = limits.maxStorageBufferBindingSize = 64 * 1024 * 1024;
-    limits.maxBindGroups = limits.maxUniformBuffersPerShaderStage = 1;
-    limits.maxStorageBuffersPerShaderStage = 6;
-    limits.maxBindingsPerBindGroup = 7;
-    limits.maxUniformBufferBindingSize = 256;
-    ctx->param_arena.cleanup();
-    ctx->param_arena.init(global.device, 256, 16, 256);
-    // Exercise both the full batch in the loop and the final partial batch.
-    if (keys >= 16384) {
-        global.command_submit_batch_size = 1;
+struct ranked_prefill_graph {
+    std::unique_ptr<ggml_context, decltype(&ggml_free)> memory{ggml_init({32768, nullptr, true}), ggml_free};
+    ggml_backend_webgpu_buffer_context backing;
+    ggml_backend_buffer buffer{};
+    ggml_tensor * q;
+    ggml_tensor * k;
+    ggml_tensor * v;
+    ggml_tensor * mask;
+    ggml_tensor * dst;
+    ggml_cgraph * graph;
+
+    ranked_prefill_graph(const webgpu_context & ctx, int64_t queries, int64_t keys)
+        : backing(wgpu::Buffer::Acquire(new WGPUBufferImpl), "shared ranked prefill tensor", ctx->global_ctx),
+          q(ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, 256, queries, 16)),
+          k(ggml_new_tensor_3d(memory.get(), GGML_TYPE_F16, 256, keys, 2)),
+          v(ggml_new_tensor_3d(memory.get(), GGML_TYPE_F16, 256, keys, 2)),
+          mask(ggml_new_tensor_2d(memory.get(), GGML_TYPE_F16, keys, queries)),
+          dst(ggml_flash_attn_ext(memory.get(), q, k, v, mask, 1.0f / 16.0f, 0.0f, 0.0f)),
+          graph(ggml_new_graph_custom(memory.get(), 16, false)) {
+        const auto physical = backing.buffer.Get();
+        physical->logical_size = ctx->global_ctx->capabilities.limits.maxBufferSize;
+        physical->usage = WGPUBufferUsage_Storage;
+        buffer.context = &backing;
+        buffer.size = physical->logical_size;
+        buffer.iface.get_base = ggml_backend_webgpu_buffer_get_base;
+        size_t offset = 0;
+        for (auto * tensor : {q, k, v, mask, dst}) {
+            tensor->buffer = &buffer;
+            tensor->data = static_cast<uint8_t *>(webgpu_ptr_base) + offset + 16;
+            offset = (offset + 16 + ggml_nbytes(tensor) + 255) & ~size_t(255);
+        }
+        BICORE_CHECK(offset <= buffer.size);
+        ggml_build_forward_expand(graph, dst);
+    }
+};
+
+struct ranked_prefill_recorder {
+    webgpu_context ctx = recording_context();
+    ggml_backend_webgpu_context bridge;
+    ggml_backend backend{};
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    wgpu::Buffer profile_device, profile_host;
+#endif
+
+    explicit ranked_prefill_recorder(uint32_t subgroup) {
+        auto & global = *ctx->global_ctx;
+        auto & caps = global.capabilities;
+        caps.supports_subgroups = true;
+        caps.min_subgroup_size = caps.max_subgroup_size = subgroup;
+        auto & limits = caps.limits;
+        limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 128;
+        limits.maxComputeWorkgroupStorageSize = 32768;
+        limits.maxComputeWorkgroupsPerDimension = 65535;
+        limits.minStorageBufferOffsetAlignment = 256;
+        limits.maxBufferSize = limits.maxStorageBufferBindingSize = 64 * 1024 * 1024;
+        limits.maxBindGroups = limits.maxUniformBuffersPerShaderStage = 1;
+        limits.maxStorageBuffersPerShaderStage = 6;
+        limits.maxBindingsPerBindGroup = 7;
+        limits.maxUniformBufferBindingSize = 256;
+        ctx->param_arena.cleanup();
+        ctx->param_arena.init(global.device, 256, 16, 256);
+        bridge.webgpu_ctx = ctx;
+        backend.context = &bridge;
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        ctx->batch_compute_passes = false;
+        ggml_webgpu_create_buffer(global.device, profile_device, WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES,
+                                  wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc,
+                                  "profile timestamps fixture");
+        ggml_webgpu_create_buffer(global.device, profile_host, webgpu_profile_distributions::host_bytes,
+                                  wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, "profile route fixture");
+#endif
+    }
+
+    void warm_sparse(uint32_t subgroup) {
         // At this length the stock sparse pipeline has its own checked
         // creation. Warm it so the recorder can attribute waits to this route.
         bool created = false;
         BICORE_CHECK(ctx->shader_lib->get_flash_attn_sparse_pipeline(subgroup, created).pipeline);
     }
-    constexpr int64_t queries = 32;
-    const auto geometry = *webgpu_qsa_prefill::plan(queries, keys);
 
-    const std::unique_ptr<ggml_context, decltype(&ggml_free)> memory(ggml_init({32768, nullptr, true}), ggml_free);
-    auto * q = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, 256, queries, 16);
-    auto * k = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F16, 256, keys, 2);
-    auto * v = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F16, 256, keys, 2);
-    auto * mask = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F16, keys, queries);
-    auto * dst = ggml_flash_attn_ext(memory.get(), q, k, v, mask, 1.0f / 16.0f, 0.0f, 0.0f);
-    auto * physical = new WGPUBufferImpl;
-    physical->logical_size = limits.maxBufferSize;
-    physical->usage = WGPUBufferUsage_Storage;
-    ggml_backend_webgpu_buffer_context backing(wgpu::Buffer::Acquire(physical), "shared ranked prefill tensor",
-                                               ctx->global_ctx);
-    ggml_backend_buffer buffer{};
-    buffer.context = &backing;
-    buffer.size = physical->logical_size;
-    buffer.iface.get_base = ggml_backend_webgpu_buffer_get_base;
-    size_t offset = 0;
-    for (auto * tensor : {q, k, v, mask, dst}) {
-        tensor->buffer = &buffer;
-        tensor->data = static_cast<uint8_t *>(webgpu_ptr_base) + offset + 16;
-        offset = (offset + 16 + ggml_nbytes(tensor) + 255) & ~size_t(255);
-    }
-    BICORE_CHECK(offset <= buffer.size);
-
-#ifdef GGML_WEBGPU_GPU_PROFILE
-    ctx->batch_compute_passes = false;
-    wgpu::Buffer profile_device, profile_host;
-    ggml_webgpu_create_buffer(global.device, profile_device, WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES,
-                              wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc,
-                              "profile timestamps fixture");
-    ggml_webgpu_create_buffer(global.device, profile_host, webgpu_profile_distributions::host_bytes,
-                              wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, "profile route fixture");
-#endif
-    ggml_backend_webgpu_context bridge;
-    bridge.webgpu_ctx = ctx;
-    ggml_backend backend{};
-    backend.context = &bridge;
-    auto * graph = ggml_new_graph_custom(memory.get(), 16, false);
-    ggml_build_forward_expand(graph, dst);
-    auto record_graph = [&](size_t count) {
+    void record(ggml_cgraph * graph, size_t count) {
         commands = {};
         commands.validate_storage_usage = true;
 #ifdef GGML_WEBGPU_GPU_PROFILE
@@ -81,20 +92,131 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, const 
         const auto previous_waits = waits;
         BICORE_CHECK(ggml_backend_webgpu_graph_compute(&backend, graph) == GGML_STATUS_SUCCESS);
         BICORE_CHECK(commands.dispatches.size() == count && commands.queue_waits == 0 &&
-                     !ctx->ranked_prefill_requested);
+                     !ctx->ranked_prefill_requested && !ctx->ranked_prefill_wide_scratch_requested);
 #ifdef GGML_WEBGPU_GPU_PROFILE
         BICORE_CHECK(commands.maps == 1 && commands.submissions == 2);
 #else
         BICORE_CHECK(commands.maps == 0 && commands.submissions == 1 && commands.executed == 0);
 #endif
         BICORE_CHECK(waits - previous_waits == commands.maps);
-        drain_queue(global.queue.Get());
+        drain_queue(ctx->global_ctx->queue.Get());
         BICORE_CHECK(commands.executed == count);
 #ifdef GGML_WEBGPU_GPU_PROFILE
         ctx->profile_timestamp_dev_buf = nullptr;
         ctx->profile_timestamp_host_buf = nullptr;
 #endif
+    }
+};
+
+static void ranked_prefill_scratch_growth(bool reject_growth) {
+    using namespace webgpu_qsa_prefill;
+    static_assert(plan(128, 32768)->bytes == 702464);
+    static_assert(plan(256, 32768)->bytes == 1402112);
+    static_assert(plan(255, 32768)->query_groups == 64);
+    static_assert(!plan(257, 32768) && !plan(256, 32769));
+
+    // WG128 with SG32 still exercises ranked attention without the independent pair compile.
+    ranked_prefill_recorder recorder(32);
+    auto & ctx = recorder.ctx;
+    auto & limits = ctx->global_ctx->capabilities.limits;
+    limits.maxBufferSize = limits.maxStorageBufferBindingSize = 128 * 1024 * 1024;
+    recorder.warm_sparse(32);
+    ranked_prefill_graph baseline(ctx, 128, 32768);
+    ranked_prefill_graph within_initial(ctx, 256, 8192);
+    ranked_prefill_graph wide(ctx, 256, 32768);
+    ranked_prefill_graph tail(ctx, 255, 32768);
+    ranked_prefill_graph intermediate(ctx, 168, 32768);
+    ranked_prefill_graph beyond(ctx, 256, 32832);
+
+    auto record = [&](ranked_prefill_graph & input, size_t count) {
+        ggml_flash_attn_ext_set_n_kv_max(input.dst, 2051);
+        recorder.record(input.graph, count);
+        if (count == 5) {
+            const auto geometry = *plan(input.q->ne[1], input.k->ne[1]);
+            const auto & scratch = ctx->bind_group_cache.slots[4].bindings[5];
+            BICORE_CHECK(commands.dispatches.front().x == geometry.query_groups &&
+                         commands.dispatches.back().argument_offset == 24);
+            BICORE_CHECK(scratch.buffer.Get() == ctx->ranked_prefill->pipeline.scratch.Get() && scratch.offset == 0 &&
+                         scratch.size == geometry.bytes);
+        }
     };
+    auto complete_scopes = [] {
+        while (!spontaneous_scopes.empty()) {
+            auto entry = spontaneous_scopes.extract(spontaneous_scopes.begin());
+            entry.mapped().complete();
+        }
+    };
+
+    record(baseline, 1);
+    BICORE_CHECK(ctx->ranked_prefill && spontaneous_scopes.size() == 3);
+    complete_scopes();
+    record(baseline, 5);
+    const auto original = ctx->ranked_prefill->pipeline.scratch;
+    BICORE_CHECK(original.GetSize() == scratch_bytes && !ctx->ranked_prefill_wide_scratch);
+
+    ctx->ranked_prefill_wide_scratch_requested = true; // An earlier encoder abandoned its batch.
+    record(within_initial, 5);
+    record(beyond, 1);
+    BICORE_CHECK(!ctx->ranked_prefill_wide_scratch && spontaneous_scopes.empty());
+
+    size_t attempts = 0;
+    resources.buffer_error = [&](uint64_t bytes) {
+        if (bytes != wide_scratch_bytes) {
+            return WGPUErrorType_NoError;
+        }
+        ++attempts;
+        BICORE_CHECK(commands.submissions == 1 && commands.maps == 0 && commands.executed == 0);
+        return reject_growth ? WGPUErrorType_OutOfMemory : WGPUErrorType_NoError;
+    };
+    record(wide, 1);
+    BICORE_CHECK(ctx->ranked_prefill_wide_scratch && spontaneous_scopes.size() == 3);
+    record(intermediate, 1);
+    record(baseline, 5);
+    BICORE_CHECK(attempts == 1 && ctx->ranked_prefill->pipeline.scratch.Get() == original.Get());
+    complete_scopes();
+
+    const size_t expected = reject_growth ? 1 : 5;
+    record(intermediate, expected);
+    record(wide, expected);
+    record(tail, expected);
+    record(baseline, 5);
+    BICORE_CHECK(attempts == 1 && !original.Get()->destroyed);
+    BICORE_CHECK(ctx->ranked_prefill->pipeline.scratch.GetSize() ==
+                 (reject_growth ? scratch_bytes : wide_scratch_bytes));
+    if (reject_growth) {
+        BICORE_CHECK(ctx->ranked_prefill_wide_scratch->outcome == ggml_webgpu_optional::Outcome::rejected);
+        BICORE_CHECK(!ctx->ranked_prefill_wide_scratch->pipeline.scratch);
+    } else {
+        BICORE_CHECK(!ctx->ranked_prefill_wide_scratch);
+    }
+    resources.buffer_error = {};
+}
+
+static void ranked_prefill_dispatch(const std::filesystem::path & output, const std::filesystem::path & variant_output,
+                                    int64_t keys, uint32_t subgroup, ranked_prefill_setup setup_result,
+                                    ranked_prefill_setup pair_result = ranked_prefill_setup::ready) {
+    ranked_prefill_recorder recorder(subgroup);
+    auto & ctx = recorder.ctx;
+    auto & global = *ctx->global_ctx;
+    auto & limits = global.capabilities.limits;
+    // Exercise both the full batch in the loop and the final partial batch.
+    if (keys >= 16384) {
+        global.command_submit_batch_size = 1;
+        recorder.warm_sparse(subgroup);
+    }
+    constexpr int64_t queries = 32;
+    const auto geometry = *webgpu_qsa_prefill::plan(queries, keys);
+    ranked_prefill_graph input(ctx, queries, keys);
+    auto * q = input.q;
+    auto * k = input.k;
+    auto * v = input.v;
+    auto * mask = input.mask;
+    auto * dst = input.dst;
+    const auto physical = input.backing.buffer.Get();
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    auto & profile_host = recorder.profile_host;
+#endif
+    auto record_graph = [&](size_t count) { recorder.record(input.graph, count); };
 
     auto record = [&](size_t count, const char * scope, bool short_arena = false, bool short_query_set = false) {
         commands = {};
