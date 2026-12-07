@@ -102,7 +102,7 @@ jobs:
         working-directory: .
         run: git submodule update --init --recursive --depth=1 -- runtimes/llama-cpp/vendor/llama.cpp
       - &setup-node-22
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: '22.16.0'
       - &install-tooling
@@ -289,7 +289,7 @@ jobs:
       - name: Check out only this runtime's pinned upstreams
         working-directory: .
         run: git submodule update --init --recursive --depth=1 -- runtimes/llama-cpp/vendor/llama.cpp
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22.16.0'
       - name: Acquire locked development dependencies (online)
@@ -573,7 +573,7 @@ jobs:
       - name: Check out only this runtime's pinned upstreams
         working-directory: .
         run: git submodule update --init --recursive --depth=1 -- runtimes/llama-cpp/vendor/llama.cpp
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22.16.0'
       - name: Acquire locked development dependencies (online)
@@ -705,7 +705,7 @@ jobs:
       - name: Check out only this runtime's pinned upstreams
         working-directory: .
         run: git submodule update --init --recursive --depth=1 -- runtimes/stable-diffusion-cpp/vendor/stable-diffusion.cpp runtimes/stable-diffusion-cpp/vendor/ggml-webgpu-source
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22.16.0'
       - name: Acquire locked development dependencies (online)
@@ -825,7 +825,7 @@ jobs:
       - name: Check out only this runtime's pinned upstreams
         working-directory: .
         run: git submodule update --init --recursive --depth=1 -- runtimes/stable-diffusion-cpp/vendor/stable-diffusion.cpp runtimes/stable-diffusion-cpp/vendor/ggml-webgpu-source
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22.16.0'
       - name: Acquire locked development dependencies (online)
@@ -1081,7 +1081,7 @@ jobs:
         name: Check out only this runtime's pinned upstreams
         working-directory: .
         run: git submodule update --init --recursive --depth=1 -- runtimes/stable-diffusion-cpp/vendor/stable-diffusion.cpp runtimes/stable-diffusion-cpp/vendor/ggml-webgpu-source
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22.16.0'
       - name: Acquire locked development dependencies (online)
@@ -1206,7 +1206,7 @@ jobs:
       - name: Check out only this runtime's pinned upstreams
         working-directory: .
         run: git submodule update --init --checkout --depth=1 -- runtimes/speech-cpp/vendor/speech.cpp runtimes/speech-cpp/vendor/ggml
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22.16.0'
       - name: Acquire locked development dependencies (online)
@@ -1334,7 +1334,7 @@ jobs:
       - name: Check out only this runtime's pinned upstreams
         working-directory: .
         run: git submodule update --init --checkout --depth=1 -- runtimes/speech-cpp/vendor/speech.cpp runtimes/speech-cpp/vendor/ggml
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22.16.0'
       - name: Acquire locked development dependencies (online)
@@ -1626,7 +1626,7 @@ jobs:
       - name: Check out only this runtime's pinned upstreams
         working-directory: .
         run: git submodule update --init --checkout --depth=1 -- runtimes/speech-cpp/vendor/speech.cpp runtimes/speech-cpp/vendor/ggml
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '24.13.1'
       - name: Acquire locked development dependencies (online)
@@ -1882,7 +1882,7 @@ jobs:
           printf 'BIC_OFFLINE_ENVIRONMENT=%s\n' "$fingerprint" >> "$GITHUB_ENV"
       - name: Check out the pinned upstreams used by source verification
         run: git submodule update --init --recursive --checkout --depth=1 -- runtimes/llama-cpp/vendor/llama.cpp runtimes/stable-diffusion-cpp/vendor/stable-diffusion.cpp runtimes/stable-diffusion-cpp/vendor/ggml-webgpu-source runtimes/speech-cpp/vendor/speech.cpp runtimes/speech-cpp/vendor/ggml
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22.16.0'
       - name: Acquire locked development dependencies (online)
