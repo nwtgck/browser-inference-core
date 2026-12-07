@@ -400,9 +400,10 @@ Remove both overlays when upstream provides an equivalent comparison.
 
 - `ggml-webgpu-gdn-t1-state-vec4.patch` groups the cache loads and stores of the
   same one-token recurrence into four F32 values at a time. It requires a
-  16-byte-aligned cache binding offset, bound size and live prefix. The load and
-  update passes retain the original scalar accumulation order, grid, cache
-  format and bindings. The existing scalar reload remains available for other
+  16-byte-aligned cache binding offset, bound size and live prefix. The update
+  loop advances one element at a time as in scalar reload, loading and storing
+  the cache in four-element groups. The grid, cache format and bindings stay
+  the same. The existing scalar reload remains available for other
   layouts and is the no-patch alternative. The native provider tests exercise
   aligned and unaligned bindings, and the emitted shaders can be replayed with
   successive state updates. Remove the overlay when the upstream schedule
