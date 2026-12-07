@@ -3641,6 +3641,13 @@ Remove the overlay when upstream provides equivalent packed reuse.
   padding and alignment. Context setup and execution check the promised
   bound. Weight allocation exhaustion reopens the same files with ordinary
   placement. The existing context retry ABI also covers the promoted weight.
+  `llama_model_get_output_column_placement` reads the disposition of the
+  original positive-width load and the effective limit of the final model.
+  An optional allocation retry keeps the first attempt's width evaluation
+  while the fallback model reports an effective limit of zero. A separate
+  explicit recovery load has no width request of its own. Hosts can reuse a
+  model across positive bounds when the loader reports that it did not use
+  the requested width for a device placement probe.
 - **Dependencies:** Dense Q2_0 row windows and the checked optional storage
   allocator. Remove the loader and device probe when upstream can place the
   same oversized weight safely using the actual graph limits.

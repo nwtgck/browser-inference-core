@@ -64,6 +64,17 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   for (const name of ['LLAMA_CONTEXT_INIT_OK', 'LLAMA_CONTEXT_INIT_FAILED', 'LLAMA_CONTEXT_INIT_RETRY_WITHOUT_OPTIONAL_EXPERT_STORAGE', 'LLAMA_CONTEXT_INIT_WEBGPU_ALLOCATION_FAILED']) {
     assert.ok(schema.constants.includes(name), name);
   }
+  const outputPlacement = functions.get('llama_model_get_output_column_placement');
+  assert.ok(outputPlacement);
+  assert.equal(outputPlacement.bridge, false);
+  assert.equal(outputPlacement.returnType, 'enum llama_model_output_column_placement');
+  assert.equal(outputPlacement.abiType.bits, 32);
+  assert.deepEqual(outputPlacement.parameters.map(parameter => parameter.cType), ['const struct llama_model *', 'uint32_t *']);
+  assert.ok(schema.exports.includes(outputPlacement.export));
+  assert.ok(!schema.suspendingExports.includes(outputPlacement.name));
+  assert.equal(schema.constantValues?.['LLAMA_MODEL_OUTPUT_COLUMN_NOT_REQUESTED'], '0');
+  assert.equal(schema.constantValues?.['LLAMA_MODEL_OUTPUT_COLUMN_NOT_EVALUATED'], '1');
+  assert.equal(schema.constantValues?.['LLAMA_MODEL_OUTPUT_COLUMN_EVALUATED'], '2');
   const initializer = functions.get('mtmd_init_from_file_with_vision_bf16_storage');
   assert.ok(!functions.has('ggml_gallocr_replan_n_existing'));
   assert.ok(!schema.exports.includes('_ggml_gallocr_replan_n_existing'));
