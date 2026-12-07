@@ -548,7 +548,7 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, const 
     record_graph(pair_ready ? 6 : 5);
     BICORE_CHECK(ctx->ranked_prefill->outcome == ggml_webgpu_optional::Outcome::ready);
     BICORE_CHECK(ctx->ranked_prefill_pair->outcome ==
-        (pair_ready ? ggml_webgpu_optional::Outcome::ready : ggml_webgpu_optional::Outcome::rejected));
+                 (pair_ready ? ggml_webgpu_optional::Outcome::ready : ggml_webgpu_optional::Outcome::rejected));
     if (pair_ready) {
         const auto & pair = ctx->ranked_prefill_pair->pipeline;
         const auto & ranked = ctx->ranked_prefill->pipeline;
@@ -646,9 +646,28 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, const 
             }
         }
 
+        const auto check_paired_density_limit = [&](uint32_t expected) {
+            const auto & uniform = ctx->bind_group_cache.slots[1].bindings.back();
+            uint32_t observed = 0;
+            std::memcpy(&observed, uniform.buffer.Get()->bytes.data() + uniform.offset + 5 * sizeof(uint32_t),
+                        sizeof(observed));
+            BICORE_CHECK(observed == expected);
+        };
+        const auto apple_density_limit = keys == 8192 && queries == 32 && subgroup == 32 ? 40u : 0u;
+        check_paired_density_limit(apple_density_limit);
+        if (apple_density_limit != 0) {
+            global.vendor = "intel";
+            record_graph(6);
+            check_paired_density_limit(0);
+            global.vendor = "apple";
+            record_graph(6);
+            check_paired_density_limit(apple_density_limit);
+        }
+
         // Record two paired or octet dispatches and retire the host's
         // optional handles before the submitted command is allowed to run.
-        const auto & attention = ctx->ranked_prefill_octet ? ctx->ranked_prefill_octet->pipeline.attention : pair.attention;
+        const auto & attention =
+            ctx->ranked_prefill_octet ? ctx->ranked_prefill_octet->pipeline.attention : pair.attention;
         commands = {};
         commands.validate_storage_usage = true;
         ctx->param_arena.reset();
@@ -685,8 +704,7 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, const 
             BICORE_CHECK(group.bindings[2].buffer == fallback);
             const bool sparse = selections++ == 0;
             const std::array<uint32_t, 9> dispatch{
-                sparse ? 0u : geometry.attention_groups(), 1u, 1u,
-                sparse ? geometry.key_tiles : 0u, 1u, 1u,
+                sparse ? 0u : geometry.attention_groups(),     1u, 1u, sparse ? geometry.key_tiles : 0u, 1u, 1u,
                 sparse ? geometry.attention_groups() / 2 : 0u, 1u, 1u,
             };
             // Model the paired shader's first topology rejection and the next
@@ -709,9 +727,14 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, const 
         drain_queue(global.queue.Get());
         commands.on_direct_dispatch = {};
         const std::vector<std::array<uint32_t, 3>> grids{
-            {geometry.key_tiles, 1, 1}, {0, 1, 1}, {geometry.attention_groups() / 2, 1, 1},
-            {geometry.attention_groups(), 1, 1}, {0, 1, 1}, {geometry.attention_groups(), 1, 1},
-            {0, 1, 1}, {0, 1, 1},
+            {geometry.key_tiles, 1, 1},
+            {0, 1, 1},
+            {geometry.attention_groups() / 2, 1, 1},
+            {geometry.attention_groups(), 1, 1},
+            {0, 1, 1},
+            {geometry.attention_groups(), 1, 1},
+            {0, 1, 1},
+            {0, 1, 1},
         };
         BICORE_CHECK(selections == 2 && commands.executed == 12 && commands.indirect_grids == grids);
 #ifdef GGML_WEBGPU_GPU_PROFILE

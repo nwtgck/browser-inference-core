@@ -156,6 +156,23 @@ comparisons, when retained by tests, own their reference inputs separately.
 - **Removal.** Retire the overlay when the upstream WebGPU provider offers
   equivalent workgroup staging or supersedes this tile for the same shapes.
 
+## Guarded four-value staging for Apple Q6_K prefill
+
+- **Scope.** `ggml-webgpu-q6-prefill-guarded-k4.patch` extends the existing
+  Q6_K prefill staging to contiguous ordinary K6144/M2560 projections at 39
+  and 90 columns, and K2560/M10240 at 128 columns on Apple WebGPU. The
+  M64/N32/K32 tile reads live activation columns and zero-fills its tail.
+  Explicit precision or scale, aliasing, packed storage, and incompatible
+  shapes or device limits retain their previous dispatch. The K6144/M2560
+  projection at 128 columns keeps the independently selected N64 tile.
+- **Coupling.** The guarded tile shares the workgroup memory size of the
+  existing Q6_K tile and uses the same bindings, activation conversion and
+  ordered F32 accumulation. Its shader cache entry is distinct from the
+  existing scalar-load K4 tile. Recheck the complete K tile and column guard
+  when updating the upstream shader factory.
+- **Alternative and removal.** Keep the generic paired tile for these shapes
+  or retire this patch when upstream dispatches equivalent staging.
+
 ## Prepared Qwen4 WebGPU decode
 
 - `qwen4exp-webgpu-t1-request.patch` gives the WebGPU backend an explicit
@@ -3166,6 +3183,14 @@ route counts continue to describe the mask decision. The paired and replay
 passes have separate names, and a recorded pass can have a zero-work grid.
 Remove the paired overlay when upstream provides equivalent K/V reuse with
 the same arithmetic and partial-subgroup coverage.
+
+On Apple fixed SG32 with 32 query rows and 8,192 key rows, the paired
+selector also admits binary masks up to 90% density when every query group
+occupies at most 40 tiles. This extension requires the prepared packed pair
+and its dense stock fallback. It preserves the finite scan and indexed
+replay and fits the existing uniform slot. Keep the 75% crossover on other
+shapes or when the packed pair is unavailable. Recheck both density limits
+and the per-group bound when updating the mask index or paired kernel.
 
 `ggml-webgpu-ranked-prefill-octet.patch` optionally substitutes a packed
 half-tile kernel for the paired attention pass. On Apple fixed SG32 with

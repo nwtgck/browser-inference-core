@@ -1,7 +1,7 @@
 diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_ranked_tile_select.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_ranked_tile_select.wgsl
 --- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_ranked_tile_select.wgsl
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_ranked_tile_select.wgsl
-@@ -12,8 +12,26 @@
+@@ -15,8 +15,26 @@
      y: u32,
      z: u32,
  };
@@ -29,10 +29,10 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_ranked_tile_select.wgs
  #ifdef BICORE_QSA_PREFILL_PAIRED_SELECT
  struct FallbackDispatch {
      x: atomic<u32>,
-@@ -46,12 +64,15 @@
-     // Experimental threshold for the measured key/tile distribution. It is
-     // independent of the number of rows in completely hidden tiles.
-     let sparse = unsupported == 0u && visited_rows > 0u && live_rows * 4u <= visited_rows * 3u;
+@@ -59,12 +77,15 @@
+     density_ok = density_ok || (allow_relaxed && live_rows * 10u <= visited_rows * 9u);
+ #endif
+     let sparse = unsupported == 0u && visited_rows > 0u && density_ok;
 -    indirect[0] = Dispatch(select(params.attention_groups, 0u, sparse), 1u, 1u);
 -    indirect[1] = Dispatch(select(0u, params.tiles, sparse), 1u, 1u);
 +    store_grid(0u, Dispatch(select(params.attention_groups, 0u, sparse), 1u, 1u));

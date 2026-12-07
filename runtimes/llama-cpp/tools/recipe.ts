@@ -3204,6 +3204,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp', 'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-q6-prefill-guarded-k4.patch',
+    target: 'llama-webgpu',
+    reason: 'Use guarded four-value Q6_K staging for the verified Apple prefill projections.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

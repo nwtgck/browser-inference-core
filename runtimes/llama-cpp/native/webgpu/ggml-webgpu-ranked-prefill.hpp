@@ -232,8 +232,12 @@ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_
     const auto & g = *geometry;
     const auto & p = op.params;
     const std::array<uint32_t, 7> index_params{p[3], p[8], p[7], g.key_tiles, 0, g.list_offset, g.list_stride};
-    const std::array<uint32_t, 5> select_params{g.list_offset, g.list_stride, g.key_tiles, g.query_groups,
-                                                g.attention_groups()};
+    // The Apple SG32 packed pair crossover measured at most 40 occupied tiles per query group.
+    const auto relax_paired_density = paired && !octet && !stock_sparse && ctx->global_ctx->vendor == "apple" &&
+        shader.min_subgroup_size == 32 && shader.max_subgroup_size == 32 &&
+        shader.src0->ne[1] == 32 && shader.src1->ne[1] == 8192;
+    const std::array<uint32_t, 6> select_params{g.list_offset, g.list_stride, g.key_tiles, g.query_groups,
+                                                g.attention_groups(), relax_paired_density ? 40u : 0u};
     const std::array<uint32_t, 8> finite_params{p[1], p[2], p[8], p[12], p[13], p[15], p[16], g.finite_offset};
     std::array<uint32_t, 34> indexed_params;
     std::copy(p.begin(), p.end(), indexed_params.begin());
@@ -275,7 +279,7 @@ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_
         ggml_webgpu_flash_attn_reads(paired_attention, paired_bindings, false) : indexed_reads;
     const webgpu_dispatch_view dispatches[paired_kernels] = {
         {resources->index, index_params, index_bindings, {g.query_groups, 1}},
-        {paired ? paired->select : resources->select, select_params,
+        {paired ? paired->select : resources->select, std::span<const uint32_t>{select_params}.first(paired ? 6 : 5),
          paired ? std::span<const wgpu::BindGroupEntry>(paired_select_bindings) : std::span<const wgpu::BindGroupEntry>(select_bindings), {1, 1}},
         {resources->finite, finite_params, finite_bindings, {g.key_tiles, 1}, &finite_reads},
         {stock, p, op.entries, {g.attention_groups(), 1}, &stock_reads},

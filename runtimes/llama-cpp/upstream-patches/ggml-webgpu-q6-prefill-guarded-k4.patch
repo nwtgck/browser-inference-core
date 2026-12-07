@@ -1,0 +1,128 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2902,13 +2902,23 @@
+             (src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q6_K) &&
+             limits.maxComputeInvocationsPerWorkgroup >= 256 && limits.maxComputeWorkgroupSizeX >= 256 &&
+             limits.maxComputeWorkgroupStorageSize >= 12288;
+-        // Long Q6 FFN down uses the existing 64 x 32 x 32 paired tile, with
+-        // four values staged together and the same 6144 bytes of workgroup storage.
+-        const bool q6_shared_k4 = src0->type == GGML_TYPE_Q6_K && !shader_lib_ctx.paired_q6_storage &&
+-            src0->ne[0] == 19968 && src0->ne[1] == 6656 && columns >= 32 && columns <= 128 &&
++        using q6_staging = ggml_webgpu_q6_staging;
++        auto q6_tile = q6_staging::pairs;
++        if (src0->type == GGML_TYPE_Q6_K && !shader_lib_ctx.paired_q6_storage &&
+             limits.maxComputeInvocationsPerWorkgroup >= 64 && limits.maxComputeWorkgroupSizeX >= 64 &&
+-            limits.maxComputeWorkgroupStorageSize >= 6144;
+-        if (q6_paired_n64 || qk_paired_n128 || q6_shared_k4) {
++            limits.maxComputeWorkgroupStorageSize >= 6144) {
++            const auto k = src0->ne[0];
++            const auto m = src0->ne[1];
++            if (k == 19968 && m == 6656 && columns >= 32 && columns <= 128) {
++                q6_tile = q6_staging::four_values;
++            } else if (ctx->global_ctx->vendor == "apple" &&
++                       ((k == 6144 && m == 2560 && (columns == 39 || columns == 90)) ||
++                        (k == 2560 && m == 10240 && columns == 128))) {
++                // The complete K32 tiles need a column guard but no K-tail load.
++                q6_tile = q6_staging::guarded_four_values;
++            }
++        }
++        if (q6_paired_n64 || qk_paired_n128 || q6_tile != q6_staging::pairs) {
+             const bool layout_ok = dst->ne[0] == src0->ne[1] &&
+                 src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
+                 src1->ne[0] == src0->ne[0] && src1->ne[1] == columns &&
+@@ -2920,7 +2930,9 @@
+                 !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst);
+             shader_lib_ctx.supports_q6_paired_n64 = q6_paired_n64 && layout_ok;
+             shader_lib_ctx.supports_qk_paired_n128 = qk_paired_n128 && layout_ok;
+-            shader_lib_ctx.supports_q6_shared_k4 = q6_shared_k4 && layout_ok;
++            if (layout_ok) {
++                shader_lib_ctx.q6_staging = q6_tile;
++            }
+         }
+         const auto row_elements = src0->ne[0];
+         const bool one_f32_row = src0->type == GGML_TYPE_F32 && src0->ne[1] == 1 &&
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -141,6 +141,8 @@
+     return a->buffer == b->buffer && ggml_webgpu_tensor_addr(a) == ggml_webgpu_tensor_addr(b);
+ }
+ 
++enum class ggml_webgpu_q6_staging : uint8_t { pairs, four_values, guarded_four_values };
++
+ struct ggml_webgpu_shader_lib_context {
+     enum class matvec_post_op : uint32_t { none = 0, scale_sigmoid_scale = 1, q8_sigmoid_mul, q8_sigmoid_mul_in_place, depth_score_softmax, hc_scale_silu, hc_pre_mix, gdn_projection };
+     ggml_tensor * src0;
+@@ -163,7 +165,7 @@
+     bool        supports_q2_paired_prefill = false;
+     bool        supports_q2_paired_m128 = false;
+     bool        supports_q6_paired_n64 = false;
+-    bool        supports_q6_shared_k4 = false;
++    ggml_webgpu_q6_staging q6_staging = ggml_webgpu_q6_staging::pairs;
+     bool        supports_qk_paired_n128 = false;
+     bool        supports_iq4_xs_paired_prefill = false;
+     bool        bf16_few_column_matvec = false;
+@@ -2159,7 +2161,7 @@
+     bool      qwen4_hc_interleaved = false;
+     bool      dense_q4_shared_k4 = false;
+     bool      dense_q2_shared_k4 = false;
+-    bool      dense_q6_shared_k4 = false;
++    ggml_webgpu_q6_staging q6_staging = ggml_webgpu_q6_staging::pairs;
+     uint32_t  f32_shared_weight_k = 0;
+ 
+     bool operator==(const ggml_webgpu_mul_mat_pipeline_key & other) const {
+@@ -2173,7 +2175,7 @@
+                packed_direct == other.packed_direct && paired_q6_storage == other.paired_q6_storage &&
+                qwen4_hc_interleaved == other.qwen4_hc_interleaved &&
+                dense_row_windows == other.dense_row_windows && dense_q4_shared_k4 == other.dense_q4_shared_k4 &&
+-               dense_q2_shared_k4 == other.dense_q2_shared_k4 && dense_q6_shared_k4 == other.dense_q6_shared_k4 &&
++               dense_q2_shared_k4 == other.dense_q2_shared_k4 && q6_staging == other.q6_staging &&
+                f32_shared_weight_k == other.f32_shared_weight_k;
+     }
+ };
+@@ -2206,8 +2208,8 @@
+         if (key.dense_q2_shared_k4) {
+             ggml_webgpu_hash_combine(seed, key.dense_q2_shared_k4);
+         }
+-        if (key.dense_q6_shared_k4) {
+-            ggml_webgpu_hash_combine(seed, key.dense_q6_shared_k4);
++        if (key.q6_staging != ggml_webgpu_q6_staging::pairs) {
++            ggml_webgpu_hash_combine(seed, static_cast<uint32_t>(key.q6_staging));
+         }
+         ggml_webgpu_hash_combine(seed, key.src0_type);
+         ggml_webgpu_hash_combine(seed, key.src1_type);
+@@ -5672,7 +5674,9 @@
+             ((n == 128 && (key.shared_mode == shared_mode::half_pairs_q2_m128 ||
+                           (key.shared_mode == shared_mode::half_pairs_m8 && k == 5120 && (m == 6144 || m == 10240)))) ||
+              (n == 90 && k == 5120 && m == 17408 && key.shared_mode == shared_mode::half_pairs_m8_partial_n));
+-        key.dense_q6_shared_k4 = key.shared_mode == shared_mode::half_pairs_m8 && context.supports_q6_shared_k4;
++        if (key.shared_mode == shared_mode::half_pairs_m8) {
++            key.q6_staging = context.q6_staging;
++        }
+ 
+         auto it = mul_mat_fast_pipelines.find(key);
+         if (it != mul_mat_fast_pipelines.end()) {
+@@ -5911,8 +5915,12 @@
+             defines.push_back("DENSE_Q2_SHARED_K4");
+             defines.push_back("DENSE_Q2_SHARED_K4_ROWS=" + std::to_string(wg_m * tile_m) + "u");
+             variant += "_k4";
+-        } else if (key.dense_q6_shared_k4) {
++        } else if (key.q6_staging != ggml_webgpu_q6_staging::pairs) {
+             defines.push_back("DENSE_Q6_SHARED_K4");
++            if (key.q6_staging == ggml_webgpu_q6_staging::guarded_four_values) {
++                defines.push_back("DENSE_Q6_K4_GUARD_COLUMNS");
++                variant += "_guarded_columns";
++            }
+             variant += "_k4";
+         }
+ 
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_half_pairs_decls.tmpl
+@@ -65,7 +65,7 @@
+         let tile_n = elem_idx / TILE_K;
+         let tile_k = elem_idx % TILE_K;
+         let global_n = offset_n + tile_n;
+-#ifdef DENSE_Q6_SHARED_K4_ENABLED
++#if defined(DENSE_Q6_SHARED_K4_ENABLED) && !defined(DENSE_Q6_K4_GUARD_COLUMNS)
+         // Keep the original scalar loads and tail masks of the paired Q6 kernel.
+         let global_k = k_outer + tile_k;
+         let src1_idx = batch_offset + global_n * params.stride_11 + global_k;
