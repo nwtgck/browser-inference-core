@@ -241,21 +241,12 @@ fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
             for (var base = 0u; base < TILE; base += 32u / 4u) {
                 let row = base + ty;
                 var partial = 0.0;
-                let check_bits = row < kv_count && apply_mask && dense_mixed && q_can_skip &&
+                // This private pipeline is only launched after the selector
+                // proves the original F16 K range finite. The query guard
+                // still controls whether masking may replace the dot.
+                let omit_dot = row < kv_count && apply_mask && dense_mixed && q_can_skip &&
                     bitcast<u32>(masks[row]) == 0xff800000u;
-                var nonfinite = vec2<u32>(0u);
-                if (check_bits) {
-                    for (var column = tx; column < CHUNKS; column += 4u) {
-                        let at = row * ROW_WORDS + column * 2u;
-                        let words = vec2<u32>(kv_bits[at], kv_bits[at + 1u]);
-                        let exponents = words & vec2<u32>(0x7c007c00u);
-                        nonfinite |= (exponents + vec2<u32>(0x04000400u)) & vec2<u32>(0x80008000u);
-                    }
-                }
-                let flag = select(0u, 1u, any(nonfinite != vec2<u32>(0u)));
-                let pair = flag | subgroupShuffle(flag, first_lane + (lane ^ 1u));
-                let stripe = pair | subgroupShuffle(pair, first_lane + (lane ^ 2u));
-                let need_dot = row < kv_count && (!check_bits || stripe != 0u);
+                let need_dot = row < kv_count && !omit_dot;
                 if (need_dot) {
                     for (var column = tx; column < CHUNKS; column += 4u) {
                         let q_at = output_base + column * 4u;
