@@ -198,6 +198,7 @@ export type CLlamaModelImatrixData = CRecord<"llama_model_imatrix_data">;
 export type CLlamaModelKvOverride = CRecord<"llama_model_kv_override">;
 export type CLlamaModelKvOverrideType = CEnum<"llama_model_kv_override_type">;
 export type CLlamaModelMetaKey = CEnum<"llama_model_meta_key">;
+export type CLlamaModelOutputColumnPlacement = CEnum<"llama_model_output_column_placement">;
 export type CLlamaModelParams = CRecord<"llama_model_params">;
 export type CLlamaModelQuantizeParams = CRecord<"llama_model_quantize_params">;
 export type CLlamaModelSetTensorDataT = CPointer<CFunction<[CPointer<CGgmlTensor>, CPointer<CVoid>], CVoid, "cdecl", false, true, undefined>>;
@@ -1072,6 +1073,7 @@ export interface LowLevelFunctions {
   llama_model_ftype(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CEnumValue<CLlamaFtype>>;
   llama_model_get_bicore_memory_placement_v1(model: PointerArgument<CQualified<CLlamaModel, "const">>, result: PointerArgument<CLlamaBicoreMemoryPlacementV1>): Promise<CNumber<0 | 1>>;
   llama_model_get_bicore_memory_placement_v2(model: PointerArgument<CQualified<CLlamaModel, "const">>, result: PointerArgument<CLlamaBicoreMemoryPlacementV2>): Promise<CNumber<0 | 1>>;
+  llama_model_get_output_column_placement(model: PointerArgument<CQualified<CLlamaModel, "const">>, effective_limit: PointerArgument<CUInt>): Promise<CEnumValue<CLlamaModelOutputColumnPlacement>>;
   llama_model_get_vocab(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<NullablePtr<CQualified<CLlamaVocab, "const">>>;
   llama_model_has_decoder(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<0 | 1>>;
   llama_model_has_encoder(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<0 | 1>>;
@@ -2578,6 +2580,9 @@ interface NativeConstants {
   "LLAMA_MODEL_META_KEY_SAMPLING_TOP_P": CEnumValue<CLlamaModelMetaKey>;
   "LLAMA_MODEL_META_KEY_SAMPLING_XTC_PROBABILITY": CEnumValue<CLlamaModelMetaKey>;
   "LLAMA_MODEL_META_KEY_SAMPLING_XTC_THRESHOLD": CEnumValue<CLlamaModelMetaKey>;
+  "LLAMA_MODEL_OUTPUT_COLUMN_EVALUATED": CEnumValue<CLlamaModelOutputColumnPlacement>;
+  "LLAMA_MODEL_OUTPUT_COLUMN_NOT_EVALUATED": CEnumValue<CLlamaModelOutputColumnPlacement>;
+  "LLAMA_MODEL_OUTPUT_COLUMN_NOT_REQUESTED": CEnumValue<CLlamaModelOutputColumnPlacement>;
   "LLAMA_POOLING_TYPE_CLS": CEnumValue<CLlamaPoolingType>;
   "LLAMA_POOLING_TYPE_LAST": CEnumValue<CLlamaPoolingType>;
   "LLAMA_POOLING_TYPE_MEAN": CEnumValue<CLlamaPoolingType>;

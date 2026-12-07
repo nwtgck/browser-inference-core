@@ -818,6 +818,7 @@
   "_llama_model_ftype",
   "_llama_model_get_bicore_memory_placement_v1",
   "_llama_model_get_bicore_memory_placement_v2",
+  "_llama_model_get_output_column_placement",
   "_llama_model_get_vocab",
   "_llama_model_has_decoder",
   "_llama_model_has_encoder",

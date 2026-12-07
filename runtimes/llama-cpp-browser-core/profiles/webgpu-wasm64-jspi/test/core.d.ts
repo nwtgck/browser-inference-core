@@ -878,6 +878,7 @@ interface WasmModule {
   _llama_backend_free(): Promise<void>;
   _ggml_quantize_free(): Promise<void>;
   _llama_model_load_with_output_limit(_0: bigint, _1: bigint, _2: bigint, _3: number): Promise<bigint>;
+  _llama_model_get_output_column_placement(_0: bigint, _1: bigint): number;
   _llama_model_load_without_optional_expert_storage(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
   _llama_model_save_to_file(_0: bigint, _1: bigint): Promise<void>;
   _llama_split_path(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: number): Promise<number>;

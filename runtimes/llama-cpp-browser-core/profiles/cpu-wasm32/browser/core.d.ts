@@ -832,6 +832,7 @@ interface WasmModule {
   _llama_backend_free(): void;
   _ggml_quantize_free(): void;
   _llama_model_load_with_output_limit(_0: number, _1: number, _2: number, _3: number): number;
+  _llama_model_get_output_column_placement(_0: number, _1: number): number;
   _llama_model_load_without_optional_expert_storage(_0: number, _1: number, _2: number): number;
   _llama_model_save_to_file(_0: number, _1: number): void;
   _llama_split_path(_0: number, _1: number, _2: number, _3: number, _4: number): number;

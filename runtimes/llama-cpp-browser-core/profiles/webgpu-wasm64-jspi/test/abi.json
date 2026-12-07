@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 8,
-  "schemaSha256": "9cc87e3489f41698cfd02ccab4f4a8e3742353208e4d788326cc77243a000948",
+  "schemaSha256": "b429eba5a35b2acaa4bd243f443b6a557b909ae05afc427d2f64cd2e7d3a044b",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -29152,6 +29152,38 @@
       "bridge": false
     },
     {
+      "name": "llama_model_get_output_column_placement",
+      "export": "_llama_model_get_output_column_placement",
+      "returnType": "enum llama_model_output_column_placement",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": false
+      },
+      "parameters": [
+        {
+          "name": "model",
+          "cType": "const struct llama_model *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 64
+          }
+        },
+        {
+          "name": "effective_limit",
+          "cType": "uint32_t *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 64
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
       "name": "llama_model_get_vocab",
       "export": "_llama_model_get_vocab",
       "returnType": "const struct llama_vocab *",
@@ -45839,6 +45871,9 @@
     "LLAMA_MODEL_META_KEY_SAMPLING_TOP_P",
     "LLAMA_MODEL_META_KEY_SAMPLING_XTC_PROBABILITY",
     "LLAMA_MODEL_META_KEY_SAMPLING_XTC_THRESHOLD",
+    "LLAMA_MODEL_OUTPUT_COLUMN_EVALUATED",
+    "LLAMA_MODEL_OUTPUT_COLUMN_NOT_EVALUATED",
+    "LLAMA_MODEL_OUTPUT_COLUMN_NOT_REQUESTED",
     "LLAMA_POOLING_TYPE_CLS",
     "LLAMA_POOLING_TYPE_LAST",
     "LLAMA_POOLING_TYPE_MEAN",
@@ -46385,6 +46420,9 @@
     "LLAMA_MODEL_META_KEY_SAMPLING_TOP_P": "2",
     "LLAMA_MODEL_META_KEY_SAMPLING_XTC_PROBABILITY": "4",
     "LLAMA_MODEL_META_KEY_SAMPLING_XTC_THRESHOLD": "5",
+    "LLAMA_MODEL_OUTPUT_COLUMN_EVALUATED": "2",
+    "LLAMA_MODEL_OUTPUT_COLUMN_NOT_EVALUATED": "1",
+    "LLAMA_MODEL_OUTPUT_COLUMN_NOT_REQUESTED": "0",
     "LLAMA_POOLING_TYPE_CLS": "2",
     "LLAMA_POOLING_TYPE_LAST": "3",
     "LLAMA_POOLING_TYPE_MEAN": "1",
@@ -47370,6 +47408,7 @@
     "_llama_model_ftype",
     "_llama_model_get_bicore_memory_placement_v1",
     "_llama_model_get_bicore_memory_placement_v2",
+    "_llama_model_get_output_column_placement",
     "_llama_model_get_vocab",
     "_llama_model_has_decoder",
     "_llama_model_has_encoder",
@@ -48707,6 +48746,10 @@
       {
         "name": "llama_model_bicore_arch_optimizations",
         "export": "_llama_model_bicore_arch_optimizations"
+      },
+      {
+        "name": "llama_model_get_output_column_placement",
+        "export": "_llama_model_get_output_column_placement"
       },
       {
         "name": "llama_bicore_qwen4_window_capacity",
@@ -76852,6 +76895,40 @@
           ]
         }
       },
+      "llama_model_get_output_column_placement": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "enum",
+            "name": "llama_model_output_column_placement"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "kind": "record",
+                  "name": "llama_model"
+                }
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "builtin",
+                "name": "unsigned int"
+              }
+            }
+          ]
+        }
+      },
       "llama_model_get_vocab": {
         "declaration": {
           "kind": "function",
@@ -93242,6 +93319,18 @@
       "LLAMA_BICORE_MEMORY_PLACEMENT_REASON_ALLOCATION_FAILURE": {
         "kind": "enum",
         "name": "llama_bicore_memory_placement_reason"
+      },
+      "LLAMA_MODEL_OUTPUT_COLUMN_NOT_REQUESTED": {
+        "kind": "enum",
+        "name": "llama_model_output_column_placement"
+      },
+      "LLAMA_MODEL_OUTPUT_COLUMN_NOT_EVALUATED": {
+        "kind": "enum",
+        "name": "llama_model_output_column_placement"
+      },
+      "LLAMA_MODEL_OUTPUT_COLUMN_EVALUATED": {
+        "kind": "enum",
+        "name": "llama_model_output_column_placement"
       },
       "LLAMA_CONTEXT_INIT_OK": {
         "kind": "enum",
