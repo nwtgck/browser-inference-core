@@ -419,6 +419,7 @@ static void encoding_and_upload() {
 #include "cases/profile-distributions.hpp"
 #include "cases/qsa-finite-kv.hpp"
 #include "cases/qsa-ranked.hpp"
+#include "cases/qsa-one-tile-sort-mask.hpp"
 
 static void export_q4_geglu_shaders(const std::filesystem::path & output) {
     const auto backend = recording_context();
@@ -512,6 +513,7 @@ int main(int argc, char ** argv) {
     qsa_finite_kv_cases::tracked_attention_and_raw_restore(argv[1]);
     qsa_ranked_cases::admission();
     qsa_ranked_cases::stock_ties_all();
+    qsa_one_tile_sort_mask_cases::all(argv[1]);
     qsa_ranked_cases::export_shaders(argv[1]);
 #ifdef GGML_WEBGPU_GPU_PROFILE
     profile_query_cases::all();

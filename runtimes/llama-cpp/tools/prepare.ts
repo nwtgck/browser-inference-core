@@ -132,6 +132,7 @@ function shaderInputs({ original, patched, iq3s, words }: { original: string; pa
       names: [
         'lightning_indexer_qsa.wgsl', 'lightning_indexer_qsa_subgroup8.wgsl', 'qsa_radix_topk.wgsl',
         'top_k_mask_qsa_fill.wgsl', 'top_k_mask_qsa_scatter.wgsl', 'qsa_ranked_dispatch.wgsl',
+        'top_k_mask_qsa_one_tile.wgsl',
       ],
     }),
     'ggml-webgpu-moe-sum-shaders.hpp': edited({ names: ['moe_expert_sum.wgsl'] }),

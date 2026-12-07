@@ -1238,6 +1238,18 @@ when upstream checks leaf capacity and materializes size-only plans before use.
 
 ## Ranked QSA on WebGPU
 
+`ggml-webgpu-qsa-one-tile-sort-mask.patch` extends the private F16 mask
+path on Apple devices whose existing sort uses one 1,024-lane tile.
+At the four measured cache/pool combinations, the same descending
+network and validity rules produce the mask directly. The ranked IDs
+must have only the adjacent mask reader. All bound ranges must belong
+to the active WebGPU device, be aligned, and be disjoint within each
+physical buffer. Keep the existing three launches when this proof or
+optional pipeline creation fails. Native recording verifies dispatch
+and cache/profile boundaries. Isolated physical replay verifies F16
+bits and GPU timing. Remove this patch when upstream can fuse the same
+mask without making ranked IDs or tensor storage observable.
+
 - **Patches:** `ggml-webgpu-qsa-ranked.patch`,
   `ggml-webgpu-qsa-ranked-subgroup8.patch`, `ggml-webgpu-qsa-radix-topk.patch`,
   `qwen4exp-ranked-qsa-webgpu-placement.patch`,

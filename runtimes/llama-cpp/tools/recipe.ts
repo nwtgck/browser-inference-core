@@ -3215,6 +3215,18 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-qsa-one-tile-sort-mask.patch',
+    target: 'llama-webgpu',
+    reason: 'Keep exact one-tile QSA ranking and materialize its private mask in one dispatch.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-qsa-sort-mask.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/top_k_mask_qsa_one_tile.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {
