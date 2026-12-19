@@ -9,7 +9,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      std::optional<ggml_webgpu_optional::Attempt<webgpu_iq3s_prefill_resources>> iq3s_prefill;
      std::optional<ggml_webgpu_optional::Attempt<webgpu_iq3s_prefill_resources>> iq3xxs_prefill;
      webgpu_iq3s_prefill_graph_state graph_iq3s_prefill = webgpu_iq3s_prefill_graph_state::cold;
-@@ -6457,19 +6458,137 @@
+@@ -6457,19 +6458,151 @@
      return ggml_backend_webgpu_build(ctx, pipeline, params, entries, groups, 1);
  }
  
@@ -18,7 +18,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +        const short_conv_state_plan & state, const ssm_conv_silu_plan & conv, bool & created) {
 +    constexpr uint32_t channels = 8192, width = 128, rows = 16, groups = channels / width;
 +    constexpr uint32_t half_bytes = width * rows * sizeof(float);
-+    constexpr uint32_t bindings_count = 6;
++    const bool separate = !short_conv_state_inplace(state);
++    const uint32_t bindings_count = separate ? 7 : 6;
 +    if (conv.output->ne[0] != channels || graph->n_nodes - first < 6) {
 +        return std::nullopt;
 +    }
@@ -52,15 +53,11 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    }
 +
 +    const ggml_tensor * const tensors[] = {
-+        state.past, state.current, conv.weights, conv.output, norm[0].output, norm[1].output,
++        state.past, state.current, conv.weights, conv.output, norm[0].output, norm[1].output, state.state,
 +    };
-+    std::array<webgpu_rms_scale_binding, bindings_count> bindings;
-+    webgpu_rms_scale_binding state_output;
-+    if (!ggml_webgpu_rms_scale_binding(ctx, state.state, ggml_nbytes(state.state), state_output)) {
-+        return std::nullopt;
-+    }
-+    std::array<wgpu::BindGroupEntry, bindings_count> entries;
-+    for (uint32_t i = 0; i < bindings.size(); ++i) {
++    std::array<webgpu_rms_scale_binding, 7> bindings;
++    std::array<wgpu::BindGroupEntry, 7> entries;
++    for (uint32_t i = 0; i < bindings_count; ++i) {
 +        auto & binding = bindings[i];
 +        if (!ggml_webgpu_rms_scale_binding(ctx, tensors[i], ggml_nbytes(tensors[i]), binding)) {
 +            return std::nullopt;
@@ -73,8 +70,18 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +        }
 +        entries[i] = ggml_webgpu_make_bind_group_entry(i, binding.buffer, binding.offset, binding.size);
 +    }
-+    if (!ggml_webgpu_short_conv_state_inplace(state, bindings[0], state_output)) {
-+        return std::nullopt;
++    if (separate) {
++        // Both packed histories use one element offset. Their aligned ranges must
++        // be disjoint from each other and from every other binding above.
++        if (bindings[0].element_offset != bindings[6].element_offset || bindings[0].size != bindings[6].size) {
++            return std::nullopt;
++        }
++    } else {
++        webgpu_rms_scale_binding state_output;
++        if (!ggml_webgpu_rms_scale_binding(ctx, state.state, ggml_nbytes(state.state), state_output) ||
++            !ggml_webgpu_short_conv_state_inplace(state, bindings[0], state_output)) {
++            return std::nullopt;
++        }
 +    }
 +
 +    const auto & silu = bindings[3];
@@ -97,7 +104,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +        webgpu_fusion_view_sources::fused_intermediate{norm[0].norm, norm[0].norm, {norm[0].output, nullptr}},
 +        webgpu_fusion_view_sources::fused_intermediate{norm[1].norm, norm[1].norm, {norm[1].output, nullptr}},
 +    };
-+    const auto pipeline = ctx->shader_lib->get_short_conv_qk_norm_pipeline(created);
++    const auto pipeline = ctx->shader_lib->get_short_conv_qk_norm_pipeline(separate, created);
 +    if (created) {
 +        ctx->recheck_conv_reader_counts |= views.preserve_new_readers(eliminated);
 +    }
@@ -114,12 +121,12 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +        ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(norm[0].output, 1)),
 +        ggml_webgpu_u32_from_f32(ggml_get_op_params_f32(norm[1].output, 1)),
 +    };
-+    return ggml_backend_webgpu_build(ctx, pipeline, params, entries, groups, 1);
++    return ggml_backend_webgpu_build(ctx, pipeline, params, std::span(entries).first(bindings_count), groups, 1);
 +}
 +
  static std::optional<webgpu_encoded_op> ggml_webgpu_short_conv_state(webgpu_context & ctx, ggml_cgraph * graph,
                                                                       int index, webgpu_fusion_view_sources & views,
-                                                                      int & consumed) {
+                                                                      int & consumed, bool guarded = false) {
      short_conv_state_plan plan{};
 -    if (!plan_short_conv_state(graph, index, plan)) {
 -        return std::nullopt;
@@ -131,7 +138,14 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +            return std::nullopt;
 +        }
 +        ssm_conv_silu_plan conv;
-+        const int span = plan_short_conv_state_silu(graph, index, plan, views, conv);
++        const auto & caps = ctx->global_ctx->capabilities;
++        const bool private_history = guarded && plan.history->ne[1] == 8192 && ctx->global_ctx->vendor == "apple" &&
++            caps.supports_subgroups && caps.min_subgroup_size == 32 && caps.max_subgroup_size == 32 &&
++            plan.past->view_src && plan.past->view_src == plan.state->view_src &&
++            plan.past->view_src->nb[1] == 3 * 8192 * sizeof(float) &&
++            plan.past->view_offs % plan.past->view_src->nb[1] == 0 &&
++            plan.state->view_offs % plan.past->view_src->nb[1] == 0;
++        const int span = plan_short_conv_state_silu(graph, index, plan, views, conv, private_history);
 +        if (!span) {
 +            break;
 +        }
@@ -152,7 +166,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      }
      constexpr uint32_t wg = 128;
      const auto & limits = ctx->global_ctx->capabilities.limits;
-@@ -7463,6 +7582,9 @@
+@@ -7463,6 +7596,9 @@
      explicit webgpu_relative_bias_graph_encoder(const ggml_cgraph & graph) : views(graph) {}
  
      std::optional<webgpu_encoded_op> operator()(webgpu_context ctx, ggml_cgraph * graph, int index, int & count) {
@@ -173,13 +187,13 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
      std::unique_ptr<optional_fusion_cache_type> optional_add_softplus_mul;
      std::unique_ptr<optional_fusion_cache_type> optional_fwht_signed;
      using hc_post_rms_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, bool, std::hash<bool>>;
-@@ -3767,6 +3768,26 @@
+@@ -3767,6 +3768,31 @@
              short_conv_state_silu_pipeline = ggml_webgpu_create_pipeline(device, source, "ssm_conv_state_silu_f32");
          }
          return short_conv_state_silu_pipeline;
 +    }
 +
-+    webgpu_pipeline get_short_conv_qk_norm_pipeline(bool & created) {
++    webgpu_pipeline get_short_conv_qk_norm_pipeline(bool separate, bool & created) {
 +        created = false;
 +        require_healthy_device();
 +        if (!optional_short_conv_qk_norm) {
@@ -187,9 +201,14 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +                optional_device->control, optional_device->generation);
 +        }
 +        try {
-+            return optional_short_conv_qk_norm->select(0u, true,
++            return optional_short_conv_qk_norm->select(unsigned(separate), true,
 +                [&] {
 +                    created = true;
++                    if (separate) {
++                        return create_scoped_pipeline(
++                            preprocessor.preprocess(wgsl_ssm_conv_state_silu, {"QK_NORM", "SEPARATE_STATE"}),
++                            "ssm_conv_state_silu_qk_norm_f32_separate");
++                    }
 +                    return create_scoped_pipeline(preprocessor.preprocess(wgsl_ssm_conv_state_silu, {"QK_NORM"}),
 +                                                  "ssm_conv_state_silu_qk_norm_f32");
 +                },
@@ -203,7 +222,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl
 --- a/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl
-@@ -4,14 +4,98 @@
+@@ -4,14 +4,109 @@
      weights_offset: u32,
      output_offset: u32,
      channels: u32,
@@ -226,7 +245,12 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl b/ggml/s
 +#ifdef QK_NORM
 +@group(0) @binding(4) var<storage, read_write> output_q: array<f32>;
 +@group(0) @binding(5) var<storage, read_write> output_k: array<f32>;
++#ifdef SEPARATE_STATE
++@group(0) @binding(6) var<storage, read_write> next_state: array<u32>;
++@group(0) @binding(7) var<uniform> params: Params;
++#else
 +@group(0) @binding(6) var<uniform> params: Params;
++#endif
 +var<workgroup> vector_sum: array<vec4<f32>, 32>;
 +#else
  @group(0) @binding(4) var<uniform> params: Params;
@@ -244,9 +268,15 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl b/ggml/s
 +                bitcast<f32>(p1) * weights[w + 1u] +
 +                bitcast<f32>(p2) * weights[w + 2u] +
 +                bitcast<f32>(cur) * weights[w + 3u];
++#ifdef SEPARATE_STATE
++    next_state[s] = p1;
++    next_state[s + 1u] = p2;
++    next_state[s + 2u] = cur;
++#else
 +    state[s] = p1;
 +    state[s + 1u] = p2;
 +    state[s + 2u] = cur;
++#endif
 +    return value / (1.0 + exp(-value));
 +}
 +
@@ -302,7 +332,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/ssm_conv_state_silu.wgsl b/ggml/s
  @compute @workgroup_size(BLOCK_SIZE)
  fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
      let channel = gid.x;
-@@ -35,3 +119,4 @@
+@@ -35,3 +130,4 @@
      state[s + 1u] = p2;
      state[s + 2u] = cur;
  }

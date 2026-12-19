@@ -380,26 +380,44 @@ static void state_store_silu(JointGuard guard) {
 }
 
 enum class ConvQkGuard {
-    ordinary, query_reader, bad_view, overlap, binding_limit, rejection,
-    cold_overlap, cold_query_reader, cold_conv_reader, cold_history_reader
+    ordinary,
+    query_reader,
+    bad_view,
+    overlap,
+    binding_limit,
+    rejection,
+    cold_overlap,
+    cold_query_reader,
+    cold_conv_reader,
+    cold_history_reader,
+    separate,
+    unguarded,
+    other_device,
+    short_limit,
+    shifted_state,
+    private_rejection,
+    private_cold_overlap,
 };
 
-static void state_store_qk_norm(ConvQkGuard guard) {
+static void state_store_qk_norm(ConvQkGuard guard, const std::filesystem::path & output) {
     constexpr int64_t channels = 8192, width = 128, heads = 16, state_row = channels * 3;
     constexpr size_t head_bytes = width * sizeof(float), half_bytes = heads * head_bytes;
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     const auto memory = transfer_cases::Memory(ggml_init({128 * 1024, nullptr, true}), ggml_free);
     BICORE_CHECK(memory);
     auto * ctx = memory.get();
-    auto * state = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, state_row, 3);
+    const bool separate = guard >= ConvQkGuard::separate;
+    auto * state = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, state_row, 4);
     auto * projection = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 12288);
     auto * weights = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 4, channels);
     auto * past = ggml_view_3d(ctx, state, 3, channels, 1, 3 * sizeof(float), state->nb[1], state->nb[1]);
-    auto * activation = ggml_transpose(ctx, ggml_view_3d(ctx, projection, channels, 1, 1,
-                                                         projection->nb[1], projection->nb[2], 0));
+    auto * activation =
+        ggml_transpose(ctx, ggml_view_3d(ctx, projection, channels, 1, 1, projection->nb[1], projection->nb[2], 0));
     auto * history = ggml_concat(ctx, past, activation, 0);
     auto * recent = ggml_view_3d(ctx, history, 3, channels, 1, history->nb[1], history->nb[2], sizeof(float));
-    auto * cell = ggml_view_2d(ctx, state, state_row, 1, state->nb[1], state->nb[1]);
+    const size_t state_offset =
+        separate ? 2 * state->nb[1] + (guard == ConvQkGuard::shifted_state ? sizeof(float) : 0) : state->nb[1];
+    auto * cell = ggml_view_2d(ctx, state, state_row, 1, state->nb[1], state_offset);
     auto * graph = ggml_new_graph_custom(ctx, 64, false);
     ggml_build_forward_expand(graph, ggml_cpy(ctx, recent, cell));
     auto * conv = ggml_ssm_conv(ctx, history, weights);
@@ -434,6 +452,97 @@ static void state_store_qk_norm(ConvQkGuard guard) {
         transfer_cases::Buffer(ggml_backend_alloc_ctx_tensors_from_buft(ctx, &gpu.type), ggml_backend_buffer_free);
     BICORE_CHECK(storage);
 
+    if (separate) {
+        auto & web = gpu.context;
+        auto & caps = web->global_ctx->capabilities;
+        web->global_ctx->vendor = guard == ConvQkGuard::other_device ? "other" : "apple";
+        caps.supports_subgroups = true;
+        caps.min_subgroup_size = caps.max_subgroup_size = 32;
+        if (guard == ConvQkGuard::short_limit) {
+            caps.limits.maxStorageBuffersPerShaderStage = 6;
+        }
+        if (guard == ConvQkGuard::private_cold_overlap) {
+            on_wait_once = [&] { k->data = projection->data; };
+        }
+        if (guard == ConvQkGuard::private_rejection) {
+            inject = WGPUErrorType_Validation;
+        }
+        const auto * history_node = std::find(graph->nodes, graph->nodes + graph->n_nodes, history);
+        BICORE_CHECK(history_node < graph->nodes + graph->n_nodes);
+        const int index = int(history_node - graph->nodes);
+        const bool expected = guard == ConvQkGuard::separate;
+        const auto scoped_before = pushes;
+        for (int pass = 0; pass < 2; ++pass) {
+            commands = {};
+            commands.validate_storage_usage = true;
+            bool checked = false;
+            commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+                BICORE_CHECK(!checked && group.bindings.size() == (expected ? 8 : 5));
+                const auto & past_binding = group.bindings.at(0);
+                const auto & state_binding = group.bindings.at(expected ? 6 : 3);
+                BICORE_CHECK(past_binding.size == state_row * sizeof(float));
+                BICORE_CHECK(past_binding.offset == ggml_webgpu_tensor_offset(past));
+                BICORE_CHECK(state_binding.offset == ggml_webgpu_tensor_offset(cell) / 256 * 256);
+                if (expected) {
+                    BICORE_CHECK(state_binding.size == past_binding.size);
+                    BICORE_CHECK(group.bindings.at(3).offset == ggml_webgpu_tensor_offset(silu));
+                    BICORE_CHECK(group.bindings.at(4).offset == ggml_webgpu_tensor_offset(q));
+                    BICORE_CHECK(group.bindings.at(5).offset == ggml_webgpu_tensor_offset(k));
+                }
+                checked = true;
+            };
+            web->active_command_encoder = web->global_ctx->device.CreateCommandEncoder();
+#ifndef GGML_WEBGPU_GPU_PROFILE
+            web->active_compute_pass = web->active_command_encoder.BeginComputePass();
+#endif
+            webgpu_fusion_view_sources views(*graph);
+            int consumed = 0;
+            const auto encoded =
+                ggml_webgpu_short_conv_state(web, graph, index, views, consumed, guard != ConvQkGuard::unguarded);
+            BICORE_CHECK(encoded && encoded->num_kernels == 1);
+            BICORE_CHECK(consumed == (expected ? graph->n_nodes - index : 4));
+            BICORE_CHECK(commands.dispatches.size() == 1 && commands.dispatches[0].x == 64);
+#ifndef GGML_WEBGPU_GPU_PROFILE
+            web->active_compute_pass.End();
+            web->active_compute_pass = nullptr;
+#endif
+            web->param_arena.flush(web->global_ctx->queue);
+            const auto finished = web->active_command_encoder.Finish();
+            web->global_ctx->queue.Submit(1, &finished);
+            drain_queue(web->global_ctx->queue.Get());
+            BICORE_CHECK(checked && commands.executed == 1);
+            web->param_arena.reset();
+            commands.on_direct_dispatch = {};
+            if (expected) {
+                bool created = false;
+                const auto candidate = web->shader_lib->get_short_conv_qk_norm_pipeline(true, created);
+                BICORE_CHECK(!created && candidate.pipeline.Get()->id == commands.dispatches.front().pipeline);
+                if (pass == 1 && !output.empty()) {
+                    std::ofstream shader(output / (candidate.name + ".wgsl"));
+                    shader << candidate.pipeline.Get()->code;
+                    BICORE_CHECK(bool(shader));
+                }
+            }
+            const bool attempted =
+                expected || guard == ConvQkGuard::private_rejection || guard == ConvQkGuard::private_cold_overlap;
+            BICORE_CHECK(pushes == scoped_before + (attempted ? 3 : 0));
+            BICORE_CHECK(!on_wait_once && inject == WGPUErrorType_NoError);
+        }
+        if (expected) {
+            bool created = false;
+            const auto separate_pipeline = web->shader_lib->get_short_conv_qk_norm_pipeline(true, created);
+            BICORE_CHECK(!created && separate_pipeline.pipeline);
+            const auto inplace_pipeline = web->shader_lib->get_short_conv_qk_norm_pipeline(false, created);
+            BICORE_CHECK(created && inplace_pipeline.pipeline &&
+                         inplace_pipeline.pipeline.Get() != separate_pipeline.pipeline.Get());
+            if (!output.empty()) {
+                std::ofstream shader(output / (inplace_pipeline.name + ".wgsl"));
+                shader << inplace_pipeline.pipeline.Get()->code;
+                BICORE_CHECK(bool(shader));
+            }
+        }
+        return;
+    }
     if (guard == ConvQkGuard::binding_limit) {
         gpu.context->global_ctx->capabilities.limits.maxStorageBuffersPerShaderStage = 5;
     }
@@ -485,7 +594,7 @@ static void state_store_qk_norm(ConvQkGuard guard) {
     }
 }
 
-static void all() {
+static void all(const std::filesystem::path & output) {
     for (uint32_t width : {3u, 4u, 7u}) {
         for (StateAlias alias : {StateAlias::exact, StateAlias::disjoint, StateAlias::shifted,
                                  StateAlias::different_root, StateAlias::current_overlap, StateAlias::current_prefix,
@@ -501,10 +610,13 @@ static void all() {
                        JointGuard::wide_output, JointGuard::live_gap, JointGuard::disjoint_state, JointGuard::binding_limit}) {
         state_store_silu(guard);
     }
-    for (auto guard : {ConvQkGuard::ordinary, ConvQkGuard::query_reader, ConvQkGuard::bad_view, ConvQkGuard::overlap,
-                       ConvQkGuard::binding_limit, ConvQkGuard::rejection, ConvQkGuard::cold_overlap,
-                       ConvQkGuard::cold_query_reader, ConvQkGuard::cold_conv_reader, ConvQkGuard::cold_history_reader}) {
-        state_store_qk_norm(guard);
+    for (auto guard :
+         {ConvQkGuard::ordinary, ConvQkGuard::query_reader, ConvQkGuard::bad_view, ConvQkGuard::overlap,
+          ConvQkGuard::binding_limit, ConvQkGuard::rejection, ConvQkGuard::cold_overlap, ConvQkGuard::cold_query_reader,
+          ConvQkGuard::cold_conv_reader, ConvQkGuard::cold_history_reader, ConvQkGuard::separate,
+          ConvQkGuard::unguarded, ConvQkGuard::other_device, ConvQkGuard::short_limit, ConvQkGuard::shifted_state,
+          ConvQkGuard::private_rejection, ConvQkGuard::private_cold_overlap}) {
+        state_store_qk_norm(guard, output);
     }
     for (int64_t channels : {1024, 2304})
         for (bool natural : {false, true})

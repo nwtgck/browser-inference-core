@@ -68,7 +68,7 @@ int main(int argc, char ** argv) {
     indexed_q2_cases::all();
     indexed_weight_window_cases::all();
     expert_storage_cases::all();
-    short_conv_cases::all();
+    short_conv_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
     short_conv_dynamic_cases::all();
     ssm_conv_gate_cases::all();
     depth_mix_cases::all();
