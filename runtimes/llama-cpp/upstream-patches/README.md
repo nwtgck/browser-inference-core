@@ -720,10 +720,16 @@ and [v0.7.0 review](../docs/llama-v0.7.0-review.md) remain historical context.
   failures. An exhaustive inventory of the real upstream projector enum is
   compiled into the loader; new identifiers require an explicit review decision.
   Existing family changes still require role and graph review, not just enum coverage.
-- **Muse Glimmer scope:** shared transformer matrices and the three direct
-  `mm_0_w`/`mm_1_w`/`mm_2_w` projection operands are reviewed. BF16 interpolated
-  positions, patch, normalization and bias weights remain excluded. Synthetic
-  tests use the real upstream builder; no builder or shader change is introduced.
+- **Muse Glimmer scope:** the original and 1.5 projectors share the reviewed
+  transformer matrices and direct `mm_0_w`/`mm_1_w`/`mm_2_w` projection operands.
+  At `79513e8fbb9d1d668b5d5f085789576aa077b061`, the 1.5 builder pools video
+  activations before pixel shuffle and applies the same three matrix products
+  to both images and video. BF16 interpolated positions, both temporal patch
+  kernels, normalization and bias weights remain excluded. Synthetic CPU
+  fixtures check direct left operands and retained placement in the pinned
+  image and video graphs. Recheck the private fields and both paths on updates.
+  Legacy expansion remains available. Drop the role checks when upstream
+  supports equivalent strict BF16 retention and placement checks.
 - **Gemma4UV scope:** `mtmd-retained-roles.h` accepts only the image `mm_input_proj_w` for this
   projector, not common layer weights, patch/position/norm weights or audio.
   The private-role contract and `models/gemma4uv.cpp` require review on

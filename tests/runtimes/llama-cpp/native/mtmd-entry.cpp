@@ -94,6 +94,8 @@ int main(int argc, char ** argv) {
     BICORE_CHECK(mtmd_vision_bf16_storage_version() == 1);
     BICORE_CHECK(mtmd_vision_bf16_diagnostics_version() == 1);
     BICORE_CHECK(mtmd_vision_bf16_classify_metadata(1, "muse-glimmer", nullptr) == MTMD_VISION_BF16_CANDIDATE_REVIEWED);
+    BICORE_CHECK(mtmd_vision_bf16_classify_metadata(1, nullptr, "muse-glimmer-1.5") ==
+                 MTMD_VISION_BF16_CANDIDATE_REVIEWED);
     mtmd_vision_bf16_load_report report;
     std::memset(&report, 0xa5, sizeof(report));
     const auto untouched = report;

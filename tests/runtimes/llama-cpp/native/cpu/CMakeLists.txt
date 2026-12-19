@@ -103,6 +103,8 @@ foreach(model llava qwen2vl qwen3vl gemma3 lfm2 gemma4v gemma4uv lfm3vl muse-gli
         add_test(NAME "retained-model-${model}-${side}" COMMAND mtmd-model-graphs "${model}" "${side}")
     endforeach()
 endforeach()
+add_test(NAME retained-model-muse-glimmer-1.5-image COMMAND mtmd-model-graphs muse-glimmer-1.5 32 48)
+add_test(NAME retained-model-muse-glimmer-1.5-video COMMAND mtmd-model-graphs muse-glimmer-1.5-video 32 64)
 foreach(shape 480x480 768x768 480x768 768x480 480x336 1536x1680)
     string(REPLACE "x" ";" dims "${shape}")
     add_test(NAME "retained-model-gemma4uv-12b-${shape}" COMMAND mtmd-model-graphs gemma4uv-12b ${dims})

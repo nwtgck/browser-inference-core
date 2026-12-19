@@ -32,11 +32,17 @@ static ggml_tensor * root(ggml_tensor * p) {
 static void probe(std::string kind, int side, int height) {
     const bool unified = kind == "gemma4uv" || kind == "gemma4uv-12b";
     const bool real_shape = kind == "gemma4uv-12b";
+    const bool video = kind == "muse-glimmer-1.5-video";
+    const bool muse15 = video || kind == "muse-glimmer-1.5";
+    const bool muse = muse15 || kind == "muse-glimmer";
     if (real_shape) {
         // Reviewed fixture dimensions, not a claim about every upstream image shape.
         if (side < 48 || height < 48 || side % 48 || height % 48 || side > 1680 || height > 1680 ||
             int64_t(side) * height > 2580480)
             throw std::runtime_error("unreviewed Gemma4UV fixture dimensions");
+    } else if (muse15) {
+        if (side != 32 || height != (video ? 64 : 48))
+            throw std::runtime_error("unreviewed Muse Glimmer 1.5 fixture dimensions");
     } else if ((side != 32 && side != 48) || height != side)
         throw std::runtime_error("unreviewed fixture image side");
     mtmd_model model{};
@@ -62,6 +68,8 @@ static void probe(std::string kind, int side, int height) {
     h.ffn_op = FFN_GELU;
     h.rope_theta = 10000;
     h.muse_glimmer_sparse_factor = 4;
+    if (muse15)
+        h.video_pool_factor = 2;
     ggml_init_params ip = {};
     ip.mem_size = 1024 * 1024;
     ip.no_alloc = true;
@@ -94,6 +102,10 @@ static void probe(std::string kind, int side, int height) {
     for (int i = 0; i < l; i++) {
         auto & b = model.layers[i];
         std::string n = "v.blk." + std::to_string(i) + ".";
+        // The 1.5 INT4 projector mixes Q4_1 and Q8_0 in the transformer.
+        // Only the three adapter matrices should enter retained BF16 planning.
+        const auto q4 = muse15 ? GGML_TYPE_Q4_1 : GGML_TYPE_BF16;
+        const auto q8 = muse15 ? GGML_TYPE_Q8_0 : GGML_TYPE_BF16;
         b.ln_1_w = vec(n + "ln1.weight", e);
         b.ln_1_b = vec(n + "ln1.bias", e);
         b.ln_2_w = vec(n + "ln2.weight", e);
@@ -102,24 +114,27 @@ static void probe(std::string kind, int side, int height) {
             b.qkv_w = mat(n + "attn_qkv.weight", e, 3 * e);
             b.qkv_b = vec(n + "attn_qkv.bias", 3 * e);
         } else {
-            b.q_w = mat(n + "attn_q.weight", e, e);
-            b.k_w = mat(n + "attn_k.weight", e, e);
-            b.v_w = mat(n + "attn_v.weight", e, e);
+            b.q_w = tensor(n + "attn_q.weight", q4, {e, e});
+            b.k_w = tensor(n + "attn_k.weight", q4, {e, e});
+            b.v_w = tensor(n + "attn_v.weight", q8, {e, e});
             b.q_b = vec(n + "attn_q.bias", e);
             b.k_b = vec(n + "attn_k.bias", e);
             b.v_b = vec(n + "attn_v.bias", e);
         }
-        b.o_w = mat(n + "attn_out.weight", e, e);
+        b.o_w = tensor(n + "attn_out.weight", q4, {e, e});
         b.o_b = vec(n + "attn_out.bias", e);
-        b.ff_up_w = mat(n + "ffn_up.weight", e, ff);
-        b.ff_down_w = mat(n + "ffn_down.weight", ff, e);
+        b.ff_up_w = tensor(n + "ffn_up.weight", q4, {e, ff});
+        b.ff_down_w = tensor(n + "ffn_down.weight", q8, {ff, e});
         b.ff_up_b = vec(n + "ffn_up.bias", ff);
         b.ff_down_b = vec(n + "ffn_down.bias", e);
     }
     std::unique_ptr<mtmd_graph> graph;
     mtmd_image_f32_batch batch;
-    auto & image = batch.entries.emplace_back();
-    image.set_size({side, height}, true, false);
+    batch.is_video = video;
+    batch.entries.resize(video ? 2 : 1);
+    for (auto & frame : batch.entries)
+        frame.set_size({side, height}, true, false);
+    auto & image = batch.entries.front();
     if (kind == "llava") {
         model.proj_type = PROJECTOR_TYPE_MLP;
         h.has_llava_projector = true;
@@ -129,15 +144,18 @@ static void probe(std::string kind, int side, int height) {
         model.mm_2_w = mat("mm.2.weight", proj, proj);
         model.mm_2_b = vec("mm.2.bias", proj);
         graph = std::make_unique<mtmd_graph_llava>(&ctx, image);
-    } else if (kind == "muse-glimmer") {
-        model.proj_type = PROJECTOR_TYPE_MUSE_GLIMMER;
+    } else if (muse) {
+        model.proj_type = muse15 ? PROJECTOR_TYPE_MUSE_GLIMMER_1_5 : PROJECTOR_TYPE_MUSE_GLIMMER;
+        if (muse15)
+            model.patch_embeddings_1 = tensor("v.patch_embd.weight.1", GGML_TYPE_F32, {p, p, 3, e});
         model.pre_ln_w = vec("v.pre_ln.weight", e);
         model.pre_ln_b = vec("v.pre_ln.bias", e);
         model.post_ln_w = vec("v.post_ln.weight", e);
         model.post_ln_b = vec("v.post_ln.bias", e);
-        model.mm_0_w = mat("mm.0.weight", e * h.n_merge * h.n_merge, proj);
-        model.mm_1_w = mat("mm.1.weight", proj, proj);
-        model.mm_2_w = mat("mm.2.weight", proj, proj);
+        const int hidden = muse15 ? 48 : proj;
+        model.mm_0_w = mat("mm.0.weight", e * h.n_merge * h.n_merge, hidden);
+        model.mm_1_w = mat("mm.1.weight", hidden, hidden);
+        model.mm_2_w = mat("mm.2.weight", hidden, proj);
         graph = std::make_unique<mtmd_graph_muse_glimmer>(&ctx, image);
     } else if (kind == "qwen2vl" || kind == "qwen3vl") {
         model.proj_type = kind == "qwen2vl" ? PROJECTOR_TYPE_QWEN2VL : PROJECTOR_TYPE_QWEN3VL;
@@ -204,7 +222,7 @@ static void probe(std::string kind, int side, int height) {
     // tables are rejected before upstream interpolation asserts on their type.
     lcb_mtmd_check_retained_roles(model, weights.get());
     auto * g = graph->build();
-    if (kind == "muse-glimmer") {
+    if (muse) {
         for (auto * weight : {model.mm_0_w, model.mm_1_w, model.mm_2_w}) {
             int direct_uses = 0;
             for (int i = 0; i < ggml_graph_n_nodes(g); ++i) {
@@ -221,7 +239,8 @@ static void probe(std::string kind, int side, int height) {
                 throw std::runtime_error("Muse Glimmer projection use changed");
         }
         auto * output = ggml_graph_node(g, ggml_graph_n_nodes(g) - 1);
-        if (output->ne[0] != proj || output->ne[1] != np / (h.n_merge * h.n_merge))
+        const int stride = h.n_merge * (video ? h.video_pool_factor : 1);
+        if (output->ne[0] != proj || output->ne[1] != np / (stride * stride))
             throw std::runtime_error("Muse Glimmer projection output changed");
     }
     if (unified) {
@@ -274,6 +293,8 @@ static void probe(std::string kind, int side, int height) {
         throw std::runtime_error("fixture has no retained BF16 consumers");
     if (unified && plan.consumer_count() != 1)
         throw std::runtime_error("Gemma4UV must retain exactly the image projection");
+    if (muse15 && plan.consumer_count() != 3)
+        throw std::runtime_error("Muse Glimmer 1.5 must retain exactly its three BF16 projections");
     if (!ggml_backend_sched_reserve(sched, g))
         throw std::runtime_error("reserve failed");
     plan.verify_sources();
