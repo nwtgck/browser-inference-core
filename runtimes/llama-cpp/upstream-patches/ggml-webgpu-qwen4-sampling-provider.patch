@@ -14,12 +14,12 @@ diff --git a/ggml/include/ggml-backend-qwen4-t1.h b/ggml/include/ggml-backend-qw
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -2827,6 +2827,10 @@
+@@ -3003,6 +3003,10 @@
      }
  }
  
 +bool ggml_backend_sched_qwen4_graph_is_current(ggml_backend_sched_t sched, const ggml_cgraph * graph) {
-+    return graph && sched->is_alloc && sched->bicore_qwen4_t1_allocated_graph == graph && !sched->callback_eval;
++    return graph && ggml_backend_sched_can_reuse(sched) && sched->bicore_qwen4_t1_allocated_graph == graph && !sched->callback_eval;
 +}
 +
  void ggml_backend_sched_set_eval_callback(ggml_backend_sched_t sched, ggml_backend_sched_eval_callback callback, void * user_data) {

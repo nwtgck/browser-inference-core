@@ -30,7 +30,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
  #include "ggml-backend-host-snapshot.h"
  #include "ggml-backend-tensor-get-batch.h"
  #include "ggml-alloc.h"
-@@ -1228,6 +1229,9 @@
+@@ -1240,6 +1241,9 @@
      struct ggml_backend_sched_split * splits;
      int n_splits;
      int splits_capacity;
@@ -40,7 +40,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
  
      // pipeline parallelism support
      int n_copies;
-@@ -1498,9 +1502,16 @@
+@@ -1536,9 +1540,16 @@
      }
  }
  
@@ -57,7 +57,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
      sched->n_splits = 0;
      sched->n_graph_inputs = 0;
      sched->is_reset = false;
-@@ -2492,7 +2503,16 @@
+@@ -2585,7 +2596,16 @@
          }
  
          if (!sched->callback_eval) {
@@ -75,7 +75,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
              if (ec != GGML_STATUS_SUCCESS) {
                  return ec;
              }
-@@ -2666,6 +2686,8 @@
+@@ -2809,6 +2829,8 @@
  
  void ggml_backend_sched_reset(ggml_backend_sched_t sched) {
      GGML_ASSERT(sched);
@@ -84,7 +84,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
      // reset state for the next run
      if (!sched->is_reset) {
          ggml_hash_set_reset(&sched->hash_set);
-@@ -2723,6 +2745,7 @@
+@@ -2894,6 +2916,7 @@
      }
  
      sched->is_alloc = true;
@@ -92,7 +92,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
  
      return true;
  }
-@@ -2733,7 +2756,29 @@
+@@ -2904,7 +2927,29 @@
      return err;
  }
  
@@ -123,11 +123,16 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
      GGML_ASSERT(sched);
      if (!sched->is_reset && !sched->is_alloc) {
          ggml_backend_sched_reset(sched);
-@@ -2745,7 +2790,28 @@
+@@ -2916,7 +2961,33 @@
          }
      }
  
 -    return ggml_backend_sched_compute_splits(sched);
++    if (qwen4_t1 && !ggml_backend_sched_can_reuse(sched)) {
++        // A child scheduler may have replaced the shared buffers since allocation.
++        ggml_backend_sched_reset_qwen4_t1(sched);
++        return GGML_STATUS_FAILED;
++    }
 +    if (!qwen4_t1 || sched->n_copies != 1 || sched->callback_eval || sched->bicore_qwen4_t1_allocated_graph != graph) {
 +        ggml_backend_sched_reset_qwen4_t1(sched);
 +    } else if (!sched->bicore_qwen4_t1_checked) {
@@ -270,8 +275,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 diff --git a/src/llama-context.h b/src/llama-context.h
 --- a/src/llama-context.h
 +++ b/src/llama-context.h
-@@ -163,7 +163,8 @@
-                 const llama_ubatch & ubatch,
+@@ -167,5 +167,6 @@ struct llama_context {
                      llm_graph_type   gtype,
              llama_memory_context_i * mctx,
 -                       ggml_status & ret);
@@ -279,21 +283,16 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +                                bool qwen4_t1_decode = false);
  
      int encode(const llama_batch_ext & batch_inp);
-     int decode(const llama_batch_ext & batch_inp);
-@@ -285,7 +286,7 @@
-     llm_graph_result * get_gf_res_reserve() const;
+@@ -296,5 +297,5 @@ public:
  
      // returns the result of ggml_backend_sched_graph_compute_async execution
 -    ggml_status graph_compute(ggml_cgraph * gf, bool batched);
 +    ggml_status graph_compute(ggml_cgraph * gf, bool batched, bool qwen4_t1 = false);
  
      // reserve a graph with a dummy ubatch of the specified size
-     ggml_cgraph * graph_reserve(
-@@ -343,6 +344,7 @@
-     //
+@@ -362,4 +363,5 @@ private:
  
      const llama_model & model;
 +    const bool qwen4_t1_model_admitted;
  
      llama_cparams cparams;
- 

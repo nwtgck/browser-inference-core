@@ -8,15 +8,11 @@ diff --git a/src/llama-model-loader.h b/src/llama-model-loader.h
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
-@@ -196,4 +196,5 @@
- 
--    const int paired_q6 = (params.bicore_arch_optimizations & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4)
--        ? llama_model_loader::TENSOR_PAIRED_Q6 : 0;
-+    const bool optimized_qwen4 = params.bicore_arch_optimizations & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4;
-+    const int paired_q6 = optimized_qwen4 ? llama_model_loader::TENSOR_PAIRED_Q6 : 0;
+@@ -214,2 +214,3 @@
+     const int paired_q6 = optimized_qwen4 ? llama_model_loader::TENSOR_PAIRED_Q6 : 0;
 +    const int interleaved_hc = optimized_qwen4 ? llama_model_loader::TENSOR_QWEN4_HC : 0;
-     output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), { n_embd, n_vocab }, TENSOR_NOT_REQUIRED | paired_q6);
-@@ -274,3 +275,5 @@
+     if (has_lm_head()) {
+@@ -292,3 +293,5 @@
              const int merged_flags = flags | TENSOR_NOT_REQUIRED | TENSOR_SKIP_IF_VIRTUAL |
 -                (t_merged == LLM_TENSOR_ATTN_QKV_GATE ? paired_q6 : 0);
 +                (t_merged == LLM_TENSOR_ATTN_QKV_GATE ? paired_q6 : 0) |

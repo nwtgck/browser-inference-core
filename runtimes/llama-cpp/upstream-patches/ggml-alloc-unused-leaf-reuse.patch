@@ -1,7 +1,7 @@
 diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
 --- a/ggml/src/ggml-alloc.c
 +++ b/ggml/src/ggml-alloc.c
-@@ -491,6 +491,8 @@
+@@ -518,6 +518,8 @@
  
      struct leaf_alloc * leaf_allocs; // [n_leafs]
      int n_leafs;
@@ -9,8 +9,8 @@ diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
 +    bool materialized;
  };
  
- ggml_gallocr_t ggml_gallocr_new_n(ggml_backend_buffer_type_t * bufts, int n_bufs) {
-@@ -822,6 +824,9 @@
+ static struct ggml_gallocr_buf_pool * ggml_gallocr_buf_pool_new(int n_bufs) {
+@@ -891,6 +893,9 @@
  
  static bool ggml_gallocr_reserve_n_impl(
          ggml_gallocr_t galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids, bool no_alloc) {
@@ -20,7 +20,7 @@ diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
      size_t min_hash_size = graph->n_nodes + graph->n_leafs;
      // add 25% margin to avoid hash collisions
      min_hash_size += min_hash_size / 4;
-@@ -943,6 +948,7 @@
+@@ -1026,6 +1031,7 @@
          }
      }
  
@@ -28,7 +28,7 @@ diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
      return true;
  }
  
-@@ -1005,6 +1011,10 @@
+@@ -1088,6 +1094,10 @@
  }
  
  static bool ggml_gallocr_needs_realloc(ggml_gallocr_t galloc, struct ggml_cgraph * graph) {
@@ -36,10 +36,10 @@ diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
 +        return true;
 +    }
 +
-     if (galloc->n_nodes != graph->n_nodes) {
- #ifndef NDEBUG
-         GGML_LOG_DEBUG("%s: graph has different number of nodes\n", __func__);
-@@ -1017,6 +1027,13 @@
+     // an allocator that shares the buffers frees a buffer before it grows it, and leaves it freed if the growth fails
+     for (int i = 0; i < galloc->n_buffers; i++) {
+         if (galloc->buffers[i] == NULL) {
+@@ -1107,6 +1117,13 @@
          GGML_LOG_DEBUG("%s: graph has different number of leafs\n", __func__);
  #endif
          return true;

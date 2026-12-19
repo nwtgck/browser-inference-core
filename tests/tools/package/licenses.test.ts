@@ -42,12 +42,13 @@ test('license index groups complete notices by software with reproducible bytes 
   await validateLicenseIndex({ ...options, index: extended });
 });
 
-test('llama.cpp UI notices retain their original bytes under each upstream package and vendored library', async () => {
+test('llama.cpp notices retain their original bytes under each upstream package and vendored library', async () => {
   await using temporary = await temporaryDirectory();
   const source = join(temporary.root, 'llama.cpp');
   const directory = join(temporary.root, 'package');
   const destination = join(directory, 'licenses/0');
   const notices = [
+    ['licenses/LICENSE-shaderc', 'shaderc'],
     ['ui/apps/chat/LICENSE', '@ggml-org/llama-chat'],
     ['ui/apps/chat/alias/LICENSE', 'llama-chat'],
     ['ui/apps/chat/src/lib/vendors/big-integer/LICENSE', 'big-integer'],
@@ -55,8 +56,10 @@ test('llama.cpp UI notices retain their original bytes under each upstream packa
     ['ui/lib/demo/LICENSE', '@ggml-org/llama-demo'],
     ['ui/lib/harness/LICENSE', '@ggml-org/llama-harness'],
     ['ui/lib/huggingface/LICENSE', '@ggml-org/llama-huggingface'],
+    ['ui/lib/mcp/LICENSE', '@ggml-org/llama-mcp'],
     ['ui/lib/ui/LICENSE', '@ggml-org/llama-ui'],
     ['ui/lib/voice/LICENSE', '@ggml-org/llama-voice'],
+    ['vendor/wuffs/LICENSE', 'wuffs'],
   ] as const;
   await write({ path: join(directory, 'LICENSE'), data: 'Core notice' });
   for (const [relative, id] of notices) {

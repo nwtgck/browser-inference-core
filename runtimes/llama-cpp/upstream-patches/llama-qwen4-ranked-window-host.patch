@@ -1,8 +1,7 @@
 diff --git a/src/llama-context.h b/src/llama-context.h
 --- a/src/llama-context.h
 +++ b/src/llama-context.h
-@@ -199,7 +199,9 @@
-     int decode_qwen4_guarded_sampling(const llama_batch & batch, const llama_sampler * sampler, uint64_t & ticket);
+@@ -203,5 +203,7 @@ struct llama_context {
      int decode_qwen4_window(const llama_batch & batch, llama_sampler * sampler, uint32_t max_evaluated,
                              llama_qwen4_window_result & result,
 -                            llama_qwen4_window_factory create = llama_make_qwen4_window_device);
@@ -11,9 +10,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +    llama_token sample_qwen4_window_candidate(uint64_t ticket, llama_sampler * sampler, uint32_t ordinal);
      int finish_qwen4_window(uint64_t ticket, uint32_t sampled, uint32_t accepted, bool commit);
      bool has_qwen4_window() const noexcept;
-     uint32_t qwen4_window_capacity(const llama_sampler * sampler) const;
-@@ -453,8 +455,9 @@
-     int stage_qwen4_guarded_follow_on(const llama_sampler * sampler, uint64_t & ticket);
+@@ -474,6 +476,7 @@ private:
      void qwen4_pair_rejected();
      bool restore_qwen4_window() noexcept;
 -    int settle_qwen4_window_base(llama_token proven);
@@ -23,7 +20,6 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +    bool qwen4_window_current(const llama_qwen4_window_pending & window) const;
  
      llama_cparams cparams;
- 
 diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
 --- a/src/llama-sampler.cpp
 +++ b/src/llama-sampler.cpp

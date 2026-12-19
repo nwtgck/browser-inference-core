@@ -74,16 +74,13 @@ diff --git a/ggml/src/ggml-cpu/ggml-cpu.cpp b/ggml/src/ggml-cpu/ggml-cpu.cpp
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -2,6 +2,7 @@
- 
+@@ -3,4 +3,5 @@
  #include "ggml-cpu.h"
  #include "ggml-impl.h"
 +#include "flash-attn-indexed-mask.h"
  #include "binary-ops.h"
  #include "simd-gemm.h"
- #include "ggml.h"
-@@ -8981,8 +8982,8 @@
-     const ggml_tensor * mask  = dst->src[3];
+@@ -8950,6 +8951,6 @@ static void ggml_compute_forward_flash_attn_ext_f16_one_chunk(
      const ggml_tensor * sinks = dst->src[4];
      const ggml_tensor * kv_rows = dst->src[5];
 -    const ggml_tensor * bias      = dst->src[6];
@@ -92,9 +89,7 @@ diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
 +    const ggml_tensor * bias_indices = dst->src[7];
  
      GGML_TENSOR_LOCALS(int64_t, neq, q,   ne)
-     GGML_TENSOR_LOCALS(size_t,  nbq, q,   nb)
-@@ -9024,7 +9025,8 @@
-     const int64_t rv2 = neq2/nev2;
+@@ -8993,5 +8994,6 @@ static void ggml_compute_forward_flash_attn_ext_f16_one_chunk(
      const int64_t rv3 = neq3/nev3;
  
 -    const int64_t n_bins = bias ? bias->ne[0] : 0;
@@ -102,9 +97,7 @@ diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
 +    const bool round_indexed_mask = ggml_cpu_fattn_round_indexed_mask(dst);
  
      // parallelize by q rows using ggml_vec_dot_f32
- 
-@@ -9090,8 +9092,8 @@
-         const int32_t * rows = kv_rows ? (const int32_t *) ((const char *) kv_rows->data + iq3*kv_rows->nb[1]) : nullptr;
+@@ -9059,6 +9061,6 @@ static void ggml_compute_forward_flash_attn_ext_f16_one_chunk(
  
          // bias rows of this query and head, queries of all streams are flattened
 -        const float   * bias_row = bias      ? (const float   *) ((const char *) bias->data      + (iq3*neq1 + iq1)*bias->nb[2] + iq2*bias->nb[1]) : nullptr;
@@ -113,9 +106,7 @@ diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
 +        const int32_t * bins = bias_indices ? (const int32_t *) ((const char *) bias_indices->data + (iq3*neq1 + iq1)*bias_indices->nb[1]) : nullptr;
  
          // online softmax / attention
-         // loop over n_kv and n_head_kv
-@@ -9099,9 +9101,12 @@
- 
+@@ -9068,7 +9070,10 @@ static void ggml_compute_forward_flash_attn_ext_f16_one_chunk(
          for (int64_t ic = ic_start; ic < ic_end; ++ic) {
              float mv = mp ? GGML_CPU_FP16_TO_FP32(mp[ic]) : 0.0f;
 -            if (bias_row) {
@@ -128,9 +119,7 @@ diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
 +                }
              }
              mv *= slope;
-             if (mv == -INFINITY) {
-@@ -9281,9 +9286,10 @@
-     const ggml_tensor * kv_rows = dst->src[5];
+@@ -9252,7 +9257,8 @@ static void ggml_compute_forward_flash_attn_ext_tiled(
      const int64_t n_kv_cols = kv_rows ? kv_rows->ne[0] : nek1;
  
 -    const ggml_tensor * bias      = dst->src[6];
@@ -142,9 +131,7 @@ diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
 +    const bool round_indexed_mask = ggml_cpu_fattn_round_indexed_mask(dst);
  
      int ir = ir0;
-     while (ir < ir1) {
-@@ -9363,13 +9369,16 @@
-                 bool can_skip = true;
+@@ -9336,11 +9342,14 @@ static void ggml_compute_forward_flash_attn_ext_tiled(
                  for (int tq = 0; tq < tile_rows; tq++) {
                      const ggml_fp16_t * mp_row = (const ggml_fp16_t *)((const char *) mask->data + (iq1 + tq)*mask->nb[1] + (iq2%mask->ne[2])*mask->nb[2] + (iq3%mask->ne[3])*mask->nb[3]);
 -                    const float   * bias_row = bias      ? (const float   *) ((const char *) bias->data      + (iq3*neq1 + iq1 + tq)*bias->nb[2] + iq2*bias->nb[1]) : nullptr;
@@ -163,13 +150,10 @@ diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
 +                            }
                          }
                          mask32[tq * KV_TILE_SZ + tk] = slope * m;
-                         if (mask32[tq * KV_TILE_SZ + tk] != -INFINITY) {
-@@ -9582,6 +9591,8 @@
- static void ggml_compute_forward_flash_attn_ext_f16(
-         const ggml_compute_params * params,
+@@ -9575,4 +9584,6 @@ static void ggml_compute_forward_flash_attn_ext_f16(
          ggml_tensor * dst) {
-+
-+    GGML_ASSERT(!ggml_cpu_fattn_round_indexed_mask(dst) || ggml_cpu_fattn_indexed_mask_supported(dst));
  
++    GGML_ASSERT(!ggml_cpu_fattn_round_indexed_mask(dst) || ggml_cpu_fattn_indexed_mask_supported(dst));
++
      const ggml_tensor * q     = dst->src[0];
      const ggml_tensor * k     = dst->src[1];

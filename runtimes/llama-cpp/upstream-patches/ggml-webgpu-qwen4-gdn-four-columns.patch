@@ -247,8 +247,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
-@@ -1251,7 +1251,8 @@
-     auto * dst = graph.build_lora_mm(weight, input);
+@@ -438,7 +438,8 @@
+     }
      const bool q6_input = weight->type == GGML_TYPE_Q6_K && weight->ne[0] == 2048 &&
                            (weight->ne[1] == 512 || weight->ne[1] == 12288);
 -    if ((weight->type == GGML_TYPE_Q4_K || q6_input) &&
@@ -257,7 +257,7 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
          llm_is_qwen4_short_projection_batch(graph.cparams, graph.ubatch, graph.n_outputs) &&
          dst->op == GGML_OP_MUL_MAT && dst->src[0] == weight && dst->src[1] == input &&
          (llama_model_bicore_arch_optimizations(&graph.model) & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4)) {
-@@ -1383,7 +1384,7 @@
+@@ -1711,7 +1712,7 @@
      ggml_tensor * alpha = nullptr;
      if (model.layers[il].ssm_beta_alpha_cat) {
          // beta and alpha read the same input: one matmul, then the beta rows and the alpha rows

@@ -201,55 +201,50 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -4,3 +4,4 @@
+@@ -6,3 +6,4 @@
  #include "llama-arch.h"
 +#include "ggml-prefill-profile.hpp"
  #include "llama-graph.h"
  #include "llama-impl.h"
-@@ -1880,6 +1881,8 @@
-         return nullptr;
+@@ -2350,4 +2350,6 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
      }
  
 +    ggml_prefill_profile::ubatch profile_batch(ubatch.pos, ubatch.n_tokens);
 +
      auto * res = get_gf_res_prev();
      auto * gf  = res->get_gf();
- 
-@@ -1889,6 +1891,7 @@
-         //LLAMA_LOG_DEBUG("%s: reusing previous graph\n", __func__);
+@@ -2367,4 +2369,5 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
  
          n_reused++;
 +        profile_batch.reused = true;
      } else {
          gf_res_prev_active = nullptr;
-         res->reset();
-@@ -1898,7 +1901,10 @@
- 
+@@ -2376,4 +2379,5 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
          //const auto t_start_us = ggml_time_us();
  
 +        const auto profile_build_start = profile_batch.start();
-         gf = model.build_graph(gparams);
+         try {
+             gf = model.build_graph(gparams);
+@@ -2382,4 +2386,6 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+             gf = nullptr;
+         }
 +        profile_batch.build_us = ggml_prefill_profile::elapsed(profile_build_start);
 +        const auto profile_alloc_start = profile_batch.start();
  
          //LLAMA_LOG_INFO("graph build time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
- 
-@@ -1913,7 +1919,8 @@
-             return nullptr;
+@@ -2404,4 +2410,5 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
          }
  
 +        profile_batch.alloc_us = ggml_prefill_profile::elapsed(profile_alloc_start);
          gf_res_prev_active = res;
      }
- 
-     // set the input data for the input tensors
-@@ -1924,4 +1931,5 @@
+@@ -2427,4 +2434,5 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
      }
  
 +    const auto profile_graph_start = profile_batch.start();
      const bool qwen4_t1 = qwen4_t1_decode && qwen4_t1_model_admitted && gtype == LLM_GRAPH_TYPE_DEFAULT &&
              ubatch.n_tokens == 1 && ubatch.n_seqs == 1 && ubatch.n_seqs_unq == 1 && ubatch.n_seq_id[0] == 1 &&
-@@ -1937,6 +1945,8 @@
+@@ -2441,6 +2449,8 @@
 +    profile_batch.graph_wall_us = ggml_prefill_profile::elapsed(profile_graph_start);
 +    profile_batch.succeeded = status == GGML_STATUS_SUCCESS;
      if (status != GGML_STATUS_SUCCESS) {
@@ -258,9 +253,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
          return nullptr;
      }
  
-@@ -2218,6 +2229,8 @@
-         LLAMA_LOG_ERROR("%s: n_tokens == 0\n", __func__);
-         return -1;
+@@ -3214,4 +3224,6 @@ int llama_context::decode(const llama_batch_ext & batch_inp, llama_qwen4_pick ex
      }
  
 +    ggml_prefill_profile::call profile_call(model.arch == LLM_ARCH_QWEN4EXP);

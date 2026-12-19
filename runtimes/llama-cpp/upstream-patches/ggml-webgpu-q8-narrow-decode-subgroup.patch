@@ -41,9 +41,9 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +                key.epilogue == post_op::none && context.src0->ne[1] < 1024 &&
 +                ggml_webgpu_q8_narrow_matvec(*context.src0);
 +            key.workgroup_size = one_subgroup ? key.subgroup_size : 128;
+         } else if (key.use_mmvq) {
+             key.workgroup_size = ggml_webgpu_row_matvec_workgroup(context);
          } else if (key.src0_type == GGML_TYPE_Q4_K || key.src0_type == GGML_TYPE_Q6_K) {
-             key.workgroup_size = ggml_webgpu_q4_short_workgroup(context, false, key.use_mmvq, src_overlap);
-         } else if (key.src0_type == GGML_TYPE_Q4_0) {
 @@ -3859,7 +3875,7 @@
          defines.push_back(std::string("OUTPUTS_PER_WG=") + std::to_string(outputs_per_wg));
          if (logical_subgroup_size) {

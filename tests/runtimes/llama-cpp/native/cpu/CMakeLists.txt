@@ -41,6 +41,11 @@ foreach(unit mtmd mtmd-model mtmd-subcontext mtmd-image mtmd-audio)
     add_library("native-${unit}" OBJECT "${LCB_PREPARED_SOURCE}/tools/mtmd/${unit}.cpp")
     mtmd_includes("native-${unit}")
 endforeach()
+# Shared warmup calls both models' frame-count helpers even when the fixture
+# replaces the graph factory. Keep their real implementations in the link.
+target_sources(native-mtmd-subcontext PRIVATE
+    "${LCB_PREPARED_SOURCE}/tools/mtmd/models/kokoro.cpp"
+    "${LCB_PREPARED_SOURCE}/tools/mtmd/models/music3-gen.cpp")
 
 mtmd_contract(mtmd-bf16 "../mtmd-bf16.cpp")
 add_test(NAME mtmd-bf16 COMMAND mtmd-bf16)

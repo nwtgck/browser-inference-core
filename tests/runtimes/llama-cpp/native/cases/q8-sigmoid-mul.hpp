@@ -64,6 +64,10 @@ static void graph(const Projection & projection, uint32_t subgroup, Use use) {
     auto * output = ggml_mul(ctx, value, sigmoid);
     auto * layout = ggml_new_graph_custom(ctx, 32, false);
     ggml_set_output(output);
+    // MUL can reuse the allocation under its first operand's zero-offset reshape.
+    if (use != Use::in_place) {
+        ggml_set_output(attention);
+    }
     if (use == Use::observed_matvec) {
         ggml_set_output(matvec);
     }
@@ -82,11 +86,8 @@ static void graph(const Projection & projection, uint32_t subgroup, Use use) {
     BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator.get(), layout));
     BICORE_CHECK(value->view_src == attention && !output->view_src);
     BICORE_CHECK(ggml_webgpu_tensor_buf(output).Get() == ggml_webgpu_tensor_buf(value).Get() &&
-                 output->data != value->data);
-    if (use == Use::in_place) {
-        // Exercise the same physical reuse that GGML can assign to MUL.
-        output->data = value->data;
-    } else if (use == Use::partial_alias) {
+                 (output->data == value->data) == (use == Use::in_place));
+    if (use == Use::partial_alias) {
         output->data = static_cast<char *>(value->data) + sizeof(float);
     } else if (use == Use::input_stride) {
         input->nb[1] += sizeof(float);
@@ -190,9 +191,8 @@ static void scale_binding_limit() {
 
 static void all() {
     scale_binding_limit();
-    for (const Projection projection :
-         {Projection{GGML_TYPE_Q8_0, 2304, 3072}, Projection{GGML_TYPE_Q4_K, 6656, 4096},
-          Projection{GGML_TYPE_Q8_0, 6656, 4096}}) {
+    for (const Projection projection : {Projection{GGML_TYPE_Q8_0, 2304, 3072}, Projection{GGML_TYPE_Q4_K, 6656, 4096},
+                                        Projection{GGML_TYPE_Q8_0, 6656, 4096}}) {
         graph(projection, 16, Use::separate);
         graph(projection, 16, Use::in_place);
         for (const auto use : {Use::separate, Use::in_place, Use::raw_matvec_reader, Use::raw_sigmoid_reader,

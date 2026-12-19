@@ -34,6 +34,7 @@ static inline constexpr int32_t lcb_mtmd_review_projector(projector_type type) {
     case PROJECTOR_TYPE_ULTRAVOX:
     case PROJECTOR_TYPE_QWEN2A:
     case PROJECTOR_TYPE_QWEN3A:
+    case PROJECTOR_TYPE_FISH_RT_A:
     case PROJECTOR_TYPE_GLMA:
     case PROJECTOR_TYPE_HIGGS_AUDIO:
     case PROJECTOR_TYPE_VIBEVOICE_ASR:
@@ -48,6 +49,7 @@ static inline constexpr int32_t lcb_mtmd_review_projector(projector_type type) {
     case PROJECTOR_TYPE_PARAKEET:
     case PROJECTOR_TYPE_GRANITE_SPEECH:
     case PROJECTOR_TYPE_NEMOTRON_TRANSCRIBE:
+    case PROJECTOR_TYPE_COHERE_ASR_V2:
     case PROJECTOR_TYPE_MIMO_AUDIO:
     case PROJECTOR_TYPE_QWEN3TTS_SPKENC:
     case PROJECTOR_TYPE_QWEN3TTS_GEN:
@@ -65,6 +67,8 @@ static inline constexpr int32_t lcb_mtmd_review_projector(projector_type type) {
     case PROJECTOR_TYPE_YUE2_GEN:
     case PROJECTOR_TYPE_VOXCPM2_GEN:
     case PROJECTOR_TYPE_VOXCPM2_SPKENC:
+    case PROJECTOR_TYPE_REVERB_GEN:
+    case PROJECTOR_TYPE_REVERB_SPKENC:
     case PROJECTOR_TYPE_MINIMAX_MUSIC3_GEN:
     case PROJECTOR_TYPE_FISH_S2_GEN:
     case PROJECTOR_TYPE_FISH_S2_SPKENC:
@@ -115,6 +119,7 @@ static inline constexpr int32_t lcb_mtmd_review_projector(projector_type type) {
     case PROJECTOR_TYPE_MAGEVL:
     case PROJECTOR_TYPE_MINIMAX_M3:
     case PROJECTOR_TYPE_GRANITE4_VISION:
+    case PROJECTOR_TYPE_MUSE_GLIMMER_1_5:
     case PROJECTOR_TYPE_SENSENOVA_U1:
     case PROJECTOR_TYPE_COHERE2V:
     case PROJECTOR_TYPE_INKLING2V:

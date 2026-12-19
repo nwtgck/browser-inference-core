@@ -141,6 +141,21 @@ static void short_workgroups(const std::filesystem::path & output) {
             << new_library->prepare_mul_mat_vec_pipeline(eligible, baseline).pipeline.Get()->code;
     }
     require(ggml_webgpu_q4_0_short_workgroup(eligible, true, false) == 256, "Short Q4_0 excludes MMVQ");
+    for (const auto [type, k, width] : {std::tuple{GGML_TYPE_Q4_0, 256, 64u},
+                                        {GGML_TYPE_Q4_K, 512, 64u},
+                                        {GGML_TYPE_Q4_K, 2048, 128u},
+                                        {GGML_TYPE_Q4_K, 4096, 256u}}) {
+        Fixture mmvq(type, k, 1536);
+        mmvq.vendor = "intel";
+        mmvq.dot = true;
+        const auto context = mmvq.context<ggml_webgpu_shader_lib_context>();
+        const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(context, false, false);
+        const auto pipeline = new_library->get_mul_mat_vec_pipeline(context, false, false);
+        const auto decisions = std::static_pointer_cast<ggml_webgpu_mul_mat_vec_shader_decisions>(pipeline.context);
+        require(key.use_mmvq && key.subgroup_mode == mode::legacy && decisions->logical_subgroup_size == 0 &&
+                    decisions->wg_size == width,
+                "MMVQ uses upstream row sizing without the single-block or independent Q4 paths");
+    }
     require(ggml_webgpu_q4_0_short_workgroup(eligible, false, true) == 256, "Short Q4_0 excludes overlap");
     const auto overlap = ggml_webgpu_shader_lib::make_mul_mat_vec_key(eligible, true, false);
     require(overlap.subgroup_mode == mode::legacy, "Overlapping Q4_0 uses the generic block loop");
@@ -562,7 +577,8 @@ size_t run(wgpu::Device device, wgpu::Instance instance, const std::filesystem::
             after.supports_dot_product = true;
             after.vendor = "intel";
             auto mmvq = current.get_mul_mat_vec_pipeline(after, false, false);
-            require(std::static_pointer_cast<ggml_webgpu_mul_mat_vec_shader_decisions>(mmvq.context)->wg_size == 256);
+            require(ggml_webgpu_shader_lib::make_mul_mat_vec_key(after, false, false).use_mmvq);
+            require(std::static_pointer_cast<ggml_webgpu_mul_mat_vec_shader_decisions>(mmvq.context)->wg_size == 64);
             require(mmvq.pipeline.Get()->code.find("#include") == std::string::npos);
             after.supports_dot_product = false;
             after.vendor = "";

@@ -4,7 +4,7 @@ namespace fusion_cases {
 enum class Family { scale_unary, scale_tanh, rms_scale, l2_scale };
 enum class Guard { ordinary, exposed_intermediate, external_consumer, raw_intermediate, raw_output };
 enum class RouterDenominator { clamp, epsilon, other_epsilon, other_scale, exposed };
-enum class RouterAlias { none, sum, result };
+enum class RouterAlias { none, sum, result, probabilities };
 
 static void graph(Family family, Guard guard, bool final_scale = false) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
@@ -219,7 +219,8 @@ static void router_tail_graph(bool natural, RouterDenominator denominator, Route
     ggml_build_forward_expand(graph, weights_consumer);
     ggml_build_forward_expand(graph, ids_consumer);
     const int stop = graph->n_nodes;
-    if (alias != RouterAlias::none) {
+    const bool reader_alias = alias == RouterAlias::sum || alias == RouterAlias::result;
+    if (reader_alias) {
         auto * root = alias == RouterAlias::sum ? sum : div;
         auto * view = ggml_view_tensor(memory.get(), root);
         BICORE_CHECK(view->view_src == root && !view->src[0]);
@@ -233,6 +234,13 @@ static void router_tail_graph(bool natural, RouterDenominator denominator, Route
         transfer_cases::Buffer(natural ? nullptr : ggml_backend_alloc_ctx_tensors_from_buft(memory.get(), &gpu.type),
                                ggml_backend_buffer_free);
     BICORE_CHECK(natural ? allocator && ggml_gallocr_alloc_graph(allocator.get(), graph) : bool(storage));
+    // The graph allocator now reuses the zero-offset gather view for DIV. Exercise
+    // the merged probabilities/output binding explicitly as a separate layout.
+    const bool merged = alias == RouterAlias::probabilities;
+    if (merged) {
+        BICORE_CHECK(div->buffer == probs->buffer && ggml_nbytes(div) <= ggml_nbytes(probs));
+        div->data = output->data = probs->data;
+    }
 
     const bool fused = alias != RouterAlias::sum && (clamp || denominator == RouterDenominator::epsilon);
     // With natural allocation, ADD can reuse the bias buffer. The sort fusion
@@ -251,18 +259,16 @@ static void router_tail_graph(bool natural, RouterDenominator denominator, Route
         }
         BICORE_CHECK(commands.dispatches.size() == expected);
     };
-    if (alias != RouterAlias::none) {
+    if (reader_alias) {
         auto slice = ggml_graph_view(graph, 0, stop);
         compute(&slice, dispatches);
     }
-    compute(graph, dispatches + unsigned(alias != RouterAlias::none));
+    compute(graph, dispatches + unsigned(reader_alias));
     if (!fused)
         return;
 
-    // Natural allocation also reuses the probabilities for the weights,
-    // exercising the tail shader's overlap path.
-    const auto pipeline = gpu.context->shader_lib->get_router_tail_pipeline(1024, natural, !clamp);
-    const auto sibling = gpu.context->shader_lib->get_router_tail_pipeline(1024, natural, clamp);
+    const auto pipeline = gpu.context->shader_lib->get_router_tail_pipeline(1024, merged, !clamp);
+    const auto sibling = gpu.context->shader_lib->get_router_tail_pipeline(1024, merged, clamp);
     const auto & dispatch = commands.dispatches[tail_dispatch_index];
     BICORE_CHECK(pipeline.pipeline.Get() && sibling.pipeline.Get() &&
                  pipeline.pipeline.Get() != sibling.pipeline.Get());
@@ -526,6 +532,8 @@ static void all() {
         router_tail_graph(natural, RouterDenominator::clamp, RouterAlias::sum);
         router_tail_graph(natural, RouterDenominator::epsilon, RouterAlias::sum);
         router_tail_graph(natural, RouterDenominator::epsilon, RouterAlias::result);
+        router_tail_graph(natural, RouterDenominator::clamp, RouterAlias::probabilities);
+        router_tail_graph(natural, RouterDenominator::epsilon, RouterAlias::probabilities);
     }
 }
 } // namespace fusion_cases

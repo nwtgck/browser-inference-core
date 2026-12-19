@@ -23,7 +23,7 @@
 +        same_queue = buf_ctx->global_ctx == backend_ctx->webgpu_ctx->global_ctx;
 +    }
 +    if (!same_queue) {
-+        // Preserve the generic fallback for foreign buffers and zero-byte reads.
++        // Foreign buffers need a wait. The public getter skips empty reads before this hook.
 +        ggml_backend_synchronize(backend);
 +    }
 +    // Deliberately blocking: graph_compute submits its final batch before returning,

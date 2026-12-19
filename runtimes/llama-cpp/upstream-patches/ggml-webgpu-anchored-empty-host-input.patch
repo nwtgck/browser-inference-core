@@ -1,9 +1,9 @@
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -2210,9 +2210,13 @@
+@@ -2303,9 +2303,13 @@
      const auto snapshot = sched->host_input_snapshot[split_backend_id];
-     const bool first_input_copied = input != split->inputs[0] &&
-         sched->hv_tensor_requires_copy[hash_id(split->inputs[0])];
+     const bool first_input_copied = input_id != 0 &&
+         ggml_backend_sched_split_input_requires_copy(sched, &split->inputs[0]);
 -    if ((first_input_copied || (destination_waited && *destination_waited)) && snapshot && sched->n_copies == 1 &&
 -        sched->events[split_backend_id][sched->cur_copy] == NULL &&
 -        !ggml_backend_sched_is_host_weight(input) && snapshot(input_backend, split_backend, input, input_cpy)) {

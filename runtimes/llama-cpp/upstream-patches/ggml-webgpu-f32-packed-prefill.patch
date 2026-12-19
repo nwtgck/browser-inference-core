@@ -96,7 +96,7 @@
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
 @@ -9,14 +9,22 @@
  #define VEC_SIZE 4
- #define SHMEM_TYPE vec4<f16>
+ #define SHMEM_TYPE vec4<SHMEM_ELEM_TYPE>
  #define DST_TYPE vec4<f32>
 +#if defined(TYPE_BF16) && defined(PACKED_F32_REG_TILE)
 +#define SRC0_TYPE vec2<u32>
@@ -105,7 +105,7 @@
 +#endif
  #define SRC1_TYPE vec4<SRC1_INNER_TYPE>
  
- fn store_shmem(val: vec4<f16>, idx: u32) {
+ fn store_shmem(val: vec4<SHMEM_ELEM_TYPE>, idx: u32) {
 +#ifdef PACKED_F32_REG_TILE
 +    shmem[idx / 4u] = val;
 +#else

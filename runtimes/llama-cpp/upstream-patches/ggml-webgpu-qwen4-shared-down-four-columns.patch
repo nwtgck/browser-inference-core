@@ -34,13 +34,15 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 -            GGML_ABORT("ggml_webgpu: optional Qwen4 Q4_K verification pipeline is terminal: %s", error.what());
 +            GGML_ABORT("ggml_webgpu: optional Qwen4 verification projection is terminal: %s", error.what());
          }
-@@ -5046,2 +5059,6 @@
-             }
-+        }
+@@ -5054,4 +5067,8 @@
+         defines.push_back(std::string("NUM_COLS=") + std::to_string(key.num_cols));
 +        if (key.subgroup_mode == mode::qwen4_shared_down) {
 +            defines.push_back("QWEN4_SHARED_DOWN");
 +            variant += "_qwen4_shared_down_cols4";
-         }
++        }
+         if (key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::single_block_q8) {
+             defines.push_back("Q8_SINGLE_BLOCK_PER_LANE");
+             defines.push_back("Q8_DECODE_PAIRED_WORDS");
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp

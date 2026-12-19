@@ -23,10 +23,15 @@ int main(int argc, char ** argv) {
         require(bool(stream), "open template");
         const std::string source{std::istreambuf_iterator<char>(stream), {}};
         common_chat_prompt prompt("<start>");
-        prompt.append("<start>", true);
+        prompt.append("<start>", COMMON_CHAT_MARK_INPUT);
         prompt.replace_last("<start>", "<changed>");
         require(prompt.str() == "<changed><start>", "replacement preserves user text");
-        require(prompt.parts.size() == 2 && prompt.parts[1].is_input, "segmented prompt retained");
+        require(prompt.parts.size() == 2 && prompt.parts[1].is_input(), "segmented prompt retained");
+        prompt.append("<start>", COMMON_CHAT_MARK_MEDIA);
+        prompt.replace_last("<start>", "<changed>");
+        require(prompt.parts.size() == 3 && prompt.parts.back().is_media() && prompt.parts.back().is_input() &&
+                    prompt.str() == "<changed><start><start>",
+                "media markers remain separate from template and user text");
         common_chat_input input("a");
         input.append(u8"あ", 17);
         require(input.text == u8"aあ" && input.size() == 4, "UTF-8 byte length");

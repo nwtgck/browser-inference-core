@@ -106,7 +106,7 @@ diff --git a/src/models/models.h b/src/models/models.h
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
-@@ -479,7 +479,9 @@
+@@ -522,7 +522,9 @@
  }
  
  llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
@@ -117,29 +117,3 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
      const int64_t hc = hparams.dsv4_hc_mult;
  
      GGML_ASSERT(hparams.n_embd_head_v() == hparams.n_embd_head_k());
-@@ -1257,7 +1259,12 @@
-         ggml_element_size(Qcur_full) * n_embd_head * 2,
-         ggml_element_size(Qcur_full) * n_embd_head * 2 * n_head,
-         ggml_element_size(Qcur_full) * n_embd_head);
--    gate = ggml_cont_2d(ctx0, gate, n_embd_head * n_head, n_tokens);
-+    const bool strided_gate = bicore_attention_gate && gate->type == GGML_TYPE_F32 &&
-+                              model.bicore_qwen4_attention_gate(il) &&
-+                              ggml_backend_dev_supports_op(model.dev_layer(il), Qcur_full);
-+    if (!strided_gate) {
-+        gate = ggml_cont_2d(ctx0, gate, n_embd_head * n_head, n_tokens);
-+    }
-     cb(gate, "gate_reshaped", il);
- 
-     Vcur = ggml_reshape_3d(ctx0, Vcur, n_embd_head, n_head_kv, n_tokens);
-@@ -1282,6 +1289,11 @@
-     cb(cur, "attn_pregate", il);
- 
-     ggml_tensor * gate_sigmoid = ggml_sigmoid(ctx0, gate);
-+    if (strided_gate) {
-+        // The WebGPU sigmoid addresses the interleaved projection by stride and
-+        // writes a contiguous output, so flattening it needs no extra dispatch.
-+        gate_sigmoid = ggml_reshape_2d(ctx0, gate_sigmoid, n_embd_head * n_head, n_tokens);
-+    }
-     cb(gate_sigmoid, "gate_sigmoid", il);
- 
-     cur = ggml_mul(ctx0, cur, gate_sigmoid);

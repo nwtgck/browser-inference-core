@@ -196,8 +196,8 @@ index 19b74e1..4761cce 100644
      std::unordered_map<int, webgpu_pipeline> sum_rows_pipelines;            // key is whether to compute the mean
      std::unordered_map<int, webgpu_pipeline> argmax_pipelines;              // key is vec4
      std::unordered_map<ggml_webgpu_argsort_pipeline_key, webgpu_pipeline,
-@@ -3620,6 +3633,30 @@ class ggml_webgpu_shader_lib {
-         return pipeline;
+@@ -3620,6 +3633,31 @@ class ggml_webgpu_shader_lib {
+         return rwkv_wkv7_pipelines[key];
      }
  
 +    const webgpu_pipeline & get_qsa_ranked_pipeline(webgpu_qsa_pipeline variant) {
@@ -224,9 +224,10 @@ index 19b74e1..4761cce 100644
 +        return pipeline;
 +    }
 +
- 
++
      const webgpu_pipeline & get_gated_delta_net_pipeline(const ggml_webgpu_shader_lib_context & context) {
          ggml_webgpu_gated_delta_net_pipeline_key key = {};
+         key.type                                     = context.dst->type;
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 index 493fb0f..aad3346 100644
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp

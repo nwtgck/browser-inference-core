@@ -85,10 +85,10 @@ if(LCB_NATIVE_CPU_CONTRACTS)
     add_subdirectory("${LCB_COMPILE_ROOT}/tests/runtimes/llama_cpp/inkling-output" inkling-output)
 
     add_executable(sampler-grammar-greedy sampler-grammar-greedy.cpp)
-    # The fixture supplies context outputs and runs the complete sampler and vocabulary code.
-    foreach(unit llama llama-grammar llama-vocab llama-model-loader llama-arch llama-mmap llama-impl
-            unicode unicode-data llama-model llama-hparams llama-adapter llama-graph llama-batch
-            llama-moe-cache llama-cparams)
+    # The fixture supplies the vocabulary-only model and context outputs. Keep the real
+    # vocabulary loader and sampler independent of the model's virtual memory factories.
+    foreach(unit llama llama-grammar llama-vocab llama-vocab-regex llama-model-loader llama-arch llama-mmap llama-impl
+            unicode unicode-data llama-moe-cache)
         target_sources(sampler-grammar-greedy PRIVATE "${LCB_PREPARED_SOURCE}/src/${unit}.cpp")
     endforeach()
     get_target_property(llama_binary_dir llama BINARY_DIR)

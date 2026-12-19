@@ -1,41 +1,18 @@
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
-index d9318ea..a46b2cd 100644
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
-@@ -5,6 +5,7 @@
- 
- #include <algorithm>
- #include <cinttypes>
-+#include <cstring>
- 
- // bad metadata must be catchable: GGML_ASSERT aborts the whole process
- static void qwen4exp_require_nonzero(const llama_model_loader & ml, llm_kv kid, uint32_t value) {
-@@ -933,13 +934,14 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
-     }
- 
-     ggml_tensor * score;
-+    ggml_tensor * pooled_rows = nullptr;
-     if (all_pools) {
-         // Ranking cannot exclude a pool. Keep visibility, sentinel and scatter
-         // handling instead of substituting dense attention across sequences.
-         score = ggml_cast(ctx0, inp_kpool->pool_mask, GGML_TYPE_F32);
+@@ -1295,15 +1295,67 @@
+         sel_idx = ggml_repeat_4d(ctx0, inp_kpool->pool_idxs, kpool, n_pool, n_tokens, 1);
+         top_score = ggml_reshape_3d(ctx0, score, 1, n_pool, n_tokens);
      } else {
--        ggml_tensor * pooled = kpool_cache.gather_pooled(inp_kpool->pool_cells);
--        pooled = ggml_reshape_3d(ctx0, pooled, idx_dim, 1, n_pool);
-+        pooled_rows = kpool_cache.gather_pooled(inp_kpool->pool_cells);
-+        ggml_tensor * pooled = ggml_reshape_3d(ctx0, pooled_rows, idx_dim, 1, n_pool);
-         cb(pooled, "indexer_k", il);
- 
-         ggml_tensor * q = build_lora_mm(model.layers[il].index_q_proj, cur);
-@@ -964,17 +966,67 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
-         ggml_tensor * top_k = ggml_top_k(ctx0, score, n_top_pool); // [n_top_pool, n_tokens], unordered
-         cb(top_k, "indexer_top_k", il);
- 
-+        const auto device = model.dev_layer(il);
+-        if (cparams.fused_top_k_mask) {
++        // Only the memory-backed graph gathers pooled keys from the cache.
++        auto * pooled_rows = pooled->op == GGML_OP_RESHAPE ? pooled->src[0] : nullptr;
++        const auto device = inp_kpool->mctx ? model.dev_layer(il) : nullptr;
 +        const auto registry = device ? ggml_backend_dev_backend_reg(device) : nullptr;
 +        const bool webgpu_layer = registry && std::strcmp(ggml_backend_reg_name(registry), "WebGPU") == 0;
 +        ggml_backend_t ranked_backend = nullptr;
-+        if (webgpu_layer && sched && cparams.offload_kqv) {
++        if (webgpu_layer && sched && cparams.offload_kqv && pooled_rows && pooled_rows->op == GGML_OP_GET_ROWS) {
 +            const auto * cache_view = pooled_rows->src[0];
 +            const auto * storage = cache_view->view_src ? cache_view->view_src : cache_view;
 +            const auto buft = storage->buffer ? ggml_backend_buffer_get_type(storage->buffer) : nullptr;
@@ -70,9 +47,6 @@ index d9318ea..a46b2cd 100644
 +            }
 +        }
 +
-         // keep the cells of the live picked pools and the tail, -inf elsewhere
-         // all retained cells are in the token's sequence, so the kq_mask is not needed
--        if (cparams.fused_top_k_mask) {
 +        // A single-token device probe cannot admit the mask for a larger WebGPU ubatch.
 +        if (webgpu_layer ? ranked_backend != nullptr : cparams.fused_top_k_mask) {
              GGML_ASSERT(kpool*n_top_pool + inp_kpool->tail_idxs->ne[0] == inp_kpool->n_sel);

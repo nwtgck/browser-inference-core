@@ -145,18 +145,32 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
  
  #include <algorithm>
  #include <cinttypes>
-@@ -713,6 +714,9 @@
-     res->t_logits = cur;
+@@ -429,6 +430,23 @@
+     return ggml_scale(ctx, acc, 1.0f / (float) hc);
  }
  
-+static ggml_tensor * qwen4exp_verification_projection(
-+        const llm_graph_context & graph, ggml_tensor * weight, ggml_tensor * input);
++static void qwen4exp_mark_verification_projection(
++        const llm_graph_context & graph, ggml_tensor * weight, ggml_tensor * input, ggml_tensor * dst) {
++    if (weight->type == GGML_TYPE_Q4_K &&
++        llm_is_qwen4_short_projection_batch(graph.cparams, graph.ubatch, graph.n_outputs) &&
++        dst->op == GGML_OP_MUL_MAT && dst->src[0] == weight && dst->src[1] == input &&
++        (llama_model_bicore_arch_optimizations(&graph.model) & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4)) {
++        webgpu_qwen4_verification::mark_projection(*dst);
++    }
++}
 +
- std::pair<ggml_tensor *, ggml_tensor *> llama_model_qwen4exp::graph::build_qkvz(
-                 ggml_tensor * input,
++static ggml_tensor * qwen4exp_verification_projection(
++        const llm_graph_context & graph, ggml_tensor * weight, ggml_tensor * input) {
++    auto * dst = graph.build_lora_mm(weight, input);
++    qwen4exp_mark_verification_projection(graph, weight, input, dst);
++    return dst;
++}
++
+ // Hyper-connections keep hc parallel residual streams [n_embd, hc, T] in place of layer norms.
+ // build_hc_mix returns the mixed [n_embd, T] stream and the [hc, T] scatter weights.
+ llama_model_qwen4exp::graph::hc_mix
+@@ -787,7 +805,7 @@
                          int   il) {
-@@ -721,7 +725,7 @@
- 
      if (model.layers[il].wqkv_z) {
          // qkv and z read the same input: one matmul, then the qkv rows and the z rows
 -        ggml_tensor * qkvz = build_lora_mm(model.layers[il].wqkv_z, input);
@@ -164,26 +178,7 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
          cb(qkvz, "linear_attn_qkvz", il);
  
          const int64_t n_z   = hparams.ssm_d_state * hparams.ssm_dt_rank;
-@@ -1230,6 +1234,18 @@
-     return cur;
- }
- 
-+static ggml_tensor * qwen4exp_verification_projection(
-+        const llm_graph_context & graph, ggml_tensor * weight, ggml_tensor * input) {
-+    auto * dst = graph.build_lora_mm(weight, input);
-+    if (weight->type == GGML_TYPE_Q4_K &&
-+        llm_is_qwen4_short_projection_batch(graph.cparams, graph.ubatch, graph.n_outputs) &&
-+        dst->op == GGML_OP_MUL_MAT && dst->src[0] == weight && dst->src[1] == input &&
-+        (llama_model_bicore_arch_optimizations(&graph.model) & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4)) {
-+        webgpu_qwen4_verification::mark_projection(*dst);
-+    }
-+    return dst;
-+}
-+
- ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
-         llm_graph_input_attn_kv * inp,
-         const llama_memory_hybrid_idx_context * mctx_hyb,
-@@ -1320,7 +1336,7 @@
+@@ -1650,7 +1668,7 @@
      }
      cb(cur, "attn_gated", il);
  
@@ -192,7 +187,7 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
      cb(cur, "attn_output", il);
  
      return cur;
-@@ -1452,7 +1468,7 @@
+@@ -1793,7 +1811,7 @@
      ggml_tensor * final_output = ggml_reshape_2d(ctx0, attn_out_norm, head_v_dim * num_v_heads, n_seq_tokens * n_seqs);
      cb(final_output, "final_output", il);
  
@@ -201,7 +196,7 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
      cb(cur, "linear_attn_out", il);
  
      return cur;
-@@ -1697,8 +1713,8 @@
+@@ -2094,8 +2112,8 @@
      const int64_t hc      = hparams.dsv4_hc_mult;
      const int64_t hc_dim  = hc * n_embd;
  

@@ -27,7 +27,7 @@ diff --git a/ggml/include/ggml-backend-qwen4-t1.h b/ggml/include/ggml-backend-qw
 diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
 --- a/ggml/src/ggml-alloc.c
 +++ b/ggml/src/ggml-alloc.c
-@@ -1080,8 +1080,11 @@
+@@ -1170,8 +1170,11 @@
      return false;
  }
  
@@ -40,7 +40,7 @@ diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
          if (galloc->n_buffers == 1) {
  #ifndef NDEBUG
              GGML_LOG_DEBUG("%s: reallocating buffers automatically\n", __func__);
-@@ -1128,6 +1131,14 @@
+@@ -1223,6 +1226,18 @@
      return true;
  }
  
@@ -50,6 +50,10 @@ diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
 +
 +bool ggml_gallocr_alloc_graph_existing(ggml_gallocr_t galloc, struct ggml_cgraph * graph) {
 +    return ggml_gallocr_materialize_graph(galloc, graph, true);
++}
++
++uint64_t ggml_gallocr_buffer_generation(ggml_gallocr_t galloc) {
++    return galloc->pool->gen;
 +}
 +
  size_t ggml_gallocr_get_buffer_size(ggml_gallocr_t galloc, int buffer_id) {
@@ -66,7 +70,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
  #include <unordered_map>
  #include <unordered_set>
  #include <vector>
-@@ -1232,6 +1233,8 @@
+@@ -1244,6 +1245,8 @@
      const struct ggml_cgraph * bicore_qwen4_t1_allocated_graph;
      bool bicore_qwen4_t1_checked;
      uint64_t bicore_qwen4_t1_generation;
@@ -75,7 +79,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
  
      // pipeline parallelism support
      int n_copies;
-@@ -2123,14 +2126,17 @@
+@@ -2223,14 +2226,17 @@
          }
      }
  
@@ -99,7 +103,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
  #ifndef NDEBUG
          GGML_LOG_DEBUG("%s: failed to allocate graph, reserving (backend_ids_changed = %d)\n", __func__, backend_ids_changed);
  #endif
-@@ -2686,6 +2692,7 @@
+@@ -2829,6 +2835,7 @@
      if (sched == NULL) {
          return;
      }
@@ -107,35 +111,35 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
      for (int b = 0; b < sched->n_backends; b++) {
          for (int c = 0; c < sched->n_copies; c++) {
              ggml_backend_event_free(sched->events[b][c]);
-@@ -2730,6 +2737,7 @@
+@@ -2873,6 +2880,7 @@
  
  void ggml_backend_sched_reserve_size(ggml_backend_sched_t sched, struct ggml_cgraph * measure_graph, size_t * sizes) {
      GGML_ASSERT(sched);
 +    GGML_ASSERT(sched->bicore_qwen4_frozen_stages == 0);
-     GGML_ASSERT((int)sched->hash_set.size >= measure_graph->n_nodes + measure_graph->n_leafs);
      GGML_ASSERT(sizes);
+     ggml_backend_sched_fit_graph(sched, measure_graph);
  
-@@ -2745,6 +2753,9 @@
+@@ -2887,6 +2895,9 @@
+ 
  bool ggml_backend_sched_reserve(ggml_backend_sched_t sched, struct ggml_cgraph * measure_graph) {
      GGML_ASSERT(sched);
-     GGML_ASSERT((int)sched->hash_set.size >= measure_graph->n_nodes + measure_graph->n_leafs);
 +    if (sched->bicore_qwen4_frozen_stages) {
 +        return false;
 +    }
+     ggml_backend_sched_fit_graph(sched, measure_graph);
  
      ggml_backend_sched_synchronize(sched);
- 
-@@ -2771,6 +2782,9 @@
+@@ -2941,6 +2952,9 @@
+ static bool ggml_backend_sched_alloc_graph_impl(ggml_backend_sched_t sched, struct ggml_cgraph * graph,
                                                   ggml_backend_t following_producer) {
      GGML_ASSERT(sched);
-     GGML_ASSERT((int)sched->hash_set.size >= graph->n_nodes + graph->n_leafs);
 +    if (sched->bicore_qwen4_frozen_stages && !sched->bicore_qwen4_freezing) {
 +        return false;
 +    }
-     GGML_ASSERT(!sched->is_alloc);
- 
-     sched->cur_copy = sched->next_copy;
-@@ -2796,6 +2810,225 @@
+     // A follow-on must not synchronize the producer or replace the borrowed split arena.
+     if (following_producer) {
+         if (sched->hash_set.size < (size_t) graph->n_nodes + graph->n_leafs) {
+@@ -2974,6 +2988,229 @@
  bool ggml_backend_sched_alloc_qwen4_following(
          ggml_backend_sched_t sched, struct ggml_cgraph * graph, ggml_backend_t producer) {
      return producer && ggml_backend_sched_alloc_graph_impl(sched, graph, producer);
@@ -161,6 +165,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 +    ggml_backend_copy_host_input_snapshot_v1_t upload = nullptr;
 +    const ggml_cgraph * original = nullptr;
 +    uint64_t original_uid = 0;
++    uint64_t buffer_generation = 0;
 +    ggml_cgraph graph{};
 +    std::unique_ptr<char[]> metadata_buffer;
 +    std::unique_ptr<ggml_context, decltype(&ggml_free)> metadata{nullptr, ggml_free};
@@ -245,15 +250,15 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 +        stage->graph.bicore_qwen4_t1_generation = ggml_graph_next_uid();
 +        stage->original = graph;
 +        stage->original_uid = graph->uid;
++        stage->buffer_generation = ggml_gallocr_buffer_generation(sched->galloc);
 +        stage->producer = producer;
 +        stage->upload = sched->host_input_snapshot[producer_id];
 +        for (int i = 0; i < split.n_inputs; ++i) {
-+            auto * source = split.inputs[i];
-+            const size_t id = hash_id(source);
-+            if (ggml_is_empty(source) || !sched->hv_tensor_requires_copy[id]) {
++            auto * source = split.inputs[i].tensor;
++            if (ggml_is_empty(source) || !ggml_backend_sched_split_input_requires_copy(sched, &split.inputs[i])) {
 +                continue;
 +            }
-+            auto * destination = tensor_id_copy(id, producer_id, sched->cur_copy);
++            auto * destination = ggml_backend_sched_split_input_copy(sched, &split, i);
 +            auto * source_backend = ggml_backend_sched_get_tensor_backend(sched, source);
 +            auto * source_device = source_backend ? ggml_backend_get_device(source_backend) : nullptr;
 +            const size_t bytes = ggml_nbytes(source);
@@ -283,7 +288,10 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 +}
 +
 +static bool ggml_backend_qwen4_frozen_bindings_valid(const ggml_backend_qwen4_frozen_stage & stage) {
-+    if (stage.original->uid != stage.original_uid) {
++    // Later allocations may refresh the scheduler's own generation while
++    // this stage still refers to an earlier generation of the shared pool.
++    if (stage.original->uid != stage.original_uid ||
++        stage.buffer_generation != ggml_gallocr_buffer_generation(stage.sched->galloc)) {
 +        return false;
 +    }
 +    for (const auto & binding : stage.bindings) {
@@ -361,7 +369,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
  }
  
  enum ggml_status ggml_backend_sched_graph_compute(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
-@@ -2830,6 +3063,9 @@
+@@ -3008,6 +3245,9 @@
          ggml_backend_t following_producer = nullptr,
          ggml_backend_qwen4_following_compute compute = nullptr, void * user = nullptr) {
      GGML_ASSERT(sched);
@@ -374,11 +382,12 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 diff --git a/ggml/src/ggml-impl.h b/ggml/src/ggml-impl.h
 --- a/ggml/src/ggml-impl.h
 +++ b/ggml/src/ggml-impl.h
-@@ -36,6 +36,7 @@
+@@ -867,6 +867,8 @@
  // Recompute the placement using only already allocated physical chunks.
  bool ggml_gallocr_replan_n_existing(
          struct ggml_gallocr * galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids);
 +bool ggml_gallocr_alloc_graph_existing(struct ggml_gallocr * galloc, struct ggml_cgraph * graph);
++uint64_t ggml_gallocr_buffer_generation(struct ggml_gallocr * galloc);
  
- #ifndef MIN
- #    define MIN(a, b) ((a) < (b) ? (a) : (b))
+ #ifdef __cplusplus
+ }

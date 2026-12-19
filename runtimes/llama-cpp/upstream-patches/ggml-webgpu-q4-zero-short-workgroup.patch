@@ -45,7 +45,7 @@
  }
  
  // Tensor-shape admission is independent of the subgroup-width policy.
-@@ -3106,9 +3144,15 @@
+@@ -3106,9 +3144,17 @@
          key.q6_packed_vec4 = vec4_aligned && key.src0_type == GGML_TYPE_Q6_K &&
              (key.subgroup_size || key.requested_subgroup_size) && context.src0->ne[0] <= 5120 &&
              context.src0->ne[1] >= 8192;
@@ -54,6 +54,8 @@
 -                                 ggml_webgpu_q8_short_workgroup(context, key.use_mmvq, src_overlap);
 +        if (key.subgroup_size || key.requested_subgroup_size) {
 +            key.workgroup_size = 128;
++        } else if (key.use_mmvq) {
++            key.workgroup_size = ggml_webgpu_row_matvec_workgroup(context);
 +        } else if (key.src0_type == GGML_TYPE_Q4_K || key.src0_type == GGML_TYPE_Q6_K) {
 +            key.workgroup_size = ggml_webgpu_q4_short_workgroup(context, false, key.use_mmvq, src_overlap);
 +        } else if (key.src0_type == GGML_TYPE_Q4_0) {

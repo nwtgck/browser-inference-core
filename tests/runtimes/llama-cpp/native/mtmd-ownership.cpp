@@ -11,6 +11,8 @@
 
 static int cpu_tag, gpu_tag, scheduler_tag, device_tag, registry_tag, pool_tag;
 static bool cpu_live, gpu_live, scheduler_live, pool_live;
+static ggml_backend_sched_realloc_callback on_realloc;
+static void * realloc_data;
 static bool alias_backend;
 static std::string failure;
 static std::vector<std::string> events;
@@ -122,8 +124,17 @@ ggml_backend_sched_t ggml_backend_sched_new(ggml_backend_t *, ggml_backend_buffe
 }
 void ggml_backend_sched_free(ggml_backend_sched_t) {
     BICORE_CHECK(scheduler_live);
+    on_realloc = nullptr;
+    realloc_data = nullptr;
     scheduler_live = false;
     events.push_back("scheduler-free");
+}
+void ggml_backend_sched_set_realloc_callback(ggml_backend_sched_t scheduler, ggml_backend_sched_realloc_callback fn,
+                                             void * data) {
+    BICORE_CHECK(scheduler_live && scheduler == reinterpret_cast<ggml_backend_sched_t>(&scheduler_tag));
+    point("scheduler-realloc-callback");
+    on_realloc = fn;
+    realloc_data = data;
 }
 void ggml_backend_sched_set_eval_callback(ggml_backend_sched_t, ggml_backend_sched_eval_callback, void *) {
     point("scheduler-callback");
@@ -142,6 +153,12 @@ static void run(const char * fail, bool cpu_only, bool alias = false) {
     try {
         mtmd_backends real(cpu_only ? nullptr : device(), 2, 8192, callback, nullptr);
         BICORE_CHECK(cpu_live && scheduler_live && pool_live && (cpu_only || alias || gpu_live));
+        BICORE_CHECK(on_realloc && realloc_data == &real);
+        on_realloc(real.sched.get(), nullptr, true, false, realloc_data);
+        on_realloc(real.sched.get(), nullptr, false, true, realloc_data);
+        BICORE_CHECK(real.n_reallocs_unexpected == 0);
+        on_realloc(real.sched.get(), nullptr, false, false, realloc_data);
+        BICORE_CHECK(real.n_reallocs_unexpected == 1);
     } catch (const std::runtime_error &) {
         caught = true;
     }
@@ -183,8 +200,8 @@ int main() {
     run("", false);
     run("", false, true);
     for (const char * fail : {"threadpool-new", "threadpool-null", "cpu-init", "cpu-null", "gpu-init", "gpu-null",
-                              "buffer-type", "scheduler-new", "scheduler-callback"})
+                              "buffer-type", "scheduler-new", "scheduler-realloc-callback", "scheduler-callback"})
         run(fail, false);
     const auto faults = real_allocation_failures(true) + real_allocation_failures(false);
-    std::cout << "12 real-constructor/cleanup cases and " << faults << " real allocation faults passed\n";
+    std::cout << "real-constructor/cleanup cases and " << faults << " real allocation faults passed\n";
 }

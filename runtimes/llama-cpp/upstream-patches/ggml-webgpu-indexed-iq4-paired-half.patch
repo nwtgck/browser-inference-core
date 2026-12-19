@@ -137,4 +137,4 @@
 +#endif
  
              for (var k_inner = 0u; k_inner < k_end; k_inner++) {
-                 var src0_tile: array<f16, TILE_M>;
+                 var src0_tile: array<SHMEM_ELEM_TYPE, TILE_M>;

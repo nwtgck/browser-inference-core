@@ -53,9 +53,9 @@
 +                ggml_webgpu_q8_short_wide_matvec(*context.src0)) {
 +                key.q8_rows_per_tile = 8;
 +            }
+         } else if (key.use_mmvq) {
+             key.workgroup_size = ggml_webgpu_row_matvec_workgroup(context);
          } else if (key.src0_type == GGML_TYPE_Q4_K || key.src0_type == GGML_TYPE_Q6_K) {
-             key.workgroup_size = ggml_webgpu_q4_short_workgroup(context, false, key.use_mmvq, src_overlap);
-         } else if (key.src0_type == GGML_TYPE_Q4_0) {
 @@ -3671,19 +3687,31 @@
              context.dst->type == GGML_TYPE_F32 && key.num_cols == 1 && !key.src_overlap &&
              key.epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&

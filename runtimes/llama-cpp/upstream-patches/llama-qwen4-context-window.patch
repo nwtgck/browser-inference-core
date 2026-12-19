@@ -237,16 +237,13 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 diff --git a/src/llama-context.h b/src/llama-context.h
 --- a/src/llama-context.h
 +++ b/src/llama-context.h
-@@ -10,6 +10,7 @@
- #include "llama-moe-cache.h"
+@@ -11,4 +11,5 @@
  #include "ggml-webgpu-qwen4-exact.h"
  #include "llama-qwen4-device-t1.h"
 +#include "llama-qwen4-window.h"
  #include "llama-qwen4-input-plan.h"
  
- #include "ggml-cpp.h"
-@@ -196,6 +197,15 @@
-     bool prepare_qwen4_gpu_rows();
+@@ -200,4 +201,13 @@ struct llama_context {
      bool prepare_qwen4_guarded_sampling();
      int decode_qwen4_guarded_sampling(const llama_batch & batch, const llama_sampler * sampler, uint64_t & ticket);
 +    int decode_qwen4_window(const llama_batch & batch, llama_sampler * sampler, uint32_t max_evaluated,
@@ -260,9 +257,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +#endif
      // A finish returns 1 for a committed row, 0 for a retry using the sampled ID,
      // 2 for a stopped generation, or a negative error if the context is unusable.
-     int finish_qwen4_guarded_sampling(uint64_t ticket, llama_token sampled, bool continue_generation,
-@@ -440,6 +450,9 @@
-     void account_evaluation();
+@@ -461,4 +471,7 @@ private:
      int stage_qwen4_guarded_follow_on(const llama_sampler * sampler, uint64_t & ticket);
      void qwen4_pair_rejected();
 +    bool restore_qwen4_window() noexcept;
@@ -270,9 +265,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +    bool qwen4_window_context_admitted(const llama_sampler * sampler) const;
  
      llama_cparams cparams;
- 
-@@ -632,4 +645,5 @@
-     uint64_t qwen4_device_epoch = 0;
+@@ -663,3 +676,4 @@ private:
      bool qwen4_t1_reserved = false;
      bool qwen4_device_blocked = false;
 +    uint64_t qwen4_window_generation = 0;

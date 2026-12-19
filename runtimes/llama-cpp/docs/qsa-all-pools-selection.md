@@ -5,23 +5,31 @@ graph and applies across model distributions and quantizations.
 
 ## Exact scope
 
-When the padded candidate pool count does not exceed the selection budget, all
-pools are selected. The fast path also requires `n_kv + n_slots <= 2^24`,
-so reordering remains exact through the original F32 dump-row redirection.
-Larger shapes retain the original scoring/ranking path. The pinned graph has nonnegative visible scores (positive
-head weights multiplied by rectified dot products), and its visibility input is
-zero or negative infinity. After selection, only live/dead membership remains.
+The optimization applies to the Qwen4Exp graph with a KV cache when attention
+uses a mask over the full KV width. If the padded pool count fits the selection
+budget, ranking selects every pool. Visible scores are nonnegative because the
+indexer multiplies rectified dot products by positive head weights. The
+visibility input is zero or negative infinity. Only membership affects this
+mask. Skipping ranking also requires `n_kv + n_slots <= 2^24`, so the F32
+scatter can redirect each dead slot to its own dump row exactly.
+
+Upstream can also select a list of KV rows for each group of queries
+(`n_group > 0`). Flash attention reads these rows in the selected order, which
+can affect floating-point accumulation even when every pool fits. This path
+keeps upstream scoring, ranking, row lists and masks. Backends that fail the
+row-list probe, including the pinned WebGPU backend, use the full-width mask.
+The Clef2 graph runs without a KV cache and keeps its own upstream selection.
 
 The optimized graph substitutes visibility for scoring, repeats the pool member
 table without sorting or indirect gathering, and shares the final selection mask
 within a graph only through the same pool-input object and the same mask type.
-The pinned upstream derives selection from pool visibility and tail membership;
-it no longer takes a separate base attention mask. Flash attention uses an F16
-selection, while the other path uses F32. The selected rows become one contiguous
-two-dimensional mask before upstream reshapes it for the K/V cache streams.
+The graph derives selection from pool visibility and tail membership. Flash
+attention uses an F16 selection, while the other path uses F32. The selected
+rows become one contiguous two-dimensional mask before upstream reshapes it
+for the K/V cache streams.
 
-For single-token decode with at most 8,192 KV cells, the host fills one shared
-mask from the pool visibility and tail tables it already builds. All QSA layers
+For single-token decode with one stream and at most 8,192 KV cells, the host
+fills one shared mask from the pool visibility and tail tables. All QSA layers
 consume the same input tensor. The scheduler can stage a single copy per device,
 bounded to 16 KiB for F16 or 32 KiB for F32. The host also fills the mask during
 prefill when KV offload is enabled and the first QSA layer's pooled cache is
@@ -30,21 +38,18 @@ most 8,192 KV cells per row, and a total mask payload of at most 1 MiB. The
 scheduler copies the shared mask to the consuming devices. Larger masks and
 other prefill placements retain the graph-built mask.
 
-It does **not** replace sparse masking with an unconditional dense mask. The
-original live/dead redirection, unique dump rows, sequence visibility, cell holes,
-incomplete tail and upstream mask layout remain. Every layer still
-updates raw and pooled key caches before entering the fast path. Once the padded
-pool count exceeds the budget, the original scoring, fusion metadata and ranking
-path runs, including upstream's device-probed TOP_K_MASK and its scatter
-fallback. No cache format or public runtime ABI (Application Binary Interface)
-changes. No context-length, tool, grammar, quantization or sampling compromise.
+Both mask implementations preserve sequence visibility, cell holes, the
+incomplete tail and the upstream mask layout. Every layer updates raw and pooled
+key caches before entering the fast path. Larger shapes retain scoring and
+ranking, including the device-probed `TOP_K_MASK` and its scatter fallback.
+The optimization leaves the cache format and public runtime ABI unchanged.
 
 ## Build composition
 
-`LCB_QSA_ALL_POOLS` is independent of `LCB_FILE_BACKED_PLE`. The checked overlay
-accepts either the original translation unit or the file-backed
-translation unit. It preserves that source's model header include directory and
-excludes the source from unity builds. The vendor checkout is not edited.
+`LCB_QSA_ALL_POOLS` is independent of `LCB_FILE_BACKED_PLE`. Preparation
+applies QSA after the optional file-backed changes to the same private
+`src/models/qwen4exp.cpp` and header tree. The upstream llama target retains
+its own source list and unity build settings. The vendor checkout stays intact.
 `source-preparation.json` records the actual patch, input and output identities.
 A changed patch context fails preparation. C++ compilation and the native
 reference/optimized regressions check type and behavioral compatibility; a
@@ -72,17 +77,30 @@ threshold and resumed it above. Comparing a baseline binary with itself fails
 that graph-coverage requirement.
 
 The runner checks both the native fused mask and an explicitly forced unfused
-mode in each independently built implementation. The census observes the actual
-CONT or TOP_K_MASK selection rather than its per-stream reshape aliases. It
+mode in each independently built implementation. The census counts the
+`CONT` or `TOP_K_MASK` selection once across its per-stream reshape views. It
 also observes attention reading the host input during single-token decode and
 checks that native CPU prefill still computes its selection within the graph. It
 requires fused execution in the fused reference and ranked phases, rejects it in
 the unfused mode, and also requires byte-identical fused/unfused output traces.
-The forced mode uses the pinned context only inside the test executable before
-its first decode; it adds no production setting.
+Before the first decode, the fixture disables row lists on these contexts so
+both mask implementations are exercised even on a unified cache.
 The ordinary trace explicitly disables flash attention and requires F32 masks.
 An additional F16-weight control explicitly enables flash attention, requires
 observed selection masks to be F16, and repeats both comparisons.
+
+Each flash trace also uses a fresh single-stream context with upstream
+selection enabled. A 17-token prompt exercises a partial final group and a
+single token exercises an individual list. The fixture checks that each QSA
+layer ranks pools and consumes a row list with an F16 mask. These logits join
+the byte comparison, while the mask census remains specific to full-width masks.
+
+The fused F16 flash trace also checks that regular and compact QSA caches
+share a sequence-state compatibility ID and serialized size. It restores
+259 tokens into the compact cache, completes the 65th pool with the next
+token, then restores the resulting state into the regular cache. After each
+transfer the next logits must be finite and byte-identical to those from
+the uninterrupted source context.
 
 The recorded node census is not an individual-operation timing. Do not use its
 run time as a clean performance benchmark. `benchmark` omits the census; even that
@@ -90,11 +108,11 @@ is a synthetic native workload, not an Apple WebGPU or full-model speed result.
 
 ## Upstream coupling
 
-The proof depends on nonnegative scoring, visibility semantics and set-valued
-selection in the pinned Qwen graph. Review those properties when updating the
-upstream; successful patch application or a recorded digest cannot prove them.
-The longer-context WebGPU LIGHTNING_INDEXER prototype is separate. Its isolated
-shader tests do not establish integration into the distributed C++ backend.
+On an upstream update, review nonnegative scoring, visibility semantics,
+row-list selection and how the full-width mask consumes each pick. The
+[ranked WebGPU path](../upstream-patches/README.md#ranked-qsa-on-webgpu) also
+depends on the pooled-cache gather and its placement on the layer's device.
+The native comparison exercises the CPU graph.
 
 ## Reproducible native comparison
 

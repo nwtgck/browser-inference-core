@@ -91,18 +91,22 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
      const uint32_t sg_min = context.min_subgroup_size;
      const uint32_t sg_max = context.max_subgroup_size;
      if (context.src0->type != GGML_TYPE_Q8_0) {
--        return ggml_webgpu_row_matvec_workgroup(context, use_mmvq);
+-        return ggml_webgpu_row_matvec_workgroup(context);
 +        return fallback;
      }
      if (!context.supports_subgroups || use_mmvq || src_overlap ||
          context.src1->type != GGML_TYPE_F32 ||
-@@ -390,6 +390,16 @@
+@@ -390,6 +390,20 @@
             (weight->type == GGML_TYPE_Q4_0 && ((k == 2816 && m == 1408) || (k == 704 && m == 2816))) ||
             (packed_iq4 && m == 2304 && (k == 1152 || k == 2304)) ||
             (packed_low_bit && k == 2304 && m == 2304 && weight->ne[2] == 128);
 +}
 +
 +inline bool ggml_webgpu_indexed_f32_accumulator(const ggml_tensor * op, ggml_type weight_type) {
++    // Keep the full range of upstream's F32 shared tiles for BF16 weights.
++    if (weight_type == GGML_TYPE_BF16) {
++        return true;
++    }
 +    if (op == nullptr) {
 +        return false;
 +    }
@@ -121,7 +125,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +            key.workgroup_size = ggml_webgpu_q8_short_workgroup(context, key.use_mmvq, src_overlap);
          } else {
 -            key.workgroup_size = ggml_webgpu_q8_short_workgroup(context, key.use_mmvq, src_overlap);
-+            key.workgroup_size = ggml_webgpu_row_matvec_workgroup(context, key.use_mmvq);
++            key.workgroup_size = ggml_webgpu_row_matvec_workgroup(context);
          }
          // The ordinary short cooperative Q8 selector sizes the workgroup
          // for all K blocks at four lanes per block. Forced profile variants

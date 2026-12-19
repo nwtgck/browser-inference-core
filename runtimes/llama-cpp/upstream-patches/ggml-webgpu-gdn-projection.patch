@@ -409,5 +409,5 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/unary.wgsl b/ggml/src/ggml-webgpu
 -}
 +#include "log1p_f32.tmpl"
  
- @compute @workgroup_size(WG_SIZE)
- fn main(@builtin(global_invocation_id) gid: vec3<u32>,
+ // exp(x) - 1, accurate as x -> 0
+ fn expm1(x: f32) -> f32 {

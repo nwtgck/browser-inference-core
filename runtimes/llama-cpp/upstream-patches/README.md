@@ -12,6 +12,29 @@ specified below. The runtime source gitlink selects the upstream revision.
 Re-evaluate compatibility at each pin update rather than treating a revision or
 these workarounds as permanent.
 
+## Compatibility at llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061`
+
+Earlier revisions below record the origins of individual exceptions. This
+update keeps the existing scope and changes these integration points.
+
+- Scheduler inputs now carry per-split transfer information. Both ordinary and
+  frozen execution must use the copy for that split and skip inactive transfers.
+  A frozen stage records the generation of the shared allocation pool. Growth
+  by a sibling scheduler invalidates the stage even if the owner has since
+  refreshed its own allocations. Fall back to ordinary scheduling when a
+  reservation no longer fits or the recorded bindings are stale.
+- The guarded Qwen4 decoder requests an extra recurrent slot through private
+  memory parameters. The model's virtual memory factory retains its upstream
+  signature and layer filters. Only the supported hybrid indexer can use the
+  compact pool. Layout fingerprints must use the same row widths as state
+  writes for the requested flags. Only a byte-counting writer may skip data.
+- The native scheduler and provider fixtures check allocation reuse, split
+  transfers and output types. The QSA comparison covers dense masks and
+  ordered row lists. Recheck both Wasm configurations for the ordinary and
+  profiled WebGPU paths. These checks do not measure device throughput.
+  Retire the corresponding hooks when upstream provides equivalent frozen
+  execution or compatible compact state handling.
+
 ## Model memory placement policy
 
 - **Scope.** `llama-bicore-memory-placement.patch` accepts a memory placement
@@ -469,10 +492,9 @@ Remove both overlays when upstream provides an equivalent comparison.
 
 `qwen4exp-strided-attention-gate.patch` adds a model parameter bit for Qwen4
 optimizations and a synchronous model-level eligibility query. The bit is off
-by default. An eligible single-token text attention graph reads sigmoid inputs
-directly from the strided gate view of the Q projection. The existing WebGPU
-unary shader handles that stride, and its contiguous output can be reshaped
-before multiplication. This removes one copy per participating layer.
+by default. Upstream now reads sigmoid inputs directly from the strided
+gate view of the Q projection. The opt-in limits the additional fusion to
+eligible single-token decode graphs. The MTP graph keeps upstream behavior.
 
 `qwen4exp-attention-gate-fusion-hint.patch` marks the WebGPU subgraph for
 `ggml-webgpu-qwen4-attention-gate-fusion.patch` for 256 values across each of
@@ -493,11 +515,8 @@ count the dispatches in its dedicated artifact. Model eligibility does not
 imply that a particular prefill or decode used the route. The same option and
 bindings are present in CPU builds, where eligibility is zero.
 
-The upstream pin builds this gate through an explicit contiguous copy even
-when the backend supports the interleaved input. Remove the graph override
-when upstream emits an equivalent copy-free graph, and remove the fusion when
-upstream also eliminates the sigmoid intermediate with equivalent arithmetic
-and alias checks. Keep the parameter only while another architecture
+Remove the graph hint and fusion when upstream eliminates the sigmoid
+intermediate with equivalent arithmetic and alias checks. Keep the parameter only while another architecture
 optimization needs it.
 
 ## WebGPU paired Q6_K projection weights
@@ -595,8 +614,11 @@ The broader activation and output shape is private to the marked graph.
 - Apply before `ggml-wasm-indexed-q2-multicol.patch`, which uses the same
   per-expert spans. Quantization, masks, broadcast, scales, and `use_ref`
   behavior are preserved.
+- Masked slots are cleared using the destination element stride. The Wasm Q2
+  specializations that store floats require an F32 result. BF16 results use
+  the upstream compute kernel with the same routing table.
 - Native contract tests check the plan's scratch bound, reuse, and numerical
-  results with padded, repeated and masked IDs. A synthetic Flash Next T128
+  results with padded, repeated and masked IDs for F32 and BF16 outputs. A synthetic Flash Next T128
   CPU operation used 933,056 bytes of one-thread scratch versus 6,150,336 with
   the old table. The saved workspace is per graph, shared across layers.
   End-to-end browser latency and peak process memory are separate measurements.
@@ -948,7 +970,7 @@ commit with different bytes or invent a future artifact identity.
 ## Same-queue blocking WebGPU readback
 
 - **Patch:** `ggml-webgpu-ordered-readback.patch`.
-- **Scope:** register a blocking `get_tensor_async` hook. For a nonempty read from a WebGPU buffer on the backend's own queue, skip the generic fallback's preliminary queue wait and use the existing copy, submit and blocking map. Foreign buffers and zero-byte reads retain the preliminary synchronization. The hook returns only after the destination has been filled; it is not a nonblocking readback API.
+- **Scope:** register a blocking `get_tensor_async` hook. For a nonempty read from a WebGPU buffer on the backend's own queue, skip the generic fallback's preliminary queue wait and use the existing copy, submit and blocking map. Foreign buffers retain the preliminary synchronization. The public getter skips zero-byte reads before calling the hook. The hook returns only after the destination has been filled; it is not a nonblocking readback API.
 - **Integration:** apply after the other WebGPU source overlays to the checked build-tree translation unit for every WebGPU profile. CPU profiles and the pristine upstream checkout are unchanged. Review the generic backend and queue contracts and selected SDK declarations. Preparation records the source, patch and final output identities.
 - **No-patch alternative:** retain the existing extra synchronization before each async fallback read or wait for an equivalent upstream implementation.
 - **Validation and limitations:** source-bound deferred queue tests exercise ordering, ranges, destination lifetime and failure paths; full source syntax checks use the pinned headers. These checks do not establish browser correctness, device-loss recovery or target-device speedup. The queue-order assumption must be validated on the target browser and GPU.
@@ -1202,9 +1224,10 @@ when upstream checks leaf capacity and materializes size-only plans before use.
 
 - **Patches:** `qwen4exp-all-pools-selection.patch` and
   `qwen4exp-host-all-pools-mask.patch`.
-- **Accepted scope:** skip redundant ranking when every padded candidate pool
-  fits the selection budget, preserving the exact visibility and index-range
-  guards. No model repository, quantization-name or device-name branch is used;
+- **Accepted scope:** skip redundant ranking for a dense mask when every
+  padded candidate pool fits the selection budget, preserving the exact
+  visibility and index-range guards. Ordered row lists retain upstream ranking
+  even when all pools fit because the consumer observes the selection order. No model repository, quantization-name or device-name branch is used;
   no longer-context GPU kernel is bundled here.
 - **Why / alternatives:** the pinned graph scores and ranks candidates even when
   every padded pool fits its budget. No existing runtime option removes that
@@ -1610,8 +1633,10 @@ ordering.
 - **Integration:** one checked shader-library header composed after HC; no
   modified vendor checkout or copied/modified shader implementation. The
   existing WebGPU profile switch is the only build switch.
-- **No-patch alternative:** retain upstream's 256-lane workgroup; public runtime
-  settings do not offer this shape-specific selection.
+- **No-patch alternative:** retain upstream's row-length policy with a 64-lane
+  minimum. MMVQ keeps that policy. The separate single-block path retains
+  the full workgroup on guard failure because smaller sizes signal eligibility
+  to downstream specializations.
 - **Coupling and validation:** the cache key/factory and the transitive shader
   contract are pinned. See [design and validation](../docs/webgpu-q8-short-workgroup.md).
   Software-GPU checks do not establish Mac/model speed or universal bit identity.

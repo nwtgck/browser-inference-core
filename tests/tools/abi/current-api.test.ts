@@ -44,7 +44,7 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   assert.equal(schema.schemaSha256, abiSchemaFingerprint({ schema }));
   verifyRecordGraph({ schema });
   const functions = new Map(schema.functions.map(fn => [fn.name, fn]));
-  for (const name of ['ggml_backend_tensor_copy_n', 'ggml_backend_tensor_get_n', 'ggml_backend_tensor_set_n', 'ggml_flash_attn_ext_rows', 'ggml_rope_set_truncate', 'mtmd_bitmap_is_voice', 'mtmd_gen_audio_get_voice', 'mtmd_gen_audio_voice_name', 'mtmd_gen_audio_read_tensor', 'mtmd_gen_state_set_ref', 'mtmd_helper_resampler_init', 'mtmd_helper_resampler_process', 'mtmd_helper_resampler_free', 'llama_batch_ext_add_embd_row', 'llama_batch_ext_set_embd_state_row', 'llama_get_ctx_other', 'llama_get_embeddings_layer_inp', 'llama_get_embeddings_nextn', 'llama_get_embeddings_nextn_ith', 'llama_get_embeddings_nextn_rows', 'llama_model_dflash_selector_top_k', 'llama_model_target_layer_ids', 'llama_model_target_layer_ids_n', 'llama_set_ctx_state_src', 'llama_set_embeddings_layer_inp', 'llama_set_embeddings_layer_inp_dev', 'llama_set_embeddings_nextn', 'llama_set_embeddings_nextn_dev', 'llama_set_embeddings_nextn_rows', 'llama_set_nextn_layer_offset', 'llama_supports_embd_row', 'mtmd_helper_support_video', 'mtmd_helper_model_can_chat']) {
+  for (const name of ['ggml_gallocr_new_child', 'ggml_gallocr_can_reuse', 'ggml_backend_sched_new_child', 'ggml_backend_sched_can_reuse', 'ggml_set_compute_type', 'ggml_get_compute_type', 'ggml_set_type', 'llama_model_n_embd_nextn', 'llama_model_n_layer_swa', 'ggml_backend_tensor_copy_n', 'ggml_backend_tensor_get_n', 'ggml_backend_tensor_set_n', 'ggml_flash_attn_ext_rows', 'ggml_rope_set_truncate', 'mtmd_bitmap_is_voice', 'mtmd_gen_audio_get_voice', 'mtmd_gen_audio_voice_name', 'mtmd_gen_audio_read_tensor', 'mtmd_gen_state_set_ref', 'mtmd_helper_resampler_init', 'mtmd_helper_resampler_process', 'mtmd_helper_resampler_free', 'llama_batch_ext_add_embd_row', 'llama_batch_ext_set_embd_state_row', 'llama_get_ctx_other', 'llama_get_embeddings_layer_inp', 'llama_get_embeddings_nextn', 'llama_get_embeddings_nextn_ith', 'llama_get_embeddings_nextn_rows', 'llama_model_dflash_selector_top_k', 'llama_model_target_layer_ids', 'llama_model_target_layer_ids_n', 'llama_set_ctx_state_src', 'llama_set_embeddings_layer_inp', 'llama_set_embeddings_layer_inp_dev', 'llama_set_embeddings_nextn', 'llama_set_embeddings_nextn_dev', 'llama_set_embeddings_nextn_rows', 'llama_set_nextn_layer_offset', 'llama_supports_embd_row', 'mtmd_helper_support_video', 'mtmd_helper_model_can_chat']) {
     const fn = functions.get(name);
     assert.ok(fn, name);
     assert.ok(schema.exports.includes(fn.export), name);
@@ -127,19 +127,28 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
     assert.ok(!schema.suspendingExports.includes(getter.export.slice(1)));
   }
   assert.ok(schema.excluded.some(entry => entry.name === 'ggml_threadpool_get_n_threads' && entry.reason.length > 0));
-  for (const name of ['GGML_TYPE_F8_E4M3', 'GGML_FTYPE_MOSTLY_F8_E4M3', 'LLAMA_FTYPE_MOSTLY_F8_E4M3', 'MTMD_VIDEO_TEMPLATE_QWEN3VL', 'MTMD_GEN_AUDIO_TYPE_CHATTERBOX', 'MTMD_GEN_AUDIO_TYPE_DRAMA3']) {
+  for (const name of ['GGML_TYPE_PTQ1_0', 'GGML_FTYPE_MOSTLY_PTQ1_0', 'LLAMA_FTYPE_MOSTLY_PTQ1_0', 'GGML_TYPE_F8_E4M3', 'GGML_FTYPE_MOSTLY_F8_E4M3', 'LLAMA_FTYPE_MOSTLY_F8_E4M3', 'MTMD_VIDEO_TEMPLATE_QWEN3VL', 'MTMD_VIDEO_TEMPLATE_MUSE_GLIMMER', 'MTMD_GEN_AUDIO_TYPE_CHATTERBOX', 'MTMD_GEN_AUDIO_TYPE_DRAMA3', 'MTMD_GEN_AUDIO_TYPE_REVERB']) {
     assert.ok(schema.constants.includes(name), name);
   }
   for (const name of ['GGUF_VERSION', 'GGUF_DEFAULT_ALIGNMENT']) {
     assert.ok(schema.constants.includes(name), name);
   }
   const records = new Map(schema.records.map(record => [record.name, record]));
+  assert.equal(records.get('llama_model_probe_data')?.fields.find(field => field.name === 'dkl')?.cType, 'double');
+  assert.equal(records.get('llama_model_quantize_params')?.fields.find(field => field.name === 'dkl_probes')?.cType, 'const struct llama_model_probe_data *');
   assert.ok(records.get('llama_context_params')?.fields.some(field => field.name === 'moe_cache_cpu_share' && field.cType === 'float'));
   assert.ok(records.get('llama_context_params')?.fields.some(field => field.name === 'moe_cache_size'));
   assert.equal(records.get('llama_context_params')?.fields.find(field => field.name === 'bicore_qwen4_pair')?.kind, 'boolean');
   assert.ok(records.get('mtmd_gen_audio_info')?.fields.some(field => field.name === 'n_voices'));
   assert.ok(records.get('mtmd_helper_gen_audio_inp')?.fields.some(field => field.name === 'speaker_ref'));
   assert.ok(records.get('mtmd_helper_gen_audio_inp')?.fields.some(field => field.name === 'temp' && field.cType === 'float'));
+  assert.equal(records.get('mtmd_helper_init_opt')?.fields.find(field => field.name === 'audio_resample_sinc')?.kind, 'boolean');
+  assert.equal(records.get('mtmd_helper_video_init_params')?.fields.find(field => field.name === 'no_pixel_aspect')?.kind, 'boolean');
+  for (const name of ['stored_width', 'stored_height']) {
+    const field = records.get('mtmd_helper_video_stream_info')?.fields.find(value => value.name === name);
+    assert.equal(field?.kind, 'unsigned', name);
+    assert.equal(field?.abiType.bits, 32, name);
+  }
   assert.ok(schema.extensions?.['model-graph-v1']);
   const declarations = schema.extensionDeclarations;
   assert.ok(declarations);

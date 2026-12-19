@@ -23,7 +23,7 @@ diff --git a/ggml/src/ggml-backend-tensor-get-batch.h b/ggml/src/ggml-backend-te
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -1205,6 +1205,7 @@
+@@ -1217,6 +1217,7 @@
      ggml_backend_t backends[GGML_SCHED_MAX_BACKENDS];
      ggml_backend_copy_host_input_snapshot_v1_t host_input_snapshot[GGML_SCHED_MAX_BACKENDS];
      ggml_backend_try_tensor_get_split_batch_v1_t split_input_readback[GGML_SCHED_MAX_BACKENDS];
@@ -31,7 +31,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
      ggml_backend_buffer_type_t bufts[GGML_SCHED_MAX_BACKENDS];
      ggml_gallocr_t galloc;
  
-@@ -2242,21 +2243,23 @@
+@@ -2335,21 +2336,23 @@
      return false;
  }
  
@@ -39,7 +39,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 -// other inputs: the allocator and copy callbacks depend on copy order.
 -static int ggml_backend_sched_readback_run(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split,
 -                                           int first) {
--    const int source_id = tensor_backend_id(split->inputs[first]);
+-    const int source_id = tensor_backend_id(split->inputs[first].tensor);
 -    if (source_id < 0 || !sched->split_input_readback[source_id]) {
 -        return 0;
 -    }
@@ -64,10 +64,10 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
      int count = 0;
 -    for (int i = first; i < split->n_inputs && count < max_requests; ++i) {
 +    for (int i = first; i < split->n_inputs && count < split_readback_max_requests; ++i) {
-         auto * input = split->inputs[i];
+         auto * input = split->inputs[i].tensor;
          if ((input->flags & GGML_TENSOR_FLAG_INPUT) || tensor_backend_id(input) != source_id ||
              ggml_backend_sched_is_prefetched(sched, split, input) ||
-@@ -2290,12 +2293,22 @@
+@@ -2383,17 +2386,79 @@
          staging_bytes += reserved;
          requests[count++] = {input, target->data, 0, bytes};
      }
@@ -75,7 +75,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 +}
 +
 +static int ggml_backend_sched_readback_run(ggml_backend_sched_t sched, ggml_backend_sched_split * split, int first) {
-+    const int source_id = tensor_backend_id(split->inputs[first]);
++    const int source_id = tensor_backend_id(split->inputs[first].tensor);
 +    if (source_id < 0 || !sched->split_input_readback[source_id]) {
 +        return 0;
 +    }
@@ -89,12 +89,12 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 -    if (!readback(sched->backends[source_id], requests, count)) {
 +    if (!sched->split_input_readback[source_id](sched->backends[source_id], requests, count)) {
          for (int i = first; i < first + count; ++i) {
-             ggml_backend_sched_copy_input(sched, split, split->inputs[i]);
+             ggml_backend_sched_copy_input(sched, split, i);
          }
-@@ -2303,6 +2316,58 @@
+     }
      return count;
- }
- 
++}
++
 +static bool ggml_backend_sched_split_writes(const ggml_backend_sched_split * split, const ggml_tensor * input) {
 +    const auto * base = input->view_src ? input->view_src : input;
 +    for (int j = 0; j < split->graph.n_nodes; ++j) {
@@ -116,8 +116,8 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 +    }
 +    if (sched->callback_copy) {
 +        for (int i = 0; i < split->n_inputs; ++i) {
-+            auto * input = split->inputs[i];
-+            if (ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
++            auto * input = split->inputs[i].tensor;
++            if (ggml_backend_sched_is_host_weight(input) && ggml_backend_sched_split_input_requires_copy(sched, &split->inputs[i])) {
 +                return false;
 +            }
 +        }
@@ -145,12 +145,10 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 +    }
 +    // When all inputs are produced here, there is nothing to prefetch.
 +    return current;
-+}
-+
+ }
+ 
  // the inputs of the next split that are computed on the backend of this split before it, and copied to host memory,
- // are copied before this split computes, so that the next split waits for these copies instead of this split
- // e.g. a CPU split runs while a GPU split computes, if it reads only the results of the earlier splits
-@@ -2315,7 +2380,7 @@
+@@ -2408,7 +2473,7 @@
      struct ggml_backend_sched_split * next  = &sched->splits[split_id + 1];
      const int backend_id = split->backend_id;
      ggml_backend_t backend = sched->backends[backend_id];
@@ -159,7 +157,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
          return;
      }
  
-@@ -2336,12 +2401,7 @@
+@@ -2429,12 +2494,7 @@
          }
  
          // not if this split computes or writes the input
@@ -173,7 +171,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
              continue;
          }
  
-@@ -2387,9 +2447,7 @@
+@@ -2480,9 +2540,7 @@
  
          // copy the input tensors to the split backend
          // the weights in host memory are copied last, so that the copy callback can read the other inputs of the split
@@ -184,7 +182,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
          bool host_read_pending = false;
          for (int input_id = 0; input_id < split->n_inputs; input_id++) {
              if (ordered_readback) {
-@@ -2538,6 +2596,10 @@
+@@ -2681,6 +2739,10 @@
                      ggml_backend_reg_get_proc_address(reg, GGML_BACKEND_HOST_INPUT_SNAPSHOT_V1));
                  sched->split_input_readback[b] = reinterpret_cast<ggml_backend_try_tensor_get_split_batch_v1_t>(
                      ggml_backend_reg_get_proc_address(reg, GGML_BACKEND_TENSOR_GET_SPLIT_BATCH_V1));

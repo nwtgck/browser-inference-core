@@ -6,6 +6,7 @@
 
 #include <limits>
 #include <memory>
+#include <stdexcept>
 
 namespace {
 
@@ -18,14 +19,18 @@ struct sample_outputs {
 // Use the pinned vocabulary fixture with the production vocabulary loader.
 // Sampling has no dependency on the model's layers or weights.
 struct vocabulary_only_model : llama_model {
-    vocabulary_only_model() : llama_model(llama_model_default_params()) {}
+    vocabulary_only_model() : llama_model(llama_model_params{}) {}
     void load_stats(llama_model_loader &) override {}
     void load_hparams(llama_model_loader &) override {}
     void load_vocab(llama_model_loader &) override {}
-    bool load_tensors(llama_model_loader &) override { return true; }
+    bool load_tensors(llama_model_loader &) override {
+        return true;
+    }
     void load_arch_hparams(llama_model_loader &) override {}
     void load_arch_tensors(llama_model_loader &) override {}
-    std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params &) const override { return nullptr; }
+    std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params &) const override {
+        return nullptr;
+    }
 };
 
 using sampler_owner = std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)>;
@@ -38,9 +43,10 @@ struct sampling_pair {
     sampling_pair(const llama_vocab & vocab, const char * rule, bool nested, llama_token trigger = LLAMA_TOKEN_NULL)
         : candidate(llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free),
           control(nullptr, llama_sampler_free), full(vocab.n_tokens()) {
-        llama_sampler * grammar = trigger == LLAMA_TOKEN_NULL
-            ? llama_sampler_init_grammar(&vocab, rule, "root")
-            : llama_sampler_init_grammar_lazy_patterns(&vocab, rule, "root", nullptr, 0, &trigger, 1);
+        llama_sampler * grammar =
+            trigger == LLAMA_TOKEN_NULL
+                ? llama_sampler_init_grammar(&vocab, rule, "root")
+                : llama_sampler_init_grammar_lazy_patterns(&vocab, rule, "root", nullptr, 0, &trigger, 1);
         llama_sampler_chain_add(candidate.get(), grammar);
         llama_sampler * greedy = llama_sampler_init_greedy();
         if (nested) {
@@ -63,7 +69,8 @@ struct sampling_pair {
         if (!accept) {
             // The ordinary path can itself select a rejected token from a
             // malformed row. Exercise admission without accepting that token.
-            BICORE_CHECK(llama_sampler_try_grammar_greedy(candidate.get(), logits.data(), logits.size()) == LLAMA_TOKEN_NULL);
+            BICORE_CHECK(llama_sampler_try_grammar_greedy(candidate.get(), logits.data(), logits.size()) ==
+                         LLAMA_TOKEN_NULL);
             return;
         }
         const auto & scratch = static_cast<llama_sampler_chain *>(candidate->ctx)->cur;
@@ -175,27 +182,70 @@ static void ranked_grammar(const llama_vocab & vocab, llama_context & context) {
 
 } // namespace
 
-// Link the real sampler without linking the inference context. Only its output
-// access and synchronization are supplied by this fixture.
+// Keep the real model layout and vocabulary while leaving the inference
+// implementation out of this fixture. Sampling must never request layer state.
+struct llama_model::impl {};
+llama_model::llama_model(const llama_model_params & params) : params(params) {}
+llama_model::~llama_model() = default;
+const llama_vocab * llama_model_get_vocab(const llama_model * model) {
+    return &model->vocab;
+}
+llama_rope_params llama_model::get_rope_params(const llama_cparams &, int) const {
+    throw std::logic_error("unexpected RoPE request");
+}
+llama_rope_params llama_model::get_rope_params_indexer(const llama_cparams &, int) const {
+    throw std::logic_error("unexpected indexer RoPE request");
+}
+float llama_model::get_yarn_attn_factor(const llama_cparams &) const {
+    throw std::logic_error("unexpected YaRN request");
+}
+llama_memory_i * llama_model::create_memory(const llama_memory_params &, const llama_cparams &) const {
+    throw std::logic_error("unexpected memory allocation");
+}
+llama_model::memory_layers llama_model::get_memory_layers(const llama_memory_params &, const llama_cparams &) const {
+    throw std::logic_error("unexpected memory layer request");
+}
+
+// Supply context outputs and synchronization for the real sampler.
 llama_context::llama_context(const llama_model & model, llama_context_params, ggml_webgpu_context_storage_status *)
     : model(model), qwen4_t1_model_admitted(false) {}
 llama_context::~llama_context() = default;
-void llama_context::synchronize() { ++outputs.synchronizations; }
-const llama_model & llama_context::get_model() const { return model; }
-float * llama_context::get_logits_ith(int32_t) { return outputs.logits; }
-llama_token llama_context::get_sampled_token_ith(int32_t) { return outputs.sampled; }
-float * llama_context::get_sampled_logits_ith(int32_t) { return nullptr; }
-float * llama_context::get_sampled_probs_ith(int32_t) { return nullptr; }
-const llama_token * llama_context::get_sampled_candidates_ith(int32_t) { return nullptr; }
-size_t llama_context::get_sampled_logits_count(int32_t) { return 0; }
-size_t llama_context::get_sampled_probs_count(int32_t) { return 0; }
-const llama_model * llama_get_model(const llama_context * ctx) { return &ctx->get_model(); }
+void llama_context::synchronize() {
+    ++outputs.synchronizations;
+}
+const llama_model & llama_context::get_model() const {
+    return model;
+}
+float * llama_context::get_logits_ith(int32_t) {
+    return outputs.logits;
+}
+llama_token llama_context::get_sampled_token_ith(int32_t) {
+    return outputs.sampled;
+}
+float * llama_context::get_sampled_logits_ith(int32_t) {
+    return nullptr;
+}
+float * llama_context::get_sampled_probs_ith(int32_t) {
+    return nullptr;
+}
+const llama_token * llama_context::get_sampled_candidates_ith(int32_t) {
+    return nullptr;
+}
+size_t llama_context::get_sampled_logits_count(int32_t) {
+    return 0;
+}
+size_t llama_context::get_sampled_probs_count(int32_t) {
+    return 0;
+}
+const llama_model * llama_get_model(const llama_context * ctx) {
+    return &ctx->get_model();
+}
 
 int main(int argc, char ** argv) {
     BICORE_CHECK(argc == 2);
     std::vector<std::string> splits;
-    llama_model_loader loader(nullptr, nullptr, nullptr, argv[1], splits, nullptr, LLAMA_LOAD_MODE_NONE,
-                              false, true, false, nullptr, nullptr);
+    llama_model_loader loader(nullptr, nullptr, nullptr, argv[1], splits, nullptr, LLAMA_LOAD_MODE_NONE, false, true,
+                              false, nullptr, nullptr);
     vocabulary_only_model model;
     model.vocab.load(loader, loader.llm_kv);
     const auto & vocab = model.vocab;

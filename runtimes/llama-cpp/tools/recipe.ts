@@ -3617,7 +3617,7 @@ export const modelPatches = {
       'src/llama-memory-recurrent.cpp',
       'src/llama-memory-recurrent.h',
       'src/llama-model.cpp',
-      'src/llama-model.h',
+      'src/llama-memory.h',
       'src/llama-sampler.cpp',
       'src/llama-sampler.h',
       'src/models/models.h',
@@ -3672,7 +3672,7 @@ export const modelPatches = {
   qwen4StridedAttentionGate: {
     file: 'qwen4exp-strided-attention-gate.patch',
     target: 'llama',
-    reason: 'Expose a model opt-in to remove the single-token Qwen4 WebGPU attention gate copy.',
+    reason: 'Expose the model opt-in for single-token Qwen4 WebGPU attention gate fusion.',
     files: ['include/llama.h', 'src/llama-model.h', 'src/llama-model.cpp', 'src/models/models.h', 'src/models/qwen4exp.cpp'],
   },
   qwen4AttentionGateFusionHint: {
@@ -3921,7 +3921,7 @@ export const modelPatches = {
   qsa: {
     file: 'qwen4exp-all-pools-selection.patch',
     target: 'llama',
-    reason: 'Skip ranking only when every pool is selected.',
+    reason: 'Skip ranking only for dense masks that select every pool.',
     files: ['src/models/qwen4exp.cpp'],
   },
   qsaHostSelection: {

@@ -151,6 +151,11 @@ export async function checkChatSurface({ core, template }) {
     check(segmented.str() === '<changed><start>', 'Replacement changed a user input segment');
     const segments = own(segmented.parts);
     check(Number(segments.size()) === 2 && own(segments.get(1)).is_input, 'Prompt segments flattened');
+    const part = own(new native.common_chat_prompt_part());
+    part.is_input = true;
+    check(part.is_input === true, 'Input flag did not mark a prompt part as user text');
+    part.is_input = false;
+    check(part.is_input === false, 'Input flag did not restore template text');
     const standalone = new native.common_chat_session();
     let snapshot;
     try {

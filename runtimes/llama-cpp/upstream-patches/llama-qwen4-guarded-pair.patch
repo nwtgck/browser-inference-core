@@ -46,16 +46,13 @@ diff --git a/src/llama-batch.h b/src/llama-batch.h
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -2,6 +2,7 @@
- #include "ggml-backend-tensor-get-batch.h"
+@@ -3,4 +3,5 @@
  
  #include "ggml.h"
 +#include "ggml-cpu.h"
  #include "llama-arch.h"
  #include "llama-graph.h"
- #include "llama-impl.h"
-@@ -11,6 +12,9 @@
- #include "llama-memory-hybrid-idx.h"
+@@ -12,4 +13,7 @@
  #include "llama-mmap.h"
  #include "llama-model.h"
 +#include "llama-qwen4-context-internal.hpp"
@@ -63,20 +60,13 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +#include "llama-qwen4-t1-transaction.h"
  #include "llama-moe-cache.h"
  #include "llama-ext.h"
- #include "ggml-webgpu-expert-storage.h"
-@@ -19,6 +23,7 @@
- #include "ggml-backend-qwen4-t1.h"
+@@ -20,4 +24,5 @@
  
  #include <algorithm>
 +#include <atomic>
  #include <cinttypes>
  #include <cmath>
- #include <cstring>
-@@ -164,10 +169,11 @@
-     /*.n_tokens_per_seq =*/ 1,
- };
- 
- llama_context::llama_context(
+@@ -176,5 +181,6 @@ llama_context::llama_context(
          const llama_model & model,
                llama_context_params params,
 -        ggml_webgpu_context_storage_status * storage) :
@@ -84,9 +74,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +        bool reserve_qwen4_t1) :
      model(model),
      qwen4_t1_model_admitted(
-             (llama_model_bicore_arch_optimizations(&model) & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4) != 0),
-@@ -544,7 +572,12 @@
-             /*.qsa_compact_pool =*/ params.qsa_compact_pool && params.ctx_other == nullptr,
+@@ -595,5 +601,11 @@ llama_context::llama_context(
          };
  
 -        memory.reset(model.create_memory(params_mem, cparams));
@@ -95,12 +83,11 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +            cparams.n_rs_seq == 0 && cparams.flash_attn && cparams.causal_attn &&
 +            cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT && params.type_k == GGML_TYPE_F16 &&
 +            params.type_v == GGML_TYPE_F16 && !params_mem.no_alloc;
-+        memory.reset(model.create_memory(params_mem, cparams, qwen4_t1_reserved));
++        params_mem.reserve_qwen4_t1 = qwen4_t1_reserved;
++        memory.reset(model.create_memory(params_mem, cparams));
          if (params_mem.qsa_compact_pool) {
              const auto * indexer = dynamic_cast<const llama_memory_hybrid_idx *>(memory.get());
-             if (indexer && indexer->has_compact_pool()) {
-@@ -648,8 +681,14 @@
- }
+@@ -706,6 +717,12 @@ llama_context::llama_context(
  
  llama_context::~llama_context() {
 +    if (qwen4_pending && qwen4_pending->device) {
@@ -112,26 +99,19 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    qwen4_published_device_logits.reset();
 +    exact_output.reset();
  
-     // when training, ggml_opt allocates extra buffers through the scheduler, so the sizes no longer match the expectation
-     if (!model.no_alloc() && !opt_ctx) {
-@@ -981,7 +1020,10 @@
-     }
+     // the MoE cache reads its counters from the devices
+@@ -1222,5 +1239,8 @@ void llama_context::synchronize() {
  
      ggml_backend_sched_synchronize(sched.get());
--
 +    account_evaluation();
 +}
-+
+ 
 +void llama_context::account_evaluation() {
      // FIXME: if multiple single tokens are evaluated without a synchronization,
      // the stats will be added to the prompt evaluation stats
-     // this should only happen when using batch size 1 to evaluate a batch
-@@ -1007,6 +1049,37 @@
+@@ -1250,4 +1270,35 @@ void llama_context::synchronize() {
+ }
  
-     n_queued_tokens = 0;
-     t_compute_start_us = 0;
-+}
-+
 +bool llama_context::settle_qwen4_sample_output(int32_t idx) {
 +    if (n_outputs != 1 || !sampling.samplers.empty() || !exact_output.backend) return false;
 +    if (qwen4_pending && (qwen4_pending->executing || !qwen4_pending->device ||
@@ -161,11 +141,11 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    }
 +    account_evaluation();
 +    return true;
- }
- 
++}
++
  const llama_model & llama_context::get_model() const {
-@@ -1115,10 +1188,119 @@
-     return cparams.pooling_type;
+     return model;
+@@ -1376,8 +1427,117 @@ enum llama_pooling_type llama_context::pooling_type() const {
  }
  
 +void llama_context::materialize_qwen4_logits() {
@@ -285,9 +265,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    return materialize_qwen4_t1_logits() ? logits.data : nullptr;
  }
  
- int64_t llama_context::output_resolve_row(int32_t i) const {
-@@ -1159,6 +1341,10 @@
-         }
+@@ -1420,4 +1580,8 @@ float * llama_context::get_logits_ith(int32_t i) {
  
          const int64_t j = output_resolve_row(i);
 +        materialize_qwen4_logits();
@@ -296,9 +274,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +        }
          return logits.data + j*model.vocab.n_tokens();
      } catch (const std::exception & err) {
-         LLAMA_LOG_ERROR("%s: invalid logits id %d, reason: %s\n", __func__, i, err.what());
-@@ -1863,7 +2049,8 @@
- 
+@@ -2141,5 +2305,6 @@ bool llama_context::set_adapter_cvec(
  llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype,
                                                   llama_memory_context_i * mctx, ggml_status & ret,
 -                                                 bool qwen4_t1_decode) {
@@ -306,9 +282,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +                                                 const llama_qwen4_input_plan * qwen4_inputs) {
      if (const uint32_t limit = model.maximum_output_columns; limit > 0 && (ubatch.n_tokens > limit || n_outputs > limit)) {
          LLAMA_LOG_ERROR("%s: ubatch has %u tokens and %u outputs, exceeds the output column limit (%u)\n",
-                 __func__, ubatch.n_tokens, n_outputs, limit);
-@@ -1871,6 +2058,17 @@
-         return nullptr;
+@@ -2149,4 +2314,15 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
      }
  
 +    ggml_backend_t input_backend = nullptr;
@@ -324,9 +298,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +
      if (mctx && !mctx->apply()) {
          LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
-         ret = GGML_STATUS_FAILED;
-@@ -1882,7 +2080,12 @@
- 
+@@ -2160,5 +2336,10 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
      // the new graph parameters
      // in order to correctly reuse a graph, it's full topology has to be uniquely determined by these parameters
 -    const auto gparams = graph_params(res, ubatch, mctx, gtype);
@@ -337,10 +309,8 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +        ubatch.token && !ubatch.is_mixed() && !ubatch.embd && !ubatch.embd_row && !ubatch.embd_state &&
 +        !cparams.cb_eval && !cparams.training && loras->empty();
  
-     if (!graph_reuse_disable && gf_res_prev_active == res && res->can_reuse(gparams)) {
-         //LLAMA_LOG_DEBUG("%s: reusing previous graph\n", __func__);
-@@ -1907,7 +2110,10 @@
-             return nullptr;
+     // the graph is no longer allocated if a context that shares the compute buffers reallocated them
+@@ -2191,5 +2372,8 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
          }
  
 -        if (!ggml_backend_sched_alloc_graph(sched.get(), gf)) {
@@ -349,14 +319,10 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +            ggml_backend_sched_alloc_graph(sched.get(), gf);
 +        if (!allocated) {
              LLAMA_LOG_ERROR("%s: failed to allocate graph\n", __func__);
-             ret = GGML_STATUS_ALLOC_FAILED;
-             return nullptr;
-@@ -1924,6 +2130,16 @@
-         res->set_inputs(&ubatch);
+             // a failed allocation can free the compute buffer, and a new one at the same address does not hold the MoE cache banks
+@@ -2214,4 +2398,14 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+     }
  
-         //LLAMA_LOG_INFO("graph set inputs time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
-+    }
-+
 +    if (qwen4_inputs) {
 +        if (!res->t_inp_embd || !res->t_qwen4_device_ple ||
 +            ggml_backend_sched_get_tensor_backend(sched.get(), res->t_inp_embd) != input_backend ||
@@ -365,11 +331,11 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +            ret = GGML_STATUS_FAILED;
 +            return nullptr;
 +        }
-     }
- 
++    }
++
      const bool qwen4_t1 = qwen4_t1_decode && qwen4_t1_model_admitted && gtype == LLM_GRAPH_TYPE_DEFAULT &&
-@@ -1934,19 +2150,447 @@
-             !cparams.embeddings && !cparams.embeddings_nextn && !cparams.embeddings_nextn_dev &&
+             ubatch.n_tokens == 1 && ubatch.n_seqs == 1 && ubatch.n_seqs_unq == 1 && ubatch.n_seq_id[0] == 1 &&
+@@ -2222,5 +2416,8 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
              !cparams.embeddings_layer_inp_dev && !cparams.moe_random_routing &&
              sampling.samplers.empty() && loras->empty();
 -    const auto status = graph_compute(res->get_gf(), ubatch.n_tokens > 1, qwen4_t1);
@@ -379,8 +345,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +        graph_compute(res->get_gf(), ubatch.n_tokens > 1, qwen4_t1, exact_output.queued ? exact_output.backend : nullptr);
      if (status != GGML_STATUS_SUCCESS) {
          LLAMA_LOG_ERROR("%s: failed to compute graph, compute status: %d\n", __func__, status);
-         ret = status;
-         return nullptr;
+@@ -2229,4 +2426,10 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
      }
  
 +    if (qwen4_t1_selected) {
@@ -391,7 +356,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    }
      ret = GGML_STATUS_SUCCESS;
  
-     return res;
+@@ -2234,5 +2437,424 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
  }
  
 +llm_graph_result * llama_context::process_qwen4_append(llama_memory_hybrid_idx_context & pending, ggml_status & status) {
@@ -816,18 +781,14 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    }
      if (batch_inp.tokens.empty()) {
          LLAMA_LOG_ERROR("%s: n_tokens == 0\n", __func__);
-         return -1;
-@@ -2057,6 +2707,8 @@
-         GGML_ASSERT(backend_res != nullptr);
+@@ -2346,4 +2968,6 @@ int llama_context::encode(const llama_batch_ext & batch_inp) {
          GGML_ASSERT(logits.data != nullptr);
  
 +        exact_output.lazy = false;
 +        exact_output.token = LLAMA_TOKEN_NULL;
          ggml_backend_tensor_get_async(backend_res, t_logits, logits.data, 0, n_outputs*n_vocab*sizeof(float));
      }
- 
-@@ -2208,7 +2860,31 @@
-     return false; // all sequences use backend sampling
+@@ -2497,5 +3121,29 @@ static bool needs_raw_logits(const llama_ubatch & ubatch, const std::map<llama_s
  }
  
 -int llama_context::decode(const llama_batch_ext & batch_inp) {
@@ -858,9 +819,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    }
      if (!memory) {
          LLAMA_LOG_DEBUG("%s: cannot decode batches with this context (calling encode() instead)\n", __func__);
-         return encode(batch_inp);
-@@ -2463,8 +3139,10 @@
- 
+@@ -2753,6 +3401,8 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
          // Use the logical decode size so a one-token prefill tail stays generic.
          const bool qwen4_t1_decode = n_tokens_all == 1 && n_outputs_all == 1 && !has_embd_row && !has_state_row;
 +        bool select_exact = false;
@@ -870,18 +829,14 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +                exact_greedy != llama_qwen4_pick::ordinary ? &select_exact : nullptr, qwen4_inputs);
  
          if (!res) {
-             // the last ubatch failed or was aborted -> remove all positions of that ubatch from the memory module
-@@ -2512,6 +3190,8 @@
- 
+@@ -2802,4 +3452,6 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
          auto * t_embd_span = cparams.embeddings && ubatch.span ? res->get_embd_span() : nullptr;
  
 +        exact_output.lazy = false;
 +        exact_output.token = LLAMA_TOKEN_NULL;
          // extract logits
          if (logits.data && t_logits && n_outputs > 0 && needs_raw_logits(ubatch, sampling.samplers)) {
-             ggml_backend_t backend_res = ggml_backend_sched_get_tensor_backend(sched.get(), t_logits);
-@@ -2523,7 +3203,9 @@
-             if (n_outputs) {
+@@ -2813,5 +3465,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
                  GGML_ASSERT( n_outputs_prev + n_outputs <= n_outputs_all);
                  GGML_ASSERT((n_outputs_prev + n_outputs)*n_vocab <= (int64_t) logits.size);
 -                ggml_backend_tensor_get_async(backend_res, t_logits, logits_out, 0, n_outputs*n_vocab*sizeof(float));
@@ -890,9 +845,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +                }
              }
          }
- 
-@@ -2719,6 +3401,12 @@
- //
+@@ -3009,4 +3663,10 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
  
  uint32_t llama_context::output_reserve(int32_t n_outputs) {
 +    exact_output.compact_count = 0;
@@ -903,9 +856,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    qwen4_published_generation = 0;
      const auto & hparams = model.hparams;
      const auto & vocab   = model.vocab;
- 
-@@ -3229,7 +3917,8 @@
- ggml_status llama_context::graph_compute(
+@@ -3525,5 +4185,6 @@ ggml_status llama_context::graph_compute(
              ggml_cgraph * gf,
                     bool   batched,
 -                   bool   qwen4_t1) {
@@ -913,9 +864,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +         ggml_backend_t   following_producer) {
      int n_threads        = batched ? cparams.n_threads_batch : cparams.n_threads;
      ggml_threadpool_t tp = batched ? threadpool_batch        : threadpool;
- 
-@@ -3251,8 +3940,10 @@
- 
+@@ -3547,6 +4208,8 @@ ggml_status llama_context::graph_compute(
      copy_experts.reset();
  
 -    const auto status = qwen4_t1 ? ggml_backend_sched_graph_compute_qwen4_t1_async(sched.get(), gf) :
@@ -926,9 +875,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +                   ggml_backend_sched_graph_compute_async(sched.get(), gf);
      if (status != GGML_STATUS_SUCCESS) {
          LLAMA_LOG_ERROR("%s: ggml_backend_sched_graph_compute_async failed with error %d\n", __func__, status);
-     }
-@@ -4230,6 +4921,9 @@
- }
+@@ -4592,4 +5255,7 @@ size_t llama_context::state_seq_save_file(llama_seq_id seq_id, const char * file
  
  size_t llama_context::state_write_data(llama_io_write_i & io) {
 +    if (qwen4_device_blocked) {
@@ -936,9 +883,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    }
      LLAMA_LOG_DEBUG("%s: writing state\n", __func__);
  
-     // write model info
-@@ -4250,6 +4944,9 @@
- }
+@@ -4612,4 +5278,7 @@ size_t llama_context::state_write_data(llama_io_write_i & io) {
  
  size_t llama_context::state_read_data(llama_io_read_i & io) {
 +    if (qwen4_device_blocked || (qwen4_pending && !discard_qwen4_t1())) {
@@ -946,9 +891,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    }
      LLAMA_LOG_DEBUG("%s: reading state\n", __func__);
  
-     // read model info
-@@ -4276,6 +4973,9 @@
- }
+@@ -4638,4 +5307,7 @@ size_t llama_context::state_read_data(llama_io_read_i & io) {
  
  size_t llama_context::state_seq_write_data(llama_io_write_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) {
 +    if (qwen4_device_blocked) {
@@ -956,9 +899,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    }
      if (memory) {
          memory->state_write(io, seq_id, flags);
-     }
-@@ -4284,6 +4984,9 @@
- }
+@@ -4646,4 +5318,7 @@ size_t llama_context::state_seq_write_data(llama_io_write_i & io, llama_seq_id s
  
  size_t llama_context::state_seq_read_data(llama_io_read_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) {
 +    if (qwen4_device_blocked || (qwen4_pending && !discard_qwen4_t1())) {
@@ -966,9 +907,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    }
      if (memory) {
          memory->state_read(io, seq_id, flags);
-     }
-@@ -4652,7 +5355,8 @@
- static llama_context * llama_init_from_model_impl(
+@@ -5023,5 +5698,6 @@ static llama_context * llama_init_from_model_impl(
                   llama_model * model,
          llama_context_params   params,
 -        int32_t * status) {
@@ -976,9 +915,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +        bool reserve_qwen4_t1 = false) {
      if (!model) {
          LLAMA_LOG_ERROR("%s: model cannot be NULL\n", __func__);
-         return nullptr;
-@@ -4803,7 +5507,11 @@
-         }
+@@ -5174,5 +5850,9 @@ static llama_context * llama_init_from_model_impl(
      } storage(model->optional_storage_device);
      try {
 -        auto * ctx = new llama_context(*model, params, storage.api ? &storage.current : nullptr);
@@ -989,18 +926,14 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +        }
          const auto & cparams = ctx->get_cparams();
  
-         if (cparams.rope_scaling_type == LLAMA_ROPE_SCALING_TYPE_YARN && cparams.rope_freq_scale != model->hparams.rope_freq_scale_train) {
-@@ -4815,7 +5523,7 @@
-         if (status) {
+@@ -5186,5 +5866,5 @@ static llama_context * llama_init_from_model_impl(
              *status = LLAMA_CONTEXT_INIT_OK;
          }
 -        return ctx;
 +        return ctx.release();
      } catch (const std::exception & err) {
          LLAMA_LOG_ERROR("%s: failed to initialize the context: %s\n", __func__, err.what());
-     }
-@@ -4838,6 +5546,36 @@
-     return llama_init_from_model_impl(model, params, nullptr);
+@@ -5209,4 +5889,34 @@ llama_context * llama_init_from_model(llama_model * model, llama_context_params
  }
  
 +llama_context * lcb_llama_init_qwen4_pending_t1(llama_model * model, const llama_context_params * params) {
@@ -1035,9 +968,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +
  llama_context * llama_init_from_model_with_allocation_status(
          llama_model * model, const llama_context_params * params, int32_t * status) {
-     if (status) {
-@@ -5318,9 +6056,10 @@
-     return encode(*compat.batch_ext);
+@@ -5701,7 +6411,8 @@ int llama_context::encode(const llama_batch & batch_inp) {
  }
  
 -int llama_context::decode(const llama_batch & batch_inp) {
@@ -1048,9 +979,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    return decode(*compat.batch_ext, exact_greedy, qwen4_inputs);
  }
  
- ///
-@@ -5351,24 +6090,29 @@
- 
+@@ -5734,6 +6445,10 @@ int32_t llama_decode(llama_context * ctx, llama_batch batch) {
  int32_t llama_decode_bicore_with_sampler(
          llama_context * ctx, const llama_batch * batch, const llama_sampler * sampler) {
 -    GGML_UNUSED(sampler);
@@ -1063,8 +992,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +        ctx->decode(*batch, llama_qwen4_pick::compact) : llama_decode_batch(ctx, *batch);
  }
  
- int32_t llama_decode_bicore_qwen4_pair(
-         llama_context * ctx, const llama_batch * batch, const llama_sampler * sampler, uint64_t * ticket) {
+@@ -5742,14 +6457,15 @@ int32_t llama_decode_bicore_qwen4_pair(
      if (!ticket) return -1;
      *ticket = 0;
 -    return llama_decode_bicore_with_sampler(ctx, batch, sampler);
@@ -1086,12 +1014,10 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    return ctx->decode(batch, llama_qwen4_pick::ordinary, &inputs);
  }
  
- //
 diff --git a/src/llama-context.h b/src/llama-context.h
 --- a/src/llama-context.h
 +++ b/src/llama-context.h
-@@ -8,6 +8,9 @@
- #include "llama-impl.h"
+@@ -9,4 +9,7 @@
  #include "llama-memory.h"
  #include "llama-moe-cache.h"
 +#include "ggml-webgpu-qwen4-exact.h"
@@ -1099,25 +1025,20 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +#include "llama-qwen4-input-plan.h"
  
  #include "ggml-cpp.h"
- #include "ggml-opt.h"
-@@ -17,6 +19,8 @@
- #include <vector>
+@@ -18,4 +21,6 @@
  
  struct llama_model;
 +struct ggml_webgpu_qwen4_device_storage;
 +struct ggml_webgpu_qwen4_device_storage_v1;
  class llama_batch_allocr;
  class llama_memory_hybrid_idx;
- class llama_moe_cache;
-@@ -44,13 +48,15 @@
- using llama_memory_buffers = std::map<ggml_backend_buffer_type_t, llama_memory_buffer>;
+@@ -45,4 +50,5 @@ using llama_memory_buffers = std::map<ggml_backend_buffer_type_t, llama_memory_b
  
  struct ggml_webgpu_context_storage_status;
 +enum class llama_qwen4_device_t1_status;
  
  struct llama_context {
-     // init scheduler and compute buffers, reserve worst-case graphs
-     llama_context(
+@@ -51,5 +57,6 @@ struct llama_context {
              const llama_model & model,
                    llama_context_params params,
 -            ggml_webgpu_context_storage_status * storage = nullptr);
@@ -1125,9 +1046,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +            bool reserve_qwen4_t1 = false);
  
      ~llama_context();
- 
-@@ -86,6 +92,15 @@
-     enum llama_pooling_type pooling_type() const;
+@@ -89,4 +96,13 @@ struct llama_context {
  
      float * get_logits();
 +    llama_token qwen4_exact_token_ith(int32_t idx) const;
@@ -1141,9 +1060,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +                                   ggml_tensor * embedding, ggml_tensor * ple);
      float * get_logits_ith(int32_t i);
  
-     float * get_embeddings();
-@@ -164,14 +179,41 @@
-                     llm_graph_type   gtype,
+@@ -168,12 +184,39 @@ struct llama_context {
              llama_memory_context_i * mctx,
                         ggml_status & ret,
 -                                bool qwen4_t1_decode = false);
@@ -1186,9 +1103,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +               const llama_qwen4_input_plan * qwen4_inputs = nullptr);
  
      //
-     // state save/load
-@@ -286,7 +328,8 @@
-     llm_graph_result * get_gf_res_reserve() const;
+@@ -297,5 +340,6 @@ public:
  
      // returns the result of ggml_backend_sched_graph_compute_async execution
 -    ggml_status graph_compute(ggml_cgraph * gf, bool batched, bool qwen4_t1 = false);
@@ -1196,12 +1111,9 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +                               ggml_backend_t following_producer = nullptr);
  
      // reserve a graph with a dummy ubatch of the specified size
-     ggml_cgraph * graph_reserve(
-@@ -345,6 +388,56 @@
- 
-     const llama_model & model;
+@@ -365,4 +409,54 @@ private:
      const bool qwen4_t1_model_admitted;
-+
+ 
 +    struct qwen4_exact_output {
 +        ggml_backend_t backend = nullptr;
 +        const ggml_webgpu_qwen4_exact_v1 * api = nullptr;
@@ -1251,11 +1163,10 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +    void materialize_qwen4_logits();
 +    void account_evaluation();
 +    void qwen4_pair_rejected();
- 
++
      llama_cparams cparams;
- 
-@@ -524,4 +619,17 @@
-     mutable int32_t n_eval   = 0; // number of eval calls
+     bool kv_rows_active = false;
+@@ -553,3 +647,16 @@ private:
  
      mutable int32_t n_reused = 0; // number of times the previous graph was reused
 +
@@ -1526,8 +1437,7 @@ diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
 diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
 --- a/src/llama-kv-cache.h
 +++ b/src/llama-kv-cache.h
-@@ -274,6 +274,11 @@
-     void get_prev_tokens(const llama_ubatch & ubatch, uint32_t n, std::vector<llama_token> & res) const;
+@@ -278,4 +278,9 @@ public:
  
  private:
 +    friend class llama_kv_cache_context;
@@ -1537,22 +1447,18 @@ diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
 +
      const llama_model & model;
      const llama_hparams & hparams;
- 
-@@ -431,6 +436,12 @@
- 
-     uint32_t get_n_kv() const;
+@@ -436,4 +441,10 @@ public:
      uint32_t get_n_kv_rows() const;
-+
+ 
 +    // Exclusive, single-ubatch reservation. The backing cell remains empty
 +    // until commit_append publishes its accepted token and position.
 +    bool can_stage_append() const;
 +    bool stage_append();
 +    void commit_append(llama_token token) noexcept;
- 
++
      ggml_type type_k() const;
      ggml_type type_v() const;
-@@ -510,4 +521,7 @@
- 
+@@ -514,3 +525,6 @@ private:
      // see llama_kv_cache::get_n_kv_rows
      uint32_t n_kv_rows = 0;
 +
@@ -2328,59 +2234,38 @@ diff --git a/src/llama-memory-recurrent.h b/src/llama-memory-recurrent.h
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -2040,7 +2040,12 @@
-         }
+@@ -2089,4 +2089,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+         prefetch = total == 0 || ml.n_bytes - ml.lazy.n_bytes() <= total;
      }
- 
 +#ifdef LCB_PRIVATE_PENDING_T1_NO_MODEL_PREFETCH
 +    // Keep the local real-GGUF CPU probe demand-paged.
-+    ml.init_mappings(false, use_mlock ? &pimpl->mlock_mmaps : nullptr);
-+#else
-     ml.init_mappings(true, use_mlock ? &pimpl->mlock_mmaps : nullptr);
++    prefetch = false;
 +#endif
+     ml.init_mappings(prefetch, use_mlock ? &pimpl->mlock_mmaps : nullptr);
      pimpl->mappings.reserve(ml.mappings.size());
+@@ -3194,4 +3198,5 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+             hparams.indexer_kpool == 4 && hparams.indexer_kpool_row == 2 &&
+             hparams.indexer_head_size == 128;
++        const bool reserve_recurrent = compact_qsa && cparams.n_rs_seq == 0 && params.reserve_qwen4_t1;
+         // sparse attention over a per-token indexer cache, in its own memory type
+         return new llama_memory_hybrid_idx(
+@@ -3206,5 +3211,5 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+             /* recurrent_type_k  */ GGML_TYPE_F32,
+             /* recurrent_type_v  */ GGML_TYPE_F32,
+-            /* recurrent_kv_size */ std::max((uint32_t) 1, cparams.n_seq_max),
++            /* recurrent_kv_size */ std::max(reserve_recurrent ? 2u : 1u, cparams.n_seq_max),
+             /* n_seq_max         */ cparams.n_seq_max,
+             /* n_rs_seq          */ cparams.n_rs_seq,
+diff --git a/src/llama-memory.h b/src/llama-memory.h
+--- a/src/llama-memory.h
++++ b/src/llama-memory.h
+@@ -31,5 +31,6 @@
+     bool no_alloc;
  
-     // create the backend buffers
-@@ -3070,7 +3075,8 @@
-     return layers[il].rope_short;
- }
+     bool qsa_compact_pool = false;
++    bool reserve_qwen4_t1 = false;
+ };
  
--llama_memory_i * llama_model::create_memory(const llama_memory_params & params, const llama_cparams & cparams) const {
-+llama_memory_i * llama_model::create_memory(const llama_memory_params & params, const llama_cparams & cparams,
-+                                           bool reserve_qwen4_t1) const {
-     llama_memory_i * res;
- 
-     // the non-causal LFM2 and LFM3 decision graphs read the whole prompt in one batch, nothing is kept
-@@ -3545,6 +3551,7 @@
-                             params.type_k == GGML_TYPE_F16 && filter_idx && hparams.indexer_kpool_by_order &&
-                             hparams.indexer_kpool == 4 && hparams.indexer_kpool_row == 2 &&
-                             hparams.indexer_head_size == 128;
-+                        const bool reserve_recurrent = compact_qsa && cparams.n_rs_seq == 0 && reserve_qwen4_t1;
-                         // sparse attention over a per-token indexer cache, in its own memory type
-                         res = new llama_memory_hybrid_idx(
-                             /* model             */ *this,
-@@ -3557,7 +3564,7 @@
-                             /* attn_swa_type     */ hparams.swa_type,
-                             /* recurrent_type_k  */ GGML_TYPE_F32,
-                             /* recurrent_type_v  */ GGML_TYPE_F32,
--                            /* recurrent_kv_size */ std::max((uint32_t) 1, cparams.n_seq_max),
-+                            /* recurrent_kv_size */ std::max(reserve_recurrent ? 2u : 1u, cparams.n_seq_max),
-                             /* n_seq_max         */ cparams.n_seq_max,
-                             /* n_rs_seq          */ cparams.n_rs_seq,
-                             /* rs_replay         */ cparams.rs_replay,
-diff --git a/src/llama-model.h b/src/llama-model.h
---- a/src/llama-model.h
-+++ b/src/llama-model.h
-@@ -1063,7 +1063,8 @@
- 
-     ggml_tensor * get_rope_factors(const llama_cparams & cparams, int il) const;
- 
--    llama_memory_i * create_memory(const llama_memory_params & params, const llama_cparams & cparams) const;
-+    llama_memory_i * create_memory(const llama_memory_params & params, const llama_cparams & cparams,
-+                                   bool reserve_qwen4_t1 = false) const;
- 
-     // graph size budget: max graph nodes per model tensor
-     virtual uint32_t graph_nodes_per_tensor() const { return 8; }
 diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
 --- a/src/llama-sampler.cpp
 +++ b/src/llama-sampler.cpp
@@ -2520,14 +2405,14 @@ diff --git a/src/llama-sampler.h b/src/llama-sampler.h
 diff --git a/src/models/models.h b/src/models/models.h
 --- a/src/models/models.h
 +++ b/src/models/models.h
-@@ -3247,7 +3247,9 @@
+@@ -3356,7 +3356,9 @@
                              int   il);
  
          ggml_tensor * build_inp_ple(
 -  const llama_memory_hybrid_idx_context * mctx_hyb);
 +  const llama_memory_hybrid_idx_context * mctx_hyb,
-+                         ggml_backend_t   input_backend,
-+                                   bool   capture_rows);
++                         ggml_backend_t   input_backend = nullptr,
++                                   bool   capture_rows = false);
  
          ggml_tensor * build_ple(
               llm_graph_input_rs * inp,
@@ -2623,17 +2508,16 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
 diff --git a/ggml/src/ggml-impl.h b/ggml/src/ggml-impl.h
 --- a/ggml/src/ggml-impl.h
 +++ b/ggml/src/ggml-impl.h
-@@ -33,6 +33,11 @@
+@@ -864,6 +864,10 @@
+ // true if another allocator uses the compute buffers of galloc, see ggml_gallocr_new_child
+ bool ggml_gallocr_buf_pool_shared(struct ggml_gallocr * galloc);
  
- uint64_t ggml_graph_next_uid(void);
- 
-+struct ggml_gallocr;
 +// Recompute the placement using only already allocated physical chunks.
 +bool ggml_gallocr_replan_n_existing(
 +        struct ggml_gallocr * galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids);
 +
- #ifndef MIN
- #    define MIN(a, b) ((a) < (b) ? (a) : (b))
+ #ifdef __cplusplus
+ }
  #endif
 diff --git a/ggml/include/ggml-backend-qwen4-t1.h b/ggml/include/ggml-backend-qwen4-t1.h
 --- a/ggml/include/ggml-backend-qwen4-t1.h
@@ -2665,7 +2549,7 @@ diff --git a/ggml/include/ggml-backend-qwen4-t1.h b/ggml/include/ggml-backend-qw
 diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
 --- a/ggml/src/ggml-alloc.c
 +++ b/ggml/src/ggml-alloc.c
-@@ -823,7 +823,11 @@
+@@ -892,7 +892,11 @@
  }
  
  static bool ggml_gallocr_reserve_n_impl(
@@ -2678,7 +2562,7 @@ diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
      // The simulated assignments below may replace an existing plan, but a
      // size-only reserve does not allocate buffers for those assignments.
      galloc->materialized = false;
-@@ -918,6 +922,10 @@
+@@ -987,6 +991,10 @@
          bool realloc = galloc->buffers[i] == NULL;
          size_t new_size = 0;
          for (int c = 0; c < galloc->buf_tallocs[i]->n_chunks; c++) {
@@ -2689,8 +2573,8 @@ diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
              size_t cur_chunk_size = galloc->buffers[i] ? ggml_vbuffer_chunk_size(galloc->buffers[i], c) : 0;
              size_t new_chunk_size = ggml_dyn_tallocr_max_size(galloc->buf_tallocs[i], c);
              new_size += new_chunk_size;
-@@ -926,6 +934,9 @@
-             }
+@@ -1000,6 +1008,9 @@
+             realloc = false;
          }
          if (realloc) {
 +            if (existing_only) {
@@ -2699,7 +2583,7 @@ diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
  #ifndef NDEBUG
              {
                  size_t cur_size = galloc->buffers[i] ? ggml_vbuffer_size(galloc->buffers[i]) : 0;
-@@ -954,7 +965,7 @@
+@@ -1037,7 +1048,7 @@
  
  void ggml_gallocr_reserve_n_size(
          ggml_gallocr_t galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids, size_t * sizes) {
@@ -2708,7 +2592,7 @@ diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
      for (int i = 0; i < galloc->n_buffers; i++) {
          sizes[i] = 0;
          for (int c = 0; c < galloc->buf_tallocs[i]->n_chunks; c++) {
-@@ -964,7 +975,12 @@
+@@ -1047,7 +1058,12 @@
  }
  
  bool ggml_gallocr_reserve_n(ggml_gallocr_t galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids) {
@@ -2725,8 +2609,8 @@ diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -2104,7 +2104,7 @@
-     }
+@@ -2204,7 +2204,7 @@
+     return size;
  }
  
 -static bool ggml_backend_sched_alloc_splits(ggml_backend_sched_t sched) {
@@ -2734,7 +2618,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
      bool backend_ids_changed = false;
      for (int i = 0; i < sched->graph.n_nodes; i++) {
          if (sched->node_backend_ids[i] != sched->prev_node_backend_ids[i] &&
-@@ -2125,6 +2125,12 @@
+@@ -2225,6 +2225,12 @@
  
      // allocate graph
      if (backend_ids_changed || !ggml_gallocr_alloc_graph(sched->galloc, &sched->graph)) {
@@ -2747,17 +2631,17 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
  #ifndef NDEBUG
          GGML_LOG_DEBUG("%s: failed to allocate graph, reserving (backend_ids_changed = %d)\n", __func__, backend_ids_changed);
  #endif
-@@ -2183,7 +2189,8 @@
+@@ -2275,7 +2281,8 @@
  
  // returns true if the copy is reading asynchronously from host memory, to safely write to the memory a synchronization on the split backend is then needed
  static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split,
--                                          struct ggml_tensor * input, bool * destination_waited = nullptr) {
-+                                          struct ggml_tensor * input, bool * destination_waited = nullptr,
+-                                          int input_id, bool * destination_waited = nullptr) {
++                                          int input_id, bool * destination_waited = nullptr,
 +                                          bool following_on_same_queue = false) {
      const int split_backend_id = split->backend_id;
      ggml_backend_t split_backend = sched->backends[split_backend_id];
-     ggml_backend_t input_backend = ggml_backend_sched_get_tensor_backend(sched, input);
-@@ -2224,7 +2231,9 @@
+     struct ggml_tensor * input = split->inputs[input_id].tensor;
+@@ -2317,7 +2324,9 @@
      const bool destination_wait_completed = destination_waited && *destination_waited;
      // A reserved first input can be copied later (host weights). Empty
      // snapshots may only use a destination wait that already completed.
@@ -2768,7 +2652,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
          sched->events[split_backend_id][sched->cur_copy] == NULL && !ggml_backend_sched_is_host_weight(input) &&
          ((destination_wait_completed && split_backend->iface.synchronize != nullptr) || !ggml_is_empty(input)) &&
          snapshot(input_backend, split_backend, input, input_cpy)) {
-@@ -2449,7 +2458,9 @@
+@@ -2542,7 +2551,9 @@
      }
  }
  
@@ -2779,20 +2663,20 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
      GGML_ASSERT(sched);
      struct ggml_backend_sched_split * splits = sched->splits;
  
-@@ -2476,6 +2487,22 @@
+@@ -2569,6 +2580,22 @@
          bool host_read_pending = false;
          bool destination_waited = false;
          for (int input_id = 0; input_id < split->n_inputs; input_id++) {
-+            auto * input = split->inputs[input_id];
++            auto * input = split->inputs[input_id].tensor;
 +            if (following_on_same_queue && ggml_is_empty(input)) {
 +                // Retain the tensor and its dependency; there are no bytes to enqueue.
 +                continue;
 +            }
 +            if (compute) {
-+                if (sched->hv_tensor_requires_copy[hash_id(input)]) {
++                if (ggml_backend_sched_split_input_requires_copy(sched, &split->inputs[input_id])) {
 +                    const auto snapshot = sched->host_input_snapshot[split_backend_id];
 +                    auto * src_backend = ggml_backend_sched_get_tensor_backend(sched, input);
-+                    auto * destination = tensor_copy(input, split_backend_id, sched->cur_copy);
++                    auto * destination = ggml_backend_sched_split_input_copy(sched, split, input_id);
 +                    if (!snapshot || !snapshot(src_backend, split_backend, input, destination)) {
 +                        return GGML_STATUS_FAILED;
 +                    }
@@ -2802,29 +2686,29 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
              if (ordered_readback) {
                  const int count = ggml_backend_sched_readback_run(sched, split, input_id);
                  if (count) {
-@@ -2483,9 +2510,9 @@
+@@ -2576,9 +2603,9 @@
                      continue;
                  }
              }
--            struct ggml_tensor * input = split->inputs[input_id];
-             if (!ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
--                host_read_pending |= ggml_backend_sched_copy_input(sched, split, input, &destination_waited);
+-            struct ggml_tensor * input = split->inputs[input_id].tensor;
+             if (!ggml_backend_sched_is_host_weight(input) && ggml_backend_sched_split_input_requires_copy(sched, &split->inputs[input_id])) {
+-                host_read_pending |= ggml_backend_sched_copy_input(sched, split, input_id, &destination_waited);
 +                host_read_pending |= ggml_backend_sched_copy_input(
-+                    sched, split, input, &destination_waited, following_on_same_queue);
++                    sched, split, input_id, &destination_waited, following_on_same_queue);
              }
          }
          // the host data of async copies can be overwritten by later splits or by the user after this function returns
-@@ -2497,7 +2524,8 @@
+@@ -2590,7 +2617,8 @@
          ggml_backend_sched_prefetch_inputs(sched, split_id);
          for (int input_id = 0; input_id < split->n_inputs; input_id++) {
-             struct ggml_tensor * input = split->inputs[input_id];
--            if (ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
+             struct ggml_tensor * input = split->inputs[input_id].tensor;
+-            if (ggml_backend_sched_is_host_weight(input) && ggml_backend_sched_split_input_requires_copy(sched, &split->inputs[input_id])) {
 +            if (!compute && (!following_on_same_queue || !ggml_is_empty(input)) &&
-+                ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
-                 ggml_backend_sched_copy_input(sched, split, input);
++                ggml_backend_sched_is_host_weight(input) && ggml_backend_sched_split_input_requires_copy(sched, &split->inputs[input_id])) {
+                 ggml_backend_sched_copy_input(sched, split, input_id);
              }
          }
-@@ -2512,7 +2540,8 @@
+@@ -2605,7 +2633,8 @@
                  qwen4_graph.bicore_qwen4_t1_generation = sched->bicore_qwen4_t1_generation;
                  graph = &qwen4_graph;
              }
@@ -2834,8 +2718,8 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
              if (ec != GGML_STATUS_SUCCESS) {
                  return ec;
              }
-@@ -2730,7 +2759,16 @@
-     return true;
+@@ -2901,9 +2930,25 @@
+     return sched->is_alloc && ggml_gallocr_can_reuse(sched->galloc);
  }
  
 -bool ggml_backend_sched_alloc_graph(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
@@ -2850,9 +2734,19 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 +static bool ggml_backend_sched_alloc_graph_impl(ggml_backend_sched_t sched, struct ggml_cgraph * graph,
 +                                                 ggml_backend_t following_producer) {
      GGML_ASSERT(sched);
-     GGML_ASSERT((int)sched->hash_set.size >= graph->n_nodes + graph->n_leafs);
+-    ggml_backend_sched_fit_graph(sched, graph);
++    // A follow-on must not synchronize the producer or replace the borrowed split arena.
++    if (following_producer) {
++        if (sched->hash_set.size < (size_t) graph->n_nodes + graph->n_leafs) {
++            return false;
++        }
++    } else {
++        ggml_backend_sched_fit_graph(sched, graph);
++    }
      GGML_ASSERT(!sched->is_alloc);
-@@ -2740,7 +2778,8 @@
+ 
+     sched->cur_copy = sched->next_copy;
+@@ -2911,7 +2956,8 @@
  
      ggml_backend_sched_split_graph(sched, graph);
  
@@ -2862,7 +2756,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
          return false;
      }
  
-@@ -2748,6 +2787,15 @@
+@@ -2919,6 +2965,15 @@
      sched->bicore_qwen4_t1_allocated_graph = graph;
  
      return true;
@@ -2878,7 +2772,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
  }
  
  enum ggml_status ggml_backend_sched_graph_compute(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
-@@ -2778,16 +2826,23 @@
+@@ -2949,16 +3004,23 @@
  }
  
  static enum ggml_status ggml_backend_sched_graph_compute_async_impl(
@@ -2902,8 +2796,8 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
 +        return GGML_STATUS_FAILED;
      }
  
-     if (!qwen4_t1 || sched->n_copies != 1 || sched->callback_eval || sched->bicore_qwen4_t1_allocated_graph != graph) {
-@@ -2799,7 +2854,10 @@
+     if (qwen4_t1 && !ggml_backend_sched_can_reuse(sched)) {
+@@ -2975,7 +3037,10 @@
          }
      }
  
@@ -2915,7 +2809,7 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
      if (status != GGML_STATUS_SUCCESS) {
          ggml_backend_sched_reset_qwen4_t1(sched);
      }
-@@ -2812,6 +2870,19 @@
+@@ -2988,6 +3053,19 @@
  
  enum ggml_status ggml_backend_sched_graph_compute_qwen4_t1_async(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
      return ggml_backend_sched_graph_compute_async_impl(sched, graph, true);
@@ -2935,14 +2829,14 @@ diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
  }
  
  void ggml_backend_sched_synchronize(ggml_backend_sched_t sched) {
-@@ -2825,6 +2896,15 @@
+@@ -3001,6 +3079,15 @@
          // which avoids changes in the graph that could cause CUDA or other graphs to be disabled
          sched->next_copy = 0;
      }
 +}
 +
 +bool ggml_backend_sched_qwen4_graph_is_current(ggml_backend_sched_t sched, const ggml_cgraph * graph) {
-+    return graph && sched->is_alloc && sched->bicore_qwen4_t1_allocated_graph == graph &&
++    return graph && ggml_backend_sched_can_reuse(sched) && sched->bicore_qwen4_t1_allocated_graph == graph &&
 +           !sched->callback_eval;
 +}
 +

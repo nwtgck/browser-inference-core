@@ -124,14 +124,12 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 diff --git a/src/llama-io.h b/src/llama-io.h
 --- a/src/llama-io.h
 +++ b/src/llama-io.h
-@@ -13,6 +13,7 @@
- 
+@@ -14,4 +14,5 @@ public:
      virtual void write(const void * src, size_t size) = 0;
      virtual void write_tensor(ggml_tensor * tensor, size_t offset, size_t size) = 0;
 +    virtual bool is_sizing() const { return false; }
  
-     // bytes written so far
-     virtual size_t n_bytes() = 0;
+     virtual bool layout_only() const { return false; }
 diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
 --- a/src/llama-kv-cache.cpp
 +++ b/src/llama-kv-cache.cpp
@@ -148,6 +146,14 @@ diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
      attn_rot_bufs(no_alloc), swa_type(swa_type), ctxs_bufs(no_alloc),
      other(static_cast<llama_kv_cache *>(mem_other)),
      v_cells_impl(other ? other->v_cells_impl : std::make_shared<llama_kv_cells_vec>()),
+@@ -2400,6 +2402,6 @@
+     if (io.layout_only()) {
+         io.write(&n_swa, sizeof(n_swa));
+         io.write(&swa_type, sizeof(swa_type));
+-        state_write_data(io, { 0, {} });
++        state_write_data(io, { 0, {} }, flags);
+         return;
+     }
 @@ -2485,7 +2487,7 @@
          }
  
@@ -588,37 +594,33 @@ diff --git a/src/llama-memory-hybrid-idx.h b/src/llama-memory-hybrid-idx.h
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -3527,6 +3527,11 @@
-                             /* filter_attn       */ std::move(filter_attn),
-                             /* filter_recr       */ std::move(filter_recr));
-                     } else if (needs_mem_idx) {
-+                        const bool compact_qsa = params.qsa_compact_pool && arch == LLM_ARCH_QWEN4EXP &&
-+                            params.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT && cparams.n_seq_max == 1 && !cparams.kv_unified &&
-+                            params.type_k == GGML_TYPE_F16 && filter_idx && hparams.indexer_kpool_by_order &&
-+                            hparams.indexer_kpool == 4 && hparams.indexer_kpool_row == 2 &&
-+                            hparams.indexer_head_size == 128;
-                         // sparse attention over a per-token indexer cache, in its own memory type
-                         res = new llama_memory_hybrid_idx(
-                             /* model             */ *this,
-@@ -3547,7 +3552,8 @@
-                             /* unified           */ cparams.kv_unified,
-                             /* filter_attn       */ std::move(filter_attn),
-                             /* filter_recr       */ std::move(filter_recr),
--                            /* filter_idx        */ std::move(filter_idx));
-+                            /* filter_idx        */ std::move(filter_idx),
-+                            /* compact_ubatch    */ compact_qsa ? cparams.n_ubatch : 0);
-                     } else {
-                         res = new llama_memory_hybrid(
-                             /* model             */ *this,
+@@ -3176,4 +3176,9 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+ 
+     if (layers.use_idx) {
++        const bool compact_qsa = params.qsa_compact_pool && arch == LLM_ARCH_QWEN4EXP &&
++            params.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT && cparams.n_seq_max == 1 && !cparams.kv_unified &&
++            params.type_k == GGML_TYPE_F16 && layers.idx && hparams.indexer_kpool_by_order &&
++            hparams.indexer_kpool == 4 && hparams.indexer_kpool_row == 2 &&
++            hparams.indexer_head_size == 128;
+         // sparse attention over a per-token indexer cache, in its own memory type
+         return new llama_memory_hybrid_idx(
+@@ -3196,5 +3201,6 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+             /* filter_attn       */ std::move(layers.attn),
+             /* filter_recr       */ std::move(layers.recr),
+-            /* filter_idx        */ std::move(layers.idx));
++            /* filter_idx        */ std::move(layers.idx),
++            /* compact_ubatch    */ compact_qsa ? cparams.n_ubatch : 0);
+     }
+ 
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
-@@ -902,3 +902,3 @@
+@@ -1107,3 +1107,3 @@
  
 -    // cache rows store raw key | pooled key: pooling precedes norm and rotation, so the raw key gets neither
 +    // The indexer stores raw keys before pooling, normalization, or rotation.
      ggml_tensor * k_raw = build_lora_mm(model.layers[il].index_k_proj, cur);
-@@ -906,5 +906,9 @@
+@@ -1111,5 +1111,9 @@
  
 -    ggml_tensor * pzero  = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, idx_dim, n_tokens), 0.0f);
 -    ggml_tensor * packed = ggml_reshape_3d(ctx0, ggml_concat(ctx0, k_raw, pzero, 0), 2*idx_dim, 1, n_tokens);
@@ -631,9 +633,9 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
 +    cache_rows = ggml_reshape_3d(ctx0, cache_rows, cache_rows->ne[0], 1, n_tokens);
 +    ggml_build_forward_expand(gf, mctx_idx->cpy_k(ctx0, cache_rows, inp_kpool->k_idxs, il));
  
-@@ -999,2 +1003,5 @@
+@@ -1255,2 +1259,5 @@
      cb(score, "indexer_score", il);
-+    if (mctx_hyb->has_compact_pool() && score->op == GGML_OP_LIGHTNING_INDEXER) {
++    if (inp_kpool->mctx && inp_kpool->mctx->has_compact_pool() && score->op == GGML_OP_LIGHTNING_INDEXER) {
 +        score->op_params[1] = 0x51534150; // QSA pooled table with compact row IDs
 +    }
  

@@ -112,6 +112,7 @@ enum class BicoreRecordLayouts : uint64_t {
     BICORE_RECORD(llama_model_imatrix_data),
     BICORE_RECORD(llama_model_kv_override),
     BICORE_RECORD(llama_model_params),
+    BICORE_RECORD(llama_model_probe_data),
     BICORE_RECORD(llama_model_quantize_params),
     BICORE_RECORD(llama_model_tensor_buft_override),
     BICORE_RECORD(llama_model_tensor_override),
