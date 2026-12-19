@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "f2c898168238da4d8afc7588419da677bd14597898464dd6776357c175157ebe",
+  "schemaSha256": "dd8a23949e736a1be5f79f1602c6b4097073922b1f7f3caa055b668b12ca44bd",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -64,6 +64,29 @@
             "kind": "integer",
             "bits": 32,
             "signed": false
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "bicore_llama_sequence_removal_v1",
+      "export": "_bicore_llama_sequence_removal_v1",
+      "returnType": "int32_t",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "context",
+          "cType": "const struct llama_context *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
           }
         }
       ],
@@ -46181,6 +46204,9 @@
     "LLAMA_BICORE_PLE_PLACEMENT_FILE_BACKED",
     "LLAMA_BICORE_PLE_PLACEMENT_GPU_RESIDENT",
     "LLAMA_BICORE_PLE_PLACEMENT_UNCHANGED",
+    "LLAMA_BICORE_REMOVAL_FULL_ONLY_V1",
+    "LLAMA_BICORE_REMOVAL_PARTIAL_V1",
+    "LLAMA_BICORE_REMOVAL_UNKNOWN_V1",
     "LLAMA_CONTEXT_INIT_FAILED",
     "LLAMA_CONTEXT_INIT_OK",
     "LLAMA_CONTEXT_INIT_RETRY_WITHOUT_OPTIONAL_EXPERT_STORAGE",
@@ -46735,6 +46761,9 @@
     "LLAMA_BICORE_PLE_PLACEMENT_FILE_BACKED": "1",
     "LLAMA_BICORE_PLE_PLACEMENT_GPU_RESIDENT": "2",
     "LLAMA_BICORE_PLE_PLACEMENT_UNCHANGED": "0",
+    "LLAMA_BICORE_REMOVAL_FULL_ONLY_V1": "2",
+    "LLAMA_BICORE_REMOVAL_PARTIAL_V1": "1",
+    "LLAMA_BICORE_REMOVAL_UNKNOWN_V1": "0",
     "LLAMA_CONTEXT_INIT_FAILED": "1",
     "LLAMA_CONTEXT_INIT_OK": "0",
     "LLAMA_CONTEXT_INIT_RETRY_WITHOUT_OPTIONAL_EXPERT_STORAGE": "2",
@@ -47029,6 +47058,7 @@
     "_bicore_llama_perf_sampler",
     "_bicore_llama_sampler_chain_default_params",
     "_bicore_llama_sampler_chain_init",
+    "_bicore_llama_sequence_removal_v1",
     "_bicore_model_file_backed_shard",
     "_bicore_mtmd_audio_stream_init",
     "_bicore_mtmd_audio_stream_params_default",
@@ -48106,6 +48136,7 @@
     "bicore_llama_perf_sampler",
     "bicore_llama_sampler_chain_default_params",
     "bicore_llama_sampler_chain_init",
+    "bicore_llama_sequence_removal_v1",
     "bicore_mtmd_audio_stream_init",
     "bicore_mtmd_audio_stream_params_default",
     "bicore_mtmd_context_params_default",
@@ -49826,6 +49857,33 @@
             {
               "kind": "builtin",
               "name": "unsigned int"
+            }
+          ]
+        }
+      },
+      "bicore_llama_sequence_removal_v1": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "builtin",
+            "name": "int"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "kind": "record",
+                  "name": "llama_context"
+                }
+              }
             }
           ]
         }
@@ -94084,6 +94142,18 @@
       "LLAMA_CONTEXT_INIT_WEBGPU_ALLOCATION_FAILED": {
         "kind": "enum",
         "name": "llama_context_init_status"
+      },
+      "LLAMA_BICORE_REMOVAL_UNKNOWN_V1": {
+        "kind": "enum",
+        "name": "llama_bicore_sequence_removal_v1"
+      },
+      "LLAMA_BICORE_REMOVAL_PARTIAL_V1": {
+        "kind": "enum",
+        "name": "llama_bicore_sequence_removal_v1"
+      },
+      "LLAMA_BICORE_REMOVAL_FULL_ONLY_V1": {
+        "kind": "enum",
+        "name": "llama_bicore_sequence_removal_v1"
       },
       "LLAMA_WEBGPU_MEMORY_WEIGHTS_V1": {
         "kind": "enum",

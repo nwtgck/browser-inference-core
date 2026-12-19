@@ -352,6 +352,10 @@ interface WasmModule {
   _ggml_backend_dev_backend_reg(_0: bigint): Promise<bigint>;
   _ggml_backend_reg_name(_0: bigint): Promise<bigint>;
   _llama_get_memory(_0: bigint): Promise<bigint>;
+  _bicore_llama_sequence_removal_v1(_0: bigint): Promise<number>;
+  _llama_model_has_encoder(_0: bigint): Promise<number>;
+  _llama_model_has_decoder(_0: bigint): Promise<number>;
+  _llama_model_is_diffusion(_0: bigint): Promise<number>;
   _lcb_webgpu_q8_diagnostic_version(_0: bigint): number;
   _ggml_backend_get_device(_0: bigint): Promise<bigint>;
   _ggml_backend_dev_type(_0: bigint): Promise<number>;
@@ -417,12 +421,10 @@ interface WasmModule {
   _llama_set_adapter_cvec(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: number, _5: number): Promise<number>;
   _llama_pooling_type(_0: bigint): Promise<number>;
   _llama_vocab_sep(_0: bigint): Promise<number>;
-  _llama_model_has_encoder(_0: bigint): Promise<number>;
   _llama_memory_seq_pos_max(_0: bigint, _1: number): Promise<number>;
   _llama_process(_0: bigint, _1: number, _2: bigint): Promise<number>;
   _llama_model_decoder_start_token(_0: bigint): Promise<number>;
   _llama_batch_ext_free(_0: bigint): Promise<void>;
-  _llama_model_has_decoder(_0: bigint): Promise<number>;
   _llama_model_n_embd_nextn(_0: bigint): Promise<number>;
   _llama_memory_clear(_0: bigint, _1: number): Promise<void>;
   _llama_synchronize(_0: bigint): Promise<void>;
@@ -1025,7 +1027,6 @@ interface WasmModule {
   _llama_model_ftype(_0: bigint): Promise<number>;
   _llama_model_size(_0: bigint): Promise<bigint>;
   _llama_model_n_params(_0: bigint): Promise<bigint>;
-  _llama_model_is_diffusion(_0: bigint): Promise<number>;
   _ggml_fp16_to_fp32_row(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_conv_1d_dw_ph(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: number): Promise<bigint>;
   _ggml_xielu(_0: bigint, _1: bigint, _2: number, _3: number, _4: number, _5: number): Promise<bigint>;

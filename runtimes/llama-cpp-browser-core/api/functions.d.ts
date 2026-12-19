@@ -179,6 +179,7 @@ export type CLlamaBicoreMemoryPlacementV1 = CRecord<"llama_bicore_memory_placeme
 export type CLlamaBicoreMemoryPlacementV2 = CRecord<"llama_bicore_memory_placement_v2">;
 export type CLlamaBicoreMemoryPolicy = CEnum<"llama_bicore_memory_policy">;
 export type CLlamaBicorePlePlacement = CEnum<"llama_bicore_ple_placement">;
+export type CLlamaBicoreSequenceRemovalV1 = CEnum<"llama_bicore_sequence_removal_v1">;
 export type CLlamaChatMessage = CRecord<"llama_chat_message">;
 export type CLlamaContext = CRecord<"llama_context">;
 export type CLlamaContextInitStatus = CEnum<"llama_context_init_status">;
@@ -304,6 +305,7 @@ export type CVoid = CBuiltin<"void">;
 export interface LowLevelFunctions {
   bicore_file_backed_rows_version(): Promise<CNumber<number>>;
   bicore_llama_get_webgpu_memory_v1(model: PointerArgument<CQualified<CLlamaModel, "const">>, context: PointerArgument<CQualified<CLlamaContext, "const">>, arg2: PointerArgument<CLlamaWebgpuMemoryV1>, out_size: CNumber<number>): Promise<CNumber<number>>;
+  bicore_llama_sequence_removal_v1(context: PointerArgument<CQualified<CLlamaContext, "const">>): Promise<CNumber<number>>;
   bicore_model_file_backed_shard(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
   ggml_abs(ctx: PointerArgument<CGgmlContext>, a: PointerArgument<CGgmlTensor>): Promise<NullablePtr<CGgmlTensor>>;
   ggml_abs_inplace(ctx: PointerArgument<CGgmlContext>, a: PointerArgument<CGgmlTensor>): Promise<NullablePtr<CGgmlTensor>>;
@@ -2524,6 +2526,9 @@ interface NativeConstants {
   "LLAMA_BICORE_PLE_PLACEMENT_FILE_BACKED": CEnumValue<CLlamaBicorePlePlacement>;
   "LLAMA_BICORE_PLE_PLACEMENT_GPU_RESIDENT": CEnumValue<CLlamaBicorePlePlacement>;
   "LLAMA_BICORE_PLE_PLACEMENT_UNCHANGED": CEnumValue<CLlamaBicorePlePlacement>;
+  "LLAMA_BICORE_REMOVAL_FULL_ONLY_V1": CEnumValue<CLlamaBicoreSequenceRemovalV1>;
+  "LLAMA_BICORE_REMOVAL_PARTIAL_V1": CEnumValue<CLlamaBicoreSequenceRemovalV1>;
+  "LLAMA_BICORE_REMOVAL_UNKNOWN_V1": CEnumValue<CLlamaBicoreSequenceRemovalV1>;
   "LLAMA_CONTEXT_INIT_FAILED": CEnumValue<CLlamaContextInitStatus>;
   "LLAMA_CONTEXT_INIT_OK": CEnumValue<CLlamaContextInitStatus>;
   "LLAMA_CONTEXT_INIT_RETRY_WITHOUT_OPTIONAL_EXPERT_STORAGE": CEnumValue<CLlamaContextInitStatus>;

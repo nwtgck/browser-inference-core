@@ -39,6 +39,7 @@
   "_bicore_llama_perf_sampler",
   "_bicore_llama_sampler_chain_default_params",
   "_bicore_llama_sampler_chain_init",
+  "_bicore_llama_sequence_removal_v1",
   "_bicore_model_file_backed_shard",
   "_bicore_mtmd_audio_stream_init",
   "_bicore_mtmd_audio_stream_params_default",

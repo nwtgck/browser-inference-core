@@ -6,6 +6,7 @@ export function createLowLevelFunctions({ invoker }) {
   return {
     "bicore_file_backed_rows_version": () => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["bicore_file_backed_rows_version"]>} */ (invoker.number({ name: "bicore_file_backed_rows_version", args: [] })),
     "bicore_llama_get_webgpu_memory_v1": (arg0, arg1, arg2, arg3) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["bicore_llama_get_webgpu_memory_v1"]>} */ (invoker.number({ name: "bicore_llama_get_webgpu_memory_v1", args: [arg0, arg1, arg2, arg3] })),
+    "bicore_llama_sequence_removal_v1": (arg0) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["bicore_llama_sequence_removal_v1"]>} */ (invoker.number({ name: "bicore_llama_sequence_removal_v1", args: [arg0] })),
     "bicore_model_file_backed_shard": (arg0) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["bicore_model_file_backed_shard"]>} */ (invoker.number({ name: "bicore_model_file_backed_shard", args: [arg0] })),
     "ggml_abs": (arg0, arg1) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["ggml_abs"]>} */ (invoker.bigint({ name: "ggml_abs", args: [arg0, arg1] })),
     "ggml_abs_inplace": (arg0, arg1) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["ggml_abs_inplace"]>} */ (invoker.bigint({ name: "ggml_abs_inplace", args: [arg0, arg1] })),

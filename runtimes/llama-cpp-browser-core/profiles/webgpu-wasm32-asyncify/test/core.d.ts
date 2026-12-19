@@ -349,6 +349,10 @@ interface WasmModule {
   _bicore_model_file_backed_shard(_0: number): number;
   _malloc(_0: number): number;
   _bicore_llama_get_webgpu_memory_v1(_0: number, _1: number, _2: number, _3: number): number;
+  _bicore_llama_sequence_removal_v1(_0: number): number;
+  _llama_model_has_encoder(_0: number): number;
+  _llama_model_has_decoder(_0: number): number;
+  _llama_model_is_diffusion(_0: number): number;
   _lcb_model_graph_version(): number;
   _lcb_model_graph_last_error(): bigint;
   _lcb_model_graph_architecture_known(_0: bigint): number;
@@ -415,12 +419,10 @@ interface WasmModule {
   _llama_set_adapter_cvec(_0: number, _1: number, _2: number, _3: number, _4: number, _5: number): number;
   _llama_pooling_type(_0: number): number;
   _llama_vocab_sep(_0: number): number;
-  _llama_model_has_encoder(_0: number): number;
   _llama_memory_seq_pos_max(_0: number, _1: number): number;
   _llama_process(_0: number, _1: number, _2: number): number;
   _llama_model_decoder_start_token(_0: number): number;
   _llama_batch_ext_free(_0: number): void;
-  _llama_model_has_decoder(_0: number): number;
   _llama_model_n_embd_nextn(_0: number): number;
   _llama_memory_clear(_0: number, _1: number): void;
   _llama_synchronize(_0: number): void;
@@ -1025,7 +1027,6 @@ interface WasmModule {
   _llama_model_ftype(_0: number): number;
   _llama_model_size(_0: number): bigint;
   _llama_model_n_params(_0: number): bigint;
-  _llama_model_is_diffusion(_0: number): number;
   _ggml_get_type_traits(_0: number): number;
   _ggml_fp16_to_fp32_row(_0: number, _1: number, _2: bigint): void;
   _ggml_conv_1d_dw_ph(_0: number, _1: number, _2: number, _3: number, _4: number): number;
