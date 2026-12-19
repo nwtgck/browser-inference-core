@@ -5611,6 +5611,27 @@ when the upstream kernel provides an equivalent column layout.
   unhandled cases, and check real Q4_K weights against independent F64
   reference. Remove when upstream provides equivalent matvec selection.
 
+## Complete Q4_K rows in the single-column packet matvec
+
+- **Patch** `ggml-webgpu-q4-k-full-rows.patch` against llama.cpp
+  `79513e8fbb`, following the packed input and output projections.
+- **Scope** On Apple GPUs with fixed 32-lane subgroups, the 128-thread
+  workgroup owns 32 full rows. Skip the accumulator's row check for
+  K2048/M8192, K2048/M12288 and K4096/M2048 when the dispatch fits one
+  grid row. For the latter two, read the existing 144-byte block as a
+  structure and specialize the four or eight steps of each 16-lane group.
+- **Contract** Keep the existing aligned F32 input, unbatched layout,
+  subgroup, epilogue, overlap and MMVQ guards. Preserve the input, output
+  and weight offsets, per-lane F32 operation order, subgroup reduction
+  and partial-subgroup handling. Each layout is a separate pipeline key.
+  The ordinary packet matvec remains the fallback. The upstream API
+  provides no per-shape control for this data access pattern.
+- **Validation and removal** Check the production dispatch, cache reuse,
+  shape and grid limits, and other vendors and widths in the native
+  provider. Compare emitted shaders on real Q4_K tensors. Isolated
+  shader results do not establish model throughput. Remove the extension
+  when the standard packet path is competitive on these projections.
+
 ## Fused BF16 HC gates and stream mixing for short batches
 
 - **Patch** `ggml-webgpu-hc-pre-mix-short-batch.patch` against llama.cpp

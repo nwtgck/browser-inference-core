@@ -163,6 +163,63 @@ static void requests(const std::filesystem::path & output) {
     }
 }
 
+// Each specialization must have a distinct pipeline key. Exercise the
+// ordinary encoder too, including a wrapped grid with a partial last row.
+static void q4_complete_rows(const std::filesystem::path & output) {
+    auto ctx = recording_context();
+    auto & library = *ctx->shader_lib;
+    std::vector<webgpu_pipeline> variants;
+    for (const auto [k, m] : {std::pair{4096, 2048}, std::pair{2048, 8192}, std::pair{2048, 12288}}) {
+        Fixture f(GGML_TYPE_Q4_K);
+        f.a.ne[0] = f.x.ne[0] = k;
+        f.a.ne[1] = f.dst.ne[0] = m;
+        auto c = f.context(32, 32, false);
+        c.vendor = "apple";
+        c.mat_max_workgroup_x = 1024;
+        c.max_workgroups_per_dim = 65535;
+        const auto select = [&](const auto & input, bool aligned = true, bool overlap = false) {
+            return library.get_mul_mat_vec_pipeline(input, overlap, aligned);
+        };
+        const auto chosen = select(c);
+        const auto & plan = decisions(chosen);
+        BICORE_CHECK(plan.logical_subgroup_size == 32 && plan.wg_size == 128 && plan.outputs_per_wg == 32);
+        BICORE_CHECK(plan.requested_subgroup_size == 0);
+        const auto same = [&](const auto & pipe) { return pipe.pipeline.Get() == chosen.pipeline.Get(); };
+        for (const auto & other : variants) {
+            BICORE_CHECK(!same(other));
+        }
+        variants.push_back(chosen);
+        const auto groups = uint32_t(m) / plan.outputs_per_wg;
+        BICORE_CHECK((production_dispatch(c, 65535, false, true, 0, 16, 1024) == std::array<uint32_t, 2>{groups, 1}));
+        emit(output, "q4_K-full-" + std::to_string(k) + "-" + std::to_string(m) + ".wgsl", chosen);
+
+        auto standard = c;
+        standard.vendor.clear();
+        const auto packet = select(standard);
+        BICORE_CHECK(!same(packet) && decisions(packet).outputs_per_wg == 32);
+        auto small = c;
+        small.max_workgroups_per_dim = 7;
+        BICORE_CHECK(select(small).pipeline.Get() == packet.pipeline.Get());
+        BICORE_CHECK(
+            (production_dispatch(small, 7, false, true, 0, 16, 1024) == std::array<uint32_t, 2>{7, (groups + 6) / 7}));
+        small = c;
+        small.mat_max_workgroup_x = 64;
+        BICORE_CHECK(select(small).pipeline.Get() == packet.pipeline.Get());
+        auto narrow = c;
+        narrow.min_subgroup_size = narrow.max_subgroup_size = 16;
+        BICORE_CHECK(decisions(select(narrow)).outputs_per_wg == 64);
+        narrow.max_subgroup_size = 32;
+        BICORE_CHECK(!same(select(narrow)) && !same(select(c, false)) && !same(select(c, true, true)));
+        f.x.ne[2] = f.dst.ne[2] = 2;
+        BICORE_CHECK(!same(select(c)));
+        f.x.ne[2] = f.dst.ne[2] = 1;
+        f.a.ne[1] = f.dst.ne[0] = m + 1;
+        BICORE_CHECK(!same(select(c)));
+        f.a.ne[1] = f.dst.ne[0] = m;
+        BICORE_CHECK(same(select(c)));
+    }
+}
+
 static void q4_narrow_requests() {
     for (const auto [type, k, m] : {std::tuple{GGML_TYPE_Q4_0, 7680, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 2048},
                                     std::tuple{GGML_TYPE_Q4_K, 2048, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 1536},
@@ -448,6 +505,7 @@ static void q6(const std::filesystem::path & output) {
 }
 static void all(const std::filesystem::path & output) {
     requests(output);
+    q4_complete_rows(output);
     q4_narrow_requests();
     q4_512_requested(output);
     q6(output);
