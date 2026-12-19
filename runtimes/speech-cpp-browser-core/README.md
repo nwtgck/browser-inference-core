@@ -17,8 +17,9 @@ This runtime has its own Wasm instance, speech.cpp pin, and ggml pin. It does no
 link another runtime's model implementation or ggml. Upstream changes can be
 prepared and checked independently of the llama.cpp and image runtimes.
 
-The generated ABI exposes `speech_*` functions from the pinned
-[`speech.h`](https://github.com/nyosegawa/speech.cpp/blob/2f51f66164a906b322a48303bfbcdd6936833302/include/speech.h).
+The generated ABI exposes `speech_*` functions from the pinned upstream
+`include/speech.h`. The artifact's `manifest.json` records the exact revision
+under `upstreams.speech.commit`.
 Scalar and pointer calls use their original C exports; handles remain opaque.
 ABI 3 describes the browser calling convention. The separate
 `speech_api_version_major/minor()` functions report upstream API compatibility.
@@ -73,20 +74,15 @@ required browser capabilities before loading a model; memory64 is not required.
 
 ## Source pins and preparation
 
-The source checkout records independent submodule gitlinks:
-
-| Component | Repository | Initial commit |
-|---|---|---|
-| speech.cpp | `nyosegawa/speech.cpp` | `2f51f66164a906b322a48303bfbcdd6936833302` |
-| ggml | `nyosegawa/ggml` | `e1a9ac12edbb57402618fd6936598603f5ee6266` |
-
-The ggml pin matches the dependency selected by that speech.cpp revision.
+The source checkout pins `nyosegawa/speech.cpp` and its matching
+`nyosegawa/ggml` revision as independent submodules. From the repository root,
+run `git ls-tree HEAD runtimes/speech-cpp/vendor/` to see both commits.
 Artifact manifests and preparation receipts record the actual source and patch
 identities of each build. Source preparation exports the selected commits into
 private build trees and applies reviewable patches there, leaving vendor
 checkouts untouched. The external-ggml CMake patch selects this runtime's prepared
-ggml tree. The owned build links `speech-static`; upstream CLI, server, and check
-executables are excluded from its build target.
+ggml tree. Both native and Wasm builds link `speech-static` with all upstream
+model families. The runtime supplies its own WebGPU and JSPI module entry point.
 
 ## Build and check from source
 
@@ -117,11 +113,17 @@ publishable; release builds require clean, source-bound inputs.
 
 Native contracts cover public API ownership, errors, options, and callbacks. Host
 tests cover bounded synchronous reads, large file offsets, and mounted-file
-ownership. The test variant's Node ABI probe exercises generated JavaScript/Wasm
-calls and callbacks without a model or GPU. These checks cover different paths:
-native or host success does not establish WebGPU model inference, speech quality,
-full-duplex latency, or browser/device compatibility. Real-model WebGPU dialogue
-requires separate validation.
+ownership. To exercise the packaged test variant, use Node.js 24 with JSPI
+and a runtime package containing both variants. The probe checks Wasm calls,
+callbacks and model family registration with synthetic GGUF headers.
+
+```sh
+node --experimental-wasm-jspi tests/runtimes/speech-cpp/node-core-contract.mjs \
+  build/runtime-packages/speech-cpp
+```
+
+These checks run without model weights or a GPU. WebGPU inference, speech
+quality, full-duplex latency and device compatibility need separate validation.
 
 ## Licenses
 

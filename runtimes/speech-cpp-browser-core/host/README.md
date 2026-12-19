@@ -20,10 +20,11 @@ fingerprint must match. ABI 3 describes the wire convention; upstream speech API
 compatibility is separately reported by `speech_api_version_major/minor()`.
 
 Load with `speech_load_params_new`, explicit load setters, and
-`speech_model_load`. Request options keep upstream validation and defaults;
-`speech_model_info_*` reports the model task and supported options. Allocate
-pointer out-parameters with `core.alloc(core.pointerBytes)` and read them using a
-pointer-width DataView. Refresh views after awaited calls because Wasm memory
+`speech_model_load`. This single-threaded Wasm build accepts a thread count of
+one. Request options keep upstream validation and defaults. Use
+`speech_model_info_*` to read the model task and supported options. Allocate
+pointer out-parameters with `core.allocPointer()` and read them with
+`core.readPointer(slot)`. Refresh views after awaited calls because Wasm memory
 may have grown. Release each handle with its matching `speech_*_free` function;
 use `core.free` only for caller allocations. Free requests and conversations
 before their model.
@@ -31,6 +32,26 @@ before their model.
 Failures return a speech status. Read `speech_last_error` and
 `speech_last_error_option` before another library call replaces them. The error
 strings are borrowed. The host does not convert statuses into exceptions.
+
+## Speech synthesis
+
+Check `speech_model_info_takes` before offering model-specific options such as
+`SPEECH_OPT_VOICE_CAPTION` or `SPEECH_OPT_CODEC_DECODER`. Pass a synchronous
+`speech_audio_callback` to `speech_synthesize`. Each call borrows a block of
+mono float samples at the model's sample rate. Copy the indicated sample count
+before returning. Return zero to continue or nonzero to stop. Keep the callback
+registered until the synthesis call settles.
+
+## Streaming transcription
+
+Speech API 4.8 supports incremental input for recognition models that take
+`SPEECH_OPT_CHUNK_SIZE_MS`. Use `speech_transcribe` for other recognition models.
+Call `speech_transcription_start` with a request containing options only and
+the input sample rate. Send mono PCM with `speech_transcription_push`. Copy the
+settled UTF-8 prefix from `speech_transcription_text` before the next push,
+end or free. After `speech_transcription_end` succeeds, the final result from
+`speech_transcription_result` is borrowed until `speech_transcription_free`.
+Free the transcription before its model, including after a failed push or end.
 
 ## Full-duplex dialogue
 
@@ -52,10 +73,11 @@ pointers with `fromNativePointer` before using them as public handles. Callback 
 registered until their conversation is freed. Callbacks must catch their own
 errors and must not invoke the library again with the same model.
 
-The same public API includes synthesis, transcription, detection, diarization,
-and enhancement; available operations depend on the loaded model's task.
-Audio callbacks for synthesis/enhancement use signature `ippp`. Native
-`speech_request_cancel` is a synchronous leaf for request cancellation. The
+Audio callbacks for synthesis and enhancement use signature `ippp`.
+
+## Cancellation
+
+Native `speech_request_cancel` is a synchronous leaf for request cancellation. The
 generated `core.api.speech_request_cancel` still uses the host's asynchronous
 serialization guard and rejects while another native call is pending. To cancel
 a suspended request, create a separate ABI caller while idle, then use its
