@@ -1,6 +1,6 @@
 {
   "formatVersion": 6,
-  "sourceCommit": "175f50ff5153c6156bb44d9753083729f89d9d98",
+  "sourceCommit": "bfee05d1b52400c5027602faa7b59f1829e03cfe",
   "runtimes": {
     "llama-cpp": {
       "manifest": "runtimes/llama-cpp-browser-core/manifest.json",
@@ -34,17 +34,17 @@
     {
       "path": "runtimes/llama-cpp-browser-core/manifest.json",
       "bytes": 28997020,
-      "sha256": "f55b408c3d113f7d170bddab9acd5e9210eb303b517f9dd817c7883840ef9cfd"
+      "sha256": "08311a4bf5deaa5bb2c60b201d78495df8699262b8abcd0f048d1ced6d4f9c8a"
     },
     {
       "path": "runtimes/speech-cpp-browser-core/manifest.json",
-      "bytes": 220999,
-      "sha256": "c998fc30c1ad73ddb6f96e81a3f0f9b46345eb06da985af9f166c88732d81c73"
+      "bytes": 247293,
+      "sha256": "d2de7cb52a33b633f28583f1ad1b6cda5ba6c94c739bd5023603e4e38405e163"
     },
     {
       "path": "runtimes/stable-diffusion-cpp-browser-core/manifest.json",
       "bytes": 1170482,
-      "sha256": "51d2cbf0db299c7fbf2e994272b3a40e0ac35edd95d9ab663a756bd2bf72d5a0"
+      "sha256": "402ee9401f1f3edae612591d12bbe122343755b8f11dca3d08327e3a963a55c6"
     }
   ]
 }
