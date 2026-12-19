@@ -155,6 +155,34 @@ llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061`.
   the row mapping, partial subgroup handling and cache separation after
   updates. Remove when the default selector matches this throughput.
 
+## Two-row subgroups for single-token Q4_K and paired Q6_K projections
+
+`ggml-webgpu-qwen4-projection-wg64.patch` applies to both WebGPU modes at
+llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061`. It builds on the
+complete-row Q4_K selector, the two-row long Q4_K down projection, paired
+Q6_K storage and the indexed Q4_K SwiGLU vector load.
+
+- On fixed Apple SG32, use two subgroups per workgroup and two rows per
+  subgroup. Limit dense projection changes to the existing complete Q4_K
+  rows (K4096/M2048 and K2048/M8192 or M12288) and unbatched paired Q6_K
+  (K2048/M12288 or M248320). Require the grid to fit in one dimension.
+  Retain the previous tiles for the temporary single-column views used to
+  construct four-column verification pipelines.
+- The fused K2048/M512 gate and up projections use the same tile for the
+  aligned, packed single-token path with eight routed experts. Check that
+  the two-dimensional grid can hold 1024 workgroups. Keep the previous
+  scalar-weight fallback on rejection. Preserve block storage, per-lane
+  calculation order, partial-subgroup handling and the existing buffers.
+- Public settings cannot tune these dispatches individually. Rebinding the
+  six shapes together in paired single-token sequences on one Apple GPU
+  reduced wall time and preserved all output logits. Smaller tiles increase
+  activation reads. Keep the previous selectors if other devices regress.
+  The measurement does not cover cold pipeline creation or longer prompts.
+- Native tests check both providers, pipeline reuse, encode grids, binding
+  changes, device limits, four-column selection and other adapters. Recheck
+  subgroup geometry, cache keys and replayed grids on updates. Remove when
+  upstream tiles provide equivalent throughput on these shapes.
+
 ## Ordered Q4_K projections for the shared SwiGLU expert
 
 `ggml-webgpu-q4-shared-ordered.patch` applies to both WebGPU modes at
@@ -4747,10 +4775,11 @@ transpose with equivalent precision and dispatch behavior.
 - **Patch:** `ggml-webgpu-indexed-q4-swiglu-raw-vec2.patch` against llama.cpp
   `78ab1ed`, layered on the packed eight-row gate/up fusion.
 - **Scope:** read adjacent 32-bit words with `vec2<u32>` in the two original
-  Q4_K banks on the existing single-token SG32/WG128 path on Apple adapters,
+  Q4_K banks on the single-token SG32 path on Apple adapters,
   where the load width was measured. Require 8-byte-aligned binding offsets
   and lengths. Keep each 144-byte block in its original location, with the
-  same offsets, accumulation order and dispatch.
+  same offsets and accumulation order. The two-row projection patch above
+  changes the workgroup size and dispatch for this path.
 - **Fallback:** use the packed scalar-weight shader on other adapters, when
   either binding is unsuitable, or when the vector shader is rejected.
   Recompute the graph plan and binding checks after a cold pipeline creation.
@@ -5685,8 +5714,9 @@ when the upstream kernel provides an equivalent column layout.
 
 - **Patch** `ggml-webgpu-q4-k-full-rows.patch` against llama.cpp
   `79513e8fbb`, following the packed input and output projections.
-- **Scope** On Apple GPUs with fixed 32-lane subgroups, the 128-thread
-  workgroup owns 32 full rows. Skip the accumulator's row check for
+- **Scope** On Apple GPUs with fixed 32-lane subgroups, the original
+  128-thread workgroup owns 32 full rows. The two-row projection patch
+  above uses four full rows where its grid fits. Skip the row check for
   K2048/M8192, K2048/M12288 and K4096/M2048 when the dispatch fits one
   grid row. For the latter two, read the existing 144-byte block as a
   structure and specialize the four or eight steps of each 16-lane group.

@@ -1,0 +1,228 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -3853,7 +3853,7 @@
+                     }
+                     if (raw_vec2) {
+                         defines.emplace_back("INDEXED_Q4_SWIGLU_RAW_VEC2");
+-                        name += "_raw_vec2";
++                        name = "indexed_q4_swiglu_r2_sg32_wg64_packed_raw_vec2";
+                     }
+                     if (short_batch) {
+                         defines.emplace_back("INDEXED_Q4_SWIGLU_SHORT_BATCH");
+@@ -4676,7 +4676,7 @@
+                 (k == 2048 && (m == 8192 || m == 12288)) ||
+                 (k == 4096 && m == 6656 && key.subgroup_size == 16) || ggml_webgpu_matvec_long_down_shape(context)) {
+                 key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::packed_q4_k;
+-                // At SG32, four subgroups own eight complete rows each.
++                // At SG32, both workgroup layouts own complete rows.
+                 // Only the two block variants specialize the number of K steps.
+                 if (context.vendor == "apple" && key.subgroup_size == 32 && key.num_cols == 1 &&
+                     context.mat_max_workgroup_x >= 128 && context.max_workgroups_per_dim >= m / 32) {
+@@ -4847,4 +4847,22 @@
+ 
++    // The four-column verification path also builds keys from a temporary
++    // one-column view. Tune only the ordinary encode and lookup entry points.
++    static ggml_webgpu_mul_mat_vec_pipeline_key ordinary_matvec_key(
++            const ggml_webgpu_shader_lib_context & context, bool src_overlap, bool vec4_aligned) {
++        auto key = make_mul_mat_vec_key(context, src_overlap, vec4_aligned);
++        const bool full_q4 = key.layout != ggml_webgpu_mul_mat_vec_pipeline_key::q4_layout::general;
++        const bool paired_q6 = key.paired_q6_storage && key.src0_type == GGML_TYPE_Q6_K &&
++            key.q6_packed_vec4 && key.num_cols == 1 && key.subgroup_size == 32 &&
++            key.epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&
++            context.src0->ne[0] == 2048 && (context.src0->ne[1] == 12288 || context.src0->ne[1] == 248320) &&
++            ggml_is_matrix(context.src0) && ggml_is_matrix(context.src1) && ggml_is_matrix(context.dst) &&
++            context.mat_max_workgroup_x >= 64 && context.vendor == "apple";
++        if ((full_q4 || paired_q6) && context.max_workgroups_per_dim >= context.dst->ne[0] / 4) {
++            key.workgroup_size = 64;
++        }
++        return key;
++    }
++
+     // For synchronous encoding only. A warm ordinary entry lives in the
+     // library; a cold or optional request uses the caller's pipeline storage.
+     const webgpu_pipeline & get_mul_mat_vec_pipeline_for_encode(const ggml_webgpu_shader_lib_context & context,
+@@ -4854,7 +4872,7 @@
+             return owned_pipeline;
+         }
+         require_healthy_device();
+-        const auto key = make_mul_mat_vec_key(context, src_overlap, vec4_aligned);
++        const auto key = ordinary_matvec_key(context, src_overlap, vec4_aligned);
+         if (key.subgroup_mode != ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::requested_size) {
+             auto it = mul_mat_vec_pipelines.find(key);
+             if (it != mul_mat_vec_pipelines.end()) {
+@@ -5102,5 +5120,5 @@
+     webgpu_pipeline get_mul_mat_vec_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap, bool vec4_aligned) {
+         if (!ggml_webgpu_matvec_post_supported(context, context.matvec_epilogue, src_overlap)) { return {}; }
+         require_healthy_device();
+-        return prepare_mul_mat_vec_pipeline(context, make_mul_mat_vec_key(context, src_overlap, vec4_aligned));
++        return prepare_mul_mat_vec_pipeline(context, ordinary_matvec_key(context, src_overlap, vec4_aligned));
+     }
+@@ -5280,12 +5298,13 @@
+         using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
+         const bool packed_q4_k = key.subgroup_mode == mode::packed_q4_k;
+         const bool two_row_q4_k = packed_q4_k && wg_size == 64;
++        const bool two_row_q6_k = key.paired_q6_storage && key.q6_packed_vec4 && wg_size == 64 && logical_subgroup_size == 32;
+         const bool vector_q6_k = key.subgroup_mode == mode::vector_q6_k_r8;
+         const bool q6_rows8 = key.subgroup_mode == mode::packed_q6_k_r8 || vector_q6_k;
+         const bool paired_bf16_k8192 = key.subgroup_mode == mode::paired_bf16_k8192;
+         const bool hc_pre_mix_pair = key.epilogue == post_op::hc_pre_mix && key.src0_type == GGML_TYPE_BF16 &&
+                                      key.num_cols == 1 && logical_subgroup_size == 32 && wg_size == 128;
+-        if (two_row_q4_k) { outputs_per_wg = 2; }
++        if (two_row_q4_k || two_row_q6_k) { outputs_per_wg = 2; }
+         else if (packed_q4_k || q6_rows8 || paired_bf16_k8192 || hc_pre_mix_pair) { outputs_per_wg = 8; }
+ 
+         if (key.use_mmvq) {
+@@ -5315,13 +5334,16 @@
+                     // Each pair of half-subgroups consumes two 256-value blocks per step.
+                     const int steps = key.layout == layout::blocks_2048 ? 4 : 8;
+                     defines.push_back("Q4_K_BLOCK_STEPS=" + std::to_string(steps) + "u");
++                    defines.push_back("Q4_K_ROWS_PER_GROUP=" + std::to_string(outputs_per_wg * wg_size / logical_subgroup_size) + "u");
++                    defines.push_back("Q4_K_ROWS_PER_SUBGROUP=" + std::to_string(outputs_per_wg) + "u");
+                     variant += "_steps" + std::to_string(steps);
+                 }
+             }
+             if (key.q6_packed_vec4) {
+                 defines.push_back("Q6_PACKED_VEC4");
+                 variant += "_packed_vec4";
+-                if (q6_rows8) { variant += "_r8"; }
++                if (two_row_q6_k) { variant += "_r2"; }
++                else if (q6_rows8) { variant += "_r8"; }
+                 if (vector_q6_k) {
+                     defines.push_back("Q6_VECTOR_DOT");
+                     variant += "_vector_dot";
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp
+@@ -15,6 +15,8 @@
+ constexpr uint32_t workgroup_size = 128;
+ constexpr uint32_t ordinary_rows_per_workgroup = 4 * (workgroup_size / subgroup);
+ constexpr uint32_t packed_rows_per_workgroup = 8 * (workgroup_size / subgroup);
++constexpr uint32_t raw_vec2_rows_per_workgroup = 2 * (64 / subgroup);
++constexpr uint32_t raw_vec2_groups = (output_width / raw_vec2_rows_per_workgroup) * routes;
+ constexpr uint32_t max_batch_tokens = 8;
+ constexpr int operations = 3;
+ using pipeline_kind = ggml_webgpu_indexed_q4_swiglu_kind;
+@@ -100,7 +102,9 @@
+             // the binding. Each 144-byte block contains eighteen complete vec2s.
+             return weight.offset % vec2_bytes == 0 && weight.size % vec2_bytes == 0;
+         };
+-        return can_use_packed_activation(caps) && aligned(bindings[0]) && aligned(bindings[2]);
++        const uint32_t maximum = caps.limits.maxComputeWorkgroupsPerDimension;
++        return can_use_packed_activation(caps) && aligned(bindings[0]) && aligned(bindings[2]) &&
++               uint64_t(maximum) * maximum >= raw_vec2_groups && maximum <= UINT32_MAX - raw_vec2_groups;
+     }
+ 
+     size_t storage_bindings() const { return kind == pipeline_kind::split_short_batch ? 7 : 5; }
+@@ -263,6 +267,7 @@
+     auto current = [&] { return dispatch && dispatch->kind == kind; };
+     webgpu_pipeline pipeline{};
+     // This weight load width has been measured on Apple SG32 devices.
++    bool raw_vec2 = false;
+     if (ctx->global_ctx->vendor == "apple" && dispatch->can_use_raw_vec2(caps)) {
+         pipeline = select(pipeline_kind::packed_single_token_raw_vec2);
+         if (!current()) {
+@@ -271,6 +276,7 @@
+         if (!dispatch->can_use_raw_vec2(caps)) {
+             pipeline = {};
+         }
++        raw_vec2 = bool(pipeline.pipeline);
+     }
+     if (!pipeline.pipeline && dispatch->can_use_packed_activation(caps)) {
+         pipeline = select(pipeline_kind::packed_single_token);
+@@ -279,7 +285,7 @@
+         }
+     }
+     if (pipeline.pipeline && dispatch->can_use_packed_activation(caps)) {
+-        const uint32_t groups = (output_width / packed_rows_per_workgroup) * routes;
++        const uint32_t groups = raw_vec2 ? raw_vec2_groups : (output_width / packed_rows_per_workgroup) * routes;
+         compute_2d_workgroups(groups, caps.limits.maxComputeWorkgroupsPerDimension,
+                               dispatch->workgroups_x, dispatch->workgroups_y);
+     } else {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
+@@ -135,7 +135,7 @@
+ ) {
+ #ifdef Q4_K_BLOCK_STEPS
+     let wg_linear = wg_id.y * num_wg.x + wg_id.x;
+-    let row_base = wg_linear * 32u + subgroup_id * 8u;
++    let row_base = wg_linear * Q4_K_ROWS_PER_GROUP + subgroup_id * Q4_K_ROWS_PER_SUBGROUP;
+     let src0_batch_offset = params.offset_src0;
+     let src1_idx_base = params.offset_src1;
+     let dst_idx_base = params.offset_dst + row_base;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+@@ -4,8 +4,15 @@
+ #endif
+ enable f16;
+ 
++#ifdef INDEXED_Q4_SWIGLU_RAW_VEC2
++#define SWIGLU_WORKGROUP_SIZE 64
++#define SWIGLU_SUBGROUP_STEP 2u
++#else
++#define SWIGLU_WORKGROUP_SIZE 128
++#define SWIGLU_SUBGROUP_STEP 4u
++#endif
+ // LOGICAL_SUBGROUP_WIDTH is the fixed or requested subgroup width for the accumulator.
+-// The actual workgroup has 128 invocations.
++// The actual workgroup has SWIGLU_WORKGROUP_SIZE invocations.
+ 
+ fn get_byte(value: u32, index: u32) -> u32 {
+     return (value >> (index * 8)) & 0xFF;
+@@ -160,14 +167,16 @@
+ }
+ #endif
+ 
+-#ifdef INDEXED_Q4_SWIGLU_PACKED_R8
++#ifdef INDEXED_Q4_SWIGLU_RAW_VEC2
++const swiglu_rows = 2u;
++#elif defined(INDEXED_Q4_SWIGLU_PACKED_R8)
+ const swiglu_rows = 8u;
+ #else
+ const swiglu_rows = 4u;
+ #endif
+ 
+ fn swiglu_row_offset(row: u32) -> u32 {
+-#ifdef INDEXED_Q4_SWIGLU_PACKED_R8
++#if defined(INDEXED_Q4_SWIGLU_PACKED_R8) && !defined(INDEXED_Q4_SWIGLU_RAW_VEC2)
+     // Keep the same subgroup for each row within the two original 16-row tiles.
+     return row % 4u + (row / 4u) * 16u;
+ #else
+@@ -686,7 +695,7 @@
+ }
+ #endif
+ #else
+-@compute @workgroup_size(128)
++@compute @workgroup_size(SWIGLU_WORKGROUP_SIZE)
+ #ifdef REQUESTED_SUBGROUP_SIZE
+ @subgroup_size(REQUESTED_SUBGROUP_SIZE)
+ #endif
+@@ -697,7 +706,7 @@
+     @builtin(subgroup_invocation_id) subgroup_invocation_id: u32,
+     @builtin(num_subgroups) num_subgroups: u32
+ ) {
+-    let rows_per_wg: u32 = (128 / LOGICAL_SUBGROUP_WIDTH) * swiglu_rows;
++    let rows_per_wg: u32 = (SWIGLU_WORKGROUP_SIZE / LOGICAL_SUBGROUP_WIDTH) * swiglu_rows;
+     let output_groups = (params.m + rows_per_wg - 1u) / rows_per_wg;
+     let wg_linear = wg_id.y * num_wg.x + wg_id.x;
+ #ifdef INDEXED_Q4_SWIGLU
+@@ -716,7 +725,7 @@
+     let expert_offset = slot;
+     let src1_idx_base = params.offset_src1;
+ #endif
+-    let row_base = (wg_linear % output_groups) * rows_per_wg + subgroup_id * 4u;
++    let row_base = (wg_linear % output_groups) * rows_per_wg + subgroup_id * SWIGLU_SUBGROUP_STEP;
+     let own_expert = ids[params.offset_ids + expert_offset];
+     // Match both independent projections: a skipped slot writes SwiGLU(0, 0).
+     let skipped = i32(own_expert) == -1;
+@@ -745,7 +754,7 @@
+     let dst_up_idx_base = params.offset_dst_up + dst3_idx * dst3_stride + dst2_idx * dst2_stride + row_base;
+ #endif
+ 
+-    let expected_subgroups: u32 = 128 / LOGICAL_SUBGROUP_WIDTH;
++    let expected_subgroups: u32 = SWIGLU_WORKGROUP_SIZE / LOGICAL_SUBGROUP_WIDTH;
+     let owns_rows = subgroup_id < expected_subgroups;
+     var acc: DualAccumulator;
+     if (num_subgroups == expected_subgroups) {

@@ -3257,6 +3257,18 @@ const webgpuRecipe: readonly RecipePatch[] = [
     ],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-qwen4-projection-wg64.patch',
+    target: 'llama-webgpu',
+    reason: 'Use two rows per subgroup for matched single-column Q4_K, paired Q6_K and routed Q4_K projections on Apple SG32.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl',
+      'ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

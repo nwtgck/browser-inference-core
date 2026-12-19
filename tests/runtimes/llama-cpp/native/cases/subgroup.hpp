@@ -228,7 +228,7 @@ static void q4_complete_rows(const std::filesystem::path & output) {
         };
         const auto chosen = select(c);
         const auto & plan = decisions(chosen);
-        BICORE_CHECK(plan.logical_subgroup_size == 32 && plan.wg_size == 128 && plan.outputs_per_wg == 32);
+        BICORE_CHECK(plan.logical_subgroup_size == 32 && plan.wg_size == 64 && plan.outputs_per_wg == 4);
         BICORE_CHECK(plan.requested_subgroup_size == 0);
         const auto same = [&](const auto & pipe) { return pipe.pipeline.Get() == chosen.pipeline.Get(); };
         for (const auto & other : variants) {
@@ -239,15 +239,29 @@ static void q4_complete_rows(const std::filesystem::path & output) {
         BICORE_CHECK((production_dispatch(c, 65535, false, true, 0, 16, 1024) == std::array<uint32_t, 2>{groups, 1}));
         emit(output, "q4_K-full-" + std::to_string(k) + "-" + std::to_string(m) + ".wgsl", chosen);
 
+        // Verification uses a temporary single-column key. It must retain
+        // four subgroups and a 32-row grid after widening the inputs.
+        f.x.ne[1] = f.dst.ne[1] = 4;
+        bool created = false;
+        const auto verification = library.get_qwen4_verification_projection_pipeline(c, created);
+        BICORE_CHECK(created && !same(verification) && decisions(verification).wg_size == 128 &&
+                     decisions(verification).outputs_per_wg == 32);
+        f.x.ne[1] = f.dst.ne[1] = 1;
+
         auto standard = c;
         standard.vendor.clear();
         const auto packet = select(standard);
         BICORE_CHECK(!same(packet) && decisions(packet).outputs_per_wg == 32);
         auto small = c;
+        small.max_workgroups_per_dim = groups - 1;
+        const auto wider = select(small);
+        BICORE_CHECK(!same(wider) && decisions(wider).wg_size == 128 && decisions(wider).outputs_per_wg == 32);
+        BICORE_CHECK((production_dispatch(small, groups - 1, false, true, 0, 16, 1024) ==
+                      std::array<uint32_t, 2>{uint32_t(m) / 32, 1}));
         small.max_workgroups_per_dim = 7;
         BICORE_CHECK(select(small).pipeline.Get() == packet.pipeline.Get());
-        BICORE_CHECK(
-            (production_dispatch(small, 7, false, true, 0, 16, 1024) == std::array<uint32_t, 2>{7, (groups + 6) / 7}));
+        BICORE_CHECK((production_dispatch(small, 7, false, true, 0, 16, 1024) ==
+                      std::array<uint32_t, 2>{7, (uint32_t(m) / 32 + 6) / 7}));
         small = c;
         small.mat_max_workgroup_x = 64;
         BICORE_CHECK(select(small).pipeline.Get() == packet.pipeline.Get());
@@ -263,6 +277,56 @@ static void q4_complete_rows(const std::filesystem::path & output) {
         BICORE_CHECK(!same(select(c)));
         f.a.ne[1] = f.dst.ne[0] = m;
         BICORE_CHECK(same(select(c)));
+    }
+}
+
+// Check that ordinary paired Q6_K gets the same four-row grid on cold
+// dispatch and lookup. Raw storage and smaller device limits keep their tiles.
+static void q6_two_rows(const std::filesystem::path & output) {
+    auto ctx = recording_context();
+    for (const int64_t m : {12288, 248320}) {
+        Fixture f(GGML_TYPE_Q6_K);
+        f.a.ne[0] = f.x.ne[0] = 2048;
+        f.a.ne[1] = f.dst.ne[0] = m;
+        auto c = f.context(32, 32, false);
+        c.vendor = "apple";
+        c.mat_max_workgroup_x = 1024;
+        c.paired_q6_storage = true;
+        const uint32_t groups = uint32_t(m) / 4;
+        c.max_workgroups_per_dim = groups;
+        const auto select = [&](const auto & input) {
+            return ctx->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
+        };
+        const auto chosen = select(c);
+        const auto & plan = decisions(chosen);
+        BICORE_CHECK(plan.logical_subgroup_size == 32 && plan.wg_size == 64 && plan.outputs_per_wg == 4);
+        BICORE_CHECK((production_dispatch(c, groups, false, true, 0, 16, 1024) == std::array<uint32_t, 2>{groups, 1}));
+        emit(output, "q6_K-two-" + std::to_string(m) + ".wgsl", chosen);
+        auto other = c;
+        other.max_workgroups_per_dim = groups - 1;
+        const auto fallback = select(other);
+        const uint32_t old_rows = m == 12288 ? 16 : 32;
+        BICORE_CHECK(decisions(fallback).wg_size == 128 && decisions(fallback).outputs_per_wg == old_rows);
+        BICORE_CHECK((production_dispatch(other, groups - 1, false, true, 0, 16, 1024) ==
+                      std::array<uint32_t, 2>{uint32_t(m) / old_rows, 1}));
+        other = c;
+        other.mat_max_workgroup_x = 64;
+        BICORE_CHECK(select(other).pipeline.Get() == chosen.pipeline.Get());
+        other.mat_max_workgroup_x = 63;
+        BICORE_CHECK(decisions(select(other)).wg_size == 128);
+        other = c;
+        other.paired_q6_storage = false;
+        BICORE_CHECK(decisions(select(other)).wg_size == 128);
+        other = c;
+        other.vendor.clear();
+        BICORE_CHECK(decisions(select(other)).wg_size == 128);
+        f.a.ne[1] = f.dst.ne[0] = m - 4;
+        BICORE_CHECK(decisions(select(c)).wg_size == 128);
+        f.a.ne[1] = f.dst.ne[0] = m;
+        f.x.ne[2] = f.dst.ne[2] = 2;
+        BICORE_CHECK(select(c).pipeline.Get() != chosen.pipeline.Get());
+        f.x.ne[2] = f.dst.ne[2] = 1;
+        BICORE_CHECK(select(c).pipeline.Get() == chosen.pipeline.Get());
     }
 }
 
@@ -552,6 +616,7 @@ static void q6(const std::filesystem::path & output) {
 static void all(const std::filesystem::path & output) {
     requests(output);
     q4_complete_rows(output);
+    q6_two_rows(output);
     q4_long_down(output);
     q4_narrow_requests();
     q4_512_requested(output);
