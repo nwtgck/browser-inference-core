@@ -114,6 +114,27 @@ workgroup limit and a matching X dimension.
   Remove the exception when the upstream provider handles these shapes
   as efficiently or the existing paired projection can replace the split.
 
+## Four-value staging for 1536-wide Q4_0 prefill
+
+`ggml-webgpu-q4-zero-1536-k4.patch` applies to both WebGPU modes at llama.cpp
+`79513e8fbb9d1d668b5d5f085789576aa077b061`. It depends on the existing Q4_0
+four-value tile and the Apple device check in `ggml-webgpu-q4-wide-split.patch`.
+
+- Select that tile for contiguous K=1536, M=6144 or 12288, N=128
+  projections with default precision and no source scales. The existing
+  single-matrix, type, layout and resource checks still apply. Keep the
+  existing fusion decision and intermediate storage.
+- Public settings cannot select the staging width for individual matrices.
+  Keeping the two-value tile remains the fallback. The four-value tile
+  reduced time in paired tests of these feed-forward layers on one Apple
+  GPU with bit-identical outputs. The larger shape requires a full block
+  of output columns, which some graphs prune before reaching that layer.
+  Model throughput and other adapters were outside the comparison.
+- Native matrix tests cover device limits, neighboring sizes, precision,
+  strides, cache reuse, bindings and dispatch. Recheck the tile's lane order
+  and resource requirements on update. Remove this choice when upstream
+  handles the two projections as efficiently.
+
 ## Model memory placement policy
 
 - **Scope.** `llama-bicore-memory-placement.patch` accepts a memory placement

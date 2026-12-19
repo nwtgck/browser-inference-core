@@ -404,6 +404,45 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run({10240, 2560, GGML_TYPE_Q4_0}, 128, 0, false, true, nullptr, Precision::automatic, 32, true) ==
                  e2b_k4);
 
+    // The two 1536-wide projections reuse the four-value down projection
+    // shader. Keep ordinary pairs in the same cache for every other shape.
+    {
+        auto & global = *ctx->global_ctx;
+        auto & caps = global.capabilities;
+        const auto saved = caps;
+        const auto vendor = global.vendor;
+        constexpr Shape front{1536, 6144, GGML_TYPE_Q4_0};
+        const auto pairs = run(front, 128, 0, false, true, nullptr);
+        BICORE_CHECK(pairs != e2b_k4);
+        global.vendor = "apple";
+        caps.supports_subgroups = true;
+        caps.min_subgroup_size = caps.max_subgroup_size = 32;
+        limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 1024;
+        for (const Shape shape : {front, Shape{1536, 12288, GGML_TYPE_Q4_0}}) {
+            BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::automatic, 32, true) == e2b_k4);
+            const auto partial = run(shape, 127, 0, false, true, nullptr);
+            BICORE_CHECK(partial != pairs && partial != e2b_k4);
+            BICORE_CHECK(run(shape, 129, 0, false, true, nullptr) == partial);
+            BICORE_CHECK(run(shape, 96, 0, false, true, nullptr) == pairs);
+        }
+        BICORE_CHECK(run({1536, 6208, GGML_TYPE_Q4_0}, 128, 0, false, true, nullptr) == pairs);
+        BICORE_CHECK(run({1568, 6144, GGML_TYPE_Q4_0}, 128, 0, false, true, nullptr) == pairs);
+        BICORE_CHECK(run(front, 128, 0, false, true, nullptr, Precision::accumulator) == pairs);
+        BICORE_CHECK(run(front, 128, 0, false, true, nullptr, Precision::input) == pairs);
+        BICORE_CHECK(run(front, 128, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) ==
+                     pairs);
+        limits.maxComputeWorkgroupSizeX = 256;
+        BICORE_CHECK(run(front, 128, 0, false, true, nullptr) == pairs);
+        limits.maxComputeWorkgroupSizeX = 1024;
+        caps.min_subgroup_size = 16;
+        BICORE_CHECK(run(front, 128, 0, false, true, nullptr) == pairs);
+        caps.min_subgroup_size = 32;
+        global.vendor = "other";
+        BICORE_CHECK(run(front, 128, 0, false, true, nullptr) == pairs);
+        caps = saved;
+        global.vendor = vendor;
+    }
+
     constexpr Shape lfm3_down{7680, 2048, GGML_TYPE_Q4_0};
     BICORE_CHECK(run(lfm3_down, 128, 36, false, true, "q4-zero-lfm3-down-n128-k4", Precision::automatic, 32, true, 12,
                      32) == e2b_k4);

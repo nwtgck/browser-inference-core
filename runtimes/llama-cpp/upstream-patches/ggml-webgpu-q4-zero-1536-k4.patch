@@ -1,0 +1,15 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -5749,4 +5749,11 @@
+              (key.src0_type == GGML_TYPE_Q4_0 &&
+               ((n == 128 && ((k == 2560 && m == 10240) || (k == 10240 && m == 2560) ||
++                            (k == 1536 && (m == 6144 || m == 12288) &&
++                             ggml_webgpu_prefer_wide_q4_k4(context) && ggml_is_contiguous(context.src0) &&
++                             ggml_is_contiguous(context.src1) && ggml_is_contiguous(context.dst) &&
++                             ggml_prec_get_acc(context.dst) == GGML_PREC_UNDEFINED &&
++                             ggml_prec_get_src(context.dst, 0) == GGML_PREC_UNDEFINED &&
++                             ggml_prec_get_src(context.dst, 1) == GGML_PREC_UNDEFINED &&
++                             !ggml_get_src_scale(context.dst, 0) && !ggml_get_src_scale(context.dst, 1)) ||
+                             (k == 6144 && m == 1536) ||
+                             (k == 7680 && m == 2048))) ||
