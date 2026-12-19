@@ -94,11 +94,22 @@ int main() {
         init_normal_pool(1234, 0.02f);
         auto * device = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
         require(device != nullptr, "CPU backend");
-        for (auto arch : {LLM_ARCH_LLAMA, LLM_ARCH_MUSE_GLIMMER, LLM_ARCH_QWEN35, LLM_ARCH_QWEN4EXP, LLM_ARCH_MAMBA}) {
-            std::cerr << "sequence removal for " << llama_arch_name(arch) << '\n';
-            auto metadata = get_gguf_ctx(arch, arch == LLM_ARCH_QWEN4EXP, 8);
+        struct Fixture {
+            llm_arch arch;
+            bool moe = false;
+        };
+        constexpr Fixture fixtures[] = {
+            {LLM_ARCH_LLAMA},  {LLM_ARCH_MUSE_GLIMMER}, {LLM_ARCH_QWEN35}, {LLM_ARCH_QWEN4EXP, true},
+            {LLM_ARCH_GEMMA4}, {LLM_ARCH_GEMMA4, true}, {LLM_ARCH_MAMBA},
+        };
+        for (const auto [arch, moe] : fixtures) {
+            std::cerr << "sequence removal for " << llama_arch_name(arch) << (moe ? " MoE" : "") << '\n';
+            auto metadata = get_gguf_ctx(arch, moe, 8);
             auto model = get_model(metadata.get(), nullptr, 1234, 0.02f, {device});
             require(bool(model), "load synthetic model");
+            if (arch == LLM_ARCH_GEMMA4) {
+                require((llama_model_n_expert(model.get()) > 0) == moe, "Gemma 4 fixture routing");
+            }
             auto params = llama_context_default_params();
             params.n_ctx = 256;
             params.n_batch = 64;
@@ -114,7 +125,7 @@ int main() {
             const bool hybrid = arch == LLM_ARCH_QWEN35 || arch == LLM_ARCH_QWEN4EXP;
             const int32_t expected = hybrid ? LLAMA_BICORE_REMOVAL_FULL_ONLY_V1 : LLAMA_BICORE_REMOVAL_PARTIAL_V1;
             compare(model.get(), params, expected);
-            if (arch == LLM_ARCH_MUSE_GLIMMER || arch == LLM_ARCH_QWEN4EXP) {
+            if (arch == LLM_ARCH_MUSE_GLIMMER || arch == LLM_ARCH_QWEN4EXP || arch == LLM_ARCH_GEMMA4) {
                 auto single_output = params;
                 single_output.swa_full = true;
                 single_output.qsa_compact_pool = true;
