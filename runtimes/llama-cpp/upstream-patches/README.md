@@ -3626,7 +3626,7 @@ upstream provides equivalent exact register reuse and safe topology fallback.
 - **Patch** `ggml-webgpu-q2-qkv-shared-k4.patch` against llama.cpp
   `7dca4a8daa`. Apply after the dense Q2_0 selector and four-value
   paired-half staging for Q4. Apply `ggml-webgpu-q2-prefill-m128-shared-k4.patch`
-  after this stage. Apply `ggml-webgpu-q2-k4-ssm-gate.patch` after both.
+  after this stage for the 128-row tiles and the K5120/M6144 gate projection.
 - **Scope** The 64-row paired-half paths for Q2_0 K5120/M10240/N128 and
   K5120/M6144/N128,
   and the 128-row path for K5120/M17408/N128 and K17408/M5120/N128.
@@ -4127,9 +4127,9 @@ transpose with equivalent precision and dispatch behavior.
   the overlay when upstream provides an equivalent single-dispatch path.
 
 - **Patches:** `ggml-webgpu-depth-mix.patch` and
-  `ggml-webgpu-depth-mix-view-sources.patch`, with the normal and profiling
-  `ggml-webgpu-fusion-view-sources-*-encode.patch` adapters, against llama.cpp
-  `c212d25`.
+  `ggml-webgpu-depth-mix-view-sources.patch` against llama.cpp `c212d25`.
+  Both builds share the view index through the graph encoder installed by
+  `ggml-webgpu-relative-bias-host-normal.patch` on `79513e8f`.
 - **Scope:** contiguous F32 states of width 2304 and depth 2 to 5, with 1, 3 or
   4 learned queries. Match the complete sequence from depth concatenation to
   RMS normalization, query scores, unmasked softmax and weighted output.
@@ -4567,10 +4567,9 @@ transpose with equivalent precision and dispatch behavior.
 
 - **Patches** `ggml-webgpu-dense-q4-swiglu.patch` against llama.cpp `c212d25ad`
   and `ggml-webgpu-dense-q4-swiglu-lfm.patch` against `07ba74babd`.
-  The `ggml-webgpu-dense-q4-swiglu-7680.patch` extension targets `7dca4a8daa`
-  and applies after the dense Q2_0 fusion overlay. Apply
-  `ggml-webgpu-dense-q4-swiglu-requested.patch` after the shape extension and
-  paired IQ3_S graph encoder overlay.
+  The latter admits both K2048 widths, including M7680 from `7dca4a8daa`.
+  Apply `ggml-webgpu-dense-q4-swiglu-requested.patch` after the shape extension
+  and the paired IQ3_S graph encoder overlay.
 - **Scope** Fuse two dense Q4_K × F32 matvecs with the same F32 input and
   their split SwiGLU into one dispatch. Admission covers K6656/M19968,
   K2048/M10752 and K2048/M7680, with one token, one batch, and ordinary
@@ -5879,8 +5878,9 @@ when the upstream kernel provides an equivalent column layout.
 
 ## Large Q5_K vocabulary projection
 
-- **Patch** `ggml-webgpu-q5-output-subgroup-matvec.patch` against llama.cpp
-  `07ba74babd`.
+- **Patch** `ggml-webgpu-q5-iq4-xs-projection-subgroups.patch` against
+  llama.cpp `79513e8f` combines the Q5_K and IQ4_XS shape checks introduced
+  on `07ba74babd`. The vocabulary condition applies only to Q5_K.
 - **Scope** Contiguous Q5_K × F32 → F32 single-token projection with
   K6656/M202048 or K2304/M201024 and a fixed 16- or 32-lane subgroup. Reuse the existing
   independent subgroup shader family and exclude source overlap, integer
@@ -5922,8 +5922,8 @@ when the upstream kernel provides an equivalent column layout.
 
 ## Ordinary Q5_K single-token projections
 
-- **Patch** `ggml-webgpu-q5-ordinary-decode.patch` against llama.cpp
-  `07ba74babd`, after the Q5_K vocabulary projection patch.
+- **Patch** `ggml-webgpu-q5-iq4-xs-projection-subgroups.patch` against
+  llama.cpp `79513e8f`, shared with the Q5_K vocabulary selector.
 - **Scope** Apply the same independent fixed 16-/32-lane subgroup kernel
   to K2304/M1024, K2304/M3072 and K3072/M2304.
 - **Contract** Keep the Q5_K decoder, tensor layout, bindings and buffer
@@ -5936,8 +5936,8 @@ when the upstream kernel provides an equivalent column layout.
 
 ## Ordinary IQ4_XS single-token projections
 
-- **Patch** `ggml-webgpu-iq4-xs-ordinary-decode.patch` against llama.cpp
-  `07ba74babd`, after the ordinary Q5_K decode patch.
+- **Patch** `ggml-webgpu-q5-iq4-xs-projection-subgroups.patch` against
+  llama.cpp `79513e8f`, shared with the ordinary Q5_K selector.
 - **Scope** Share fixed 16-/32-lane subgroup selection for the same three
   ordinary shapes with IQ4_XS. Keep large vocabulary selection specific to Q5_K.
 - **Contract** Use the same IQ4_XS decoder and bindings with no extra GPU

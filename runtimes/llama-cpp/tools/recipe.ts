@@ -711,13 +711,6 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
-    file: 'ggml-webgpu-fusion-view-sources-normal-encode.patch',
-    target: 'llama-webgpu',
-    reason: 'share view source checks across the ordinary graph encoder',
-    files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
-    modes: ['normal', 'profile'],
-  },
-  {
     file: 'ggml-webgpu-situ-packed.patch',
     target: 'llama-webgpu',
     reason: 'fuse the packed expert SITU activation for single-token evaluation',
@@ -1425,9 +1418,9 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
-    file: 'ggml-webgpu-q5-output-subgroup-matvec.patch',
+    file: 'ggml-webgpu-q5-iq4-xs-projection-subgroups.patch',
     target: 'llama-webgpu',
-    reason: 'Reduce large Q5_K vocabulary projections within independent subgroups.',
+    reason: 'Select independent subgroups for Q5_K vocabulary and ordinary Q5_K and IQ4_XS projections.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
@@ -1489,20 +1482,6 @@ const webgpuRecipe: readonly RecipePatch[] = [
       'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl',
       'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl',
     ],
-    modes: ['normal', 'profile'],
-  },
-  {
-    file: 'ggml-webgpu-q5-ordinary-decode.patch',
-    target: 'llama-webgpu',
-    reason: 'Reuse independent subgroups for single-token Q5_K projections at K2304 and K3072.',
-    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
-    modes: ['normal', 'profile'],
-  },
-  {
-    file: 'ggml-webgpu-iq4-xs-ordinary-decode.patch',
-    target: 'llama-webgpu',
-    reason: 'Reuse independent subgroups for the matching single-token IQ4_XS projections.',
-    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
   {
@@ -1874,16 +1853,9 @@ const webgpuRecipe: readonly RecipePatch[] = [
     modes: ['normal', 'profile'],
   },
   {
-    file: 'ggml-webgpu-dense-q4-swiglu-7680.patch',
-    target: 'llama-webgpu',
-    reason: 'Reuse dense Q4_K SwiGLU fusion for the K2048/M7680 projection pair.',
-    files: ['ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp'],
-    modes: ['normal', 'profile'],
-  },
-  {
     file: 'ggml-webgpu-q2-prefill-m128-shared-k4.patch',
     target: 'llama-webgpu',
-    reason: 'Reuse four-value shared staging in the selected 128-row Q2_0 tiles.',
+    reason: 'Use four-value staging for Q2_0 gate projections and selected 128-row tiles.',
     files: [
       'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
       'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl',
@@ -1943,13 +1915,6 @@ const webgpuRecipe: readonly RecipePatch[] = [
     file: 'ggml-webgpu-q4-zero-512-subgroup.patch',
     target: 'llama-webgpu',
     reason: 'Reuse fixed independent subgroups for the compact Q4_0 output projection.',
-    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
-    modes: ['normal', 'profile'],
-  },
-  {
-    file: 'ggml-webgpu-q2-k4-ssm-gate.patch',
-    target: 'llama-webgpu',
-    reason: 'Use four-value shared staging for the dense Q2_0 gate projection.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
@@ -2169,7 +2134,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-relative-bias-host-normal.patch',
     target: 'llama-webgpu',
-    reason: 'Use the shared relative-bias encoder in the graph wrapper.',
+    reason: 'Share view-source checks through the relative-bias graph encoder.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp'],
     modes: ['normal', 'profile'],
   },

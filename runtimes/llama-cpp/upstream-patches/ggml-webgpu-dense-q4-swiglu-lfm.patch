@@ -17,9 +17,9 @@
 +        return false;
 +    }
 +    // Keep admission to complete, independently reduced projection pairs.
-+    // The WGSL uses uniform dimensions, so both shapes share one pipeline.
++    // At K2048, both admitted output widths share the ordinary pipeline.
 +    return (weight->ne[0] == 6656 && weight->ne[1] == 19968) ||
-+           (weight->ne[0] == 2048 && weight->ne[1] == 10752);
++           (weight->ne[0] == 2048 && (weight->ne[1] == 10752 || weight->ne[1] == 7680));
  }
  
  static bool default_params(const ggml_tensor * tensor, size_t skip) {
