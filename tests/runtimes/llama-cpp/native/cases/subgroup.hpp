@@ -258,10 +258,15 @@ static void q4_complete_rows(const std::filesystem::path & output) {
         BICORE_CHECK(!same(wider) && decisions(wider).wg_size == 128 && decisions(wider).outputs_per_wg == 32);
         BICORE_CHECK((production_dispatch(small, groups - 1, false, true, 0, 16, 1024) ==
                       std::array<uint32_t, 2>{uint32_t(m) / 32, 1}));
-        small.max_workgroups_per_dim = 7;
+        // Force a partial final row while fitting both axes, even at M=12288.
+        constexpr uint32_t limit = 23;
+        small.max_workgroups_per_dim = limit;
         BICORE_CHECK(select(small).pipeline.Get() == packet.pipeline.Get());
-        BICORE_CHECK((production_dispatch(small, 7, false, true, 0, 16, 1024) ==
-                      std::array<uint32_t, 2>{7, (uint32_t(m) / 32 + 6) / 7}));
+        const uint32_t packet_groups = uint32_t(m) / 32;
+        const auto tiled = production_dispatch(small, limit, false, true, 0, 16, 1024);
+        const uint32_t height = (packet_groups + limit - 1) / limit;
+        BICORE_CHECK(tiled[0] <= limit && tiled[1] <= limit && tiled[0] * tiled[1] > packet_groups);
+        BICORE_CHECK(tiled[1] == height && tiled[0] == (packet_groups + height - 1) / height);
         small = c;
         small.mat_max_workgroup_x = 64;
         BICORE_CHECK(select(small).pipeline.Get() == packet.pipeline.Get());
