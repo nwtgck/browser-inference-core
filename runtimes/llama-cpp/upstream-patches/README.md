@@ -35,6 +35,34 @@ update keeps the existing scope and changes these integration points.
   Retire the corresponding hooks when upstream provides equivalent frozen
   execution or compatible compact state handling.
 
+## Paired prefill activation bounds
+
+`ggml-webgpu-paired-column-bounds.patch` targets the WebGPU selector at
+llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061` in both configurations.
+It supersedes earlier tail-selection descriptions below. The paired loader
+can encounter an incomplete final group of 32 activation columns. WGSL
+evaluates both arguments of `select` and an out-of-bounds read is a dynamic
+error. For example, the Q4_K projection with K=19968, M=6656 and N=98 binds
+exactly 98 columns even though four groups span 128.
+
+- Keep the public tensor extent, dispatch geometry and accumulation order.
+  Use the existing guarded pair variants for incomplete 32-column tiles,
+  including Q4_0, Q4_K, Q6_K and Q8_0. Keep Q4 four-value staging's existing
+  guard. Incomplete long-down Q6_K four-value tiles share the existing
+  guarded four-value variant. Complete tiles retain their previous keys.
+- No public setting selects a tail loader. Padding every activation would
+  require new allocation and binding contracts. Deferring the fix would
+  retain invalid reads. The exception relies on complete K tiles, the
+  existing paired-shader cache keys, and guarded loads for both staging
+  widths. Recheck these assumptions when updating the pin or changing tile
+  dimensions.
+- The provider matrix tests alternate full and partial dispatches in one
+  cache, check exact binding sizes and offsets, and inspect the emitted
+  activation loads. They cover host selection and encoding. Device execution,
+  numerical results and throughput require separate GPU testing.
+- Retire this selector change when every supported paired loader safely
+  handles exact-size activation bindings without it.
+
 ## Model memory placement policy
 
 - **Scope.** `llama-bicore-memory-placement.patch` accepts a memory placement
