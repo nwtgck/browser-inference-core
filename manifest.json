@@ -34,7 +34,7 @@
     {
       "path": "runtimes/llama-cpp-browser-core/manifest.json",
       "bytes": 28997020,
-      "sha256": "d9893ea801aca8b35fcef97a9fb60f7a53583dbee1d4d5e5d43d025e5fefdc2d"
+      "sha256": "92e7e0125e63f2378e0320f5c4f75119f30ef5b85857e2afb29cfbd280f32bc1"
     },
     {
       "path": "runtimes/speech-cpp-browser-core/manifest.json",
