@@ -26,6 +26,8 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
         {128, 280, shared_bytes, 16, 4, false},
         {60, 263, shared_bytes, 16, 0, false},
         {61, 263, shared_bytes, 16, 0, true},
+        {61, 263, shared_bytes, 16, 0, false, 191},
+        {128, 280, shared_bytes, 16, 0, false, 191},
         {80, 268, shared_bytes, 16, 0, true},
         {128, 280, 32768, 0, 0, true},
         {129, 280, 32768, 0, 0, false},
@@ -132,6 +134,9 @@ static void indexed_q4_k_m64(const std::filesystem::path & output, bool split = 
             const auto grid_y = (groups + arm.max_groups - 1) / arm.max_groups;
             const auto grid_x = (groups + grid_y - 1) / grid_y;
             BICORE_CHECK(matrix.x == grid_x && matrix.y == grid_y && matrix.z == 1 && !matrix.arguments);
+            if (transposed) {
+                BICORE_CHECK(matrix.y == 1 && matrix.x == groups);
+            }
             if (arm.gate_only && transposed) {
                 BICORE_CHECK(matrix.x == arm.max_groups && matrix.y == 1);
             }

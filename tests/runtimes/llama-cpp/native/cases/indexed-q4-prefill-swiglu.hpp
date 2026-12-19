@@ -31,6 +31,7 @@ enum class Guard {
     variable_width,
     limited_x,
     cold_invocations,
+    padded_grid,
 };
 
 static uint32_t expected_scratch_bytes(uint32_t tokens) {
@@ -202,8 +203,13 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t requ
             resize(widths[iteration]);
         }
         commands = {};
-        if (iteration) {
+        if (guard == Guard::padded_grid) {
+            // These widths would touch an extra descriptor on the final workgroup row.
             limits.maxComputeWorkgroupsPerDimension = 97;
+        } else if (iteration) {
+            // At eight workgroups per descriptor this makes a tight 2D rectangle.
+            const uint32_t slots = live_tokens * 8;
+            limits.maxComputeWorkgroupsPerDimension = slots <= 256 ? slots : 256 + (slots - 256) / 32;
         }
         const unsigned before_pushes = pushes;
         BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, &slice) == GGML_STATUS_SUCCESS);
@@ -283,6 +289,10 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t requ
                 uint32_t x, y;
                 compute_2d_workgroups(8 * max_tiles, limits.maxComputeWorkgroupsPerDimension, x, y);
                 BICORE_CHECK(command.x == x && command.y == y && command.z == 1);
+                BICORE_CHECK(command.x * command.y == 8 * max_tiles);
+                if (iteration) {
+                    BICORE_CHECK(command.y == 8);
+                }
                 const std::array bound{gate_weight, input, dst, up_weight};
                 constexpr std::array<size_t, 4> indices{0, 1, 2, 5};
                 for (size_t j = 0; j < bound.size(); ++j) {
@@ -325,6 +335,9 @@ static void all(const std::filesystem::path & output) {
         run(Guard::ordinary, output, tokens, 1024);
     }
     run(Guard::variable_width, output, 60, 1024);
+    run(Guard::padded_grid, output, 32);
+    run(Guard::padded_grid, output, 36);
+    run(Guard::padded_grid, output, 60, 1024);
     run(Guard::ordinary, output, 18, 512);
     for (const auto guard :
          {Guard::limited_x, Guard::cold_invocations, Guard::reverse, Guard::cold_rebase, Guard::non_apple,

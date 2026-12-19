@@ -1,7 +1,7 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -7399,6 +7399,246 @@
+@@ -7399,6 +7399,251 @@
  #include "ggml-webgpu-rms-scale-mul.hpp"
  #include "ggml-webgpu-dense-q4-swiglu.hpp"
  #include "ggml-webgpu-indexed-q4-swiglu.hpp"
@@ -174,6 +174,11 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +                          row_blocks, input_width, row_blocks * output_width, input_width, b[3].element_offset};
 +    compute_2d_workgroups(groups, limits.maxComputeWorkgroupsPerDimension,
 +                          result.workgroups_x, result.workgroups_y);
++    // The shader loads the descriptor length even for inactive tiles.
++    // Reject a rounded-up grid before it can address a tile past the binding.
++    if (uint64_t(result.workgroups_x) * result.workgroups_y != groups) {
++        return std::nullopt;
++    }
 +    return result;
 +}
 +
@@ -248,7 +253,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  #include "ggml-webgpu-iq3s-coacc.hpp"
  #include "ggml-webgpu-iq3s-prefill.hpp"
  #include "ggml-webgpu-q4-geglu.hpp"
-@@ -7690,6 +7930,17 @@
+@@ -7690,6 +7935,17 @@
          }
          created |= hc_created || dense_created;
      } else if (node->op == GGML_OP_MUL_MAT_ID) {
@@ -266,7 +271,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
          bool indexed_created = false;
          if (auto fused = webgpu_indexed_q4_swiglu::encode(ctx, *cgraph, node_idx, fusion_views,
                                                          num_encoded_ops, indexed_created)) {
-@@ -7698,7 +7949,7 @@
+@@ -7698,7 +7954,7 @@
          if (auto fused = webgpu_iq3s_coacc::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
              return fused;
          }

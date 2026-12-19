@@ -10,19 +10,26 @@
      shader_lib_ctx.indexed_extra_weight_bindings = weight_windows ? weight_windows->extra_bindings() : 0;
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -5504,7 +5504,14 @@
+@@ -5504,10 +5504,20 @@
              key.tile_k = wide_tile_k;
              key.tile_m = wide_tile_m;
          }
 -        const bool transposed_q4_shape = paired_q4_k_shape && key.n_experts == 256 && tokens >= 61 && tokens <= 128 &&
-+        // With eight routes, the 17- and 35-token batches reserve 136 and 256 descriptors.
-+        // Keep each gate grid one-dimensional so its descriptor loads stay in range.
-+        const bool short_gate_width = tokens == 17 || tokens == 35;
-+        const uint32_t short_gate_groups = (512u / wide_rows) * (tokens == 17 ? 136u : 256u);
-+        const bool short_q4_gate = k == 2048 && m == 512 && short_gate_width &&
-+                                   context.max_workgroups_per_dim >= short_gate_groups;
++        const bool short_q4_gate = k == 2048 && m == 512 && (tokens == 17 || tokens == 35);
 +        const bool transposed_q4_shape = paired_q4_k_shape && key.n_experts == 256 &&
 +                                         ((tokens >= 61 && tokens <= 128) || short_q4_gate) &&
                                           key.tile_k == wide_tile_k && key.extra_weight_bindings <= 1;
          const bool transposed_q5_q6_shape = (key.src0_type == GGML_TYPE_Q5_K || key.src0_type == GGML_TYPE_Q6_K) &&
              k == 512 && m == 2048 && key.n_experts == 256 && tokens == 128 && key.extra_weight_bindings <= 1;
+-        const bool transposed = (transposed_q4_shape || transposed_q5_q6_shape) &&
++        // The M64 shader reads a descriptor before masking inactive tiles. Require a
++        // one-dimensional grid within the exact E256, eight-route gather capacity.
++        const auto transposed_grid_fits = [&] {
++            const uint32_t slots = 8u * uint32_t(tokens);
++            const uint32_t active = std::min(slots, 256u);
++            const uint32_t tiles = active + (slots - active) / cols;
++            return tiles * (m / wide_rows) <= context.max_workgroups_per_dim;
++        };
++        const bool transposed = (transposed_q4_shape || transposed_q5_q6_shape) && transposed_grid_fits() &&
+             !key.f32_accumulator && aligned_activations &&
+             context.indexed_src0_aligned && !context.src0->view_src && !context.src0->view_offs &&

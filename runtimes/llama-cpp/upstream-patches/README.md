@@ -1616,6 +1616,9 @@ distribution samples become available from upstream or are no longer needed.
   and the same half-precision accumulation order. The Q4_K gate and up
   projections also use this tile at 17 and 35 tokens when the maximum workgroup
   dimension permits a single row of 1,088 or 2,048 workgroups, respectively.
+  All these transposed shaders read descriptor lengths before masking unused
+  tiles. Require the complete M64 dispatch to fit in one row. Smaller limits
+  select the original indexed kernel with guarded descriptor loads.
   The Q4_K split uses the same two disjoint ranges and packed data as the
   existing split path.
   Other batches and explicit precision modes retain their existing dispatch.
@@ -4630,7 +4633,10 @@ transpose with equivalent precision and dispatch behavior.
   4,368 bytes. All 45 additional widths share a single optional cache entry
   with two pipelines and one scratch buffer per device generation. The
   maximum of 480 slots and 263 tiles needs 5,208 bytes at that alignment.
-  Compute the live bindings and grids for each invocation. Recheck graph,
+  Compute the live bindings and grids for each invocation. Admit only grids
+  with exactly eight workgroups per allocated descriptor. This keeps the
+  length load in bounds even for inactive tiles on a second grid row.
+  Recheck graph,
   width, readers, placement and capabilities after cold validation.
   Memoize validation and allocation rejection and fall back to the original
   path. Consecutive gather/consumer pairs reuse scratch on the same ordered
