@@ -104,7 +104,8 @@ struct capture {
             self.pools[t->ne[0]]++;
         if (std::strncmp(t->name, "indexer_q-", 10) == 0)
             ++self.query_projections;
-        if (std::strncmp(t->name, "indexer_k_raw-", 14) == 0)
+        // The compact cache's reshape and view inherit the projection name.
+        if (t->op == GGML_OP_MUL_MAT && std::strncmp(t->name, "indexer_k_raw-", 14) == 0)
             ++self.raw_key_projections;
         // The final selection is CONT or TOP_K_MASK. build_attn_qsa now
         // reshapes it into per-stream views, so observe the computed selection
@@ -165,10 +166,17 @@ static void select_dense_mask_for_test(llama_context * context, bool unfused_mas
     }
 }
 
-static void check_compact_state(llama_model * model, llama_context * regular, llama_context_params params) {
+static void check_compact_state(llama_model * model, llama_context * regular, llama_context_params params,
+                                bool expect_host_mask) {
+    // Observe only the compact context here. Keep these checks out of the dense trace's node census.
+    capture seen;
+    params.cb_eval_user_data = &seen;
     params.qsa_compact_pool = true;
     llama_context_ptr compact(llama_init_from_model(model, params));
     require(bool(compact), "create compact QSA context");
+    const bool dense = !regular->get_cparams().fused_kv_rows;
+    if (dense)
+        select_dense_mask_for_test(compact.get(), !regular->get_cparams().fused_top_k_mask);
     const auto * regular_mem = dynamic_cast<const llama_memory_hybrid_idx *>(llama_get_memory(regular));
     const auto * compact_mem = dynamic_cast<const llama_memory_hybrid_idx *>(llama_get_memory(compact.get()));
     require(regular_mem && !regular_mem->has_compact_pool(), "regular QSA cache");
@@ -181,14 +189,16 @@ static void check_compact_state(llama_model * model, llama_context * regular, ll
             batch.add(1 + (pos * 37 + 13) % 127, pos, 0, pos == to - 1);
         require(llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0, "decode QSA state fixture");
     };
-    // The next token completes pool 65. Ranking must use the keys restored from the first 64 pools.
-    constexpr int prefix = 65 * 4 - 1;
+    // Dense masks cross from 64 padded candidates to 128 when pool 64 completes (one slot is reserved).
+    // Start one pool earlier to update compact keys during the bypass. Row lists retain the pool 65 restore.
+    constexpr int end = 65 * 4;
+    const int prefix = dense ? 63 * 4 - 1 : end - 1;
     const int batch_size = llama_n_batch(regular);
     llama_memory_clear(llama_get_memory(regular), true);
     for (int start = 0; start < prefix; start += batch_size)
         append(regular, start, std::min(start + batch_size, prefix));
 
-    auto restore_and_compare = [&](llama_context * source, llama_context * target, int pos) {
+    auto restore = [](llama_context * source, llama_context * target) {
         std::vector<uint8_t> state(llama_state_seq_get_size(source, 0));
         require(!state.empty() && llama_state_seq_get_data(source, state.data(), state.size(), 0) == state.size(),
                 "save QSA sequence");
@@ -196,6 +206,10 @@ static void check_compact_state(llama_model * model, llama_context * regular, ll
         require(llama_state_seq_set_data(target, state.data(), state.size(), 0) == state.size(),
                 "restore QSA sequence");
         require(llama_state_seq_get_size(target, 0) == state.size(), "QSA state size after restore");
+    };
+    auto compare = [&](llama_context * source, llama_context * target, int pos) {
+        seen = {};
+        seen.mask_type = GGML_TYPE_F16;
         append(source, pos, pos + 1);
         append(target, pos, pos + 1);
         const auto * expected = llama_get_logits_ith(source, 0);
@@ -204,9 +218,31 @@ static void check_compact_state(llama_model * model, llama_context * regular, ll
         require(expected && actual && std::memcmp(expected, actual, n * sizeof(float)) == 0, "restored QSA logits");
         for (int i = 0; i < n; ++i)
             require(std::isfinite(actual[i]), "nonfinite restored QSA logits");
+        if (dense) {
+            require(!seen.invalid_mask_type && seen.row_lists == 0 && seen.raw_key_projections > 0,
+                    "compact QSA dense mask coverage");
+            if (expect_host_mask && pos + 1 < 64 * 4) {
+                require(seen.host_masks == seen.raw_key_projections && seen.top_k_selections == 0 &&
+                            seen.ops["LIGHTNING_INDEXER"] == 0,
+                        "compact QSA did not bypass ranking");
+            } else {
+                const auto padded = pos + 1 < 64 * 4 ? 64 : 128;
+                if (seen.host_masks != 0 || seen.top_k_selections != seen.raw_key_projections ||
+                    seen.pools[padded] != seen.top_k_selections || seen.selection_masks != seen.top_k_selections) {
+                    std::cerr << "compact QSA at token " << pos + 1 << ": expected width " << padded
+                              << ", host=" << seen.host_masks << ", raw=" << seen.raw_key_projections
+                              << ", top_k=" << seen.top_k_selections << ", matching width=" << seen.pools[padded]
+                              << ", masks=" << seen.selection_masks << '\n';
+                    throw std::runtime_error("compact QSA did not rank the expected pools");
+                }
+            }
+        }
     };
-    restore_and_compare(regular, compact.get(), prefix);
-    restore_and_compare(compact.get(), regular, prefix + 1);
+    restore(regular, compact.get());
+    for (int pos = prefix; pos < end; ++pos)
+        compare(regular, compact.get(), pos);
+    restore(compact.get(), regular);
+    compare(compact.get(), regular, end);
 }
 
 static void trace(const std::string & path, const std::filesystem::path & directory, bool observe,
@@ -246,6 +282,7 @@ static void trace(const std::string & path, const std::filesystem::path & direct
         values.write(reinterpret_cast<const char *>(data), size * sizeof(float));
         require(bool(values), "trace write");
     };
+    bool expect_host_mask = false;
     auto decode = [&](int from, int to, int sequence, const std::string & phase, bool output = true) {
         common_batch batch(context.get());
         for (int pos = from; pos < to; ++pos) {
@@ -259,6 +296,8 @@ static void trace(const std::string & path, const std::filesystem::path & direct
             for (int i = 0; i < to - from; ++i)
                 write(llama_get_logits_ith(context.get(), i), vocabulary);
         }
+        // The trace comparator independently checks that only the optimized binary takes this path.
+        expect_host_mask |= seen.host_masks > 0;
         seen.record(counts, phase);
     };
     const auto started = std::chrono::steady_clock::now();
@@ -347,7 +386,11 @@ static void trace(const std::string & path, const std::filesystem::path & direct
             require(seen.grouped_lists == (count == 1 ? 0 : seen.row_lists), "unexpected row-list grouping");
         }
         if (!unfused_mask)
-            check_compact_state(model.get(), context.get(), cp);
+            check_compact_state(model.get(), context.get(), cp, false);
+        context.reset(llama_init_from_model(model.get(), cp));
+        require(bool(context), "create single-stream dense QSA context");
+        select_dense_mask_for_test(context.get(), unfused_mask);
+        check_compact_state(model.get(), context.get(), cp, expect_host_mask);
     }
     const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     std::cout << "PASS trace seconds=" << elapsed << " observation=" << observe << '\n';

@@ -4005,6 +4005,12 @@ export const modelPatches = {
     reason: 'Initialize independent vocabulary chat metadata without a dummy model.',
     files: ['common/chat.cpp'],
   },
+  chatEmptyMediaMarker: {
+    file: 'common-chat-empty-media-marker.patch',
+    target: 'llama',
+    reason: 'Skip empty media delimiters so chat template rendering always advances.',
+    files: ['common/chat.cpp'],
+  },
 } satisfies Record<string, Patch>;
 
 export const compactCpuRoutes: Patch = {

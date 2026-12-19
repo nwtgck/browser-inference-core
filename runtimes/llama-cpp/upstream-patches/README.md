@@ -3807,6 +3807,22 @@ upstream provides equivalent exact register reuse and safe topology fallback.
   pointer arguments, output limit and suspending export. End-to-end throughput
   and memory usage depend on the GPU and require real-model measurement.
 
+## Empty media markers in chat templates
+
+At llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061`, both the Jinja and
+legacy renderers collect media markers from message parts. An empty marker
+matches at every position and leaves the splitter at the same byte.
+`common-chat-empty-media-marker.patch` skips empty strings only when collecting
+delimiters in `common/chat.cpp`. Message content, whitespace and the marks on
+nonempty media stay under upstream control.
+
+Callers could omit empty media parts before rendering. That would change how
+the renderer joins adjacent text and require every caller to handle this case.
+The patch is independent of vocabulary initialization. The `chat-native` test
+checks empty text and mixed empty and nonempty markers with both renderers.
+It exercises native template application without Wasm marshalling. Remove
+this patch when upstream handles empty markers in both paths.
+
 ## Independently owned model vocabulary and chat metadata
 
 - **Scope:** reuse native vocabulary and chat metadata for a host-owned graph.

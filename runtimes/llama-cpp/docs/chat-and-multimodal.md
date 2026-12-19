@@ -68,8 +68,11 @@ the native `size_t` sentinel in the selected ABI's integer representation.
 Its `parts` vector holds `common_chat_prompt_part` values (`text`, `is_input`).
 `str()` flattens them for display; do not discard `is_input` when tokenizing a
 prompt. User-input parts must not be interpreted as template special tokens.
-`append(text, isInput)` and `replace_last(from, to)` call upstream directly; the
-latter skips user-input parts. Specify the boolean argument explicitly.
+`append(text, isInput)` maps the explicit boolean to the native input mark.
+`replace_last(from, to)` skips user-input parts, including marked media.
+Reassigning a part's existing `is_input` value preserves its media mark.
+Use distinct, nonempty `media_marker` strings that cannot appear in user text.
+Both template renderers ignore empty strings when identifying media delimiters.
 
 `common_chat_params.parser` is now a native `common_peg_arena` value. Retain the
 owned arena and use `common_chat_peg_parse(arena, input, isPartial, parserParams)`.

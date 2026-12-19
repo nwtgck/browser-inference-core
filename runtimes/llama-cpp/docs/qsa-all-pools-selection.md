@@ -95,12 +95,15 @@ single token exercises an individual list. The fixture checks that each QSA
 layer ranks pools and consumes a row list with an F16 mask. These logits join
 the byte comparison, while the mask census remains specific to full-width masks.
 
-The fused F16 flash trace also checks that regular and compact QSA caches
-share a sequence-state compatibility ID and serialized size. It restores
-259 tokens into the compact cache, completes the 65th pool with the next
-token, then restores the resulting state into the regular cache. After each
-transfer the next logits must be finite and byte-identical to those from
-the uninterrupted source context.
+The F16 flash traces check that regular and compact QSA caches share a
+sequence-state compatibility ID and serialized size. For row lists, the
+fused trace restores 259 tokens into the compact cache and completes the
+65th pool with the next token. For full-width masks, both traces restore
+251 tokens and check the transition from 64 to 128 padded candidates.
+The optimized run must resume ranking after updating the compact cache
+while ranking was skipped. Each check restores the resulting state into
+the regular cache. The next logits after each transfer and throughout the
+transition must be finite and byte-identical to those from the source context.
 
 The recorded node census is not an individual-operation timing. Do not use its
 run time as a clean performance benchmark. `benchmark` omits the census; even that
