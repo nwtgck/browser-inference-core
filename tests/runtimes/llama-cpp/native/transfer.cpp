@@ -4,13 +4,17 @@
 #include "ggml-webgpu.cpp"
 #include "support/provider-context.hpp"
 #include "support/transfer-backend.hpp"
+#include "cases/paired-q6-storage.hpp"
+#include "cases/qwen4-hc-storage.hpp"
 #include "cases/scheduler.hpp"
 #include "cases/split-batch-readback.hpp"
 #include "cases/fusion.hpp"
 #include "cases/raw-view-fusions.hpp"
 #include "cases/indexed-decode.hpp"
 #include "cases/indexed-iq3s-coacc.hpp"
+#include "cases/indexed-iq3s-swiglu.hpp"
 #include "cases/indexed-q4-swiglu.hpp"
+#include "cases/indexed-q4-prefill-swiglu.hpp"
 #include "cases/indexed-iq3s-hybrid.hpp"
 #include "cases/indexed-iq3s-hybrid-topology.hpp"
 #include "cases/indexed-live-grid.hpp"
@@ -46,13 +50,18 @@
 #endif
 
 int main(int argc, char ** argv) {
+    paired_q6_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
+    qwen4_hc_storage_cases::all();
     transfer_cases::all();
     split_batch_cases::all();
     fusion_cases::all();
     raw_view_fusion_cases::all();
     indexed_decode_cases::all();
     indexed_iq3s_coacc_cases::all();
+    indexed_iq3s_swiglu_cases::all(argc > 1 ? std::filesystem::path(argv[1]) / "indexed-iq3s-swiglu"
+                                            : std::filesystem::path{});
     indexed_q4_swiglu_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
+    indexed_q4_prefill_swiglu_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
     indexed_iq3s_hybrid_cases::all();
     indexed_iq3s_hybrid_topology::all();
     indexed_live_grid_cases::all();

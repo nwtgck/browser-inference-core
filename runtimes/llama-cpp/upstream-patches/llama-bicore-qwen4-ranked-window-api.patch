@@ -1,0 +1,85 @@
+diff --git a/include/llama.h b/include/llama.h
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1114,6 +1114,35 @@
+                         uint32_t   max_evaluated,
+  struct llama_qwen4_window_result * result);
+ 
++    // Explicit opt-in for stock stochastic sampling on ranked Qwen4 windows.
++    // Zero capacity means the sampler/context/provider combination is unsupported.
++    LLAMA_API uint32_t llama_bicore_qwen4_ranked_window_capacity(
++            const struct llama_context * ctx,
++            const struct llama_sampler * sampler);
++
++    // Same result layout as the greedy window. With a ticket, ids[0..evaluated)
++    // are the GPU's provisional evaluated inputs, and ids[evaluated] is null.
++    // Use the explicit ranked sample call for every actual ID. A zero ticket
++    // leaves the usual sampler-aware decode output available.
++    // When a ticket is issued, keep the same sampler alive and use it
++    // exclusively through this window until it is finished.
++    LLAMA_API int32_t llama_decode_bicore_qwen4_ranked_window(
++            struct llama_context * ctx,
++            const struct llama_batch * batch,
++            struct llama_sampler * sampler,
++            uint32_t max_evaluated,
++            struct llama_qwen4_window_result * result);
++
++    // Consume one authorized stock sample and accept it on this sampler. Pass
++    // consecutive zero-based ordinals. LLAMA_TOKEN_NULL makes no draw. A valid
++    // sample unequal to ids[ordinal] ends the window: settle the already matched
++    // prefix with llama_finish_bicore_qwen4_window and use the actual ID once.
++    LLAMA_API llama_token llama_sample_bicore_qwen4_ranked_window(
++            struct llama_context * ctx,
++            uint64_t ticket,
++            struct llama_sampler * sampler,
++            uint32_t ordinal);
++
+     // Settle exactly once. Consumed samples are accepted in order. Commit
+     // returns the number of published input evaluations. Discard requires
+     // zero counts and retires a cancelled context. A confirmed interruption
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -6242,6 +6242,42 @@
+     LLAMA_LOG_INFO("%s:   graph reallocs = %10d    / %5d        (same size) / (changed size)\n", __func__, data.n_reallocs_same, data.n_reallocs_diff);
+ }
+ 
++uint32_t llama_bicore_qwen4_ranked_window_capacity(const llama_context * ctx, const llama_sampler * sampler) {
++#if defined(LCB_QWEN4_WINDOW_PROVIDER) && defined(LCB_QWEN4_WINDOW_REGISTRY)
++    return ctx ? ctx->qwen4_ranked_window_capacity(sampler) : 0;
++#else
++    GGML_UNUSED(ctx);
++    GGML_UNUSED(sampler);
++    return 0;
++#endif
++}
++
++int32_t llama_decode_bicore_qwen4_ranked_window(
++        llama_context * ctx, const llama_batch * batch, llama_sampler * sampler, uint32_t max_evaluated,
++        llama_qwen4_window_result * result) {
++    if (!result) return -1;
++    *result = {};
++    if (!ctx || !batch || !max_evaluated || max_evaluated > 3) return -1;
++#if defined(LCB_QWEN4_WINDOW_PROVIDER) && defined(LCB_QWEN4_WINDOW_REGISTRY)
++    return ctx->decode_qwen4_window(*batch, sampler, max_evaluated, *result, llama_make_qwen4_window_device, true);
++#else
++    return llama_decode_bicore_with_sampler(ctx, batch, sampler);
++#endif
++}
++
++llama_token llama_sample_bicore_qwen4_ranked_window(
++        llama_context * ctx, uint64_t ticket, llama_sampler * sampler, uint32_t ordinal) {
++#if defined(LCB_QWEN4_WINDOW_PROVIDER) && defined(LCB_QWEN4_WINDOW_REGISTRY)
++    return ctx ? ctx->sample_qwen4_window_candidate(ticket, sampler, ordinal) : LLAMA_TOKEN_NULL;
++#else
++    GGML_UNUSED(ctx);
++    GGML_UNUSED(ticket);
++    GGML_UNUSED(sampler);
++    GGML_UNUSED(ordinal);
++    return LLAMA_TOKEN_NULL;
++#endif
++}
++
+ void llama_perf_context_reset(llama_context * ctx) {
+     ctx->perf_reset();
+ }

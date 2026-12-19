@@ -56,7 +56,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl b/ggml/src/ggm
  #define SRC1_TYPE vec4<SRC1_INNER_TYPE>
  
 +#ifndef PACKED_F32_DIRECT_COLUMN
- fn store_shmem(val: vec4<f16>, idx: u32) {
+ fn store_shmem(val: vec4<SHMEM_ELEM_TYPE>, idx: u32) {
  #ifdef PACKED_F32_REG_TILE
      shmem[idx / 4u] = val;
 @@ -26,6 +27,7 @@

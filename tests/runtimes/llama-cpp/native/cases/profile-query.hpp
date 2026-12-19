@@ -37,19 +37,19 @@ static void run(const Case & input, bool batched) {
     graph.nodes = nodes.data();
     webgpu_pipeline pipeline{wgpu::ComputePipeline::Acquire(new WGPUComputePipelineImpl{1, 43, "", "query"}), "query",
                              nullptr};
+    bridge.profile_query_fixture_encoder = [&](webgpu_context & current, ggml_cgraph * current_graph, int index,
+                                               int & encoded) {
+        BICORE_CHECK(current == ctx && current_graph == &graph && encoded == 1);
+        std::vector<webgpu_dispatch_desc> dispatches(input.counts.at(size_t(index)),
+                                                     {pipeline, {uint32_t(17 + index)}, {}, {1, 1}});
+        return std::optional<webgpu_encoded_op>{ggml_backend_webgpu_build_multi(current, dispatches)};
+    };
     commands = {};
     const auto previous_waits = waits;
     bool rejected = false;
     try {
-        // The production template owns batching, submission, arena reset and
-        // collection. Only graph-node encoding is a normal typed callback.
-        const auto status = ggml_backend_webgpu_graph_compute_impl(
-            &backend, &graph, [&](webgpu_context & current, ggml_cgraph * current_graph, int index, int & encoded) {
-                BICORE_CHECK(current == ctx && current_graph == &graph && encoded == 1);
-                std::vector<webgpu_dispatch_desc> dispatches(input.counts.at(size_t(index)),
-                                                             {pipeline, {uint32_t(17 + index)}, {}, {1, 1}});
-                return std::optional<webgpu_encoded_op>{ggml_backend_webgpu_build_multi(current, dispatches)};
-            });
+        // Exercise the same graph batching, arena reset and collection as production.
+        const auto status = ggml_backend_webgpu_graph_compute(&backend, &graph);
         BICORE_CHECK(status == GGML_STATUS_SUCCESS);
     } catch (const std::runtime_error & error) {
         rejected = true;

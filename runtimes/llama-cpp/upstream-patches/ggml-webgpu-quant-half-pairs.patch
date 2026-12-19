@@ -100,7 +100,7 @@
  #define SRC0_TYPE SRC0_INNER_TYPE
  #define SRC1_TYPE SRC1_INNER_TYPE
  
--fn store_shmem(val: f16, idx: u32) {
+-fn store_shmem(val: SHMEM_ELEM_TYPE, idx: u32) {
 -    shmem[idx] = val;
 -}
 +// scalar store helper unused by paired loaders

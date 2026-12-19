@@ -229,7 +229,7 @@
  
  #include <algorithm>
  #include <cfloat>
-@@ -254,7 +256,15 @@
+@@ -627,8 +629,16 @@
  
  mtmd_subcontext::support_info_graph mtmd_subcontext::reserve_compute_meta(const mtmd_image_f32_batch & batch) {
      ggml_cgraph * gf = mtmd_get_graph_builder(this, batch)->build();
@@ -239,6 +239,7 @@
 +    lcb_mtmd_retained_graph plan;
 +    plan.prepare(model.ctx_data.get(), gf, backends.sched.get(), backends.backend, retained);
 +    const bool reserved = ggml_backend_sched_reserve(backends.sched.get(), gf);
+     backends.last_graph_sig = 0;
 +    if (retained && !reserved) {
 +        throw std::runtime_error("failed to reserve retained vision compute graph");
 +    }
@@ -246,7 +247,7 @@
  
      const int n_splits = ggml_backend_sched_get_n_splits(backends.sched.get());
      const int n_nodes  = ggml_graph_n_nodes(gf);
-@@ -627,7 +637,17 @@
+@@ -1157,7 +1167,17 @@
  
      // if buffers are not allocated, we need to do a warmup run to allocate them
      if (!is_allocated) {
@@ -265,26 +266,41 @@
      }
  
      if (model.proj_type == PROJECTOR_TYPE_KOKORO && !params->kokoro) {
-@@ -658,9 +678,60 @@
+@@ -1199,14 +1219,70 @@
      // read it before scheduling: backends may reorder the nodes of graphs with several outputs (Metal)
-     ggml_tensor * embeddings = params->out_embd ? ggml_graph_node(gf, -1) : nullptr;
- 
+     ggml_tensor * embeddings = nullptr;
+     ggml_backend_sched_reset(backends.sched.get());
+-    ggml_cgraph * gf = backends.alloc_graph([&]() {
+-        ggml_cgraph * g = mtmd_get_graph_builder(this, imgs, params)->build();
+-        embeddings = params->out_embd ? ggml_graph_node(g, -1) : nullptr;
+-        return g;
+-    });
 +    const bool retained = lcb_mtmd_retain_bf16(model.vision_bf16_storage) && model.modality == MTMD_MODALITY_VISION &&
 +                          lcb_mtmd_is_webgpu(backends.backend);
 +    lcb_mtmd_retained_graph retained_plan;
++    ggml_cgraph * gf = nullptr;
 +    try {
-+        retained_plan.prepare(model.ctx_data.get(), gf, backends.sched.get(), backends.backend, retained);
++        gf = backends.alloc_graph([&]() {
++            // A shape change reserves the first graph and rebuilds it in the same arena.
++            // Check the reserved inputs before the rebuild overwrites their metadata.
++            retained_plan.verify_sources();
++            ggml_cgraph * g = mtmd_get_graph_builder(this, imgs, params)->build();
++            embeddings = params->out_embd ? ggml_graph_node(g, -1) : nullptr;
++            retained_plan.prepare(model.ctx_data.get(), g, backends.sched.get(), backends.backend, retained);
++            return g;
++        });
 +    } catch (const std::exception & error) {
++        if (!retained) {
++            throw;
++        }
 +        ggml_backend_sched_reset(backends.sched.get());
 +        LOG_ERR("lcb_clip: retained graph rejected: %s\n", error.what());
 +        return false;
 +    }
-+
-     if (!ggml_backend_sched_alloc_graph(backends.sched.get(), gf)) {
+     if (!gf) {
          LOG_ERR("%s: failed to allocate compute graph\n", __func__);
          return false;
 +    }
-+
 +
 +    try {
 +        retained_plan.verify_allocated(backends.sched.get());

@@ -65,6 +65,9 @@ Keep upstream modifications as individual, reviewable `.patch` files. Write
 owned C/C++ implementation code as ordinary source files compiled normally;
 do not assemble current implementation bodies in scripting-language strings or
 extract upstream bodies into substitute current-source translation units.
+Do not add `.inc` files or include implementation fragments that depend on
+declarations or macros supplied by the surrounding source file. Keep owned
+shaders in shader source files and use the runtime's existing embedding process.
 Genuinely unavoidable source generation is a last resort: explain why ordinary
 sources and build mechanisms cannot achieve the required result. Small templates
 for data constants or externally required declarations need a concrete purpose

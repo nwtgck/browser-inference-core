@@ -15,6 +15,8 @@ export type BindingPolicy = {
   exclusions: Readonly<Record<string, string>>;
   acceptedDeprecated: readonly string[];
   synchronous: readonly string[];
+  // A synchronous export that still requires the ordinary host call gate.
+  nonSuspending?: readonly string[];
 };
 
 function returnPublicFunction({ declarations, node }: { declarations: Declarations; node: AstNode }): AbiFunction {
@@ -263,7 +265,15 @@ export async function generateBindings({ policy, compileRoot, compilationDatabas
     }
     return { name, export: fn.export };
   });
-  const suspendingExports = baseFunctions.filter((fn) => !policy.synchronous.includes(fn.name)).map((fn) => fn.export.slice(1));
+  const nonSuspending = new Set(policy.synchronous);
+  for (const name of policy.nonSuspending ?? []) {
+    const fn = functions.get(name);
+    if (!fn || fn.bridge || nonSuspending.has(name)) {
+      throw new Error(`Non-suspending gated declaration needs review: ${name}`);
+    }
+    nonSuspending.add(name);
+  }
+  const suspendingExports = baseFunctions.filter((fn) => !nonSuspending.has(fn.name)).map((fn) => fn.export.slice(1));
   suspendingExports.push(...declarations.suspendingTests);
   for (const value of Object.values(extensions)) {
     switch (value.suspension) {

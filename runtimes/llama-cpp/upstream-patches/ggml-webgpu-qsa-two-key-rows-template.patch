@@ -1,0 +1,252 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+@@ -42,5 +42,10 @@
+ #define BICORE_VEC_HEAD_COUNT 2u
+ #endif
++#ifdef BICORE_VEC_TWO_KEY_ROWS
++// Keep four adjacent Q components together for the two-row dot.
++var<workgroup> q_shmem: array<vec4<f32>, BICORE_VEC_HEAD_COUNT * (HEAD_DIM_QK / 4u)>;
++#else
+ var<workgroup> q_shmem: array<f32, BICORE_VEC_HEAD_COUNT * HEAD_DIM_QK>;
++#endif
+ var<workgroup> o_shmem: array<f32, BICORE_VEC_HEAD_COUNT * HEAD_DIM_V>;
+ #ifdef BICORE_VEC_GROUPED_HEADS
+@@ -204,4 +209,38 @@
+ 
+ #endif
++#ifdef BICORE_VEC_TWO_KEY_ROWS
++fn paired_qk_needs_dot(kv_idx: u32, kv_tile: u32, tx: u32, ty: u32, num_of_threads: u32,
++                       first_lane: u32, sg_inv_id: u32, selected_lane: bool, inspect_keys: bool,
++                       q_can_skip: bool, blk_state: u32, mask_global_offset: u32, k_head_offset: u32) -> bool {
++    let kv_valid = selected_lane && kv_idx < 32 && (kv_tile + kv_idx) < params.seq_len_kv;
++    var need_dot = kv_valid;
++    if (inspect_keys && blk_state != 2u) {
++      // The stripe leader reads one exact mask value for its key.
++      var mask_bits = 0u;
++      if (kv_valid && tx == 0u) {
++          mask_bits = bitcast<u32>(f32(mask[mask_global_offset + kv_tile + kv_idx]));
++      }
++      mask_bits = subgroupShuffle(mask_bits, first_lane + ty * 4u);
++      let check_bits = kv_valid && q_can_skip && mask_bits == 0xff800000u;
++      var nonfinite = vec2<u32>(0u);
++      if (check_bits) {
++          for (var i = tx; i < (256u / 4u); i += num_of_threads) {
++              let idx = k_head_offset + (kv_tile + kv_idx) * params.stride_k1 + (i * 4u);
++              let words = bitcast<vec2<u32>>(K[idx >> 2u]);
++              let exponents = words & vec2<u32>(0x7c007c00u);
++              nonfinite |= (exponents + vec2<u32>(0x04000400u)) & vec2<u32>(0x80008000u);
++          }
++      }
++      // Address peers relative to the selected run, even at a nonzero first_lane.
++      let flag = select(0u, 1u, any(nonfinite != vec2<u32>(0u)));
++      let pair = flag | subgroupShuffle(flag, first_lane + (sg_inv_id ^ 1u));
++      let stripe = pair | subgroupShuffle(pair, first_lane + (sg_inv_id ^ 2u));
++      need_dot = kv_valid && (!check_bits || stripe != 0u);
++    }
++    return need_dot;
++}
++
++#endif
++
+ fn compute_query(wg_id: vec3<u32>, local_id: vec3<u32>, subgroup_size: u32,
+                  first_lane: u32, query_subgroup: bool, selected_lane: bool,
+@@ -314,4 +353,15 @@
+     var q_can_skip = false;
+ #endif
++#ifdef BICORE_VEC_TWO_KEY_ROWS
++    let q_row = q_head_offset + q_row_start * params.stride_q1;
++    for (var packet = local_id.x; packet < (HEAD_DIM_QK / 4u); packet += WG_SIZE) {
++        for (var head = 0u; head < BICORE_VEC_HEAD_COUNT; head += 1u) {
++            let offset = q_row + params.stride_q2 * head + 4u * packet;
++            let value = vec4<f32>(Q[offset], Q[offset + 1u], Q[offset + 2u], Q[offset + 3u]);
++            q_shmem[(HEAD_DIM_QK / 4u) * head + packet] = select(vec4<f32>(0.0), value, q_row_start < params.seq_len_q);
++        }
++    }
++
++#else
+     // load the single Q row into shared memory
+     for (var elem_idx = local_id.x; elem_idx < HEAD_DIM_QK; elem_idx += WG_SIZE) {
+@@ -356,4 +406,5 @@
+ #endif
+     }
++#endif
+ 
+ #ifdef BICORE_MASK_BLOCK_BITSET
+@@ -411,4 +462,16 @@
+         let inspect_keys = partial_masked_dot && dense_mixed && query_subgroup;
+         if (inspect_keys && !q_checked) {
++#ifdef BICORE_VEC_TWO_KEY_ROWS
++            var q_abs_bits = vec4<u32>(0u);
++            if (selected_lane) {
++                for (var i = sg_inv_id; i < 64u; i += subgroup_size) {
++                    for (var head = 0u; head < 8u; head += 1u) {
++                        let abs_bits = bitcast<vec4<u32>>(q_shmem[head * 64u + i]) & vec4<u32>(0x7fffffffu);
++                        q_abs_bits = max(q_abs_bits, abs_bits);
++                    }
++                }
++            }
++            q_can_skip = subgroupAll(all(q_abs_bits <= vec4<u32>(0x71800000u))) &&
++#else
+             var q_abs_bits = 0u;
+             if (selected_lane) {
+@@ -429,4 +492,5 @@
+             }
+             q_can_skip = subgroupAll(q_abs_bits <= 0x71800000u) &&
++#endif
+                          params.scale > 0.0 && params.scale <= 1.0 &&
+                          params.max_bias == 0.0 && params.logit_softcap == 0.0;
+@@ -457,4 +521,8 @@
+         let blk_state = blk_state_local;
+         let skip_tile = blk_state == 0u;
++#ifdef BICORE_VEC_TWO_KEY_ROWS
++        // A complete tile's score slots are all written by stripe leaders.
++        if (kv_count < KV_TILE || q_row_start >= params.seq_len_q) {
++#endif
+         for (var elem_idx = local_id.x; elem_idx < KV_TILE; elem_idx += WG_SIZE) {
+             inter_shmem[elem_idx] = 0.0;
+@@ -473,4 +541,7 @@
+ #endif
+         }
++#ifdef BICORE_VEC_TWO_KEY_ROWS
++        }
++#endif
+ 
+ #ifdef K_DIRECT
+@@ -524,4 +595,130 @@
+         let ty = sg_inv_id / num_of_threads;
+           if (query_subgroup && q_row_start < params.seq_len_q) {
++#ifdef BICORE_VEC_TWO_KEY_ROWS
++              let stripe_count = subgroup_size / d_split;
++              for (var kv_base = 0u; kv_base < KV_TILE; kv_base += 2u * stripe_count) {
++                  let kv_a = kv_base + ty;
++                  let kv_b = kv_a + stripe_count;
++                  let valid_a = selected_lane && kv_a < KV_TILE && kv_tile + kv_a < params.seq_len_kv;
++                  let need_a = paired_qk_needs_dot(kv_a, kv_tile, tx, ty, num_of_threads, first_lane, sg_inv_id,
++                                                   selected_lane, inspect_keys, q_can_skip, blk_state, mask_global_offset, k_head_offset);
++                  var sum_0_a = 0.0;
++                  var sum_1_a = 0.0;
++                  var sum_2_a = 0.0;
++                  var sum_3_a = 0.0;
++                  var sum_4_a = 0.0;
++                  var sum_5_a = 0.0;
++                  var sum_6_a = 0.0;
++                  var sum_7_a = 0.0;
++                  let valid_b = selected_lane && kv_b < KV_TILE && kv_tile + kv_b < params.seq_len_kv;
++                  let need_b = paired_qk_needs_dot(kv_b, kv_tile, tx, ty, num_of_threads, first_lane, sg_inv_id,
++                                                   selected_lane, inspect_keys, q_can_skip, blk_state, mask_global_offset, k_head_offset);
++                  var sum_0_b = 0.0;
++                  var sum_1_b = 0.0;
++                  var sum_2_b = 0.0;
++                  var sum_3_b = 0.0;
++                  var sum_4_b = 0.0;
++                  var sum_5_b = 0.0;
++                  var sum_6_b = 0.0;
++                  var sum_7_b = 0.0;
++                  if (need_a || need_b) {
++                      for (var i = tx; i < HEAD_DIM_QK / 4u; i += num_of_threads) {
++                          let q_off = i * 4u;
++                          var k_a = vec4<f32>(0.0);
++                          if (need_a) {
++                              let offset = k_head_offset + (kv_tile + kv_a) * params.stride_k1 + q_off;
++                              k_a = vec4<f32>(K[offset >> 2u]);
++                          }
++                          var k_b = vec4<f32>(0.0);
++                          if (need_b) {
++                              let offset = k_head_offset + (kv_tile + kv_b) * params.stride_k1 + q_off;
++                              k_b = vec4<f32>(K[offset >> 2u]);
++                          }
++                          let q0 = q_shmem[0u + i];
++                          if (need_a) { sum_0_a += dot(q0, k_a); }
++                          if (need_b) { sum_0_b += dot(q0, k_b); }
++                          let q1 = q_shmem[64u + i];
++                          if (need_a) { sum_1_a += dot(q1, k_a); }
++                          if (need_b) { sum_1_b += dot(q1, k_b); }
++                          let q2 = q_shmem[128u + i];
++                          if (need_a) { sum_2_a += dot(q2, k_a); }
++                          if (need_b) { sum_2_b += dot(q2, k_b); }
++                          let q3 = q_shmem[192u + i];
++                          if (need_a) { sum_3_a += dot(q3, k_a); }
++                          if (need_b) { sum_3_b += dot(q3, k_b); }
++                          let q4 = q_shmem[256u + i];
++                          if (need_a) { sum_4_a += dot(q4, k_a); }
++                          if (need_b) { sum_4_b += dot(q4, k_b); }
++                          let q5 = q_shmem[320u + i];
++                          if (need_a) { sum_5_a += dot(q5, k_a); }
++                          if (need_b) { sum_5_b += dot(q5, k_b); }
++                          let q6 = q_shmem[384u + i];
++                          if (need_a) { sum_6_a += dot(q6, k_a); }
++                          if (need_b) { sum_6_b += dot(q6, k_b); }
++                          let q7 = q_shmem[448u + i];
++                          if (need_a) { sum_7_a += dot(q7, k_a); }
++                          if (need_b) { sum_7_b += dot(q7, k_b); }
++                      }
++                  }
++                  var distance = num_of_threads >> 1u;
++                  while (distance != 0u) {
++                      let peer_0_a = subgroupShuffleDown(sum_0_a, distance);
++                      let peer_1_a = subgroupShuffleDown(sum_1_a, distance);
++                      let peer_2_a = subgroupShuffleDown(sum_2_a, distance);
++                      let peer_3_a = subgroupShuffleDown(sum_3_a, distance);
++                      let peer_4_a = subgroupShuffleDown(sum_4_a, distance);
++                      let peer_5_a = subgroupShuffleDown(sum_5_a, distance);
++                      let peer_6_a = subgroupShuffleDown(sum_6_a, distance);
++                      let peer_7_a = subgroupShuffleDown(sum_7_a, distance);
++                      let peer_0_b = subgroupShuffleDown(sum_0_b, distance);
++                      let peer_1_b = subgroupShuffleDown(sum_1_b, distance);
++                      let peer_2_b = subgroupShuffleDown(sum_2_b, distance);
++                      let peer_3_b = subgroupShuffleDown(sum_3_b, distance);
++                      let peer_4_b = subgroupShuffleDown(sum_4_b, distance);
++                      let peer_5_b = subgroupShuffleDown(sum_5_b, distance);
++                      let peer_6_b = subgroupShuffleDown(sum_6_b, distance);
++                      let peer_7_b = subgroupShuffleDown(sum_7_b, distance);
++                      if (tx < distance) {
++                          sum_0_a += peer_0_a;
++                          sum_1_a += peer_1_a;
++                          sum_2_a += peer_2_a;
++                          sum_3_a += peer_3_a;
++                          sum_4_a += peer_4_a;
++                          sum_5_a += peer_5_a;
++                          sum_6_a += peer_6_a;
++                          sum_7_a += peer_7_a;
++                          sum_0_b += peer_0_b;
++                          sum_1_b += peer_1_b;
++                          sum_2_b += peer_2_b;
++                          sum_3_b += peer_3_b;
++                          sum_4_b += peer_4_b;
++                          sum_5_b += peer_5_b;
++                          sum_6_b += peer_6_b;
++                          sum_7_b += peer_7_b;
++                      }
++                      distance >>= 1u;
++                  }
++                  if (tx == 0u && valid_a) {
++                      inter_shmem[0u + kv_a] = sum_0_a;
++                      inter_shmem[32u + kv_a] = sum_1_a;
++                      inter_shmem[64u + kv_a] = sum_2_a;
++                      inter_shmem[96u + kv_a] = sum_3_a;
++                      inter_shmem[128u + kv_a] = sum_4_a;
++                      inter_shmem[160u + kv_a] = sum_5_a;
++                      inter_shmem[192u + kv_a] = sum_6_a;
++                      inter_shmem[224u + kv_a] = sum_7_a;
++                  }
++                  if (tx == 0u && valid_b) {
++                      inter_shmem[0u + kv_b] = sum_0_b;
++                      inter_shmem[32u + kv_b] = sum_1_b;
++                      inter_shmem[64u + kv_b] = sum_2_b;
++                      inter_shmem[96u + kv_b] = sum_3_b;
++                      inter_shmem[128u + kv_b] = sum_4_b;
++                      inter_shmem[160u + kv_b] = sum_5_b;
++                      inter_shmem[192u + kv_b] = sum_6_b;
++                      inter_shmem[224u + kv_b] = sum_7_b;
++                  }
++              }
++#else
+ #ifdef BICORE_VEC_PAIR_QK
+               if (kv_count == KV_TILE && pair_qk_full_width) {
+@@ -805,4 +1002,5 @@
+               }
+ #endif
++#endif
+           }
+       }

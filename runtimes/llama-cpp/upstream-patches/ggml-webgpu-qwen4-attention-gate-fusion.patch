@@ -1,0 +1,113 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -7075,6 +7075,7 @@
+ #include "ggml-webgpu-hc-projection-epilogue.hpp"
+ #include "ggml-webgpu-hc-pre-mix.hpp"
+ #include "ggml-webgpu-shared-expert-tail.hpp"
++#include "ggml-webgpu-qwen4-attention-gate.hpp"
+ 
+ static std::optional<webgpu_encoded_op> ggml_webgpu_fwht_1024(webgpu_context & ctx,
+                                                              const ggml_tensor * rotation,
+@@ -7302,6 +7303,12 @@
+                node->ne[0] == 1 && node->ne[1] == 1) {
+         if (auto fused = webgpu_shared_expert_tail::encode(ctx, *cgraph, node_idx, fusion_views,
+                                                           num_encoded_ops, created)) {
++            return fused;
++        }
++    } else if (node->op == GGML_OP_UNARY && ggml_get_unary_op(node) == GGML_UNARY_OP_SIGMOID &&
++               node->op_params[1] == webgpu_qwen4_attention_gate::sigmoid_hint) {
++        if (auto fused = webgpu_qwen4_attention_gate::encode(ctx, *cgraph, node_idx, fusion_views,
++                                                             num_encoded_ops, created)) {
+             return fused;
+         }
+     } else if (node->op == GGML_OP_UNARY && ggml_get_unary_op(node) == GGML_UNARY_OP_SIGMOID) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "ggml-impl.h"
++#include "ggml-webgpu-qwen4-attention-gate-hint.h"
+ 
+ #include <algorithm>
+ #include <array>
+@@ -30,6 +31,7 @@
+         matmul_consumers_.reset();
+         elementwise_consumers_.reset();
+         shared_expert_tail_consumers_.reset();
++        qwen4_attention_gate_consumers_.reset();
+         half_gather_consumers_.reset();
+         depth_consumers_.reset();
+         fwht_sign_consumers_.reset();
+@@ -147,6 +149,15 @@
+             return tensor->type == GGML_TYPE_F32 && ggml_is_vector(tensor) &&
+                 ((tensor->ne[0] == 1 && (tensor->op == GGML_OP_UNARY || tensor->op == GGML_OP_MUL_MAT)) ||
+                  (tensor->ne[0] == 2048 && (tensor->op == GGML_OP_MUL || tensor->op == GGML_OP_MUL_MAT)));
++        });
++    }
++
++    bool has_other_qwen4_attention_gate_consumer(const ggml_tensor * source, const ggml_tensor * allowed) {
++        return has_other_consumer(qwen4_attention_gate_consumers_, source, allowed, [](const ggml_tensor * tensor) {
++            using namespace webgpu_qwen4_attention_gate;
++            return tensor->type == GGML_TYPE_F32 && tensor->ne[2] == 1 && tensor->ne[3] == 1 &&
++                ((tensor->op == GGML_OP_UNARY && tensor->ne[0] == head_width && tensor->ne[1] == heads) ||
++                 (tensor->op == GGML_OP_RESHAPE && tensor->ne[0] == values && tensor->ne[1] == 1));
+         });
+     }
+ 
+@@ -325,6 +336,7 @@
+     consumer_index top_k_consumers_;
+     consumer_index elementwise_consumers_;
+     consumer_index shared_expert_tail_consumers_;
++    consumer_index qwen4_attention_gate_consumers_;
+     consumer_index half_gather_consumers_;
+     consumer_index depth_consumers_;
+     consumer_index fwht_sign_consumers_;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -9,6 +9,8 @@
+ #include "ggml-webgpu-hc-shaders.hpp"
+ #include "ggml-webgpu-moe-sum-shaders.hpp"
+ #include "ggml-webgpu-shared-expert-tail-shaders.hpp"
++#include "ggml-webgpu-qwen4-attention-gate-hint.h"
++#include "ggml-webgpu-qwen4-attention-gate-shaders.hpp"
+ #include "ggml-webgpu-f32-shared-weight-row-shaders.hpp"
+ #include "ggml-webgpu-scale-unary-shaders.hpp"
+ #include "ggml-webgpu-f32-matvec-epilogue-shaders.hpp"
+@@ -2729,6 +2731,7 @@
+     std::unique_ptr<optional_fusion_cache_type> optional_rms_mul_add;
+     std::unique_ptr<optional_fusion_cache_type> optional_rms_sigmoid_gate;
+     std::unique_ptr<optional_fusion_cache_type> optional_shared_expert_tail;
++    std::unique_ptr<optional_fusion_cache_type> optional_qwen4_attention_gate;
+     std::unique_ptr<optional_fusion_cache_type> optional_short_conv_qk_norm;
+     std::unique_ptr<optional_fusion_cache_type> optional_add_softplus_mul;
+     std::unique_ptr<optional_fusion_cache_type> optional_fwht_signed;
+@@ -6575,6 +6578,25 @@
+         }
+     }
+ 
++    webgpu_pipeline get_qwen4_attention_gate_pipeline(bool & created) {
++        created = false;
++        require_healthy_device();
++        if (!optional_qwen4_attention_gate) {
++            optional_qwen4_attention_gate = std::make_unique<optional_fusion_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_qwen4_attention_gate->select(0u, true, [&] {
++                created = true;
++                const auto width = "HEAD_WIDTH=" + std::to_string(webgpu_qwen4_attention_gate::head_width) + "u";
++                return create_scoped_pipeline(preprocessor.preprocess(wgsl_qwen4_attention_gate, {"WG_SIZE=64u", width}),
++                                              "qwen4_attention_gate");
++            }, [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional Qwen4 attention gate pipeline is terminal: %s", error.what());
++        }
++    }
++
+     const webgpu_pipeline & get_rms_norm_mul_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap) {
+         ggml_webgpu_rms_norm_mul_pipeline_key key = {};
+         key.inplace                               = ggml_webgpu_tensor_equal(context.src0, context.dst);

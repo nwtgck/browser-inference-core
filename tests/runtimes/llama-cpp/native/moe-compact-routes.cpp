@@ -8,12 +8,12 @@
 #include <memory>
 #include <vector>
 
-static bool check_routes(int experts, int slots, int tokens, int threads) {
+static bool check_routes(int experts, int slots, int tokens, int threads, ggml_type output_type) {
     constexpr int k = 32;
     constexpr int rows = 65;
     constexpr int activation_slots = 2;
     constexpr int padding = 3;
-    constexpr size_t guard = 64;
+    constexpr size_t guard = 512;
     constexpr uint8_t canary = 0xa5;
     const size_t weight_bytes = size_t(k) * rows * experts * sizeof(float);
     const auto ctx = std::unique_ptr<ggml_context, decltype(&ggml_free)>(
@@ -25,7 +25,14 @@ static bool check_routes(int experts, int slots, int tokens, int threads) {
     auto * activations = ggml_new_tensor_3d(ctx.get(), GGML_TYPE_F32, k, activation_slots, tokens);
     auto * id_storage = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_I32, slots + padding, tokens);
     auto * ids = ggml_view_2d(ctx.get(), id_storage, slots, tokens, id_storage->nb[1], sizeof(int32_t));
+    ggml_set_compute_type(ctx.get(), output_type);
     auto * output = ggml_mul_mat_id(ctx.get(), weights, activations, ids);
+    if (output->type != output_type) {
+        return false;
+    }
+    // An F32-sized clear of a masked BF16 slot would overrun the last row.
+    std::vector<uint8_t> result(ggml_nbytes(output) + guard, canary);
+    output->data = result.data();
     auto * graph = ggml_new_graph(ctx.get());
     ggml_build_forward_expand(graph, output);
 
@@ -66,9 +73,10 @@ static bool check_routes(int experts, int slots, int tokens, int threads) {
         }
         ggml_set_f32(output, -123456.0f);
         if (ggml_graph_compute(graph, &plan) != GGML_STATUS_SUCCESS ||
+            !std::all_of(result.end() - guard, result.end(), [](uint8_t byte) { return byte == canary; }) ||
             !std::all_of(workspace.begin(), workspace.begin() + guard, [](uint8_t byte) { return byte == canary; }) ||
             !std::all_of(workspace.end() - guard, workspace.end(), [](uint8_t byte) { return byte == canary; })) {
-            std::fprintf(stderr, "MoE graph failed or wrote outside the planned scratch buffer\n");
+            std::fprintf(stderr, "MoE graph failed or wrote outside the output or scratch buffer\n");
             return false;
         }
         for (int token = 0; token < tokens; ++token) {
@@ -81,6 +89,9 @@ static bool check_routes(int experts, int slots, int tokens, int threads) {
                             expected += ggml_get_f32_nd(weights, i, row, expert, 0) *
                                         ggml_get_f32_nd(activations, i, slot % activation_slots, token, 0);
                         }
+                    }
+                    if (output_type == GGML_TYPE_BF16) {
+                        expected = ggml_bf16_to_fp32(ggml_fp32_to_bf16(expected));
                     }
                     const float actual = ggml_get_f32_nd(output, row, slot, token, 0);
                     if (actual != expected || (expert < 0 && std::signbit(actual))) {
@@ -96,8 +107,11 @@ static bool check_routes(int experts, int slots, int tokens, int threads) {
 }
 
 int main() {
-    return check_routes(128, 8, 14, 1) && check_routes(512, 10, 128, 3) && check_routes(128, 8, 1, 3) &&
-                   check_routes(2, 4, 14, 3)
-               ? 0
-               : 1;
+    for (const auto type : {GGML_TYPE_F32, GGML_TYPE_BF16}) {
+        if (!check_routes(128, 8, 14, 1, type) || !check_routes(512, 10, 128, 3, type) ||
+            !check_routes(128, 8, 1, 3, type) || !check_routes(2, 4, 14, 3, type)) {
+            return 1;
+        }
+    }
+    return 0;
 }

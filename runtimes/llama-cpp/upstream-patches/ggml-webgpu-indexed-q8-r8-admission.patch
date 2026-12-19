@@ -1,0 +1,110 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -3206,6 +3206,29 @@
+     }
+     if (weight_windows) {
+         ggml_webgpu_bind_indexed_weight_windows(*weight_windows, params, entries);
++    }
++    bool allow_q8_down_r8 = true;
++#ifdef GGML_WEBGPU_GPU_PROFILE
++    // The diagnostic schedule compares the original R4 against an explicit R8
++    // trial. Production profiling must select the ordinary generation kernel.
++    allow_q8_down_r8 = ctx->batch_compute_passes;
++#endif
++    if (tokens == 1 && src0->type == GGML_TYPE_Q8_0 && src0->ne[0] == 512 &&
++        src0->ne[1] == 2048 && src0->ne[2] == 256 && entries.size() == 4 &&
++        allow_q8_down_r8 && ctx->global_ctx->vendor == "apple" &&
++        ctx->global_ctx->capabilities.limits.maxComputeWorkgroupSizeX >= 256 &&
++        ctx->global_ctx->capabilities.limits.maxComputeWorkgroupStorageSize >= 4096) {
++        shader_lib_ctx.indexed_q8_down_r8_allowed = true;
++        for (size_t i = 0; i < entries.size(); ++i) {
++            for (size_t j = 0; j < i; ++j) {
++                const auto & a = entries[i];
++                const auto & b = entries[j];
++                if (a.buffer.Get() == b.buffer.Get() &&
++                    (a.offset < b.offset ? a.size > b.offset - a.offset : b.size > a.offset - b.offset)) {
++                    shader_lib_ctx.indexed_q8_down_r8_allowed = false;
++                }
++            }
++        }
+     }
+     if (ctx->global_ctx->capabilities.limits.maxComputeWorkgroupSizeX >= 128 &&
+         ggml_webgpu_id_subgroup_shape(shader_lib_ctx)) {
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -170,6 +170,8 @@
+     uint32_t    f32_shared_weight_k = 0;
+     bool        dense_row_windows = false;
+     uint32_t    indexed_extra_weight_bindings = 0;
++    // Set by the encoder after checking the physical storage ranges.
++    bool        indexed_q8_down_r8_allowed = false;
+     bool        indexed_src0_aligned = false;
+     bool        indexed_src1_vec4_aligned = false;
+     bool        prefer_narrow_indexed_k = false;
+@@ -6449,6 +6451,29 @@
+             key.workgroup_size = ggml_webgpu_expert_short_workgroup(context);
+         }
+ 
++        if (key.src0_type == GGML_TYPE_Q8_0 && key.src1_type == GGML_TYPE_F32 &&
++            key.n_experts == 256 && !key.extra_weight_bindings && !key.subgroup_size &&
++            key.workgroup_size == 256 && context.indexed_q8_down_r8_allowed &&
++            context.supports_subgroups && context.max_wg_size >= 256 &&
++            context.min_subgroup_size == 32 && context.max_subgroup_size == 32 &&
++            WEBGPU_MUL_MAT_VEC_LEGACY_Q_OUTPUTS_PER_WG == 4 && context.dst->type == GGML_TYPE_F32 &&
++            context.src0->ne[0] == 512 && context.src0->ne[1] == 2048 && context.src0->ne[3] == 1 &&
++            context.src1->ne[0] == 512 && context.src1->ne[1] == 8 && ggml_is_matrix(context.src1) &&
++            context.dst->ne[0] == 2048 && context.dst->ne[1] == 8 && ggml_is_matrix(context.dst) &&
++            context.src2->type == GGML_TYPE_I32 && context.src2->ne[0] == 8 &&
++            ggml_is_vector(context.src2) && context.src2->nb[0] == sizeof(int32_t) &&
++            ggml_is_contiguous(context.src0) && ggml_is_contiguous(context.src1) &&
++            ggml_is_contiguous(context.dst) && !ggml_get_src_scale(context.dst, 0) &&
++            !ggml_get_src_scale(context.dst, 1) &&
++            ggml_prec_get_acc(context.dst) == GGML_PREC_UNDEFINED &&
++            ggml_prec_get_src(context.dst, 0) == GGML_PREC_UNDEFINED &&
++            ggml_prec_get_src(context.dst, 1) == GGML_PREC_UNDEFINED) {
++            // K512 occupies the first 64 lanes of the legacy WG256. Reuse
++            // each activation row across eight outputs and retain its tree.
++            key.workgroup_size = 64;
++            key.tile_m = 8;
++        }
++
+         auto it = mul_mat_id_vec_pipelines.find(key);
+         if (it != mul_mat_id_vec_pipelines.end()) {
+             return it->second;
+@@ -6550,6 +6575,10 @@
+             outputs_per_wg = key.tile_m;
+             if (key.src0_type == GGML_TYPE_Q5_1) {
+                 defines.push_back("INDEXED_Q5_PACKET_INPUT");
++            }
++            if (key.src0_type == GGML_TYPE_Q8_0 && key.workgroup_size == 64 && key.tile_m == 8) {
++                defines.push_back("BICORE_INDEXED_Q8_VIRTUAL256");
++                variant += "_r8_virtual256";
+             }
+         }
+         defines.push_back(std::string("WG_SIZE=") + std::to_string(key.subgroup_size ? key.subgroup_size : wg_size));
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_vec.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_vec.wgsl
+@@ -110,12 +110,23 @@
+ 
+     workgroupBarrier();
+ 
++#ifdef BICORE_INDEXED_Q8_VIRTUAL256
++    let virtual_subgroups = num_subgroups * (256u / WG_SIZE);
++#endif
+     for (var row = subgroup_id; (row < OUTPUTS_PER_WG) && (row_base + row < params.m); row += num_subgroups) {
+         let output_row = row_base + row;
+         var row_acc = 0.0f;
++#ifdef BICORE_INDEXED_Q8_VIRTUAL256
++        for (var k = subgroup_invocation_id; k < virtual_subgroups; k += subgroup_size) {
++            var partial = 0.0f;
++            if (k < num_subgroups) { partial = partial_sums[partial_index(row, k)]; }
++            row_acc += partial;
++        }
++#else
+         for (var k = subgroup_invocation_id; k < num_subgroups; k += subgroup_size) {
+             row_acc += partial_sums[partial_index(row, k)];
+         }
++#endif
+         let row_total = subgroupAdd(row_acc);
+         if (subgroup_invocation_id == 0) {
+             dst[dst_idx_base + row] = row_total;

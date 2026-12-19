@@ -58,16 +58,13 @@
  
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -11,6 +11,7 @@
- #include "llama-model.h"
+@@ -13,4 +13,5 @@
  #include "llama-moe-cache.h"
  #include "llama-ext.h"
 +#include "ggml-webgpu-expert-storage.h"
  #include "llama-sampler.h"
  #include "llama.h"
- 
-@@ -162,7 +163,8 @@
- 
+@@ -172,5 +173,6 @@ static const llm_fused_op_probe llm_fused_op_conv_2d_dw_probe = {
  llama_context::llama_context(
          const llama_model & model,
 -              llama_context_params params) :
@@ -75,9 +72,7 @@
 +        ggml_webgpu_context_storage_status * storage) :
      model(model),
      cvec(std::make_unique<llama_adapter_cvec>()),
-     loras(std::make_unique<llama_adapter_loras>()),
-@@ -556,6 +558,9 @@
-         };
+@@ -579,4 +581,7 @@ llama_context::llama_context(
  
          memory.reset(model.create_memory(params_mem, cparams));
 +        if (storage) {
@@ -85,9 +80,7 @@
 +        }
      }
  
-     // init backends
-@@ -626,7 +631,10 @@
-             moe_cache = std::make_unique<llama_moe_cache>(model, model.no_alloc(), backend_ptrs, backend_buft, cparams.moe_cache_size, cparams.moe_cache_cpu_share);
+@@ -651,5 +656,8 @@ llama_context::llama_context(
          }
  
 -        sched_reserve();
@@ -97,18 +90,14 @@
 +        sched_reserve(storage);
  
          if (!cparams.flash_attn) {
-             if (ggml_is_quantized(params.type_v)) {
-@@ -795,7 +803,7 @@
-     sched_params_cur = params;
+@@ -984,5 +992,5 @@ void llama_context::sched_sync_family() {
  }
  
 -void llama_context::sched_reserve() {
 +void llama_context::sched_reserve(ggml_webgpu_context_storage_status * storage) {
-     if (!sched_need_reserve) {
-         return;
-     }
-@@ -872,12 +880,18 @@
-                     /*.parallel   =*/ false,
+     // the contexts that share the compute buffers must be done with them, before this context uses or grows them
+     sched_sync_family();
+@@ -1075,4 +1083,7 @@ void llama_context::sched_reserve() {
                      /*.op_offload =*/ cparams.op_offload,
                  });
 +                if (storage) {
@@ -116,8 +105,7 @@
 +                }
                  gf = graph_reserve(n_tokens, n_seqs, n_outputs_pp, mctx.get());
              }
-             if (!gf) {
-                 throw std::runtime_error("failed to allocate compute pp buffers");
+@@ -1081,4 +1092,7 @@ void llama_context::sched_reserve() {
              }
          }
 +        if (storage) {
@@ -125,9 +113,7 @@
 +        }
  
          n_splits_pp        = ggml_backend_sched_get_n_splits(sched.get());
-         n_nodes_pp         = ggml_graph_n_nodes(gf);
-@@ -897,6 +911,9 @@
-         if (!gf) {
+@@ -1110,4 +1124,7 @@ void llama_context::sched_reserve() {
              throw std::runtime_error("failed to allocate compute tg buffers");
          }
 +        if (storage) {
@@ -135,9 +121,7 @@
 +        }
  
          n_splits_tg        = ggml_backend_sched_get_n_splits(sched.get());
-         n_nodes_tg         = ggml_graph_n_nodes(gf);
-@@ -924,6 +941,9 @@
-         if (!gf) {
+@@ -1137,4 +1154,7 @@ void llama_context::sched_reserve() {
              throw std::runtime_error("failed to allocate compute pp buffers");
          }
 +        if (storage) {
@@ -145,9 +129,7 @@
 +        }
      }
  
-     for (size_t i = 0; i < backend_ptrs.size(); ++i) {
-@@ -4450,9 +4470,10 @@
-     return result;
+@@ -4932,7 +4952,8 @@ llama_context_params llama_context_default_params() {
  }
  
 -llama_context * llama_init_from_model(
@@ -158,9 +140,7 @@
 +        int32_t * status) {
      if (!model) {
          LLAMA_LOG_ERROR("%s: model cannot be NULL\n", __func__);
-         return nullptr;
-@@ -4578,8 +4599,32 @@
-         return nullptr;
+@@ -5060,6 +5081,30 @@ llama_context * llama_init_from_model(
      }
  
 +    struct context_storage_check {
@@ -192,9 +172,7 @@
 +        auto * ctx = new llama_context(*model, params, storage.api ? &storage.current : nullptr);
          const auto & cparams = ctx->get_cparams();
  
-         if (cparams.rope_scaling_type == LLAMA_ROPE_SCALING_TYPE_YARN && cparams.rope_freq_scale != model->hparams.rope_freq_scale_train) {
-@@ -4588,14 +4633,40 @@
-             LLAMA_LOG_INFO("%s: n_ctx_train adjusted to %u\n", __func__, model->hparams.n_ctx_train);
+@@ -5070,4 +5115,7 @@ llama_context * llama_init_from_model(
          }
  
 +        if (status) {
@@ -202,7 +180,7 @@
 +        }
          return ctx;
      } catch (const std::exception & err) {
-         LLAMA_LOG_ERROR("%s: failed to initialize the context: %s\n", __func__, err.what());
+@@ -5075,7 +5123,30 @@ llama_context * llama_init_from_model(
      }
  
 +    if (status && storage.api) {
@@ -233,7 +211,6 @@
 +
  void llama_free(llama_context * ctx) {
      delete ctx;
- }
 --- a/src/llama-context.h
 +++ b/src/llama-context.h
 @@ -42,11 +42,14 @@

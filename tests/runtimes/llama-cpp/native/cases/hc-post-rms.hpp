@@ -200,6 +200,35 @@ static void fallbacks() {
     }
 }
 
+static void single_token_block_reuse() {
+    Graph test(Allocation::exact);
+    auto slice = test.slice();
+    auto * block = test.raw->src[0];
+    auto * rms = test.normalized->src[0];
+    const auto destination = static_cast<char *>(block->data) - 3 * ggml_nbytes(block);
+    test.normalized->data = rms->data = destination;
+
+    test.run(slice, 2);
+    slice.bicore_qwen4_t1_generation = 1;
+    test.run(slice, 1);
+
+    // The early raw store still cannot alias an input being read by other lanes.
+    test.raw->data = block->data;
+    webgpu_fusion_view_sources views(slice);
+    BICORE_CHECK(!webgpu_hc_post_rms::prepare(test.gpu.context, slice, 0, views));
+}
+
+static void batched_block_overlap_is_unsupported() {
+    Graph test(Allocation::exact, false, 16);
+    auto slice = test.slice();
+    slice.bicore_qwen4_t1_generation = 1;
+    test.normalized->data = test.normalized->src[0]->data = static_cast<char *>(test.sigmoid->data) + 1024;
+    webgpu_fusion_view_sources views(slice);
+    BICORE_CHECK(webgpu_hc_post_rms::prepare(test.gpu.context, slice, 0, views));
+    test.raw->src[0]->data = test.normalized->data;
+    BICORE_CHECK(!webgpu_hc_post_rms::prepare(test.gpu.context, slice, 0, views));
+}
+
 static void unsupported_single_token_keeps_views_lazy() {
     Graph test(Allocation::exact);
     auto slice = test.slice();
@@ -424,6 +453,8 @@ static void all(const std::filesystem::path & shader_output) {
     accepts(Allocation::exact, 128, true);
     injection_without_rms(shader_output);
     fallbacks();
+    single_token_block_reuse();
+    batched_block_overlap_is_unsupported();
     unsupported_single_token_keeps_views_lazy();
     batched_fallbacks();
     for (const int producer : {0, 1, 3}) {

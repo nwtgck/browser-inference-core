@@ -1,0 +1,10 @@
+diff --git a/ggml/src/ggml-webgpu/CMakeLists.txt b/ggml/src/ggml-webgpu/CMakeLists.txt
+--- a/ggml/src/ggml-webgpu/CMakeLists.txt
++++ b/ggml/src/ggml-webgpu/CMakeLists.txt
+@@ -34,5 +34,6 @@
+ ggml_add_backend_library(ggml-webgpu
+     ggml-webgpu.cpp
++    ggml-webgpu-qwen4-shaders.cpp
+     ${SHADER_HEADER}
+     ../../include/ggml-webgpu.h
+ )

@@ -167,6 +167,7 @@ static void view_reader(bool of_intermediate) {
 
 enum class StagedBlendGuard {
     none,
+    first_row,
     last_row,
     partial_row,
     copy_grid,
@@ -232,6 +233,11 @@ static void staged_blend(int depth, int query_count, StagedBlendGuard guard, Sta
     const auto allocator =
         std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)>(ggml_gallocr_new(&gpu.type), ggml_gallocr_free);
     BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator.get(), layout));
+    if (guard == StagedBlendGuard::first_row || guard == StagedBlendGuard::copy_grid) {
+        // A disjoint output needs no final copy and cannot exercise its grid limit.
+        BICORE_CHECK(output->buffer == states->buffer && ggml_nbytes(output) <= ggml_nbytes(states));
+        output->data = states->data;
+    }
     if (guard == StagedBlendGuard::last_row || guard == StagedBlendGuard::partial_row) {
         // The last row is read and written at the same index by each lane.
         // A one-element shift instead introduces a cross-workgroup dependency.
@@ -359,12 +365,14 @@ static void all() {
     storage_limit(0, 3, 4096);
     storage_limit(16, 2, 2096);
     storage_limit(32, 5, 5184);
-    staged_blend(2, 1, StagedBlendGuard::none, StagedBlendPath::direct);
+    staged_blend(2, 1, StagedBlendGuard::none, StagedBlendPath::copy_back);
     staged_blend(4, 4, StagedBlendGuard::none, StagedBlendPath::direct);
-    staged_blend(3, 1, StagedBlendGuard::none, StagedBlendPath::in_place);
+    staged_blend(3, 1, StagedBlendGuard::none, StagedBlendPath::direct);
+    staged_blend(3, 1, StagedBlendGuard::first_row, StagedBlendPath::in_place);
     staged_blend(2, 1, StagedBlendGuard::last_row, StagedBlendPath::in_place);
     staged_blend(2, 1, StagedBlendGuard::partial_row, StagedBlendPath::copy_back);
-    staged_blend(3, 3, StagedBlendGuard::none, StagedBlendPath::copy_back);
+    staged_blend(3, 3, StagedBlendGuard::none, StagedBlendPath::direct);
+    staged_blend(3, 3, StagedBlendGuard::first_row, StagedBlendPath::copy_back);
     staged_blend(5, 4, StagedBlendGuard::none, StagedBlendPath::copy_back);
     staged_blend(3, 3, StagedBlendGuard::copy_grid, StagedBlendPath::stock);
     staged_blend(3, 1, StagedBlendGuard::exported_copy, StagedBlendPath::stock);
@@ -374,7 +382,8 @@ static void all() {
     staged_blend(2, 1, StagedBlendGuard::none, StagedBlendPath::direct, 19);
     staged_blend(4, 1, StagedBlendGuard::none, StagedBlendPath::direct, 128);
     staged_blend(3, 3, StagedBlendGuard::none, StagedBlendPath::copy_back, 19);
-    staged_blend(5, 4, StagedBlendGuard::none, StagedBlendPath::copy_back, 128);
+    staged_blend(5, 4, StagedBlendGuard::none, StagedBlendPath::direct, 128);
+    staged_blend(5, 4, StagedBlendGuard::first_row, StagedBlendPath::copy_back, 128);
     staged_blend(2, 1, StagedBlendGuard::none, StagedBlendPath::stock, 129);
 }
 

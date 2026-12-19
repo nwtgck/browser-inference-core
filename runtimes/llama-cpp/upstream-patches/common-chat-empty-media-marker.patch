@@ -1,0 +1,13 @@
+--- a/common/chat.cpp
++++ b/common/chat.cpp
+@@ -1204,7 +1204,9 @@
+     std::vector<std::string> markers;
+     for (const auto & msg : msgs) {
+         for (const auto & part : msg.content_parts) {
+-            if (part.type == "media_marker" && std::find(markers.begin(), markers.end(), part.text) == markers.end()) {
++            // A zero-length delimiter cannot advance chat_split_media_markers.
++            if (part.type == "media_marker" && !part.text.empty() &&
++                    std::find(markers.begin(), markers.end(), part.text) == markers.end()) {
+                 markers.push_back(part.text);
+             }
+         }

@@ -81,8 +81,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  
      webgpu_pipeline get_ssm_scan_pipeline(const ggml_webgpu_shader_lib_context & context, uint8_t xbc_overlap) {
 @@ -3343,7 +3343,7 @@
+         return rwkv_wkv7_pipelines[key];
      }
- 
  
 -    webgpu_pipeline get_gated_delta_net_pipeline(const ggml_webgpu_shader_lib_context & context) {
 +    const webgpu_pipeline & get_gated_delta_net_pipeline(const ggml_webgpu_shader_lib_context & context) {

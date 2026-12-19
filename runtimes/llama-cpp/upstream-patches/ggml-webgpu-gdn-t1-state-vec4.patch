@@ -125,7 +125,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl b/ggml/src/g
  #else
      var state: array<f32, S_V>;
      for (var i = 0u; i < S_V; i++) {
-@@ -245,6 +253,29 @@
+@@ -245,6 +253,33 @@
          let g_val = exp(src_g[gb_off]);
  
  #ifdef BICORE_GDN_T1_RELOAD
@@ -141,21 +141,25 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/gated_delta_net.wgsl b/ggml/src/g
 +        }
 +
 +        delta_col = (v_val - g_val * kv_col) * beta_val;
-+        for (var i = 0u; i < S_V / 4u; i++) {
-+            let first = i * 4u;
-+            let k = vec4<f32>(sh_k[first], sh_k[first + 1u], sh_k[first + 2u], sh_k[first + 3u]);
-+            let updated = g_val * DST_SNAP[cache_row + i] + k * delta_col;
-+            attn_col += updated.x * sh_q[first];
-+            attn_col += updated.y * sh_q[first + 1u];
-+            attn_col += updated.z * sh_q[first + 2u];
-+            attn_col += updated.w * sh_q[first + 3u];
-+            DST_SNAP[cache_row + i] = updated;
++        var update_state = vec4<f32>(0.0);
++        for (var i = 0u; i < S_V; i++) {
++            let component = i & 3u;
++            let pack = cache_row + (i >> 2u);
++            if (component == 0u) {
++                update_state = DST_SNAP[pack];
++            }
++            let updated = g_val * update_state[component] + sh_k[i] * delta_col;
++            attn_col += updated * sh_q[i];
++            update_state[component] = updated;
++            if (component == 3u) {
++                DST_SNAP[pack] = update_state;
++            }
 +        }
 +#else
          // The row belongs to this invocation alone. Read it again rather than
          // holding 128 values across the two reductions in private memory.
          for (var i = 0u; i < S_V; i++) {
-@@ -257,6 +288,7 @@
+@@ -257,6 +292,7 @@
              attn_col += updated * sh_q[i];
              DST_SNAP[cache_row + i] = updated;
          }

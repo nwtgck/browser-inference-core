@@ -1,0 +1,218 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q4-swiglu.hpp
+@@ -91,6 +91,16 @@
+         const auto & activation = bindings[1];
+         return kind == pipeline_kind::single_token && caps.supports_dot_product && activation.element_offset % 4 == 0 &&
+                activation.offset % packet_size == 0 && activation.size % packet_size == 0;
++    }
++
++    bool can_use_raw_vec2(const webgpu_capabilities & caps) const {
++        const auto aligned = [](const binding & weight) {
++            constexpr uint32_t vec2_bytes = 2 * sizeof(uint32_t);
++            // The checked range starts at a Q4_K block boundary relative to
++            // the binding. Each 144-byte block contains eighteen complete vec2s.
++            return weight.offset % vec2_bytes == 0 && weight.size % vec2_bytes == 0;
++        };
++        return can_use_packed_activation(caps) && aligned(bindings[0]) && aligned(bindings[2]);
+     }
+ 
+     size_t storage_bindings() const { return kind == pipeline_kind::split_short_batch ? 7 : 5; }
+@@ -250,10 +260,23 @@
+         return pipeline;
+     };
+     const auto & caps = ctx->global_ctx->capabilities;
+-    auto pipeline = dispatch->can_use_packed_activation(caps) ? select(pipeline_kind::packed_single_token)
+-                                                              : webgpu_pipeline{};
+-    if (!dispatch || dispatch->kind != kind) {
+-        return std::nullopt;
++    auto current = [&] { return dispatch && dispatch->kind == kind; };
++    webgpu_pipeline pipeline{};
++    // This weight load width has been measured on Apple SG32 devices.
++    if (ctx->global_ctx->vendor == "apple" && dispatch->can_use_raw_vec2(caps)) {
++        pipeline = select(pipeline_kind::packed_single_token_raw_vec2);
++        if (!current()) {
++            return std::nullopt;
++        }
++        if (!dispatch->can_use_raw_vec2(caps)) {
++            pipeline = {};
++        }
++    }
++    if (!pipeline.pipeline && dispatch->can_use_packed_activation(caps)) {
++        pipeline = select(pipeline_kind::packed_single_token);
++        if (!current()) {
++            return std::nullopt;
++        }
+     }
+     if (pipeline.pipeline && dispatch->can_use_packed_activation(caps)) {
+         const uint32_t groups = (output_width / packed_rows_per_workgroup) * routes;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2600,7 +2600,9 @@
+ static constexpr size_t ggml_webgpu_qsa_ranked_args_bytes =
+     ggml_webgpu_qsa_ranked_max_indirect_stages * 3 * sizeof(uint32_t);
+ 
+-enum class ggml_webgpu_indexed_q4_swiglu_kind : uint32_t { single_token, short_batch, split_short_batch, packed_single_token };
++enum class ggml_webgpu_indexed_q4_swiglu_kind : uint32_t {
++    single_token, short_batch, split_short_batch, packed_single_token, packed_single_token_raw_vec2
++};
+ 
+ class ggml_webgpu_shader_lib {
+     std::unordered_map<ggml_webgpu_group_norm_pipeline_key, webgpu_pipeline, ggml_webgpu_group_norm_pipeline_key_hash>
+@@ -3751,7 +3753,8 @@
+                     created = true;
+                     using pipeline_kind = ggml_webgpu_indexed_q4_swiglu_kind;
+                     const bool short_batch = kind == pipeline_kind::short_batch || kind == pipeline_kind::split_short_batch;
+-                    const bool packed = kind == pipeline_kind::packed_single_token;
++                    const bool raw_vec2 = kind == pipeline_kind::packed_single_token_raw_vec2;
++                    const bool packed = kind == pipeline_kind::packed_single_token || raw_vec2;
+                     const bool split = kind == pipeline_kind::split_short_batch;
+                     std::vector<std::string> defines{"LOGICAL_SUBGROUP_WIDTH=32", "INDEXED_Q4_SWIGLU"};
+                     std::string name = "indexed_q4_swiglu_r4_sg32_wg128";
+@@ -3759,6 +3762,10 @@
+                         defines.emplace_back("INDEXED_Q4_SWIGLU_PACKED_R8");
+                         defines.emplace_back("DENSE_Q4_SWIGLU_ALIGNED_HEADER");
+                         name = "indexed_q4_swiglu_r8_sg32_wg128_packed";
++                    }
++                    if (raw_vec2) {
++                        defines.emplace_back("INDEXED_Q4_SWIGLU_RAW_VEC2");
++                        name += "_raw_vec2";
+                     }
+                     if (short_batch) {
+                         defines.emplace_back("INDEXED_Q4_SWIGLU_SHORT_BATCH");
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+@@ -22,6 +22,7 @@
+ }
+ 
+ 
++#ifndef INDEXED_Q4_SWIGLU_RAW_VEC2
+ fn src0_word(index: u32) -> u32 {
+ #ifdef INDEXED_Q4_SWIGLU_SPLIT_WEIGHTS
+     if (index >= params.split_word) {
+@@ -63,6 +64,7 @@
+     let d_bits = (word >> shift) & 0xFFFFu;
+     return unpack2x16float(d_bits)[0];
+ }
++#endif
+ 
+ 
+ 
+@@ -117,6 +119,7 @@
+ 
+ 
+ 
++#ifndef INDEXED_Q4_SWIGLU_RAW_VEC2
+ fn src2_word(index: u32) -> u32 {
+ #ifdef INDEXED_Q4_SWIGLU_SPLIT_WEIGHTS
+     if (index >= params.split_word) {
+@@ -155,6 +158,7 @@
+     let d_bits = (word >> shift) & 0xFFFFu;
+     return unpack2x16float(d_bits)[0];
+ }
++#endif
+ 
+ #ifdef INDEXED_Q4_SWIGLU_PACKED_R8
+ const swiglu_rows = 8u;
+@@ -309,9 +313,21 @@
+         for (var row = 0u; row < swiglu_rows; row++) {
+             let output_row = row_base + swiglu_row_offset(row);
+             if (output_row < params.m) {
++#ifndef INDEXED_Q4_SWIGLU_RAW_VEC2
+                 let block_byte_base = (src0_batch_offset + output_row * params.stride_01 + block) * 144;
+-
+-#ifdef DENSE_Q4_SWIGLU_ALIGNED_HEADER
++#endif
++
++#ifdef INDEXED_Q4_SWIGLU_RAW_VEC2
++                let block_vec_base = (src0_batch_offset + output_row * params.stride_01 + block) * 18u;
++                let raw_lo = src0[block_vec_base];
++                let raw_hi = src0[block_vec_base + 1u];
++                let dm = unpack2x16float(raw_lo.x);
++                let d = f32(f16(dm.x));
++                let dmin = f32(f16(dm.y));
++                let sc0 = (raw_lo.y >> scale_half_shift) & 0xFFFFu;
++                let sc2 = (raw_hi.x >> scale_half_shift) & 0xFFFFu;
++                let sc4 = (raw_hi.y >> scale_half_shift) & 0xFFFFu;
++#elif defined(DENSE_Q4_SWIGLU_ALIGNED_HEADER)
+                 let header_word = block_byte_base / 4u;
+                 let dm = unpack2x16float(src0[header_word]);
+                 let d = f32(f16(dm.x));
+@@ -346,8 +362,14 @@
+                 let min2 = f32(sc16_3 & 0xFFu);
+                 let min3 = f32((sc16_3 >> 8u) & 0xFFu);
+ 
++#ifdef INDEXED_Q4_SWIGLU_RAW_VEC2
++                let q_word = q_offset / 4u;
++                let q1_u32 = src0[block_vec_base + 2u + q_word / 2u][q_word & 1u];
++                let q2_u32 = src0[block_vec_base + 10u + q_word / 2u][q_word & 1u];
++#else
+                 let q1_u32 = load_u32_at_src0_aligned(block_byte_base + 16u + q_offset);
+                 let q2_u32 = load_u32_at_src0_aligned(block_byte_base + 80u + q_offset);
++#endif
+ 
+                 for (var col = 0u;col < DENSE_Q4_SWIGLU_COLUMNS;col += 1) {
+ #ifdef INDEXED_Q4_SWIGLU_PACKED_R8
+@@ -380,9 +402,21 @@
+         for (var row = 0u; row < swiglu_rows; row++) {
+             let output_row = row_base + swiglu_row_offset(row);
+             if (output_row < params.m) {
++#ifndef INDEXED_Q4_SWIGLU_RAW_VEC2
+                 let block_byte_base = (src2_batch_offset + output_row * params.stride_01 + block) * 144;
+-
+-#ifdef DENSE_Q4_SWIGLU_ALIGNED_HEADER
++#endif
++
++#ifdef INDEXED_Q4_SWIGLU_RAW_VEC2
++                let block_vec_base = (src2_batch_offset + output_row * params.stride_01 + block) * 18u;
++                let raw_lo = src2[block_vec_base];
++                let raw_hi = src2[block_vec_base + 1u];
++                let dm = unpack2x16float(raw_lo.x);
++                let d = f32(f16(dm.x));
++                let dmin = f32(f16(dm.y));
++                let sc0 = (raw_lo.y >> scale_half_shift) & 0xFFFFu;
++                let sc2 = (raw_hi.x >> scale_half_shift) & 0xFFFFu;
++                let sc4 = (raw_hi.y >> scale_half_shift) & 0xFFFFu;
++#elif defined(DENSE_Q4_SWIGLU_ALIGNED_HEADER)
+                 let header_word = block_byte_base / 4u;
+                 let dm = unpack2x16float(src2[header_word]);
+                 let d = f32(f16(dm.x));
+@@ -417,8 +451,14 @@
+                 let min2 = f32(sc16_3 & 0xFFu);
+                 let min3 = f32((sc16_3 >> 8u) & 0xFFu);
+ 
++#ifdef INDEXED_Q4_SWIGLU_RAW_VEC2
++                let q_word = q_offset / 4u;
++                let q1_u32 = src2[block_vec_base + 2u + q_word / 2u][q_word & 1u];
++                let q2_u32 = src2[block_vec_base + 10u + q_word / 2u][q_word & 1u];
++#else
+                 let q1_u32 = load_u32_at_src2_aligned(block_byte_base + 16u + q_offset);
+                 let q2_u32 = load_u32_at_src2_aligned(block_byte_base + 80u + q_offset);
++#endif
+ 
+                 for (var col = 0u;col < DENSE_Q4_SWIGLU_COLUMNS;col += 1) {
+ #ifdef INDEXED_Q4_SWIGLU_PACKED_R8
+@@ -514,13 +554,21 @@
+ };
+ #endif
+ 
++#ifdef INDEXED_Q4_SWIGLU_RAW_VEC2
++@group(0) @binding(0) var<storage, read_write> src0: array<vec2<u32>>;
++#else
+ @group(0) @binding(0) var<storage, read_write> src0: array<u32>;
++#endif
+ #ifdef INDEXED_Q4_SWIGLU_PACKED_R8
+ @group(0) @binding(1) var<storage, read_write> src1: array<vec4<f32>>;
+ #else
+ @group(0) @binding(1) var<storage, read_write> src1: array<f32>;
+ #endif
++#ifdef INDEXED_Q4_SWIGLU_RAW_VEC2
++@group(0) @binding(2) var<storage, read_write> src2: array<vec2<u32>>;
++#else
+ @group(0) @binding(2) var<storage, read_write> src2: array<u32>;
++#endif
+ @group(0) @binding(3) var<storage, read_write> dst: array<f32>;
+ #ifdef INDEXED_Q4_SWIGLU
+ @group(0) @binding(4) var<storage, read_write> ids: array<u32>;

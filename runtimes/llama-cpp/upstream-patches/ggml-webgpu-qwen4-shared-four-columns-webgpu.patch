@@ -1,0 +1,202 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-dense-q4-swiglu.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "ggml-webgpu-checked-tensor-binding.hpp"
++#include "ggml-webgpu-qwen4-verification-hint.h"
+ #include <iterator>
+ 
+ // The encoder shares the ordinary matvec layout and WebGPU binding helpers.
+@@ -29,15 +30,21 @@
+            (weight->ne[0] == 2048 && (weight->ne[1] == 10752 || weight->ne[1] == 7680 || weight->ne[1] == 512));
+ }
+ 
+-static bool default_params(const ggml_tensor * tensor, size_t skip) {
+-    return std::all_of(std::begin(tensor->op_params) + skip, std::end(tensor->op_params),
+-        [](int32_t word) { return word == 0; });
++static bool default_params(const ggml_tensor * tensor, size_t skip, bool shared_verifier = false) {
++    for (size_t i = skip; i < std::size(tensor->op_params); ++i) {
++        if (tensor->op_params[i] != 0 &&
++            !(shared_verifier && i == webgpu_qwen4_verification::shared_swiglu_hint_slot)) {
++            return false;
++        }
++    }
++    return true;
+ }
+ 
+ struct pattern {
+     ggml_tensor * gate;
+     ggml_tensor * up;
+     ggml_tensor * output;
++    uint32_t columns;
+ };
+ 
+ static std::optional<pattern> match(const ggml_cgraph & graph, int index) {
+@@ -47,28 +54,33 @@
+     const auto * first = graph.nodes[index];
+     const auto * second = graph.nodes[index + 1];
+     auto * output = graph.nodes[index + 2];
++    const bool verify_four = output->ne[1] == 4 && webgpu_qwen4_verification::is_verifier_shared_swiglu(*output);
++    const uint32_t columns = verify_four ? 4 : 1;
+     if (first->op != GGML_OP_MUL_MAT || !matches_projection_weight(first->src[0]) ||
+         second->op != GGML_OP_MUL_MAT || ggml_get_src_scale(first, 0) || ggml_get_src_scale(second, 0) ||
+         output->op != GGML_OP_GLU ||
+-        ggml_get_glu_op(output) != GGML_GLU_OP_SWIGLU || !default_params(output, 1)) {
++        ggml_get_glu_op(output) != GGML_GLU_OP_SWIGLU || !default_params(output, 1, verify_four)) {
+         return std::nullopt;
+     }
+     const auto weight_type = first->src[0]->type;
+     const int64_t input_width = first->src[0]->ne[0];
+     const int64_t output_width = first->src[0]->ne[1];
++    if (verify_four && (weight_type != GGML_TYPE_Q4_K || input_width != 2048 || output_width != 512)) {
++        return std::nullopt;
++    }
+     auto * gate = output->src[0];
+     auto * up = output->src[1];
+     if (first == second || !((gate == first && up == second) || (gate == second && up == first))) {
+         return std::nullopt;
+     }
+-    if (gate->src[1] != up->src[1] || !shape(gate->src[1], GGML_TYPE_F32, input_width, 1) ||
++    if (gate->src[1] != up->src[1] || !shape(gate->src[1], GGML_TYPE_F32, input_width, columns) ||
+         !shape(gate->src[0], weight_type, input_width, output_width) ||
+         !shape(up->src[0], weight_type, input_width, output_width) ||
+         !default_params(gate, 0) || !default_params(up, 0)) {
+         return std::nullopt;
+     }
+     for (const auto * node : {gate, up, output}) {
+-        if (node->view_src || node->view_offs || !shape(node, GGML_TYPE_F32, output_width, 1) ||
++        if (node->view_src || node->view_offs || !shape(node, GGML_TYPE_F32, output_width, columns) ||
+             std::any_of(std::begin(node->src) + 2, std::end(node->src),
+                 [](const ggml_tensor * source) { return source != nullptr; })) {
+             return std::nullopt;
+@@ -80,7 +92,7 @@
+     if (!ggml_can_fuse_subgraph_ext(&graph, indices, operations, ops, outputs, 1)) {
+         return std::nullopt;
+     }
+-    return pattern{gate, up, output};
++    return pattern{gate, up, output, columns};
+ }
+ 
+ struct dispatch_plan {
+@@ -89,6 +101,7 @@
+     uint32_t workgroups;
+     uint32_t input_width;
+     uint32_t output_width;
++    uint32_t columns;
+     ggml_type weight_type;
+     bool requested_subgroup;
+     bool cooperative;
+@@ -115,6 +128,7 @@
+     dispatch_plan result{};
+     // match() admitted a bounded shape pair and checked both projections.
+     result.weight_type = matched->gate->src[0]->type;
++    result.columns = matched->columns;
+     result.input_width = static_cast<uint32_t>(matched->gate->src[0]->ne[0]);
+     result.output_width = static_cast<uint32_t>(matched->gate->src[0]->ne[1]);
+     result.cooperative = result.weight_type == GGML_TYPE_Q4_K && result.input_width == 2048 &&
+@@ -123,13 +137,23 @@
+         const uint32_t subgroup = capabilities.min_subgroup_size;
+         if (!capabilities.supports_subgroups || subgroup != capabilities.max_subgroup_size ||
+             (subgroup != 16 && subgroup != 32) || limits.maxComputeInvocationsPerWorkgroup < workgroup ||
+-            limits.maxComputeWorkgroupStorageSize < cooperative_shared_bytes) {
++            limits.maxComputeWorkgroupStorageSize < cooperative_shared_bytes * result.columns) {
+             return std::nullopt;
+         }
+         result.subgroup = subgroup;
+     }
+     for (auto * projection : {matched->gate, matched->up}) {
+-        const auto ordinary = ggml_webgpu_mat_context(ctx, projection->src[0], projection->src[1], projection);
++        auto ordinary = ggml_webgpu_mat_context(ctx, projection->src[0], projection->src[1], projection);
++        // Compare a four-column cooperative kernel to four ordinary single-token reductions.
++        ggml_tensor one_input;
++        ggml_tensor one_output;
++        if (result.columns == 4) {
++            one_input = *ordinary.src1;
++            one_output = *ordinary.dst;
++            one_input.ne[1] = one_output.ne[1] = 1;
++            ordinary.src1 = &one_input;
++            ordinary.dst = &one_output;
++        }
+         // Check the disjoint-binding key first. The physical check below
+         // establishes this assumption before entering the optional factory.
+         const auto key = ggml_webgpu_shader_lib::make_mul_mat_vec_key(ordinary, false, false);
+@@ -158,7 +182,9 @@
+                                                        workgroup / result.subgroup * rows_per_subgroup;
+     result.workgroups = (result.output_width + output_tile - 1) / output_tile;
+     if (result.workgroups > limits.maxComputeWorkgroupsPerDimension ||
+-        views.contains(matched->gate) || views.contains(matched->up)) {
++        views.contains(matched->gate) || views.contains(matched->up) ||
++        (result.columns == 4 && (views.has_other_matmul_consumer(matched->gate, matched->output) ||
++                                 views.has_other_matmul_consumer(matched->up, matched->output)))) {
+         return std::nullopt;
+     }
+ 
+@@ -195,9 +221,10 @@
+     const auto weight_type = dispatch->weight_type;
+     const bool aligned_header = dispatch->use_aligned_weight_header();
+     const bool cooperative = dispatch->cooperative;
++    const uint32_t columns = dispatch->columns;
+     auto pipeline = weight_type == GGML_TYPE_Q2_0
+         ? ctx->shader_lib->get_dense_q2_swiglu_pipeline(subgroup, created)
+-        : ctx->shader_lib->get_dense_q4_swiglu_pipeline(subgroup, requested_subgroup, aligned_header, created, cooperative);
++        : ctx->shader_lib->get_dense_q4_swiglu_pipeline(subgroup, requested_subgroup, aligned_header, created, cooperative, columns == 4);
+     if (created) {
+         // A cold optional attempt can yield even when it returns no pipeline.
+         // Refresh the shared view index before this or a later fusion uses it.
+@@ -210,7 +237,7 @@
+         dispatch = plan(ctx, graph, index, views);
+         if (!dispatch || dispatch->subgroup != subgroup || dispatch->requested_subgroup != requested_subgroup ||
+             dispatch->weight_type != weight_type || dispatch->use_aligned_weight_header() != aligned_header ||
+-            dispatch->cooperative != cooperative) {
++            dispatch->cooperative != cooperative || dispatch->columns != columns) {
+             return std::nullopt;
+         }
+     }
+@@ -221,7 +248,7 @@
+     const uint32_t output_width = dispatch->output_width;
+     const uint32_t weight_stride = input_width / ggml_blck_size(weight_type);
+     const uint32_t params[] = {
+-        bindings[0].element_offset, bindings[1].element_offset, bindings[3].element_offset, output_width, 1, input_width,
++        bindings[0].element_offset, bindings[1].element_offset, bindings[3].element_offset, output_width, columns, input_width,
+         weight_stride, input_width, weight_stride * output_width, input_width, weight_stride * output_width, input_width,
+         1, 1, 1, 1, bindings[2].element_offset, 0, 0, 0,
+     };
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -3644,11 +3644,12 @@
+     }
+ 
+     webgpu_pipeline get_dense_q4_swiglu_pipeline(uint32_t subgroup, bool requested_subgroup, bool aligned_header,
+-                                               bool & created, bool cooperative = false) {
++                                               bool & created, bool cooperative = false, bool four_columns = false) {
+         created = false;
+         require_healthy_device();
+         GGML_ASSERT(requested_subgroup ? subgroup == 16 : (subgroup == 16 || subgroup == 32));
+         GGML_ASSERT(!cooperative || (!requested_subgroup && !aligned_header));
++        GGML_ASSERT(!four_columns || cooperative);
+         if (!optional_dense_swiglu) {
+             optional_dense_swiglu = std::make_unique<dense_swiglu_cache_type>(
+                 optional_device->control, optional_device->generation);
+@@ -3658,7 +3659,7 @@
+             constexpr uint32_t requested_subgroup_key_bit = 1u << 7;
+             constexpr uint32_t cooperative_key_bit = 1u << 8;
+             const uint32_t standard_key = subgroup | (requested_subgroup ? requested_subgroup_key_bit : 0u) |
+-                                          (cooperative ? cooperative_key_bit : 0u);
++                                          (cooperative ? cooperative_key_bit : 0u) | (four_columns ? 1u << 9 : 0u);
+             const auto select_pipeline = [&](uint32_t key) {
+                 return optional_dense_swiglu->select(key, true,
+                     [&] {
+@@ -3668,6 +3669,10 @@
+                         if (cooperative) {
+                             defines.push_back("DENSE_Q4_SWIGLU_COOPERATIVE");
+                             variant += "_cooperative";
++                        }
++                        if (four_columns) {
++                            defines.push_back("DENSE_Q4_SWIGLU_FOUR_COLUMNS");
++                            variant += "_cols4";
+                         }
+                         if (requested_subgroup) {
+                             defines.push_back("REQUESTED_SUBGROUP_SIZE=" + std::to_string(subgroup));

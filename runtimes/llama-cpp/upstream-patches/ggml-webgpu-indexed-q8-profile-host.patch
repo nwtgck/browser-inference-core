@@ -1,0 +1,382 @@
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-indexed-q8-profile.hpp
+@@ -0,0 +1,159 @@
++#pragma once
++
++namespace webgpu_indexed_q8_profile {
++
++constexpr uint32_t words = 2048 * 8;
++constexpr uint32_t receipt_bytes = 32;
++constexpr uint32_t magic = 0x51385031;
++constexpr std::array repetitions{16u, 32u, 64u, 128u};
++
++static bool shape(const ggml_tensor * out) {
++    if (!out || out->op != GGML_OP_MUL_MAT_ID || !out->src[0] || !out->src[1] || !out->src[2]) return false;
++    const auto * w = out->src[0];
++    const auto * x = out->src[1];
++    const auto * ids = out->src[2];
++    return w->type == GGML_TYPE_Q8_0 && x->type == GGML_TYPE_F32 && out->type == GGML_TYPE_F32 &&
++        w->ne[0] == 512 && w->ne[1] == 2048 && w->ne[2] == 256 && w->ne[3] == 1 &&
++        x->ne[0] == 512 && x->ne[1] == 8 && ggml_is_matrix(x) &&
++        out->ne[0] == 2048 && out->ne[1] == 8 && ggml_is_matrix(out) &&
++        ids->type == GGML_TYPE_I32 && ids->ne[0] == 8 && ggml_is_vector(ids) && ids->nb[0] == 4 &&
++        ggml_is_contiguous(w) && ggml_is_contiguous(x) && ggml_is_contiguous(out) &&
++        !ggml_get_src_scale(out, 0) && !ggml_get_src_scale(out, 1) &&
++        ggml_prec_get_acc(out) == GGML_PREC_UNDEFINED && ggml_prec_get_src(out, 0) == GGML_PREC_UNDEFINED &&
++        ggml_prec_get_src(out, 1) == GGML_PREC_UNDEFINED;
++}
++
++static void prepare(webgpu_context & ctx, const ggml_cgraph & graph) {
++    auto & state = ctx->profile_indexed_q8;
++    state.issued_this_graph = false;
++    if (state.attempted || ctx->batch_compute_passes) return;
++    const auto & caps = ctx->global_ctx->capabilities;
++    const auto & limits = caps.limits;
++    if (!caps.supports_subgroups || caps.min_subgroup_size != caps.max_subgroup_size ||
++        (caps.min_subgroup_size != 16 && caps.min_subgroup_size != 32) ||
++        limits.maxComputeInvocationsPerWorkgroup < 256 || limits.maxComputeWorkgroupSizeX < 256 ||
++        limits.maxComputeWorkgroupStorageSize < 4100 || limits.maxStorageBuffersPerShaderStage < 5 ||
++        limits.maxBindingsPerBindGroup < 6 || limits.maxComputeWorkgroupsPerDimension < 4096 ||
++        limits.maxUniformBuffersPerShaderStage < 1 || limits.maxUniformBufferBindingSize < 52 ||
++        limits.maxStorageBufferBindingSize < 285212672u || limits.maxBufferSize < words * 4u) return;
++    bool found = false;
++    for (int i = 0; i < graph.n_nodes && !found; ++i) found = shape(graph.nodes[i]);
++    if (!found) return;
++    state.attempted = true;
++    auto resources = ctx->shader_lib->get_indexed_q8_profile_resources();
++    state.pipelines = std::move(resources.first);
++    state.buffers = std::move(resources.second);
++    state.ready = std::all_of(state.pipelines.begin(), state.pipelines.end(), [](const auto & p) { return bool(p.pipeline); }) &&
++        std::all_of(state.buffers.begin(), state.buffers.end(), [](const auto & b) { return bool(b); });
++}
++
++struct launch {
++    std::array<uint32_t, passes> rounds{};
++    bool untimed(size_t i) const { return i < warmups || (i >= warmups + timed && i + 1 < passes); }
++    void operator()(wgpu::ComputePassEncoder & pass, const std::pair<uint32_t, uint32_t> & groups, size_t i) const {
++        for (uint32_t repeat = 0; repeat < rounds[i]; ++repeat) webgpu_dispatch_direct{}(pass, groups, i);
++    }
++};
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_tensor & out,
++        const webgpu_pipeline & canonical, std::span<const uint32_t> params,
++        std::span<const wgpu::BindGroupEntry> entries) {
++    auto & state = ctx->profile_indexed_q8;
++    const auto * decisions = static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(canonical.context.get());
++    if (!state.ready || state.finished || state.issued_this_graph || state.pending || ctx->batch_compute_passes ||
++        !shape(&out) || params.size() != 13 || entries.size() != 4 ||
++        decisions->wg_size != 256 || decisions->outputs_per_wg != 4 ||
++        ctx->param_arena.next_slot > ctx->param_arena.slot_count ||
++        ctx->param_arena.slot_count - ctx->param_arena.next_slot < passes ||
++        ctx->profile_timestamp_query_count > WEBGPU_MAX_PROFILE_QUERY_COUNT - 2 * (timed + 1) ||
++        !ctx->profile_distributions.can_capture_indexed_q8(ctx->profile_timestamp_host_buf)) return {};
++    const uintptr_t owner = reinterpret_cast<uintptr_t>(entries[0].buffer.Get());
++    if (state.owner && (state.owner != owner || state.weight_offset != entries[0].offset ||
++                        state.weight_bytes != entries[0].size)) return {};
++    if (!state.owner) {
++        state.owner = owner;
++        state.weight_offset = entries[0].offset;
++        state.weight_bytes = entries[0].size;
++    }
++    std::array<uint32_t, 13> scratch_params;
++    std::copy(params.begin(), params.end(), scratch_params.begin());
++    scratch_params[3] = 0;
++    std::array<std::array<wgpu::BindGroupEntry, 4>, 2> targets;
++    for (size_t variant = 0; variant < targets.size(); ++variant) {
++        std::copy(entries.begin(), entries.end(), targets[variant].begin());
++        targets[variant][3] = ggml_webgpu_make_bind_group_entry(3, state.buffers[variant], 0, words * 4u);
++    }
++    std::array<std::array<wgpu::BindGroupEntry, 5>, 2> topology;
++    for (size_t variant = 0; variant < topology.size(); ++variant) {
++        std::copy(entries.begin(), entries.end(), topology[variant].begin());
++        topology[variant][3] = ggml_webgpu_make_bind_group_entry(3, state.buffers[2], 0, 64);
++        topology[variant][4] = ggml_webgpu_make_bind_group_entry(4, state.buffers[3], 0, receipt_bytes);
++    }
++    const std::array comparison{
++        ggml_webgpu_make_bind_group_entry(0, state.buffers[0], 0, words * 4u),
++        ggml_webgpu_make_bind_group_entry(1, state.buffers[1], 0, words * 4u),
++        ggml_webgpu_make_bind_group_entry(2, state.buffers[3], 0, receipt_bytes),
++    };
++    const std::array comparison_params{uint32_t(state.level)};
++    constexpr std::array use_b{false, false, false, false, false, true, true, false, true, false, false, true};
++    constexpr std::array sequences{"aa", "abba", "baab"};
++    std::array<webgpu_pipeline, passes> pipelines;
++    std::vector<webgpu_dispatch_view> views;
++    views.reserve(passes);
++    launch dispatch;
++    const auto add = [&](const webgpu_pipeline & pipeline, std::span<const uint32_t> arguments,
++                         std::span<const wgpu::BindGroupEntry> bindings, uint32_t groups,
++                         uint32_t count, std::string label) {
++        const size_t i = views.size();
++        pipelines[i] = pipeline;
++        pipelines[i].profile_pass_label = std::move(label);
++        if (!pipelines[i].profile_pass_label.empty()) pipelines[i].name = pipelines[i].profile_pass_label;
++        views.push_back({pipelines[i], arguments, bindings, {groups, 1}});
++        dispatch.rounds[i] = count;
++    };
++    ctx->active_command_encoder.ClearBuffer(state.buffers[3], 0, receipt_bytes);
++    const auto prefix = "profile_indexed_q8_v1_";
++    for (size_t i = 0; i < warmups + timed; ++i) {
++        const bool warm = i < warmups;
++        const size_t slot = warm ? i : i - warmups;
++        const bool b = warm ? i == 1 : use_b[slot];
++        const auto variant = b ? "r8wg64" : "r4wg256";
++        const auto count = warm ? 2 : repetitions[state.level];
++        const auto label = warm ? std::string(prefix) + "warmup" : std::string(prefix) + std::to_string(state.level) +
++            "_" + sequences[slot / 4] + std::to_string(slot % 4) + "_" + variant + "_x" + std::to_string(count);
++        add(b ? state.pipelines[0] : canonical, scratch_params, targets[b], b ? 2048 : 4096, count, label);
++    }
++    add(state.pipelines[1], scratch_params, topology[0], 1, 1, std::string(prefix) + "warmup");
++    add(state.pipelines[2], scratch_params, topology[1], 1, 1, std::string(prefix) + "warmup");
++    add(state.pipelines[3], comparison_params, comparison, 1, 1, std::string(prefix) + "warmup");
++    add(canonical, params, entries, 4096, 1, {});
++    state.first_query = ctx->profile_timestamp_query_count;
++    auto result = ggml_backend_webgpu_build_impl<passes>(ctx, views.data(), views.size(), dispatch);
++    ctx->profile_distributions.capture_indexed_q8(ctx->active_command_encoder, ctx->profile_timestamp_host_buf,
++                                                  state.buffers[3], state.level);
++    state.pending = state.issued_this_graph = true;
++    return result;
++}
++
++static void settle(state & profile, const uint64_t * timestamps, uint32_t count) {
++    if (!profile.pending) return;
++    profile.pending = false;
++    if (profile.first_query > count || 2 * timed > count - profile.first_query) {
++        profile.finished = true;
++        return;
++    }
++    bool short_interval = false;
++    for (size_t i = 0; i < timed; ++i) {
++        const auto begin = timestamps[profile.first_query + 2 * i];
++        const auto end = timestamps[profile.first_query + 2 * i + 1];
++        if (end < begin || end - begin > 10000000000ull) {
++            profile.finished = true;
++            return;
++        }
++        short_interval |= end - begin < 2000000;
++    }
++    if (short_interval && profile.level + 1 < repetitions.size()) ++profile.level;
++    else profile.finished = true;
++}
++
++} // namespace webgpu_indexed_q8_profile
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-profile-distributions.hpp
+@@ -19,7 +19,7 @@
+     static constexpr size_t timestamp_bytes = WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES;
+     static constexpr size_t q4_bytes = (1 + 3 * (experts + (128 * 8 - experts) / 32)) * sizeof(uint32_t);
+ 
+-    enum class kind { q4, qsa, qsa_prefill, qsa_topology };
++    enum class kind { q4, qsa, qsa_prefill, qsa_topology, indexed_q8 };
+ 
+     struct sample {
+         kind type;
+@@ -41,7 +41,7 @@
+         uint32_t unavailable = 0;
+     };
+ 
+-    std::array<sample, max_q4_samples + 3> samples_{};
++    std::array<sample, max_q4_samples + 4> samples_{};
+     size_t sample_count_ = 0;
+     size_t consumed_ = 0;
+     size_t tail_end_ = timestamp_bytes;
+@@ -49,6 +49,7 @@
+     coverage qsa_{};
+     coverage qsa_prefill_{};
+     coverage qsa_topology_{};
++    coverage indexed_q8_{};
+     uint32_t prefill_capture_layer_ = UINT32_MAX;
+ 
+     template <typename T>
+@@ -172,7 +173,20 @@
+ 
+ public:
+     static constexpr size_t host_bytes = timestamp_bytes + max_q4_samples * q4_bytes + max_kv * sizeof(uint16_t) +
+-                                         webgpu_qsa_prefill::route_stats_bytes + webgpu_qsa_topology_profile::bytes;
++                                         webgpu_qsa_prefill::route_stats_bytes + webgpu_qsa_topology_profile::bytes + 32;
++
++    bool can_capture_indexed_q8(const wgpu::Buffer & host) const {
++        return !indexed_q8_.copied && host && sample_count_ < samples_.size() &&
++            tail_end_ <= host.GetSize() && 32 <= host.GetSize() - tail_end_;
++    }
++
++    void capture_indexed_q8(const wgpu::CommandEncoder & encoder, const wgpu::Buffer & host,
++                            const wgpu::Buffer & source, uint32_t series) {
++        ++indexed_q8_.seen;
++        if (series <= 3 && can_capture_indexed_q8(host) &&
++            copy(encoder, host, source, 0, 32, {kind::indexed_q8, 0, 0, series, 0, nullptr})) ++indexed_q8_.copied;
++        else ++indexed_q8_.unavailable;
++    }
+ 
+     static constexpr size_t topology_device_offset = timestamp_bytes;
+     static constexpr size_t topology_device_bytes = timestamp_bytes + webgpu_qsa_topology_profile::bytes;
+@@ -286,6 +300,22 @@
+                 qsa_.valid += report_qsa(record, data);
+             } else if (record.type == kind::qsa_prefill) {
+                 qsa_prefill_.valid += report_qsa_prefill(record, data);
++            } else if (record.type == kind::indexed_q8) {
++                const uint32_t a = read<uint32_t>(data, 4), b = read<uint32_t>(data, 5);
++                const uint32_t reported = a & 255u, active_a = (a >> 8) & 255u, groups_a = a >> 16;
++                const uint32_t active_b = (b >> 8) & 255u, groups_b = b >> 16;
++                const bool completed = read<uint32_t>(data, 0) == 0x51385031u && read<uint32_t>(data, 2) == 16384 &&
++                    read<uint32_t>(data, 6) == 7 && read<uint32_t>(data, 7) == record.extent &&
++                    read<uint32_t>(data, 1) <= 16384;
++                const bool mapping = !read<uint32_t>(data, 3) && (reported == 16 || reported == 32) &&
++                    (b & 255u) == reported && active_a && active_b && active_a <= reported && active_b <= reported &&
++                    (active_a & (active_a - 1)) == 0 && (active_b & (active_b - 1)) == 0 &&
++                    active_a * groups_a == 256 && active_b * groups_b == 64;
++                std::fprintf(stderr, "webgpu_distribution_v1 indexed_q8_check series=%u completed=%u words=16384 "
++                    "different=%u mapping=%u reported=%u active_a=%u subgroups_a=%u active_b=%u subgroups_b=%u\n",
++                    record.extent, completed, read<uint32_t>(data, 1), mapping, reported,
++                    active_a, groups_a, active_b, groups_b);
++                indexed_q8_.valid += completed && mapping;
+             } else {
+                 const auto topology = webgpu_qsa_topology_profile::parse(data, record.bytes, record.extent,
+                                                                          record.query_tokens, record.tile);
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4888,6 +4888,51 @@
+     }
+ 
+ #ifdef GGML_WEBGPU_GPU_PROFILE
++    std::pair<std::array<webgpu_pipeline, 4>, std::array<wgpu::Buffer, 4>> get_indexed_q8_profile_resources() {
++        std::array<webgpu_pipeline, 4> result;
++        for (size_t i = 0; i < result.size(); ++i) {
++            std::vector<std::string> defines;
++            if (i == 3) {
++                defines = {"BICORE_INDEXED_Q8_PROFILE_COMPARE"};
++            } else {
++                const bool eight = i != 1;
++                defines = {"SRC1_INNER_TYPE=f32", "BYTE_HELPERS", "MUL_ACC_Q8_0", "U32_DEQUANT_HELPERS",
++                    "SRC0_INNER_TYPE=u32", "SCALAR"};
++                if (eight) defines.push_back("BICORE_INDEXED_Q8_VIRTUAL256");
++                defines.push_back(eight ? "WG_SIZE=64" : "WG_SIZE=256");
++                defines.push_back(eight ? "OUTPUTS_PER_WG=8" : "OUTPUTS_PER_WG=4");
++                defines.push_back("USE_SUBGROUP_REDUCTION");
++                defines.push_back("NUM_COLS=1");
++                defines.push_back("N_EXPERTS=256");
++                if (i == 1 || i == 2) {
++                    defines.push_back("BICORE_INDEXED_Q8_PROFILE_TOPOLOGY");
++                    defines.push_back(i == 1 ? "BICORE_INDEXED_Q8_PROFILE_A" : "BICORE_INDEXED_Q8_PROFILE_B");
++                }
++            }
++            const auto code = preprocessor.preprocess(wgsl_mul_mat_id_vec, defines);
++            const auto label = "profile_indexed_q8_kernel_" + std::to_string(i);
++            auto attempt = create_scoped_pipeline(code, label);
++            if (attempt.outcome != ggml_webgpu_optional::Outcome::ready) return {};
++            result[i] = std::move(attempt.pipeline);
++        }
++        auto buffers = create_scoped([&] {
++            std::array<wgpu::Buffer, 4> storage;
++            constexpr std::array sizes{65536u, 65536u, 64u, 32u};
++            for (size_t i = 0; i < storage.size(); ++i) {
++                wgpu::BufferDescriptor descriptor{};
++                descriptor.size = sizes[i];
++                descriptor.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst;
++                descriptor.label = "profile_indexed_q8_scratch";
++                storage[i] = device.CreateBuffer(&descriptor);
++            }
++            return storage;
++        }, [](const auto & storage) {
++            return std::all_of(storage.begin(), storage.end(), [](const auto & b) { return bool(b); });
++        });
++        if (buffers.outcome != ggml_webgpu_optional::Outcome::ready) return {};
++        return {std::move(result), std::move(buffers.pipeline)};
++    }
++
+     std::optional<ggml_webgpu_mul_mat_vec_pipeline_key> hc_occupancy_alternate_key(
+             const ggml_webgpu_shader_lib_context & context) const {
+         using post_op = ggml_webgpu_shader_lib_context::matvec_post_op;
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -678,6 +678,21 @@
+     uint8_t warm_level = 0;
+     std::vector<pending_interval> pending;
+     wgpu::Buffer scratch;
++};
++}
++
++namespace webgpu_indexed_q8_profile {
++constexpr size_t warmups = 2;
++constexpr size_t timed = 12;
++constexpr size_t passes = warmups + timed + 2 + 1 + 1;
++struct state {
++    std::array<webgpu_pipeline, 4> pipelines;
++    std::array<wgpu::Buffer, 4> buffers;
++    uintptr_t owner = 0;
++    uint64_t weight_offset = 0, weight_bytes = 0;
++    uint32_t first_query = 0;
++    uint8_t level = 0;
++    bool attempted = false, ready = false, pending = false, finished = false, issued_this_graph = false;
+ };
+ }
+ #endif
+@@ -743,6 +758,7 @@
+     uint32_t                                profile_timestamp_query_count = 0;
+     webgpu_profile_distributions            profile_distributions;
+     webgpu_hc_occupancy_profile::state      profile_hc_occupancy;
++    webgpu_indexed_q8_profile::state        profile_indexed_q8;
+ #endif
+ 
+     ~webgpu_context_struct() {
+@@ -2618,11 +2634,16 @@
+     // Classified QSA can encode a classifier and the maximum indirect stage
+     // list in one operation. Keep room when an earlier fusion moves it.
+     const uint32_t margin = std::max(WEBGPU_NUM_PARAM_SLOT_SAFETY_MARGIN, ggml_webgpu_qsa_ranked_max_indirect_stages);
++#ifdef GGML_WEBGPU_GPU_PROFILE
++    const uint32_t profile_margin = std::max(margin, uint32_t(webgpu_indexed_q8_profile::passes - 1));
++#else
++    const uint32_t profile_margin = margin;
++#endif
+     if (limits.maxBufferSize > limits.maxStorageBufferBindingSize &&
+         limits.maxBufferSize >= webgpu_q2_projection_bytes) {
+-        return std::max(margin, webgpu_dense_window_dispatch_limit - 1);
+-    }
+-    return margin;
++        return std::max(profile_margin, webgpu_dense_window_dispatch_limit - 1);
++    }
++    return profile_margin;
+ }
+ 
+ static bool ggml_webgpu_dense_q2_layout_supported(const ggml_tensor * dst) {
+@@ -3191,6 +3212,10 @@
+     }
+ }
+ 
++#ifdef GGML_WEBGPU_GPU_PROFILE
++#    include "ggml-webgpu-indexed-q8-profile.hpp"
++#endif
++
+ static std::optional<webgpu_encoded_op> ggml_webgpu_mul_mat_id_vec(webgpu_context & ctx,
+                                                     ggml_tensor *    src0,
+                                                     ggml_tensor *    src1,
+@@ -3304,6 +3329,9 @@
+     uint32_t       total_wg       = output_groups * param_n_expert_used * tokens;
+     compute_2d_workgroups(total_wg, max_wg_per_dim, wg_x, wg_y);
+ 
++#ifdef GGML_WEBGPU_GPU_PROFILE
++    if (auto measured = webgpu_indexed_q8_profile::encode(ctx, *dst, pipeline, params, entries)) return measured;
++#endif
+     return ggml_backend_webgpu_build(ctx, pipeline, params, entries, wg_x, wg_y);
+ }
+ 
+@@ -8404,6 +8432,7 @@
+     }
+ 
+     webgpu_hc_occupancy_profile::settle(ctx->profile_hc_occupancy, ts_data, ctx->profile_timestamp_query_count);
++    webgpu_indexed_q8_profile::settle(ctx->profile_indexed_q8, ts_data, ctx->profile_timestamp_query_count);
+     ctx->profile_distributions.consume(ts_data);
+     ctx->profile_timestamp_host_buf.Unmap();
+ }
+@@ -8645,6 +8674,11 @@
+     bool     contains_set_rows    = false;
+     int      num_encoded_ops      = 1;
+     int      node_idx             = 0;
++#ifdef GGML_WEBGPU_GPU_PROFILE
++    // Optional creation may suspend. No per-node views, parameters or bindings
++    // have been captured yet; build them from the current graph after it returns.
++    webgpu_indexed_q8_profile::prepare(ctx, *cgraph);
++#endif
+     webgpu_relative_bias_graph_encoder encode(*cgraph);
+ 
+ #ifdef GGML_WEBGPU_GPU_PROFILE

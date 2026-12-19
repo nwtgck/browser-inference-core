@@ -1,0 +1,199 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -166,2 +166,3 @@
+     bool        paired_q6_storage = false;
++    bool        qwen4_hc_interleaved = false;
+     uint32_t    f32_shared_weight_k = 0;
+@@ -2056,2 +2057,3 @@
+     bool      paired_q6_storage = false;
++    bool      qwen4_hc_interleaved = false;
+     bool      q6_packed_vec4 = false;
+@@ -2068,3 +2070,3 @@
+                epilogue == other.epilogue && src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
+-               paired_q6_storage == other.paired_q6_storage &&
++               paired_q6_storage == other.paired_q6_storage && qwen4_hc_interleaved == other.qwen4_hc_interleaved &&
+                num_cols == other.num_cols && workgroup_size == other.workgroup_size &&
+@@ -2084,2 +2086,3 @@
+         ggml_webgpu_hash_combine(seed, key.paired_q6_storage);
++        ggml_webgpu_hash_combine(seed, key.qwen4_hc_interleaved);
+         ggml_webgpu_hash_combine(seed, key.q6_packed_vec4);
+@@ -2142,2 +2145,3 @@
+     bool      paired_q6_storage = false;
++    bool      qwen4_hc_interleaved = false;
+     bool      dense_q4_shared_k4 = false;
+@@ -2155,2 +2159,3 @@
+                packed_direct == other.packed_direct && paired_q6_storage == other.paired_q6_storage &&
++               qwen4_hc_interleaved == other.qwen4_hc_interleaved &&
+                dense_row_windows == other.dense_row_windows && dense_q4_shared_k4 == other.dense_q4_shared_k4 &&
+@@ -2169,2 +2174,3 @@
+         ggml_webgpu_hash_combine(seed, key.paired_q6_storage);
++        ggml_webgpu_hash_combine(seed, key.qwen4_hc_interleaved);
+         ggml_webgpu_hash_combine(seed, key.packed_short_columns_per_lane);
+@@ -4403,2 +4409,3 @@
+         key.paired_q6_storage = context.paired_q6_storage;
++        key.qwen4_hc_interleaved = context.qwen4_hc_interleaved;
+         key.src1_type                            = context.src1->type;
+@@ -4771,2 +4778,8 @@
+             variant += "_q6_paired_storage";
++        }
++
++        if (key.qwen4_hc_interleaved) {
++            GGML_ASSERT(key.src0_type == GGML_TYPE_BF16 && !key.use_mmvq && !key.src_overlap);
++            defines.push_back("QWEN4_HC_INTERLEAVED");
++            variant += "_hc_interleaved";
+         }
+@@ -5135,2 +5148,3 @@
+         key.paired_q6_storage = context.paired_q6_storage;
++        key.qwen4_hc_interleaved = context.qwen4_hc_interleaved;
+         key.src1_type                        = context.src1->type;
+@@ -5448,2 +5462,8 @@
+         // src0 type
++        if (key.qwen4_hc_interleaved) {
++            GGML_ASSERT(key.src0_type == GGML_TYPE_BF16 && !key.use_subgroup_matrix && !key.src_overlap &&
++                        !key.packed_direct && key.shared_mode == shared_mode::scalar);
++            defines.push_back("QWEN4_HC_INTERLEAVED");
++            variant += "_hc_interleaved";
++        }
+         const struct ggml_type_traits * src0_traits = ggml_get_type_traits(context.src0->type);
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -32,3 +32,7 @@
+ #define VEC_SIZE 1u
++#ifdef QWEN4_HC_INTERLEAVED
++#define SRC0_TYPE vec4<u32>
++#else
+ #define SRC0_TYPE SRC0_INNER_TYPE
++#endif
+ #define SRC1_TYPE SRC1_INNER_TYPE
+@@ -71,4 +75,8 @@
+                         lo_sum: ptr<function, vec4<f32>>, hi_sum: ptr<function, vec4<f32>>) {
++#ifdef QWEN4_HC_INTERLEAVED
++    let packed = SRC0[word];
++#else
+     let packed = vec4<u32>(SRC0[word], SRC0[word + row_words],
+         SRC0[word + 2u * row_words], SRC0[word + 3u * row_words]);
++#endif
+     *lo_sum += bitcast<vec4<f32>>(packed << vec4<u32>(16u)) * x.x;
+@@ -92,3 +100,7 @@
+     if (second_quad) {
++#ifdef QWEN4_HC_INTERLEAVED
++        accumulate_bf16_quad(word + row_words, row_words, x, lo_upper, hi_upper);
++#else
+         accumulate_bf16_quad(word + 4u * row_words, row_words, x, lo_upper, hi_upper);
++#endif
+     }
+@@ -120,3 +132,7 @@
+ #endif
++#ifdef QWEN4_HC_INTERLEAVED
++    var word = src0_batch_offset / 8u + row_base / 4u * row_words + thread_id;
++#else
+     var word = (src0_batch_offset + row_base * params.stride_01) / 2u + thread_id;
++#endif
+ #if NUM_COLS > 1
+@@ -168,4 +184,8 @@
+     for (var k = 2u * thread_id; k < params.k; k += 2u * WG_SIZE) {
++#ifdef QWEN4_HC_INTERLEAVED
++        let packed = SRC0[word];
++#else
+         let packed = vec4<u32>(SRC0[word], SRC0[word + row_words],
+             SRC0[word + 2u * row_words], SRC0[word + 3u * row_words]);
++#endif
+         let lo = bitcast<vec4<f32>>(packed << vec4<u32>(16u));
+@@ -208,7 +228,15 @@
+     let row_words = params.stride_01 / 2u;
++#ifdef QWEN4_HC_INTERLEAVED
++    var word = src0_batch_offset / 8u + row_base / 4u * row_words + thread_id / 2u;
++#else
+     var word = first_element / 2u;
++#endif
+     var sums = vec4<f32>(0.0);
+     for (var k = thread_id; k < params.k; k += WG_SIZE) {
++#ifdef QWEN4_HC_INTERLEAVED
++        let packed = SRC0[word];
++#else
+         let packed = vec4<u32>(SRC0[word], SRC0[word + row_words],
+             SRC0[word + 2u * row_words], SRC0[word + 3u * row_words]);
++#endif
+         let weights = bitcast<vec4<f32>>((packed << vec4<u32>(shift)) & vec4<u32>(0xffff0000u));
+@@ -266,3 +294,8 @@
+ #ifdef TYPE_BF16
++#ifdef QWEN4_HC_INTERLEAVED
++                let word = src0_batch_offset / 8u + (output_row / 4u) * 4096u + k / 2u;
++                let w = bf16_word_to_f32(SRC0[word][output_row % 4u], k & 1u);
++#else
+                 let w = bf16_word_to_f32(SRC0[src0_idx / 2u], src0_idx & 1u);
++#endif
+ #endif
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+@@ -11,3 +11,5 @@
+ #define DST_TYPE vec4<f32>
+-#if defined(TYPE_BF16) && defined(PACKED_F32_REG_TILE)
++#if defined(QWEN4_HC_INTERLEAVED)
++#define SRC0_TYPE vec4<u32>
++#elif defined(TYPE_BF16) && defined(PACKED_F32_REG_TILE)
+ #define SRC0_TYPE vec2<u32>
+@@ -36,3 +38,7 @@
+ #define DST_TYPE f32
++#ifdef QWEN4_HC_INTERLEAVED
++#define SRC0_TYPE vec4<u32>
++#else
+ #define SRC0_TYPE SRC0_INNER_TYPE
++#endif
+ #define SRC1_TYPE SRC1_INNER_TYPE
+@@ -50,2 +56,30 @@
+ #ifdef INIT_SRC0_SHMEM_FLOAT
++#if defined(QWEN4_HC_INTERLEAVED) && defined(PACKED_F32_REG_TILE) && TILE_K == 128
++fn unpack_hc_bf16_words(a: u32, b: u32) -> vec4<f16> {
++    return vec4<f16>(bitcast<vec4<f32>>(vec4<u32>(
++        a << 16u, a & 0xffff0000u, b << 16u, b & 0xffff0000u)));
++}
++
++fn init_shmem_src0(thread_id: u32, batch_offset: u32, offset_m: u32, k_outer: u32) {
++    // Load a complete 4-row x 4-element packet and retain the original
++    // row-major shared-memory tile and BF16-to-F16 conversion.
++    for (var packet = thread_id; packet < TILE_SRC0_SHMEM / 16u; packet += TOTAL_WORKGROUP_SIZE) {
++        let tile_row = (packet / (TILE_K / 4u)) * 4u;
++        let tile_k = (packet % (TILE_K / 4u)) * 4u;
++        let first_row = offset_m + tile_row;
++        var lo = vec4<u32>(0u);
++        var hi = vec4<u32>(0u);
++        if (first_row < params.m) {
++            let index = batch_offset / 8u + (first_row / 4u) * 4096u + (k_outer + tile_k) / 2u;
++            lo = SRC0[index];
++            hi = SRC0[index + 1u];
++        }
++        let tile_address = tile_row * TILE_K + tile_k;
++        store_shmem(unpack_hc_bf16_words(lo.x, hi.x), tile_address);
++        store_shmem(unpack_hc_bf16_words(lo.y, hi.y), tile_address + TILE_K);
++        store_shmem(unpack_hc_bf16_words(lo.z, hi.z), tile_address + 2u * TILE_K);
++        store_shmem(unpack_hc_bf16_words(lo.w, hi.w), tile_address + 3u * TILE_K);
++    }
++}
++#else
+ fn init_shmem_src0(thread_id: u32, batch_offset: u32, offset_m: u32, k_outer: u32) {
+@@ -76,3 +110,9 @@
+ #elif defined(TYPE_BF16) && defined(PACKED_F32_REG_TILE)
++#ifdef QWEN4_HC_INTERLEAVED
++        let word = batch_offset / 8u + (global_m / 4u) * 4096u + global_k / 2u;
++        let lane = global_m % 4u;
++        let packed = vec2<u32>(SRC0[word][lane], SRC0[word + 1u][lane]);
++#else
+         let packed = SRC0[src0_idx / 4u];
++#endif
+         let wide = bitcast<vec4<f32>>(vec4<u32>(
+@@ -92,3 +132,7 @@
+             f32(0.0),
++#ifdef QWEN4_HC_INTERLEAVED
++            bf16_word_to_f32(SRC0[batch_offset / 8u + (global_m / 4u) * 4096u + global_k / 2u][global_m % 4u], global_k & 1u),
++#else
+             bf16_word_to_f32(SRC0[src0_idx / 2u], src0_idx & 1u),
++#endif
+ #endif
+@@ -99,2 +143,3 @@
+ }
++#endif // packed, four-row HC tiles
+ #endif // INIT_SRC0_SHMEM_FLOAT

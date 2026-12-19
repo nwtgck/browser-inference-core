@@ -132,6 +132,8 @@ struct CommandObserver {
     bool validate_storage_usage = false;
     std::vector<RecordedWrite> writes;
     std::vector<std::pair<uint32_t, uint32_t>> timestamp_pairs;
+    uint64_t timestamp_query_increment = 1;
+    std::vector<std::string> pass_labels;
     std::vector<uint32_t> resolved_queries;
     std::vector<char> order;
     std::vector<uint32_t> observed_params;
@@ -160,6 +162,7 @@ struct ResourceObserver {
     unsigned buffer_size_queries = 0, buffer_usage_queries = 0;
     std::function<void(WGPUBuffer)> before_buffer_destroy;
     std::function<void(const std::string &)> before_compute_pipeline_create;
+    unsigned invalidate_spontaneous_scope_future_after = 0;
     GroupFailure group_failure = GroupFailure::none;
     bool reject_indirect_buffer = false;
     std::function<WGPUErrorType(uint64_t)> buffer_error;
@@ -292,6 +295,7 @@ WGPUComputePassEncoder wgpuCommandEncoderBeginComputePass(WGPUCommandEncoder enc
     ExternalAllocation external;
     BICORE_CHECK(descriptor == nullptr || descriptor->nextInChain == nullptr);
     ++commands.passes;
+    commands.pass_labels.push_back(descriptor ? text(descriptor->label) : std::string{});
     commands.order.push_back('C');
     if (descriptor && descriptor->timestampWrites) {
         const auto & timestamps = *descriptor->timestampWrites;
@@ -444,7 +448,7 @@ void wgpuCommandEncoderResolveQuerySet(WGPUCommandEncoder encoder, WGPUQuerySet 
     encoder->operations->push_back([=] {
         BICORE_CHECK(!buffer.Get()->destroyed);
         for (uint32_t index = 0; index < count; ++index) {
-            const uint64_t timestamp = first + index;
+            const uint64_t timestamp = (first + index) * commands.timestamp_query_increment;
             std::memcpy(buffer.Get()->bytes.data() + offset + index * sizeof(timestamp), &timestamp, sizeof(timestamp));
         }
     });
@@ -465,6 +469,18 @@ void wgpuCommandEncoderCopyBufferToBuffer(WGPUCommandEncoder encoder, WGPUBuffer
     encoder->operations->push_back([=] {
         BICORE_CHECK(!src.Get()->destroyed && !dst.Get()->destroyed);
         std::memcpy(dst.Get()->bytes.data() + destination_offset, src.Get()->bytes.data() + source_offset, size);
+    });
+}
+void wgpuCommandEncoderClearBuffer(WGPUCommandEncoder encoder, WGPUBuffer buffer, uint64_t offset, uint64_t size) {
+    ExternalAllocation external;
+    BICORE_CHECK(buffer && !buffer->destroyed && offset % 4 == 0 && size % 4 == 0);
+    BICORE_CHECK(offset <= buffer->bytes.size() && size <= buffer->bytes.size() - offset);
+    BICORE_CHECK((buffer->usage & WGPUBufferUsage_CopyDst) != 0);
+    wgpuBufferAddRef(buffer);
+    const auto owner = wgpu::Buffer::Acquire(buffer);
+    encoder->operations->push_back([=] {
+        BICORE_CHECK(!owner.Get()->destroyed);
+        std::memset(owner.Get()->bytes.data() + offset, 0, size);
     });
 }
 WGPUFuture wgpuBufferMapAsync(WGPUBuffer buffer, WGPUMapMode mode, size_t offset, size_t size,
@@ -715,6 +731,12 @@ WGPUFuture wgpuDevicePopErrorScope(WGPUDevice device, WGPUPopErrorScopeCallbackI
                             info.callback(WGPUPopErrorScopeStatus_Success, error, message, info.userdata1,
                                           info.userdata2);
                         }});
+    if (info.mode == WGPUCallbackMode_AllowSpontaneous && resources.invalidate_spontaneous_scope_future_after &&
+        --resources.invalidate_spontaneous_scope_future_after == 0) {
+        // Registration is indeterminate after a zero handle. Retain this
+        // callback to model a late completion and release its ticket.
+        return {};
+    }
     return {id};
 }
 WGPUWaitStatus wgpuInstanceWaitAny(WGPUInstance, size_t count, WGPUFutureWaitInfo * infos, std::uint64_t) {

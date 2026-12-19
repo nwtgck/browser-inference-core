@@ -1,0 +1,96 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-qwen4-t1-plan.hpp
+@@ -59,6 +59,9 @@
+     }
+     bool updates_rows() const {
+         return set_rows;
++    }
++    size_t recorded_launch_count() const {
++        return dispatches.size();
+     }
+ 
+     void add(const wgpu::ComputePipeline & pipeline, const wgpu::BindGroup & group, uint32_t x, uint32_t y) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -8290,6 +8290,24 @@
+     std::optional<webgpu_qwen4_t1::plan::guarded> packet;
+     qwen4_gpu_admission::selection_range gate{};
+     uint32_t batches = 0;
++    int recorded_nodes = 0;
++    size_t recorded_launches = 0;
++
++    bool account_span(int first, int count, size_t commands) {
++        if (first != recorded_nodes || count <= 0 || count > graph->n_nodes - first ||
++            recording->recorded_launch_count() != recorded_launches + commands) {
++            return false;
++        }
++        if (commands == 0 && !std::all_of(graph->nodes + first, graph->nodes + first + count, [](const ggml_tensor * node) {
++                return node && (!(node->flags & GGML_TENSOR_FLAG_COMPUTE) || ggml_is_empty(node) ||
++                                ggml_op_is_empty(node->op));
++            })) {
++            return false;
++        }
++        recorded_nodes += count;
++        recorded_launches += commands;
++        return true;
++    }
+ };
+ 
+ static webgpu_qwen4_t1::epoch ggml_webgpu_qwen4_plan_epoch(const webgpu_context & ctx, uint64_t generation,
+@@ -8395,9 +8413,12 @@
+     };
+     const auto finish_recording = [&] {
+         const auto current = plan_epoch();
+-        *batch_count = plan->prepared_batches(current);
+-        if (stage && *batch_count) {
+-            stage->captured = current;
++        *batch_count = 0;
++        if (stage->recorded_nodes == cgraph->n_nodes) {
++            *batch_count = plan->prepared_batches(current);
++            if (*batch_count) {
++                stage->captured = current;
++            }
+         }
+         end_bind_group_capture();
+         WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
+@@ -8475,8 +8496,9 @@
+         if (cgraph->nodes[node_idx]->op == GGML_OP_SET_ROWS) {
+             contains_set_rows = true;
+         }
+-        if (auto cmd = encode(ctx, cgraph, node_idx, num_encoded_ops)) {
+-            num_batched_kernels += cmd.value().num_kernels;
++        const auto cmd = encode(ctx, cgraph, node_idx, num_encoded_ops);
++        if (cmd) {
++            num_batched_kernels += cmd->num_kernels;
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+             profile_pipeline_names.insert(profile_pipeline_names.end(), cmd->pipeline_names.begin(),
+                                           cmd->pipeline_names.end());
+@@ -8484,8 +8506,14 @@
+         }
+ 
+ #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+-        if (guarded_recording && !plan->is_recording()) {
+-            break;
++        if (guarded_recording) {
++            if (!plan->is_recording()) {
++                break;
++            }
++            if (stage && !stage->account_span(node_idx, num_encoded_ops, cmd ? cmd->num_kernels : 0)) {
++                plan->reject();
++                break;
++            }
+         }
+ #endif
+         if (num_batched_kernels >= ctx->global_ctx->command_submit_batch_size) {
+@@ -8610,6 +8638,9 @@
+     stage->device = ctx->global_ctx->device.Get();
+     stage->queue = ctx->global_ctx->queue.Get();
+     for (unsigned attempt = 0; attempt < 2; ++attempt) {
++        stage->recorded_nodes = 0;
++        stage->recorded_launches = 0;
++        stage->recording.reset();
+         const auto result = ggml_backend_webgpu_graph_compute_impl(backend, graph, nullptr, generation,
+                                                                    &stage->batches, stage.get());
+         if (result == GGML_STATUS_SUCCESS && stage->batches && stage->batches <= 67) {

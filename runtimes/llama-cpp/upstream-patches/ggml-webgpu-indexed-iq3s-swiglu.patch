@@ -1,0 +1,248 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -8079,6 +8079,180 @@
+     return ggml_backend_webgpu_build(ctx, pipeline, params, entries, groups);
+ }
+ 
++namespace webgpu_indexed_iq3s_swiglu {
++using namespace webgpu_checked_tensor_binding;
++
++constexpr uint32_t k = 2048;
++constexpr uint32_t m = 512;
++constexpr uint32_t experts = 256;
++constexpr uint32_t routes = 8;
++constexpr uint32_t subgroup = 32;
++constexpr uint32_t workgroup = 128;
++
++struct launch {
++    std::array<binding, 5> bindings;
++    std::array<uint32_t, 14> uniform;
++    uint32_t groups;
++};
++
++static bool standard(const ggml_tensor * tensor, size_t first_src, size_t first_param) {
++    return tensor && !tensor->view_src && !tensor->view_offs &&
++           std::all_of(tensor->src + first_src, tensor->src + GGML_MAX_SRC,
++                       [](const ggml_tensor * source) { return !source; }) &&
++           std::all_of(std::begin(tensor->op_params) + first_param, std::end(tensor->op_params),
++                       [](int32_t value) { return value == 0; }) &&
++           shape(tensor, GGML_TYPE_F32, m, routes);
++}
++
++static bool check_weight(const ggml_tensor * tensor) {
++    return tensor && tensor->type == GGML_TYPE_IQ3_S && tensor->ne[0] == k && tensor->ne[1] == m &&
++           tensor->ne[2] == experts && tensor->ne[3] == 1;
++}
++
++static bool original_uses_sg32(const webgpu_capabilities & caps, const std::array<binding, 4> & bound,
++                               ggml_tensor * weight, ggml_tensor * input, ggml_tensor * ids, ggml_tensor * output) {
++    ggml_webgpu_shader_lib_context context{};
++    context.src0 = weight;
++    context.src1 = input;
++    context.src2 = ids;
++    context.dst = output;
++    context.supports_subgroups = true;
++    context.max_wg_size = caps.limits.maxComputeInvocationsPerWorkgroup;
++    context.min_subgroup_size = context.max_subgroup_size = subgroup;
++    context.max_workgroups_per_dim = caps.limits.maxComputeWorkgroupsPerDimension;
++    context.max_storage_binding_bytes = caps.limits.maxStorageBufferBindingSize;
++    const std::array tensors{weight, input, ids, output};
++    for (size_t i = 0; i < tensors.size(); ++i) {
++        context.indexed_prefix_bytes[i] = uint64_t(bound[i].element_offset) * ggml_type_size(tensors[i]->type);
++        context.indexed_binding_bytes[i] = bound[i].size;
++        context.indexed_buffer_remaining[i] = bound[i].size;
++    }
++    return ggml_webgpu_id_subgroup_size(context) == subgroup;
++}
++
++static std::optional<launch> make_launch(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                         webgpu_fusion_view_sources & views, bool recheck_readers = false) {
++    constexpr uint32_t groups = routes * (m / (4 * workgroup / subgroup));
++    const auto & caps = ctx->global_ctx->capabilities;
++    const auto & limits = caps.limits;
++    if (ctx->global_ctx->vendor != "apple" || !caps.supports_subgroups || caps.min_subgroup_size != subgroup ||
++        caps.max_subgroup_size != subgroup || limits.maxComputeWorkgroupSizeX < workgroup ||
++        limits.maxComputeInvocationsPerWorkgroup < workgroup || limits.maxComputeWorkgroupsPerDimension < groups ||
++        limits.maxStorageBuffersPerShaderStage < 5 || limits.maxBindingsPerBindGroup < 6 ||
++        limits.maxUniformBuffersPerShaderStage < 1 || ctx->param_arena.slot_size < sizeof(launch::uniform) ||
++        ctx->param_arena.slot_size > limits.maxUniformBufferBindingSize || index < 0 || graph.n_nodes - index < 3) {
++        return std::nullopt;
++    }
++    auto * first = graph.nodes[index];
++    auto * second = graph.nodes[index + 1];
++    auto * output = graph.nodes[index + 2];
++    if (first == second || !standard(first, 3, 0) || first->op != GGML_OP_MUL_MAT_ID || !standard(second, 3, 0) ||
++        second->op != GGML_OP_MUL_MAT_ID || !standard(output, 2, 1) || output->op != GGML_OP_GLU ||
++        ggml_get_glu_op(output) != GGML_GLU_OP_SWIGLU) {
++        return std::nullopt;
++    }
++    auto * gate = output->src[0];
++    auto * up = output->src[1];
++    if (!((gate == first && up == second) || (gate == second && up == first)) || !check_weight(gate->src[0]) ||
++        !check_weight(up->src[0]) || gate->src[1] != up->src[1] || gate->src[2] != up->src[2] ||
++        !shape(gate->src[1], GGML_TYPE_F32, k, 1)) {
++        return std::nullopt;
++    }
++    auto * ids = gate->src[2];
++    if (!ids || ids->type != GGML_TYPE_I32 || ids->ne[0] != routes || ids->ne[1] != 1 || ids->ne[2] != 1 ||
++        ids->ne[3] != 1 || ids->nb[0] != sizeof(int32_t)) {
++        return std::nullopt;
++    }
++    const int indices[] = {index, index + 1, index + 2};
++    const int outputs[] = {index + 2};
++    const ggml_op ops[] = {GGML_OP_MUL_MAT_ID, GGML_OP_MUL_MAT_ID, GGML_OP_GLU};
++    if (recheck_readers) {
++        using intermediate = webgpu_fusion_view_sources::fused_intermediate;
++        views.preserve_new_readers(
++            std::array{intermediate{gate, gate, {output, nullptr}}, intermediate{up, up, {output, nullptr}}});
++    }
++    if (!ggml_can_fuse_subgraph_ext(&graph, indices, 3, ops, outputs, 1) || views.contains(gate) ||
++        views.contains(up)) {
++        return std::nullopt;
++    }
++
++    launch result{};
++    const std::array tensors{gate->src[0], gate->src[1], ids, output, up->src[0]};
++    std::array<buffer_facts, 7> facts{};
++    for (size_t i = 0; i < tensors.size(); ++i) {
++        const auto * root = tensors[i]->view_src;
++        if (root && (root == gate || root == up || root == output)) {
++            return std::nullopt;
++        }
++        const bool valid = i == 2 ? get_binding_for_span(ctx, ids, routes * sizeof(int32_t), facts, result.bindings[i])
++                                  : get_binding(ctx, tensors[i], facts, result.bindings[i]);
++        if (!valid) {
++            return std::nullopt;
++        }
++        for (size_t j = 0; j < i; ++j) {
++            if (bindings_overlap(result.bindings[i], result.bindings[j])) {
++                return std::nullopt;
++            }
++        }
++    }
++    binding gate_dst, up_dst;
++    const auto & b = result.bindings;
++    if (!get_binding(ctx, gate, facts, gate_dst) || !get_binding(ctx, up, facts, up_dst) ||
++        !original_uses_sg32(caps, {b[0], b[1], b[2], gate_dst}, tensors[0], tensors[1], ids, gate) ||
++        !original_uses_sg32(caps, {b[4], b[1], b[2], up_dst}, tensors[4], tensors[1], ids, up)) {
++        return std::nullopt;
++    }
++    result.uniform = {b[0].element_offset,
++                      b[1].element_offset,
++                      b[2].element_offset,
++                      b[3].element_offset,
++                      k,
++                      m,
++                      experts,
++                      routes,
++                      1,
++                      k / 256,
++                      k,
++                      (k / 256) * m,
++                      k,
++                      b[4].element_offset};
++    result.groups = groups;
++    return result;
++}
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                               webgpu_fusion_view_sources & views, int & consumed, bool & created) {
++    created = false;
++    auto prepared = make_launch(ctx, graph, index, views);
++    if (!prepared) {
++        return std::nullopt;
++    }
++    const auto pipeline = ctx->shader_lib->get_indexed_iq3s_swiglu_pipeline(created);
++    if (created) {
++        views.invalidate();
++    }
++    if (!pipeline.pipeline) {
++        return std::nullopt;
++    }
++    if (created) {
++        prepared = make_launch(ctx, graph, index, views, true);
++        if (!prepared) {
++            return std::nullopt;
++        }
++    }
++    std::array<wgpu::BindGroupEntry, 5> entries;
++    for (size_t i = 0; i < entries.size(); ++i) {
++        const auto & bound = prepared->bindings[i];
++        entries[i] = ggml_webgpu_make_bind_group_entry(uint32_t(i), bound.buffer, bound.offset, bound.size);
++    }
++    auto encoded = ggml_backend_webgpu_build(ctx, pipeline, prepared->uniform, entries, prepared->groups);
++    GGML_ASSERT(encoded.num_kernels == 1);
++    consumed = 3;
++    return encoded;
++}
++
++} // namespace webgpu_indexed_iq3s_swiglu
++
+ // Returns the encoded command, or std::nullopt if the operation is a no-op
+ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
+                                                            ggml_cgraph *  cgraph,
+@@ -8140,10 +8314,19 @@
+                                                         num_encoded_ops, indexed_created)) {
+             return fused;
+         }
++        bool indexed_iq3s_created = false;
++        if (node->src[0] && node->src[0]->type == GGML_TYPE_IQ3_S &&
++            node->src[0]->ne[0] == webgpu_indexed_iq3s_swiglu::k &&
++            node->ne[0] == webgpu_indexed_iq3s_swiglu::m && node->ne[1] == webgpu_indexed_iq3s_swiglu::routes && node->ne[2] == 1) {
++            if (auto fused = webgpu_indexed_iq3s_swiglu::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops,
++                                                                indexed_iq3s_created)) {
++                return fused;
++            }
++        }
+         if (auto fused = webgpu_iq3s_coacc::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
+             return fused;
+         }
+-        created |= indexed_created || prefill_created;
++        created |= indexed_created || prefill_created || indexed_iq3s_created;
+     } else if (node->op == GGML_OP_MUL) {
+         if (auto fused = webgpu_fwht_sign::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops, created)) {
+             return fused;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -36,6 +36,7 @@
+ #include "ggml-webgpu-mul-mat-id-gather-logical32-shaders.hpp"
+ #include "ggml-webgpu-iq3s-id-subgroup-shaders.hpp"
+ #include "ggml-webgpu-iq3s-coacc-shaders.hpp"
++#include "ggml-webgpu-indexed-iq3s-swiglu-shaders.hpp"
+ #include "ggml-webgpu-qsa-ranked-shaders.hpp"
+ #include "ggml.h"
+ #include "pre_wgsl.hpp"
+@@ -2634,6 +2635,7 @@
+         ggml_webgpu_indexed_q4_prefill_swiglu_resources, uint64_t, std::hash<uint64_t>>;
+     std::unique_ptr<indexed_q4_prefill_cache_type> optional_indexed_q4_prefill_swiglu;
+     std::unique_ptr<dense_swiglu_cache_type> optional_iq3s_coacc;
++    std::unique_ptr<dense_swiglu_cache_type> optional_indexed_iq3s_swiglu;
+     using iq4_binned_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline,
+         ggml_webgpu_iq4_binned_pipeline_key, ggml_webgpu_iq4_binned_pipeline_key_hash>;
+     std::unique_ptr<iq4_binned_cache_type> optional_iq4_binned;
+@@ -3825,6 +3827,23 @@
+                 [] { return webgpu_pipeline{}; }).pipeline;
+         } catch (const std::exception & error) {
+             GGML_ABORT("ggml_webgpu: optional indexed Q4 SwiGLU pipeline is terminal: %s", error.what());
++        }
++    }
++
++    webgpu_pipeline get_indexed_iq3s_swiglu_pipeline(bool & created) {
++        created = false;
++        require_healthy_device();
++        if (!optional_indexed_iq3s_swiglu) {
++            optional_indexed_iq3s_swiglu = std::make_unique<dense_swiglu_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_indexed_iq3s_swiglu->select(32, true, [&] {
++                created = true;
++                return create_scoped_pipeline(wgsl_indexed_iq3s_swiglu, "indexed_iq3s_swiglu_sg32_wg128_k2048");
++            }, [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional indexed IQ3_S SwiGLU pipeline is terminal: %s", error.what());
+         }
+     }
+ 

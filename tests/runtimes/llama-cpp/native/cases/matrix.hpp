@@ -144,10 +144,19 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         }
         const bool vectorized = input.packed_half || (aligned && input.k % 4 == 0 && input.m % 4 == 0 &&
                                                       (input.left == GGML_TYPE_F32 || input.left == GGML_TYPE_F16));
-        const auto key =
-            std::tuple{input.left, input.right, vectorized, input.subgroup, input.overlap, selected,
-                       d.tile_m, d.tile_n, d.tile_k, d.wg_size, input.packed_direct, input.q4_shared_k4,
-                       input.packed_guarded_edges};
+        const auto key = std::tuple{input.left,
+                                    input.right,
+                                    vectorized,
+                                    input.subgroup,
+                                    input.overlap,
+                                    selected,
+                                    d.tile_m,
+                                    d.tile_n,
+                                    d.tile_k,
+                                    d.wg_size,
+                                    input.packed_direct,
+                                    input.q4_shared_k4,
+                                    input.packed_guarded_edges};
         const auto [position, inserted] = cache.emplace(key, pipeline.pipeline.Get()->id);
         BICORE_CHECK(inserted || position->second == pipeline.pipeline.Get()->id);
         for (const auto & item : cache)
@@ -233,7 +242,8 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     const auto run = [&](const Shape & shape, int64_t n, size_t prefix, bool overlap, bool paired, const char * capture,
                          Precision precision = Precision::automatic, uint32_t columns_per_group = 32,
                          bool shared_k4 = false, size_t activation_prefix = 0, size_t output_prefix = 0,
-                         bool overlap_output = false, size_t activation_row_padding = 0) {
+                         bool overlap_output = false, size_t activation_row_padding = 0,
+                         const char * k4_suffix = "_k4") {
         std::array<ggml_tensor, 3> tensors{};
         const std::array columns{shape.k, shape.k, shape.m};
         const std::array rows{shape.m, n, n};
@@ -318,10 +328,12 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
         }
         BICORE_CHECK(pipeline.id == dispatch.pipeline && pipeline.name == std::string("mul_mat_reg_tile_") +
                                                                               ggml_type_name(shape.type) + "_f32" +
-                                                                              suffix + (shared_k4 ? "_k4" : ""));
+                                                                              suffix + (shared_k4 ? k4_suffix : ""));
         const bool four_shared = pipeline.code.find("var<workgroup> shmem: array<vec4<f16>,") != std::string::npos;
         BICORE_CHECK(four_shared == shared_k4);
-        if (shared_k4 && n % columns_per_group) {
+        // The original long-down Q6 keeps its masked scalar loads.
+        if (shared_k4 && n % columns_per_group &&
+            (shape.type != GGML_TYPE_Q6_K || std::string_view{k4_suffix} != "_k4")) {
             BICORE_CHECK(pipeline.code.find("var values = vec4<f16>(0.0h);") != std::string::npos);
             BICORE_CHECK(pipeline.code.find("if (global_n < params.n)") != std::string::npos);
             BICORE_CHECK(pipeline.code.find("if (global_col < params.n)") != std::string::npos);
@@ -390,6 +402,22 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                  e2b_k4);
     BICORE_CHECK(run({10240, 2560, GGML_TYPE_Q4_0}, 128, 0, false, true, nullptr, Precision::automatic, 32, true) ==
                  e2b_k4);
+
+    constexpr Shape lfm3_down{7680, 2048, GGML_TYPE_Q4_0};
+    BICORE_CHECK(run(lfm3_down, 128, 36, false, true, "q4-zero-lfm3-down-n128-k4", Precision::automatic, 32, true, 12,
+                     32) == e2b_k4);
+    const auto lfm3_pairs = run(lfm3_down, 127, 36, false, true, nullptr, Precision::automatic, 32, false, 12, 32);
+    BICORE_CHECK(lfm3_pairs != e2b_k4);
+    BICORE_CHECK(run(lfm3_down, 129, 36, false, true, nullptr, Precision::automatic, 32, false, 12, 32) == lfm3_pairs);
+
+    constexpr Shape qwen27_projection{5120, 17408, GGML_TYPE_Q4_K};
+    const auto qwen27_k4 =
+        run(qwen27_projection, 128, 288, false, true, "qwen27-q4-k4-n128", Precision::automatic, 32, true, 12, 32);
+    const auto qwen27_pairs =
+        run(qwen27_projection, 127, 288, false, true, nullptr, Precision::automatic, 32, false, 12, 32);
+    BICORE_CHECK(qwen27_k4 != qwen27_pairs);
+    BICORE_CHECK(run(qwen27_projection, 129, 288, false, true, nullptr, Precision::automatic, 32, false, 12, 32) ==
+                 qwen27_pairs);
 
     // The K/V projection reuses the K4 cache entry, including its N112 tail.
     constexpr Shape kv{2048, 512, GGML_TYPE_Q4_0};
@@ -771,6 +799,78 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                      stock);
     }
     BICORE_CHECK(run_short(long_k_q6, 128, 64) == q6_n64);
+
+    constexpr Shape q6_long_down{19968, 6656, GGML_TYPE_Q6_K};
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 64;
+    limits.maxComputeWorkgroupStorageSize = 6143;
+    const auto two_value_staging = run_short(q6_long_down, 37, 32, "q6-long-down-n37-stock");
+    BICORE_CHECK(run_short(q6_long_down, 98, 32, "q6-long-down-n98-stock") == two_value_staging);
+    ++limits.maxComputeWorkgroupStorageSize;
+    const auto four_value_staging =
+        run(q6_long_down, 37, 0, false, true, "q6-long-down-n37-k4", Precision::automatic, 32, true);
+    BICORE_CHECK(four_value_staging != two_value_staging);
+    BICORE_CHECK(run(q6_long_down, 98, 0, false, true, "q6-long-down-n98-k4", Precision::automatic, 32, true) ==
+                 four_value_staging);
+    for (const auto n : {32, 33, 127, 128}) {
+        BICORE_CHECK(run(q6_long_down, n, 210, false, true, nullptr, Precision::automatic, 32, true, 12, 32) ==
+                     four_value_staging);
+    }
+    BICORE_CHECK(run_short(q6_long_down, 129, 32) == two_value_staging);
+    BICORE_CHECK(run_short({19712, 6656, GGML_TYPE_Q6_K}, 37, 32) == two_value_staging);
+    BICORE_CHECK(run_short({19968, 6592, GGML_TYPE_Q6_K}, 37, 32) == two_value_staging);
+    BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::input) == two_value_staging);
+    BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::accumulator) == two_value_staging);
+    BICORE_CHECK(run(q6_long_down, 37, 0, true, false, nullptr) != four_value_staging);
+    BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, true) ==
+                 two_value_staging);
+    BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) ==
+                 two_value_staging);
+    --limits.maxComputeWorkgroupSizeX;
+    BICORE_CHECK(run_short(q6_long_down, 37, 32) == two_value_staging);
+    ++limits.maxComputeWorkgroupSizeX;
+    --limits.maxComputeInvocationsPerWorkgroup;
+    BICORE_CHECK(run_short(q6_long_down, 37, 32) == two_value_staging);
+    ++limits.maxComputeInvocationsPerWorkgroup;
+    BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::automatic, 32, true) == four_value_staging);
+
+    // Both guarded shapes reuse one M64/N32/K32 shader without aliasing the
+    // original long-down K4. The common fixture checks grid, binding and UBO.
+    constexpr Shape flash_qkv{2560, 10240, GGML_TYPE_Q6_K};
+    const auto guarded = [&](const Shape & shape, int64_t n, const char * capture) {
+        return run(shape, n, 210, false, true, capture, Precision::automatic, 32, true, 12, 32, false, 0,
+                   "_guarded_columns_k4");
+    };
+    ctx->global_ctx->vendor = "apple";
+    const auto guarded_k4 = guarded(long_k_q6, 39, "q6-guarded-k4-ssm-out-n39");
+    BICORE_CHECK(guarded_k4 != q6_stock && guarded_k4 != four_value_staging);
+    BICORE_CHECK(guarded(long_k_q6, 90, "q6-guarded-k4-ssm-out-n90") == guarded_k4);
+    BICORE_CHECK(guarded(flash_qkv, 128, "q6-guarded-k4-qkv-n128") == guarded_k4);
+    for (int64_t n : {38, 40, 64, 89, 91, 128}) {
+        BICORE_CHECK(run_short(long_k_q6, n, 32) == q6_stock);
+    }
+    BICORE_CHECK(run_short(flash_qkv, 127, 32) == q6_stock);
+    BICORE_CHECK(run_short({2560, 10176, GGML_TYPE_Q6_K}, 128, 32) == q6_stock);
+    BICORE_CHECK(run(long_k_q6, 39, 0, false, true, nullptr, Precision::input) == q6_stock);
+    BICORE_CHECK(run(flash_qkv, 128, 0, false, true, nullptr, Precision::accumulator) == q6_stock);
+    BICORE_CHECK(run(long_k_q6, 39, 0, true, false, nullptr) != guarded_k4);
+    BICORE_CHECK(run(long_k_q6, 39, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, true) == q6_stock);
+    BICORE_CHECK(run(long_k_q6, 39, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) ==
+                 q6_stock);
+    --limits.maxComputeWorkgroupStorageSize;
+    BICORE_CHECK(run_short(long_k_q6, 39, 32) == q6_stock);
+    ++limits.maxComputeWorkgroupStorageSize;
+    --limits.maxComputeWorkgroupSizeX;
+    BICORE_CHECK(run_short(flash_qkv, 128, 32) == q6_stock);
+    ++limits.maxComputeWorkgroupSizeX;
+    --limits.maxComputeInvocationsPerWorkgroup;
+    BICORE_CHECK(run_short(long_k_q6, 90, 32) == q6_stock);
+    limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 128;
+    limits.maxComputeWorkgroupStorageSize = 8192;
+    BICORE_CHECK(run_short(long_k_q6, 128, 64) == q6_n64);
+    BICORE_CHECK(guarded(long_k_q6, 39, nullptr) == guarded_k4);
+    ctx->global_ctx->vendor = "intel";
+    BICORE_CHECK(run_short(long_k_q6, 39, 32) == q6_stock);
+    BICORE_CHECK(run_short(flash_qkv, 128, 32) == q6_stock);
 }
 
 static void compact_bf16_matvec(const std::filesystem::path & output) {
@@ -797,8 +897,10 @@ static void compact_bf16_matvec(const std::filesystem::path & output) {
                          pipeline.pipeline.Get());
             const auto aligned = ctx->shader_lib->get_mul_mat_vec_pipeline(input, overlap, true);
             const bool paired = compact || projection_wg != 0 || independent_wg != 0;
-            const bool unrolled = independent_wg == 32 && subgroup == 32 && fixture.a.ne[0] == 8192 && fixture.dst.ne[0] == 260;
-            BICORE_CHECK(aligned.name.ends_with(unrolled ? "_compact_paired_k8192_u4_r8" : "_compact_paired") == paired);
+            const bool unrolled =
+                independent_wg == 32 && subgroup == 32 && fixture.a.ne[0] == 8192 && fixture.dst.ne[0] == 260;
+            BICORE_CHECK(aligned.name.ends_with(unrolled ? "_compact_paired_k8192_u4_r8" : "_compact_paired") ==
+                         paired);
             BICORE_CHECK((pipeline.pipeline.Get() != aligned.pipeline.Get()) == paired);
             const auto & aligned_decisions =
                 *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(aligned.context.get());

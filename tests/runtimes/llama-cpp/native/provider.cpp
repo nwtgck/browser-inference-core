@@ -1,6 +1,7 @@
 #include "support/webgpu-recorder.hpp"
 #include "ggml-webgpu.cpp"
 #include "support/provider-context.hpp"
+#include "cases/ranked-prefill.hpp"
 
 static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_context & input, uint32_t dimension,
                                                    bool overlap, std::optional<bool> expected_matvec = std::nullopt,
@@ -28,6 +29,11 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
     ctx->global_ctx->vendor = input.vendor;
     ggml_tensor tensors[]{*input.src0, *input.src1, *input.dst};
     ggml_backend_buffer buffers[3]{};
+    ggml_backend_buffer_type paired_q6{};
+    paired_q6.iface.get_name = ggml_backend_webgpu_paired_q6_name;
+    if (input.paired_q6_storage) {
+        buffers[0].buft = &paired_q6;
+    }
     std::vector<ggml_backend_webgpu_buffer_context> backing;
     backing.reserve(3);
     for (size_t i = 0; i < 3; ++i) {
@@ -76,6 +82,7 @@ static std::array<uint32_t, 2> production_dispatch(const ggml_webgpu_shader_lib_
 #include "cases/hc-projection-epilogue.hpp"
 #include "cases/hc-pre-mix.hpp"
 #include "cases/q6-few-columns.hpp"
+#include "cases/q4-verification-projection.hpp"
 
 static void fixed_f32_projection() {
     auto backend = recording_context();
@@ -389,9 +396,15 @@ static void encoding_and_upload() {
 #include "cases/decay-gate.hpp"
 #include "cases/rms-sigmoid-gate.hpp"
 #include "cases/shared-expert-tail.hpp"
+#include "cases/qwen4-shared-expert-hc.hpp"
+#include "cases/qwen4-attention-gate.hpp"
 #include "cases/readback.hpp"
 #include "cases/copy.hpp"
 #include "cases/profile-query.hpp"
+#ifdef GGML_WEBGPU_GPU_PROFILE
+#include "cases/hc-occupancy-profile.hpp"
+#include "cases/indexed-q8-occupancy-profile.hpp"
+#endif
 #include "cases/subgroup.hpp"
 #include "cases/q4-narrow-encode.hpp"
 #include "cases/matrix.hpp"
@@ -399,10 +412,14 @@ static void encoding_and_upload() {
 #include "cases/argsort.hpp"
 #include "cases/argsort-buffer-size.hpp"
 #include "cases/cache.hpp"
+#include "cases/qwen4-t1-plan.hpp"
 #include "cases/expert.hpp"
 #include "cases/attention.hpp"
+#include "cases/vector-verification-attention.hpp"
 #include "cases/profile-distributions.hpp"
+#include "cases/qsa-finite-kv.hpp"
 #include "cases/qsa-ranked.hpp"
+#include "cases/qsa-one-tile-sort-mask.hpp"
 
 static void export_q4_geglu_shaders(const std::filesystem::path & output) {
     const auto backend = recording_context();
@@ -426,12 +443,42 @@ static void export_q4_geglu_shaders(const std::filesystem::path & output) {
 
 int main(int argc, char ** argv) {
     BICORE_CHECK(argc == 2);
+    const std::filesystem::path output(argv[1]);
+    auto variant_output = output;
+    variant_output += "-variants";
+    std::filesystem::create_directories(variant_output);
     BICORE_CHECK(run_q8_short_cases(argc, argv) == 0);
+    ranked_prefill_octet_admission();
+    ranked_prefill_dispatch(output, variant_output, 8192, 16, ranked_prefill_setup::ready);
+    ranked_prefill_dispatch(output, variant_output, 8192, 32, ranked_prefill_setup::ready);
+    ranked_prefill_dispatch(output, variant_output, 16128, 32, ranked_prefill_setup::ready);
+    ranked_prefill_dispatch(output, variant_output, 16384, 32, ranked_prefill_setup::ready);
+    ranked_prefill_dispatch(output, variant_output, 17664, 32, ranked_prefill_setup::ready, ranked_prefill_setup::ready,
+                            64);
+    ranked_prefill_dispatch(output, variant_output, 17664, 32, ranked_prefill_setup::ready, ranked_prefill_setup::ready,
+                            128);
+    ranked_prefill_dispatch(output, variant_output, 8192, 16, ranked_prefill_setup::device_oom);
+    ranked_prefill_dispatch(output, variant_output, 8192, 16, ranked_prefill_setup::host_exception);
+    ranked_prefill_dispatch(output, variant_output, 8192, 16, ranked_prefill_setup::invalid_future);
+    ranked_prefill_dispatch(output, variant_output, 8192, 16, ranked_prefill_setup::device_lost);
+    ranked_prefill_dispatch(output, variant_output, 8192, 16, ranked_prefill_setup::ready,
+                            ranked_prefill_setup::device_oom);
+    ranked_prefill_dispatch(output, variant_output, 8192, 16, ranked_prefill_setup::ready,
+                            ranked_prefill_setup::host_exception);
+    ranked_prefill_scratch_growth(false);
+    ranked_prefill_scratch_growth(true);
+    ranked_prefill_midcontext(variant_output, false);
+    ranked_prefill_midcontext(variant_output, true);
     BICORE_CHECK(run_quant_matvec_cases(argc, argv) == 0);
+    bf16_four_row_matvec(argv[1]);
     bf16_few_column_matvec(argv[1]);
     hc_projection_epilogue(argv[1]);
+#ifdef GGML_WEBGPU_GPU_PROFILE
+    hc_occupancy_profile_cases::all(variant_output);
+    indexed_q8_occupancy_profile_cases::all();
+#endif
     hc_pre_mix(argv[1]);
-    q6_vocabulary_few_columns(argv[1]);
+    q6_few_columns(argv[1]);
     export_q4_geglu_shaders(argv[1]);
     fixed_f32_projection();
     shared_f32_weight_row(argv[1]);
@@ -444,6 +491,10 @@ int main(int argc, char ** argv) {
     decay_gate_cases::all();
     rms_sigmoid_gate_cases::all(argv[1]);
     shared_expert_tail_cases::all(argv[1]);
+    qwen4_shared_expert_hc_cases::all(std::filesystem::path(argv[1]) / "qwen4-shared-expert-hc");
+    qwen4_attention_gate_cases::encoded(false, argv[1]);
+    qwen4_attention_gate_cases::encoded(true, argv[1]);
+    qwen4_attention_gate_cases::fusion(argv[1]);
     readback_cases::scalar();
     copy_cases::all();
     subgroup_cases::all(argv[1]);
@@ -453,11 +504,16 @@ int main(int argc, char ** argv) {
     argsort_cases::all(argv[1]);
     argsort_buffer_size_cases::all(argv[1]);
     cache_cases::all();
+    qwen4_t1_plan_cases::all();
     expert_cases::all(argv[1]);
     attention_cases::all(argv[1]);
+    vector_verification_attention_cases::all(argv[1]);
+    q4_verification_projection_cases::all();
     profile_distribution_cases::indexed_q4();
+    qsa_finite_kv_cases::tracked_attention_and_raw_restore(argv[1]);
     qsa_ranked_cases::admission();
     qsa_ranked_cases::stock_ties_all();
+    qsa_one_tile_sort_mask_cases::all(argv[1]);
     qsa_ranked_cases::export_shaders(argv[1]);
 #ifdef GGML_WEBGPU_GPU_PROFILE
     profile_query_cases::all();

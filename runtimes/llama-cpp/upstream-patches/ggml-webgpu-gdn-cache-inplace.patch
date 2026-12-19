@@ -276,9 +276,9 @@ index 4b8d430..dce23e6 100644
  
      return true;
 @@ -6969,15 +7025,17 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
-         case GGML_OP_SSM_SCAN:
-             return ggml_webgpu_ssm_scan(ctx, src0, src1, src2, node->src[3], node->src[4], node->src[5], node->src[6],
                                          node);
+         case GGML_OP_RWKV_WKV7:
+             return ggml_webgpu_rwkv_wkv7(ctx, node);
 -        case GGML_OP_GATED_DELTA_NET:
 -            if (ggml_webgpu_can_fuse_gdn_cache(ctx->global_ctx, cgraph, node_idx, num_encoded_ops)) {
 +        case GGML_OP_GATED_DELTA_NET: {

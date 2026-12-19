@@ -1,0 +1,175 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/dense_q4_swiglu.wgsl
+@@ -171,9 +171,17 @@
+ #endif
+ }
+ 
++#ifdef DENSE_Q4_SWIGLU_FOUR_COLUMNS
++#define DENSE_Q4_SWIGLU_COLUMNS 4
++#define DENSE_Q4_SWIGLU_SUM_X sumx[col]
++#else
++#define DENSE_Q4_SWIGLU_COLUMNS 1
++#define DENSE_Q4_SWIGLU_SUM_X sumx
++#endif
++
+ struct DualAccumulator {
+-    gate: array<array<f32, swiglu_rows>, 1>,
+-    up: array<array<f32, swiglu_rows>, 1>,
++    gate: array<array<f32, swiglu_rows>, DENSE_Q4_SWIGLU_COLUMNS>,
++    up: array<array<f32, swiglu_rows>, DENSE_Q4_SWIGLU_COLUMNS>,
+ };
+ 
+ #ifdef DENSE_SWIGLU_Q2_0
+@@ -264,8 +272,8 @@
+         sumx += x_z;
+         sumx += x_w;
+ #else
+-        var x_block: array<array<f32, 16>, 1>;
+-        for (var col = 0u; col < 1;col += 1) {
++        var x_block: array<array<f32, 16>, DENSE_Q4_SWIGLU_COLUMNS>;
++        for (var col = 0u; col < DENSE_Q4_SWIGLU_COLUMNS;col += 1) {
+             let col_base = x_base + col * params.stride_11;
+             for (var i = 0u; i < 4u; i++) {
+                 x_block[col][i]       = f32(src1[col_base + i]);
+@@ -275,6 +283,19 @@
+             }
+         }
+ 
++#ifdef DENSE_Q4_SWIGLU_FOUR_COLUMNS
++        var sumx: array<vec4<f32>, 4>;
++        for (var col = 0u; col < 4u; col++) {
++            var sum = vec4<f32>(0.0, 0.0, 0.0, 0.0);
++            for (var i = 0u; i < 4u; i++) {
++                sum[0] += x_block[col][i];
++                sum[1] += x_block[col][i + 4u];
++                sum[2] += x_block[col][i + 8u];
++                sum[3] += x_block[col][i + 12u];
++            }
++            sumx[col] = sum;
++        }
++#else
+         var sumx = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+         for (var i = 0u; i < 4u; i++) {
+             sumx[0] += x_block[0u][i];
+@@ -282,6 +303,7 @@
+             sumx[2] += x_block[0u][i + 8u];
+             sumx[3] += x_block[0u][i + 12u];
+         }
++#endif
+ #endif
+ 
+         for (var row = 0u; row < swiglu_rows; row++) {
+@@ -327,7 +349,7 @@
+                 let q1_u32 = load_u32_at_src0_aligned(block_byte_base + 16u + q_offset);
+                 let q2_u32 = load_u32_at_src0_aligned(block_byte_base + 80u + q_offset);
+ 
+-                for (var col = 0u;col < 1;col += 1) {
++                for (var col = 0u;col < DENSE_Q4_SWIGLU_COLUMNS;col += 1) {
+ #ifdef INDEXED_Q4_SWIGLU_PACKED_R8
+                     let q0 = vec4<f32>(unpack4xU8(q1_u32 & 0x0f0f0f0fu));
+                     let q1 = vec4<f32>(unpack4xU8((q1_u32 >> 4u) & 0x0f0f0f0fu));
+@@ -351,7 +373,7 @@
+ #endif
+ 
+                     acc.gate[col][row] += d * (dot[0] * scale0 + dot[1] * scale1 + dot[2] * scale2 + dot[3] * scale3)
+-                              - dmin * (sumx[0] * min0 + sumx[1] * min1 + sumx[2] * min2 + sumx[3] * min3);
++                              - dmin * (DENSE_Q4_SWIGLU_SUM_X[0] * min0 + DENSE_Q4_SWIGLU_SUM_X[1] * min1 + DENSE_Q4_SWIGLU_SUM_X[2] * min2 + DENSE_Q4_SWIGLU_SUM_X[3] * min3);
+                 }
+             }
+         }
+@@ -398,7 +420,7 @@
+                 let q1_u32 = load_u32_at_src2_aligned(block_byte_base + 16u + q_offset);
+                 let q2_u32 = load_u32_at_src2_aligned(block_byte_base + 80u + q_offset);
+ 
+-                for (var col = 0u;col < 1;col += 1) {
++                for (var col = 0u;col < DENSE_Q4_SWIGLU_COLUMNS;col += 1) {
+ #ifdef INDEXED_Q4_SWIGLU_PACKED_R8
+                     let q0 = vec4<f32>(unpack4xU8(q1_u32 & 0x0f0f0f0fu));
+                     let q1 = vec4<f32>(unpack4xU8((q1_u32 >> 4u) & 0x0f0f0f0fu));
+@@ -422,7 +444,7 @@
+ #endif
+ 
+                     acc.up[col][row] += d * (dot[0] * scale0 + dot[1] * scale1 + dot[2] * scale2 + dot[3] * scale3)
+-                              - dmin * (sumx[0] * min0 + sumx[1] * min1 + sumx[2] * min2 + sumx[3] * min3);
++                              - dmin * (DENSE_Q4_SWIGLU_SUM_X[0] * min0 + DENSE_Q4_SWIGLU_SUM_X[1] * min1 + DENSE_Q4_SWIGLU_SUM_X[2] * min2 + DENSE_Q4_SWIGLU_SUM_X[3] * min3);
+                 }
+             }
+         }
+@@ -518,8 +540,9 @@
+ }
+ 
+ #ifdef DENSE_Q4_SWIGLU_COOPERATIVE
+-var<workgroup> partial_gate: array<f32, 4 * 128>;
+-var<workgroup> partial_up: array<f32, 4 * 128>;
++#ifdef DENSE_Q4_SWIGLU_FOUR_COLUMNS
++var<workgroup> partial_gate: array<f32, 4 * 4 * 128>;
++var<workgroup> partial_up: array<f32, 4 * 4 * 128>;
+ 
+ @compute @workgroup_size(128)
+ fn main(
+@@ -538,6 +561,56 @@
+     }
+     let row_base = wg_linear * 4u;
+     let acc = accumulate_gate_up(local_id.x, row_base, params.offset_src0, params.offset_src2, params.offset_src1);
++    for (var col = 0u; col < 4u; col++) {
++        for (var row = 0u; row < 4u; row++) {
++            let gate_sum = subgroupAdd(acc.gate[col][row]);
++            let up_sum = subgroupAdd(acc.up[col][row]);
++            if subgroup_invocation_id == 0u {
++                let index = (col * 4u + row) * 128u + subgroup_id;
++                partial_gate[index] = gate_sum;
++                partial_up[index] = up_sum;
++            }
++        }
++    }
++    workgroupBarrier();
++    for (var col = 0u; col < 4u; col++) {
++        for (var row = subgroup_id; row < 4u && row_base + row < params.m; row += num_subgroups) {
++            var gate = 0.0f;
++            var up = 0.0f;
++            for (var j = subgroup_invocation_id; j < num_subgroups; j += subgroup_size) {
++                let index = (col * 4u + row) * 128u + j;
++                gate += partial_gate[index];
++                up += partial_up[index];
++            }
++            let total_gate = subgroupAdd(gate);
++            let total_up = subgroupAdd(up);
++            if subgroup_invocation_id == 0u {
++                dst[params.offset_dst + col * params.m + row_base + row] = op(total_gate, total_up);
++            }
++        }
++    }
++}
++#else
++var<workgroup> partial_gate: array<f32, 4 * 128>;
++var<workgroup> partial_up: array<f32, 4 * 128>;
++
++@compute @workgroup_size(128)
++fn main(
++    @builtin(local_invocation_id) local_id: vec3u,
++    @builtin(workgroup_id) wg_id: vec3u,
++    @builtin(num_workgroups) num_wg: vec3u,
++    @builtin(subgroup_id) subgroup_id: u32,
++    @builtin(subgroup_invocation_id) subgroup_invocation_id: u32,
++    @builtin(num_subgroups) num_subgroups: u32,
++    @builtin(subgroup_size) subgroup_size: u32,
++) {
++    let wg_linear = wg_id.y * num_wg.x + wg_id.x;
++    let output_groups = (params.m + 3u) / 4u;
++    if wg_linear >= output_groups {
++        return;
++    }
++    let row_base = wg_linear * 4u;
++    let acc = accumulate_gate_up(local_id.x, row_base, params.offset_src0, params.offset_src2, params.offset_src1);
+     for (var row = 0u; row < 4u; row++) {
+         let gate_sum = subgroupAdd(acc.gate[0u][row]);
+         let up_sum = subgroupAdd(acc.up[0u][row]);
+@@ -563,6 +636,7 @@
+         }
+     }
+ }
++#endif
+ #else
+ @compute @workgroup_size(128)
+ #ifdef REQUESTED_SUBGROUP_SIZE

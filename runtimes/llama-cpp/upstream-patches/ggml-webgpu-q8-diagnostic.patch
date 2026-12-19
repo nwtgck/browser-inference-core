@@ -11,11 +11,16 @@
  #include "ggml-webgpu-router-tail.hpp"
  
  #include "ggml-backend-impl.h"
-@@ -417,6 +421,7 @@
+@@ -417,6 +421,12 @@
      wgpu::CommandEncoder     active_command_encoder;
      wgpu::ComputePassEncoder active_compute_pass;
      bool                     batch_compute_passes = true;
 +    bool                     operation_in_progress = false;
++    struct {
++        const ggml_cgraph * graph = nullptr;
++        const webgpu_pipeline * pipeline = nullptr;
++        uint32_t * dispatches = nullptr;
++    } q8_diagnostic;
  
  #ifdef GGML_WEBGPU_GPU_PROFILE
      // Profiling: per-shader GPU time in ms
@@ -86,48 +91,6 @@
  }
  
  static webgpu_encoded_op ggml_webgpu_mul_mat_id_vec(webgpu_context & ctx,
-@@ -4440,7 +4462,17 @@
- #endif
- }
- 
--static ggml_status ggml_backend_webgpu_graph_compute(ggml_backend_t backend, struct ggml_cgraph * cgraph) {
-+struct webgpu_profile_operation_guard {
-+    bool & busy;
-+    bool acquired;
-+    explicit webgpu_profile_operation_guard(bool & value) : busy(value), acquired(!value) { if (acquired) { busy = true; } }
-+    ~webgpu_profile_operation_guard() { if (acquired) { busy = false; } }
-+    webgpu_profile_operation_guard(const webgpu_profile_operation_guard &) = delete;
-+    webgpu_profile_operation_guard & operator=(const webgpu_profile_operation_guard &) = delete;
-+};
-+
-+template<class Encode>
-+static ggml_status ggml_backend_webgpu_graph_compute_impl(ggml_backend_t backend, struct ggml_cgraph * cgraph, Encode encode) {
-     WEBGPU_LOG_DEBUG("ggml_backend_webgpu_graph_compute(" << cgraph->n_nodes << " nodes)");
- 
-     ggml_backend_webgpu_context * backend_ctx = (ggml_backend_webgpu_context *) backend->context;
-@@ -4471,7 +4503,7 @@
-         if (cgraph->nodes[node_idx]->op == GGML_OP_SET_ROWS) {
-             contains_set_rows = true;
-         }
--        if (auto cmd = ggml_webgpu_encode(ctx, cgraph, node_idx, num_encoded_ops)) {
-+        if (auto cmd = encode(ctx, cgraph, node_idx, num_encoded_ops)) {
-             commands.push_back(*cmd);
-             num_batched_kernels += cmd.value().num_kernels;
- #ifdef GGML_WEBGPU_GPU_PROFILE
-@@ -4541,6 +4573,13 @@
-     ctx->bind_group_cache.end_graph();
-     WEBGPU_CPU_PROFILE_TOTAL_END(graph_compute, ctx->global_ctx);
-     return GGML_STATUS_SUCCESS;
-+}
-+
-+static ggml_status ggml_backend_webgpu_graph_compute(ggml_backend_t backend, struct ggml_cgraph * cgraph) {
-+    auto * backend_ctx = (ggml_backend_webgpu_context *) backend->context;
-+    webgpu_profile_operation_guard guard(backend_ctx->webgpu_ctx->operation_in_progress);
-+    if (!guard.acquired) { return GGML_STATUS_FAILED; }
-+    return ggml_backend_webgpu_graph_compute_impl(backend, cgraph, ggml_webgpu_encode);
- }
- 
- struct ggml_backend_webgpu_event_context {
 @@ -6193,12 +6232,154 @@
      return &device;
  }
@@ -208,6 +171,7 @@
 +    auto ctx = ((ggml_backend_webgpu_context *) backend->context)->webgpu_ctx;
 +    webgpu_profile_operation_guard guard(ctx->operation_in_progress);
 +    if (!guard.acquired) { return finish(GGML_WEBGPU_Q8_DIAGNOSTIC_BUSY_V1); }
++    if (ctx->batch_compute_passes) { return finish(GGML_WEBGPU_Q8_DIAGNOSTIC_UNAVAILABLE_V1); }
 +    uint64_t bytes[3];
 +    if (!ggml_webgpu_q8_diagnostic_shape(dst, bytes)) { return finish(GGML_WEBGPU_Q8_DIAGNOSTIC_UNSUPPORTED_V1); }
 +    ggml_tensor * tensors[3] = {dst->src[0], dst->src[1], dst};
@@ -259,13 +223,12 @@
 +    if (req.phase == 1) { return finish(GGML_WEBGPU_Q8_DIAGNOSTIC_OK_V1); }
 +    std::vector<ggml_tensor *> nodes(req.repetitions, dst);
 +    ggml_cgraph graph{}; graph.n_nodes = int(nodes.size()); graph.nodes = nodes.data();
-+    const auto status = ggml_backend_webgpu_graph_compute_impl(backend, &graph,
-+        [&](webgpu_context & op_ctx, ggml_cgraph *, int, int & count) -> std::optional<webgpu_encoded_op> {
-+            count = 1;
-+            auto encoded = ggml_webgpu_mul_mat_impl<true>(op_ctx, tensors[0], tensors[1], dst, &*pipeline);
-+            result.dispatches += encoded.num_kernels;
-+            return encoded;
-+        });
++    ctx->q8_diagnostic = {&graph, &*pipeline, &result.dispatches};
++    struct diagnostic_scope {
++        webgpu_context & ctx;
++        ~diagnostic_scope() { ctx->q8_diagnostic = {}; }
++    } scope{ctx};
++    const auto status = ggml_backend_webgpu_graph_compute(backend, &graph);
 +    GGML_ASSERT(status == GGML_STATUS_SUCCESS);
 +    return finish(GGML_WEBGPU_Q8_DIAGNOSTIC_OK_V1);
 +}

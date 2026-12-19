@@ -112,10 +112,44 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/prepared-source-root.txt" "${LCB_LLAMA_S
 # intermediate and final source digests are not compatibility gates.
 file(GLOB_RECURSE LCB_PREPARATION_DEPENDENCIES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/native/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/qwen4-pair/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/qwen4-pair/*.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/*.[iI][nN][cC]"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/qwen4-pair/wgsl/*.wgsl"
     "${CMAKE_CURRENT_SOURCE_DIR}/upstream-patches/*.patch"
     "${LCB_COMPILE_ROOT}/tools/abi/*.cmake"
     "${LCB_COMPILE_ROOT}/tools/abi/*.in")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${LCB_PREPARATION_DEPENDENCIES})
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${LCB_PREPARATION_DEPENDENCIES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-shared-expert-tail.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/shared_expert_tail.wgsl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-attention-gate.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-verification-hint.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/qwen4_attention_gate.wgsl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-t1-plan.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-sampling.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-sampling-ranker.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-sampling-shader.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-shared-expert-hc.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/qwen4_shared_expert_hc.wgsl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-paired-q6-buffer.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-paired-q6-storage.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-hc-buffer.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qwen4-hc-storage.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-ranked-prefill-layout.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-ranked-prefill.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-finite-kv.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-webgpu-qsa-topology-profile.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_index.wgsl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_select.wgsl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_finite.wgsl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_ranked_tile_pair.wgsl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/flash_attn_finite_kv_select.wgsl")
+if(GGML_WEBGPU_GPU_PROFILE)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/native/diagnostics/grammar-rank-observation.hpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/native/webgpu/ggml-prefill-profile.hpp")
+endif()
 
 # Flags affecting the ABI must also apply to the outer bridge target.
 if(EMSCRIPTEN)
@@ -224,6 +258,38 @@ else()
         set(dawn_link_input "${CMAKE_CURRENT_BINARY_DIR}/emdawnwebgpu-library-link-input.js")
         configure_file("${EMDAWNWEBGPU_DIR}/webgpu/src/library_webgpu.js" "${dawn_link_input}" COPYONLY)
         set_property(TARGET core APPEND PROPERTY LINK_DEPENDS "${dawn_link_input}")
+        if(GGML_WEBGPU_GPU_PROFILE)
+            # The profile-only observer needs the pinned Dawn handle contract.
+            # Skip this evidence when the port changes until it is reverified.
+            file(READ "${dawn_link_input}" dawn_ownership_source)
+            string(FIND "${dawn_ownership_source}" [=[emwgpuDelete: (ptr) => {
+    delete WebGPU.Internals.jsObjects[ptr];
+  },]=] dawn_delete_anchor)
+            string(FIND "${dawn_ownership_source}" "jsObjectInsert: (ptr, jsObject) => {" dawn_insert_anchor)
+            if(dawn_delete_anchor EQUAL -1 OR dawn_insert_anchor EQUAL -1)
+                message(STATUS "GPU Profile native handle ownership observation unavailable for this Dawn port")
+            else()
+                set(profile_ownership_link_input "${CMAKE_CURRENT_BINARY_DIR}/gpu-profile-buffer-ownership.js")
+                configure_file("${CMAKE_CURRENT_SOURCE_DIR}/host/emscripten/gpu-profile-buffer-ownership.js"
+                               "${profile_ownership_link_input}" COPYONLY)
+                # Keep the option and path together so CMake cannot deduplicate the switch.
+                target_link_options(core PRIVATE "--js-library=${profile_ownership_link_input}"
+                    [=[-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=['$LcbGpuBufferOwners']]=])
+                set_property(TARGET core APPEND PROPERTY LINK_DEPENDS "${profile_ownership_link_input}")
+            endif()
+        endif()
+    endif()
+    if(LCB_QWEN4_T1_BULK_LIBRARY)
+        set(bulk_link_input "${CMAKE_CURRENT_BINARY_DIR}/qwen4-t1-bulk.js")
+        configure_file("${LCB_QWEN4_T1_BULK_LIBRARY}" "${bulk_link_input}" COPYONLY)
+        target_link_options(core PRIVATE "--js-library=${bulk_link_input}")
+        set_property(TARGET core APPEND PROPERTY LINK_DEPENDS "${bulk_link_input}")
+    endif()
+    if(LCB_WEBGPU_PRODUCTION_PROFILE_LIBRARY)
+        set(production_profile_link_input "${CMAKE_CURRENT_BINARY_DIR}/webgpu-production-profile.js")
+        configure_file("${LCB_WEBGPU_PRODUCTION_PROFILE_LIBRARY}" "${production_profile_link_input}" COPYONLY)
+        target_link_options(core PRIVATE "--js-library=${production_profile_link_input}")
+        set_property(TARGET core APPEND PROPERTY LINK_DEPENDS "${production_profile_link_input}")
     endif()
     if(LCB_WEBGPU AND LCB_VARIANT STREQUAL "browser")
         # A local navigator would hide the earlier browser-version assertion guard.

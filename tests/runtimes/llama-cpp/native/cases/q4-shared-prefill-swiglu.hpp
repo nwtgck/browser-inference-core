@@ -9,6 +9,7 @@ using q4_prefill_geglu_cases::run_prefill;
 constexpr uint32_t k = 2048, m = 512;
 constexpr auto m32_name = "q4_k_shared_prefill_swiglu_m32_n32_k32";
 constexpr auto m64_name = "q4_k_shared_prefill_swiglu_m64_n32_k32";
+constexpr auto full_name = "q4_k_shared_prefill_swiglu_m32_n64_k32";
 
 static void selected(const std::filesystem::path & output) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
@@ -17,8 +18,8 @@ static void selected(const std::filesystem::path & output) {
     for (const uint32_t n : {17, 35, 128}) {
         // The shared expert's scalar gate reads the activation after the SwiGLU.
         PrefillGraph fixture(gpu, GGML_TYPE_Q4_K, n, k, m, true);
-        const bool m32 = n == 17;
-        const uint32_t shared = m32 ? 6144 : 10240;
+        const auto expected_pipeline = n == 17 ? m32_name : n == 35 ? m64_name : full_name;
+        const uint32_t shared = n == 17 ? 6144 : n == 35 ? 10240 : 8192;
         limits.maxComputeWorkgroupStorageSize = shared - 1;
         webgpu_fusion_view_sources views(fixture.slice);
         BICORE_CHECK(!webgpu_q4_prefill_glu::plan(gpu.context, fixture.slice, 0, views));
@@ -27,8 +28,8 @@ static void selected(const std::filesystem::path & output) {
 
         const auto before = pushes;
         const auto & slot = run_prefill(gpu, fixture.slice, 2);
-        BICORE_CHECK(pushes == before + (n == 128 ? 0 : 3));
-        BICORE_CHECK(slot.pipeline.Get()->name == (m32 ? m32_name : m64_name));
+        BICORE_CHECK(pushes == before + 3);
+        BICORE_CHECK(slot.pipeline.Get()->name == expected_pipeline);
         const auto & dispatch = commands.dispatches.front();
         BICORE_CHECK(dispatch.x == (n == 128 ? 32 : 16) && dispatch.y == 1 && dispatch.z == 1);
         BICORE_CHECK(slot.bindings.size() == 5);
@@ -55,6 +56,9 @@ static void selected(const std::filesystem::path & output) {
             std::ofstream shader(output / ("q4-shared-prefill-" + std::to_string(n) + ".wgsl"));
             BICORE_CHECK(bool(shader << slot.pipeline.Get()->code));
         }
+        const auto warm = pushes;
+        BICORE_CHECK(run_prefill(gpu, fixture.slice, 2).pipeline.Get()->name == expected_pipeline);
+        BICORE_CHECK(pushes == warm);
     }
 }
 
@@ -64,7 +68,8 @@ static void fallback() {
     for (const uint32_t n : {16, 18, 34, 36, 127, 129}) {
         PrefillGraph fixture(gpu, GGML_TYPE_Q4_K, n, k, m);
         const auto & slot = run_prefill(gpu, fixture.slice, 4);
-        BICORE_CHECK(slot.pipeline.Get()->name != m32_name && slot.pipeline.Get()->name != m64_name);
+        BICORE_CHECK(slot.pipeline.Get()->name != m32_name && slot.pipeline.Get()->name != m64_name &&
+                     slot.pipeline.Get()->name != full_name);
     }
 
     PrefillGraph aliased(gpu, GGML_TYPE_Q4_K, 17, k, m);
@@ -95,6 +100,17 @@ static void cold_fallback() {
     BICORE_CHECK(run_prefill(gpu, middle_graph.slice, 2).pipeline.Get()->name == m64_name);
 }
 
+static void rejected_full() {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    configure(gpu);
+    PrefillGraph fixture(gpu, GGML_TYPE_Q4_K, 128, k, m, true);
+    inject = WGPUErrorType_Validation;
+    BICORE_CHECK(run_prefill(gpu, fixture.slice, 4).pipeline.Get()->name != full_name);
+    const auto rejected = pushes;
+    BICORE_CHECK(run_prefill(gpu, fixture.slice, 4).pipeline.Get()->name != full_name);
+    BICORE_CHECK(pushes == rejected);
+}
+
 static void cold_reader() {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     configure(gpu);
@@ -103,10 +119,10 @@ static void cold_reader() {
     auto * output = fixture.slice.nodes[2];
     auto * gate = fixture.slice.nodes[0];
     on_wait_once = [&] { reader->src[0] = gate; };
-    BICORE_CHECK(run_prefill(gpu, fixture.slice, 4).pipeline.Get()->name != m64_name);
+    BICORE_CHECK(run_prefill(gpu, fixture.slice, 4).pipeline.Get()->name != full_name);
     BICORE_CHECK(!on_wait_once && reader->src[0] == gate);
     reader->src[0] = output;
-    BICORE_CHECK(run_prefill(gpu, fixture.slice, 2).pipeline.Get()->name == m64_name);
+    BICORE_CHECK(run_prefill(gpu, fixture.slice, 2).pipeline.Get()->name == full_name);
 }
 
 static void all(const std::filesystem::path & output) {
@@ -114,6 +130,7 @@ static void all(const std::filesystem::path & output) {
     fallback();
     cold_fallback();
     cold_reader();
+    rejected_full();
 }
 
 } // namespace q4_shared_prefill_swiglu_cases

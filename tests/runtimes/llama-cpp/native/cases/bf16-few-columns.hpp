@@ -2,6 +2,64 @@
 
 #include <set>
 
+static void bf16_four_row_matvec(const std::filesystem::path & output) {
+    auto backend = recording_context();
+    std::unique_ptr<ggml_context, decltype(&ggml_free)> memory(ggml_init({32 * 1024, nullptr, true}), ggml_free);
+    BICORE_CHECK(memory);
+    ggml_webgpu_shader_lib_context input{};
+    input.src0 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_BF16, 2048, 12288);
+    input.src1 = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, 2048, 1);
+    input.dst = ggml_mul_mat(memory.get(), input.src0, input.src1);
+    input.supports_subgroups = true;
+    input.min_subgroup_size = input.max_subgroup_size = 32;
+    input.max_wg_size = input.mat_max_workgroup_x = 256;
+    input.wg_mem_limit_bytes = 32 * 1024;
+
+    const auto encode = [&](bool overlaps, uint32_t activation_offset, uint32_t activation_padding,
+                            uint32_t weight_offset = 16) {
+        std::string name;
+        resources.before_compute_pipeline_create = [&](const std::string & pipeline) { name = pipeline; };
+        const auto grid = production_dispatch(input, 65535, overlaps, std::nullopt, weight_offset, activation_offset,
+                                              256, activation_padding);
+        resources.before_compute_pipeline_create = {};
+        BICORE_CHECK(commands.dispatches.size() == 1);
+        BICORE_CHECK((grid == std::array<uint32_t, 2>{3072, 1}));
+        return name;
+    };
+    const std::string stock_name = "mul_mat_vec_bf16_f32_sg_reduce";
+    BICORE_CHECK(encode(false, 16, 0) == stock_name + "_k2048_row4");
+    constexpr std::array<uint32_t, 16> params{
+        8, 4, 0, 12288, 1, 2048, 2048, 2048, 25165824, 2048, 25165824, 2048, 1, 1, 1, 1,
+    };
+    BICORE_CHECK(commands.writes.size() == 1 && commands.writes[0].bytes.size() >= sizeof(params));
+    BICORE_CHECK(std::memcmp(commands.writes[0].bytes.data(), params.data(), sizeof(params)) == 0);
+
+    const auto selected = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
+    const auto ordinary = backend->shader_lib->get_mul_mat_vec_pipeline(input, false, false);
+    BICORE_CHECK(selected.name == stock_name + "_k2048_row4" && ordinary.name == stock_name);
+    BICORE_CHECK(selected.pipeline.Get() != ordinary.pipeline.Get());
+    BICORE_CHECK(backend->shader_lib->get_mul_mat_vec_pipeline(input, false, true).pipeline.Get() ==
+                 selected.pipeline.Get());
+    if (!output.empty()) {
+        std::ofstream file(output / "bf16-k2048-row4.wgsl");
+        file << selected.pipeline.Get()->code;
+        BICORE_CHECK(bool(file));
+    }
+
+    BICORE_CHECK(encode(false, 4, 0) == stock_name);
+    BICORE_CHECK(encode(false, 16, 0, 18) == stock_name);
+    // The stride of a singleton activation column is unused.
+    BICORE_CHECK(encode(false, 16, 16) == stock_name + "_k2048_row4");
+    BICORE_CHECK(encode(true, 16, 0) == "mul_mat_vec_bf16_f32_src_overlap_sg_reduce");
+    input.min_subgroup_size = 16;
+    BICORE_CHECK(encode(false, 16, 0) == stock_name);
+    input.max_subgroup_size = 16;
+    BICORE_CHECK(encode(false, 16, 0) == stock_name);
+    input.min_subgroup_size = input.max_subgroup_size = 32;
+    BICORE_CHECK(ggml_prec_set_acc(input.dst, GGML_PREC_F32));
+    BICORE_CHECK(encode(false, 16, 0) == stock_name);
+}
+
 static void bf16_few_column_matvec(const std::filesystem::path & output) {
     auto backend = recording_context();
     std::unique_ptr<ggml_context, decltype(&ggml_free)> memory(ggml_init({64 * 1024, nullptr, true}), ggml_free);

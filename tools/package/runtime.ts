@@ -291,7 +291,7 @@ export async function validateApi({ input, files }: { input: RuntimePackageInput
     throw new Error(String(exhaustive));
   }
   }
-  const targets: AbiSchema[] = [];
+  const targets = new Map<string, AbiSchema>();
   for (const [profile, information] of Object.entries(manifest.profiles)) {
     for (const variant of Object.keys(information.variants)) {
       const target = input.targets.get(`${profile}/${variant}`);
@@ -301,7 +301,7 @@ export async function validateApi({ input, files }: { input: RuntimePackageInput
       if (target.runtime !== runtime || abiSchemaFingerprint({ schema: target }) !== target.schemaSha256) {
         throw new Error('Invalid compiled target ABI fingerprint');
       }
-      targets.push(target);
+      targets.set(`${profile}/${variant}`, target);
       if (extensionTypes !== undefined) {
         const expected = renderExtensionDeclarations({ declarations: target.extensionDeclarations ?? [] });
         const relative = `profiles/${profile}/${variant}/extensions.d.ts`;
@@ -339,7 +339,8 @@ export async function validateApi({ input, files }: { input: RuntimePackageInput
   }
   assertSame({ actual: schema, expected: assembleAbiCatalog({ schemas: targets }), message: 'ABI catalog does not exactly cover compiled profile targets' });
   const exports = input.exports;
-  const common = targets[0]?.exports.filter(name => targets.every(target => target.exports.includes(name))) ?? [];
+  const schemas = [...targets.values()];
+  const common = schemas[0]?.exports.filter(name => schemas.every(target => target.exports.includes(name))) ?? [];
   assertSame({ actual: exports, expected: common, message: 'Public exports differ from compiled target catalog' });
   return schema;
 }

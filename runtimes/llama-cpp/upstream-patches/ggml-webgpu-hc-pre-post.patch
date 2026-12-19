@@ -109,7 +109,7 @@
      std::unordered_map<int, webgpu_pipeline> sum_rows_pipelines;            // key is whether to compute the mean
      std::unordered_map<int, webgpu_pipeline> argmax_pipelines;              // key is vec4
      std::unordered_map<int, webgpu_pipeline> argsort_pipelines;             // key is order
-@@ -2014,6 +2016,19 @@
+@@ -2014,6 +2016,18 @@
          return ssm_scan_pipelines[key];
      }
  
@@ -125,10 +125,9 @@
 +        return pipeline;
 +    }
 +
-+
-     webgpu_pipeline get_gated_delta_net_pipeline(const ggml_webgpu_shader_lib_context & context) {
-         ggml_webgpu_gated_delta_net_pipeline_key key = {};
-         key.type                                     = context.dst->type;
+     webgpu_pipeline get_rwkv_wkv7_pipeline(const ggml_webgpu_shader_lib_context & context,
+                                            const uint32_t (&slots)[8],
+                                            uint32_t binding_count) {
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 @@ -4,6 +4,7 @@

@@ -1,0 +1,73 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill-layout.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill-layout.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill-layout.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill-layout.hpp
+@@ -12,2 +12,3 @@
+ inline constexpr uint32_t max_queries = 256;
++inline constexpr uint32_t long_context_min_keys = 8192;
+ inline constexpr uint32_t max_keys = 32768;
+@@ -51,3 +52,4 @@
+ constexpr std::optional<layout> plan(uint64_t queries, uint64_t keys) {
+-    if (queries < 32 || queries > max_queries || keys < 8192 || keys > max_keys) {
++    const bool measured_midcontext = queries == 128 && (keys == 4608 || keys == 6144 || keys == 7424);
++    if (queries < 32 || queries > max_queries || (keys < long_context_min_keys && !measured_midcontext) || keys > max_keys) {
+         return std::nullopt;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp
+@@ -107,3 +107,3 @@
+         // The existing sparse picker already requires the same 4x54 tile.
+-        return true;
++        return op.shader_lib_ctx.src1->ne[1] >= long_context_min_keys;
+     }
+@@ -159,2 +159,4 @@
+ 
++static bool can_dispatch_paired(const webgpu_context & ctx);
++
+ static bool can_dispatch(webgpu_context & ctx, const ggml_webgpu_flash_attn_op & op, const layout & buffer) {
+@@ -169,5 +171,8 @@
+     const auto hint = ggml_get_op_params_i32(shader.dst, 4);
++    const bool midcontext = shader.src1->ne[1] < long_context_min_keys;
++    // The measured Qwen4 graph advertises 512 four-row pools plus up to three tail rows.
++    const bool supported_hint = midcontext ? hint == 512 * 4 + 3 : hint > 0 && hint <= shader.src1->ne[1] / 4 + 3;
+     // This is a cost hint from the operation, not a mask correctness proof.
+     // The selector reads the real mask and the shader takes its exact fallback.
+-    if (hint <= 0 || hint > shader.src1->ne[1] / 4 + 3 || !op.has_mask || op.has_sinks || op.kv_overlap ||
++    if (!supported_hint || !op.has_mask || op.has_sinks || op.kv_overlap ||
+         op.entries.size() != 5 || op.params.size() != 29 || shader.supports_subgroup_matrix ||
+@@ -199,3 +204,3 @@
+ #endif
+-    return true;
++    return !midcontext || (device.vendor == "apple" && shader.min_subgroup_size == 32 && can_dispatch_paired(ctx));
+ }
+@@ -219,2 +224,17 @@
+ 
++static auto ready_for_dispatch(webgpu_context & ctx, const layout & geometry, bool require_pair) {
++    const auto * resources = ready_for_layout(ctx, geometry);
++    const auto * paired = resources && can_dispatch_paired(ctx) ?
++        ready(ctx, ctx->ranked_prefill_pair, ctx->ranked_prefill_pair_requested) : nullptr;
++    if (paired && (paired->replay_args.Get() == resources->args.Get() ||
++                   paired->replay_args.Get() == resources->scratch.Get())) {
++        paired = nullptr;
++    }
++    // Midcontext was measured with the paired route. Use stock during its preparation or rejection.
++    if (require_pair && !paired) {
++        resources = nullptr;
++    }
++    return std::pair{resources, paired};
++}
++
+ static bool can_dispatch_octet(const webgpu_context & ctx, const ggml_webgpu_shader_lib_context & shader) {
+@@ -239,3 +259,3 @@
+     }
+-    const auto * resources = ready_for_layout(ctx, *geometry);
++    const auto [resources, paired] = ready_for_dispatch(ctx, *geometry, shader.src1->ne[1] < long_context_min_keys);
+     if (!resources) {
+@@ -244,8 +264,2 @@
+ 
+-    const auto * paired = can_dispatch_paired(ctx) ?
+-        ready(ctx, ctx->ranked_prefill_pair, ctx->ranked_prefill_pair_requested) : nullptr;
+-    if (paired && (paired->replay_args.Get() == resources->args.Get() ||
+-                   paired->replay_args.Get() == resources->scratch.Get())) {
+-        paired = nullptr;
+-    }
+     const auto * octet = paired && can_dispatch_octet(ctx, shader) ?

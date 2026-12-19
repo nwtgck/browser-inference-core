@@ -6,6 +6,39 @@
 #include "indexed-wide-m.hpp"
 
 namespace expert_cases {
+static void bf16_accumulator(const std::filesystem::path & output) {
+    auto ctx = recording_context();
+    ctx->global_ctx->capabilities.limits.maxStorageBufferBindingSize = 128 * 1024 * 1024;
+    ggml_backend_webgpu_device_context device_context{ctx->global_ctx, "recording device", ""};
+    ggml_backend_device device{};
+    device.context = &device_context;
+    auto memory = std::unique_ptr<ggml_context, decltype(&ggml_free)>(ggml_init({65536, nullptr, true}), ggml_free);
+    auto * weights = ggml_new_tensor_3d(memory.get(), GGML_TYPE_BF16, 512, 2048, 16);
+    auto * input = ggml_new_tensor_3d(memory.get(), GGML_TYPE_F32, 512, 1, 8);
+    auto * indices = ggml_new_tensor_2d(memory.get(), GGML_TYPE_I32, 4, 8);
+    auto * dense = ggml_new_tensor_2d(memory.get(), GGML_TYPE_BF16, 512, 2048);
+    ggml_set_compute_type(memory.get(), GGML_TYPE_BF16);
+    auto * dst = ggml_mul_mat_id(memory.get(), weights, input, indices);
+    for (auto * op : {dst, ggml_mul_mat(memory.get(), dense, input)}) {
+        BICORE_CHECK(op->type == GGML_TYPE_BF16 && !ggml_backend_webgpu_device_supports_op(&device, op));
+        ggml_set_type(op, GGML_TYPE_F32);
+        BICORE_CHECK(ggml_backend_webgpu_device_supports_op(&device, op));
+    }
+
+    ggml_webgpu_shader_lib_context context{};
+    context.src0 = weights;
+    context.src1 = input;
+    context.src2 = indices;
+    context.dst = dst;
+    // BF16 shared tiles need F32 arithmetic even without scales or explicit precision.
+    BICORE_CHECK(ggml_webgpu_indexed_f32_accumulator(dst, weights->type));
+    const auto pipeline = ctx->shader_lib->get_mul_mat_id_pipeline(context, false);
+    BICORE_CHECK(pipeline.name.ends_with("_acc_f32"));
+    std::ofstream shader(output / (pipeline.name + ".wgsl"));
+    shader << pipeline.pipeline.Get()->code;
+    BICORE_CHECK(bool(shader));
+}
+
 static void nvfp4_accumulator() {
     auto ctx = recording_context();
     ggml_tensor weights{}, input{}, indices{}, output{};
@@ -223,6 +256,7 @@ static void indexed_k_adapter_selection() {
 }
 
 static void all(const std::filesystem::path & output) {
+    bf16_accumulator(output);
     nvfp4_accumulator();
     sparse_matrix(output);
     indexed_wide_k(output);

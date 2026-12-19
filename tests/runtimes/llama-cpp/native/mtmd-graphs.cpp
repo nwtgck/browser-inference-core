@@ -117,7 +117,8 @@ static void probe(std::string kind, int side, int height) {
         b.ff_down_b = vec(n + "ffn_down.bias", e);
     }
     std::unique_ptr<mtmd_graph> graph;
-    mtmd_image_f32 image;
+    mtmd_image_f32_batch batch;
+    auto & image = batch.entries.emplace_back();
     image.set_size({side, height}, true, false);
     if (kind == "llava") {
         model.proj_type = PROJECTOR_TYPE_MLP;
@@ -196,6 +197,9 @@ static void probe(std::string kind, int side, int height) {
         graph = std::make_unique<mtmd_graph_siglip>(&ctx, image);
     } else
         throw std::runtime_error("bad model kind");
+    // The upstream factory attaches the batch after selecting a builder.
+    graph->img_batch = &batch;
+    graph->n_batch = batch.entries.size();
     // Roles are checked before graph construction so custom BF16 position
     // tables are rejected before upstream interpolation asserts on their type.
     lcb_mtmd_check_retained_roles(model, weights.get());

@@ -7,12 +7,12 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  /** Matrix Multiplication **/
 +
 +enum class ggml_webgpu_q4_prefill_glu_mode {
-+    q4_0_geglu, q4_k_wide, q4_k_shared_m32, q4_k_shared_m64,
++    q4_0_geglu, q4_k_wide, q4_k_shared_m32, q4_k_shared_m64, q4_k_shared_m32_n64,
 +};
  
  struct ggml_webgpu_mul_mat_vec_pipeline_key {
      enum class subgroup_mode_kind : uint32_t {
-@@ -3702,28 +3706,34 @@
+@@ -3702,28 +3706,36 @@
          }
      }
  
@@ -38,7 +38,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 -                    const auto source = preprocessor.preprocess(wgsl_mul_mat_reg_tile_half_pairs, {
 -                        "INIT_SRC0_SHMEM_Q4_K", "INIT_SRC1_SHMEM_FLOAT", "SCALAR", "DENSE_Q4_SHARED_K4",
 +                    const bool wide = mode == glu_mode::q4_k_wide;
-+                    const bool m32 = mode == glu_mode::q4_k_shared_m32;
++                    const bool n64 = mode == glu_mode::q4_k_shared_m32_n64;
++                    const bool m32 = n64 || mode == glu_mode::q4_k_shared_m32;
 +                    std::vector<std::string> defines{
 +                        "INIT_SRC0_SHMEM_Q4_K", "INIT_SRC1_SHMEM_FLOAT", "SCALAR",
                          "BICORE_Q4_K_PREFILL_SWIGLU", "BYTE_HELPERS", "U32_DEQUANT_HELPERS",
@@ -47,11 +48,12 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 -                    });
 -                    return create_scoped_pipeline(source, "q4_k_prefill_swiglu_m64_n32_k32");
 +                        "SRC0_INNER_TYPE=u32", "SRC1_INNER_TYPE=f32", m32 ? "TILE_M=4u" : "TILE_M=8u",
-+                        "TILE_N=4u", "TILE_K=32u", "WORKGROUP_SIZE_M=8u", "WORKGROUP_SIZE_N=8u",
++                        n64 ? "TILE_N=8u" : "TILE_N=4u", "TILE_K=32u", "WORKGROUP_SIZE_M=8u", "WORKGROUP_SIZE_N=8u",
 +                    };
 +                    defines.push_back(wide ? "DENSE_Q4_SHARED_K4" : "PAIRED_PARTIAL_N_TILE");
 +                    const auto source = preprocessor.preprocess(wgsl_mul_mat_reg_tile_half_pairs, defines);
 +                    const auto label = wide ? "q4_k_prefill_swiglu_m64_n32_k32" :
++                        n64 ? "q4_k_shared_prefill_swiglu_m32_n64_k32" :
 +                        m32 ? "q4_k_shared_prefill_swiglu_m32_n32_k32" : "q4_k_shared_prefill_swiglu_m64_n32_k32";
 +                    return create_scoped_pipeline(source, label);
                  },
@@ -60,7 +62,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp
-@@ -5,21 +5,41 @@
+@@ -5,21 +5,43 @@
  namespace webgpu_q4_prefill_glu {
  
  using namespace webgpu_checked_tensor_binding;
@@ -78,10 +80,11 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp b/ggml/src/gg
 +    uint32_t n;
 +    uint32_t tile_m;
      uint32_t parameter_words;
++    uint32_t tile_n = 32;
  
 -    uint32_t groups() const { return (m / 64u) * (n / 32u); }
-+    uint32_t groups() const { return (m / tile_m) * ((n + 31u) / 32u); }
-+    uint32_t shared_bytes() const { return (2u * tile_m + 32u) * 32u * sizeof(uint16_t); }
++    uint32_t groups() const { return (m / tile_m) * ((n + tile_n - 1u) / tile_n); }
++    uint32_t shared_bytes() const { return (2u * tile_m + tile_n) * 32u * sizeof(uint16_t); }
  };
  
 -constexpr geometry q4_0_geglu{GGML_TYPE_Q4_0, 2560, 10240, 32, 16};
@@ -90,7 +93,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp b/ggml/src/gg
 +constexpr geometry q4_k_swiglu{GGML_TYPE_Q4_K, glu_mode::q4_k_wide, 6656, 19968, 128, 64, 20};
 +constexpr geometry q4_k_shared_short{GGML_TYPE_Q4_K, glu_mode::q4_k_shared_m32, 2048, 512, 17, 32, 20};
 +constexpr geometry q4_k_shared_middle{GGML_TYPE_Q4_K, glu_mode::q4_k_shared_m64, 2048, 512, 35, 64, 20};
-+constexpr geometry q4_k_shared_full{GGML_TYPE_Q4_K, glu_mode::q4_k_shared_m64, 2048, 512, 128, 64, 20};
++// A wider token tile reuses each decoded weight panel across twice as many columns.
++constexpr geometry q4_k_shared_full{GGML_TYPE_Q4_K, glu_mode::q4_k_shared_m32_n64, 2048, 512, 128, 32, 20, 64};
 +
 +static const geometry * shared_geometry(int64_t m, int64_t n) {
 +    if (m != q4_k_shared_full.m) { return nullptr; }
@@ -108,7 +112,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp b/ggml/src/gg
  constexpr int operations = 3;
  
  struct pattern {
-@@ -47,12 +67,15 @@
+@@ -47,12 +69,15 @@
      const geometry * layout;
      switch (ggml_get_glu_op(output)) {
          case GGML_GLU_OP_GEGLU: layout = &q4_0_geglu; break;
@@ -126,7 +130,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp b/ggml/src/gg
      if (!((gate == first && up == second) || (gate == second && up == first)) ||
          !shape(gate->src[0], layout->type, k, m) || !shape(up->src[0], layout->type, k, m) ||
          gate->src[1] != up->src[1] || !shape(gate->src[1], GGML_TYPE_F32, k, n)) { return std::nullopt; }
-@@ -82,7 +105,7 @@
+@@ -82,7 +107,7 @@
      const auto & caps = ctx->global_ctx->capabilities;
      const auto & limits = caps.limits;
      if (caps.supports_subgroup_matrix || limits.maxComputeInvocationsPerWorkgroup < workgroup_size ||
@@ -135,7 +139,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp b/ggml/src/gg
          limits.maxComputeWorkgroupsPerDimension < matched->layout->groups() || limits.maxStorageBuffersPerShaderStage < 4 ||
          limits.maxBindingsPerBindGroup < 5 || limits.maxUniformBuffersPerShaderStage < 1 ||
          ctx->param_arena.slot_size < matched->layout->parameter_words * sizeof(uint32_t) ||
-@@ -118,7 +141,7 @@
+@@ -118,7 +143,7 @@
      auto dispatch = plan(ctx, graph, index, views);
      if (!dispatch) { return std::nullopt; }
      const auto * layout = dispatch->layout;
@@ -144,7 +148,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp b/ggml/src/gg
      if (created) { views.invalidate(); }
      if (!pipeline.pipeline) { return std::nullopt; }
      if (created) {
-@@ -126,8 +149,8 @@
+@@ -126,8 +151,8 @@
          if (!dispatch || dispatch->layout != layout) { return std::nullopt; }
      }
      const auto & b = dispatch->bindings;

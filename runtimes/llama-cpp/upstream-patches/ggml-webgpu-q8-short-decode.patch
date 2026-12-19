@@ -10,7 +10,7 @@
 +        // The ordinary short cooperative Q8 selector sizes the workgroup
 +        // for all K blocks at four lanes per block. Forced profile variants
 +        // use legacy mode since they can override that workgroup size.
-+        if (key.src0_type == GGML_TYPE_Q8_0 && !key.subgroup_size && !key.requested_subgroup_size &&
++        if (key.src0_type == GGML_TYPE_Q8_0 && !key.use_mmvq && !key.subgroup_size && !key.requested_subgroup_size &&
 +            key.workgroup_size < WEBGPU_MUL_MAT_VEC_WG_SIZE && context.src0->ne[0] <= key.workgroup_size * 8u) {
 +            key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::single_block_q8;
 +        }

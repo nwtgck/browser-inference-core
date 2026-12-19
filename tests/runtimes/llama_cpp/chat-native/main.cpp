@@ -15,6 +15,37 @@ static void require(bool condition, const char * label) {
 static std::string serialized(const common_chat_msg & msg) {
     return msg.to_json_oaicompat(false).dump(-1);
 }
+static void check_media_markers() {
+    const auto templates = common_chat_templates_init(nullptr, "chatml", "", "");
+    for (const bool use_jinja : {false, true}) {
+        common_chat_templates_inputs inputs;
+        inputs.use_jinja = use_jinja;
+        auto & message = inputs.messages.emplace_back();
+        message.role = "user";
+        message.content_parts = {{"text", "", ""}};
+        const auto render = [&] { return common_chat_templates_apply(templates.get(), inputs).prompt; };
+        const auto empty = render();
+        require(empty.str().find("<|im_start|>user\n<|im_end|>") != std::string::npos, "empty user text");
+        message.content_parts.push_back({"media_marker", "", ""});
+        const auto blank = render();
+        require(blank.str() == empty.str(), "empty marker preserves empty text");
+        for (const auto & part : blank.parts) {
+            require(!part.is_media(), "empty marker creates no media segment");
+        }
+        message.content_parts.push_back({"text", "caption", ""});
+        message.content_parts.push_back({"media_marker", "<image42>", ""});
+        const auto mixed = render();
+        require(mixed.str().find("caption") != std::string::npos, "caption survives empty marker");
+        size_t count = 0;
+        for (const auto & part : mixed.parts) {
+            if (part.is_media()) {
+                require(part.is_input() && part.text == "<image42>", "only the nonempty marker is tagged");
+                ++count;
+            }
+        }
+        require(count == 1, "one media segment after empty marker");
+    }
+}
 int main(int argc, char ** argv) {
     try {
         if (argc != 2)
@@ -22,11 +53,17 @@ int main(int argc, char ** argv) {
         std::ifstream stream(argv[1]);
         require(bool(stream), "open template");
         const std::string source{std::istreambuf_iterator<char>(stream), {}};
+        check_media_markers();
         common_chat_prompt prompt("<start>");
-        prompt.append("<start>", true);
+        prompt.append("<start>", COMMON_CHAT_MARK_INPUT);
         prompt.replace_last("<start>", "<changed>");
         require(prompt.str() == "<changed><start>", "replacement preserves user text");
-        require(prompt.parts.size() == 2 && prompt.parts[1].is_input, "segmented prompt retained");
+        require(prompt.parts.size() == 2 && prompt.parts[1].is_input(), "segmented prompt retained");
+        prompt.append("<start>", COMMON_CHAT_MARK_MEDIA);
+        prompt.replace_last("<start>", "<changed>");
+        require(prompt.parts.size() == 3 && prompt.parts.back().is_media() && prompt.parts.back().is_input() &&
+                    prompt.str() == "<changed><start><start>",
+                "media markers remain separate from template and user text");
         common_chat_input input("a");
         input.append(u8"あ", 17);
         require(input.text == u8"aあ" && input.size() == 4, "UTF-8 byte length");

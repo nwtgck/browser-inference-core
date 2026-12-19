@@ -142,12 +142,18 @@ static void scalar() {
         fixture.get(output.data(), 0, 32);
         BICORE_CHECK(commands.buffers_created == 2 && commands.buffers_destroyed == 1 && commands.unmaps == 3);
     }
-    {
+    for (const bool hook : {false, true}) {
         Fixture fixture;
+        if (!hook)
+            fixture.backend.iface.get_tensor_async = nullptr;
         fixture.produce(21);
+        // The public getter skips empty transfers before choosing a backend hook or fallback.
         fixture.get(nullptr, 0, 0);
-        BICORE_CHECK(commands.queue_waits == 1 && commands.maps == 0 && commands.submissions == 0 &&
+        BICORE_CHECK(commands.queue_waits == 0 && commands.maps == 0 && commands.submissions == 0 &&
                      commands.buffers_created == 0);
+        BICORE_CHECK(fixture.storage->buffer.Get()->bytes[8] == 8);
+        ggml_backend_synchronize(&fixture.backend);
+        BICORE_CHECK(commands.queue_waits == 1 && fixture.storage->buffer.Get()->bytes[8] == 21);
     }
     {
         Fixture fixture;

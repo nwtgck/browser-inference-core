@@ -27,17 +27,17 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
          (uint32_t) (ggml_webgpu_tensor_misalignment(ctx, dst) / ggml_type_size(dst->type));
 -    if (use_mat_vec && dst->ne[1] > 1 && !src_overlap) {
 -        const bool bf16_shape = ggml_webgpu_bf16_few_column_shape(shader_lib_ctx);
--        const bool q6_shape = ggml_webgpu_q6_vocabulary_few_column_shape(shader_lib_ctx);
+-        const bool q6_shape = ggml_webgpu_q6_few_column_shape(shader_lib_ctx);
 +    if (dst->ne[1] > 1 && dst->ne[1] <= ggml_webgpu_bf16_few_column_limit && !src_overlap) {
 +        // Wider batches can only use the paired matvec when both inputs are aligned.
 +        const bool bf16_shape = ggml_webgpu_bf16_few_column_shape(shader_lib_ctx) &&
 +            (use_mat_vec || (ggml_webgpu_mul_mat_vec4_aligned(src0, offset_src0, true) &&
 +                             ggml_webgpu_mul_mat_vec4_aligned(src1, offset_src1)));
-+        const bool q6_shape = use_mat_vec && ggml_webgpu_q6_vocabulary_few_column_shape(shader_lib_ctx);
++        const bool q6_shape = use_mat_vec && ggml_webgpu_q6_few_column_shape(shader_lib_ctx);
          if ((bf16_shape || q6_shape) && !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src0, dst) &&
              !ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, src1, dst)) {
              shader_lib_ctx.bf16_few_column_matvec = bf16_shape;
-             shader_lib_ctx.q6_vocabulary_few_column_matvec = q6_shape;
+             shader_lib_ctx.q6_few_column_matvec = q6_shape;
 +            use_mat_vec |= bf16_shape;
          }
      }

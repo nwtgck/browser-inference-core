@@ -22,6 +22,10 @@ int main() {
         BICORE_CHECK(lcb_mtmd_classify_metadata(1, name.c_str(), nullptr) == MTMD_VISION_BF16_CANDIDATE_REVIEWED);
     }
     BICORE_CHECK(lcb_mtmd_classify_metadata(1, "muse-glimmer", nullptr) == MTMD_VISION_BF16_CANDIDATE_REVIEWED);
+    BICORE_CHECK(lcb_mtmd_classify_metadata(1, "muse-glimmer-1.5", nullptr) == MTMD_VISION_BF16_CANDIDATE_UNREVIEWED);
+    for (const auto * name : {"fish_rt_a", "cohere_asr_v2", "reverb_gen", "reverb_spkenc"}) {
+        BICORE_CHECK(lcb_mtmd_classify_metadata(1, name, nullptr) == MTMD_VISION_BF16_CANDIDATE_NOT_APPLICABLE);
+    }
     BICORE_CHECK(lcb_mtmd_classify_metadata(1, nullptr, "gemma4uv") == MTMD_VISION_BF16_CANDIDATE_REVIEWED);
     BICORE_CHECK(lcb_mtmd_classify_metadata(1, "llama4", "muse-glimmer") == MTMD_VISION_BF16_CANDIDATE_UNREVIEWED);
     BICORE_CHECK(lcb_mtmd_classify_metadata(1, "not-a-real-projector", "muse-glimmer") ==

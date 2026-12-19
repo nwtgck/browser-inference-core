@@ -253,8 +253,10 @@ static int run_q8_short_cases(int argc, char ** argv) {
         const auto integer_dot = get(640, 2560);
         const auto & integer_decision =
             *static_cast<const ggml_webgpu_mul_mat_vec_shader_decisions *>(integer_dot.context.get());
-        require(integer_decision.wg_size == 256 && integer_decision.logical_subgroup_size == 0,
-                "short independent excludes integer dot");
+        const auto integer_key = lib.make_mul_mat_vec_key(c, false, true);
+        require(integer_key.use_mmvq && integer_key.subgroup_mode == mode::legacy && integer_decision.wg_size == 128 &&
+                    integer_decision.logical_subgroup_size == 0 && integer_dot.pipeline.Get() != p128.pipeline.Get(),
+                "MMVQ uses upstream row sizing and a separate pipeline from the short Q8 kernels");
         if (argc == 2) {
             std::filesystem::create_directories(argv[1]);
             for (const auto & p : {p32, p64, p128, p256}) {

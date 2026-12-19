@@ -1,0 +1,255 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -8008,2 +8008,3 @@
+ } // namespace webgpu_score_blend
++#include "ggml-webgpu-qsa-sort-mask.hpp"
+ #include "ggml-webgpu-router-sort.hpp"
+@@ -8421,2 +8422,10 @@
+     if (node->op == GGML_OP_TOP_K) {
++        bool sort_mask_created = false;
++        if (auto fused = webgpu_qsa_sort_mask::encode(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops,
++                                                     sort_mask_created)) {
++            return fused;
++        }
++        if (sort_mask_created && !refresh_after_pipeline()) {
++            return std::nullopt;
++        }
+         bool radix_created = false;
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2653,2 +2653,3 @@
+     std::unique_ptr<qsa_pipeline_cache_type> optional_qsa_radix_topk;
++    std::unique_ptr<qsa_pipeline_cache_type> optional_qsa_sort_mask;
+     using qsa_buffer_cache_type = ggml_webgpu_optional::OptionalCache<wgpu::Buffer, uint32_t, std::hash<uint32_t>>;
+@@ -3242,2 +3243,19 @@
+         return argsort_merge_pipelines[order];
++    }
++
++    webgpu_pipeline get_qsa_sort_mask_pipeline(bool & created) {
++        created = false;
++        require_healthy_device();
++        if (!optional_qsa_sort_mask) {
++            optional_qsa_sort_mask = std::make_unique<qsa_pipeline_cache_type>(
++                optional_device->control, optional_device->generation);
++        }
++        try {
++            return optional_qsa_sort_mask->select(0, true, [&] {
++                created = true;
++                return create_scoped_pipeline(wgsl_top_k_mask_qsa_one_tile, "qsa_sort_mask_f16_one_tile");
++            }, [] { return webgpu_pipeline{}; }).pipeline;
++        } catch (const std::exception & error) {
++            GGML_ABORT("ggml_webgpu: optional QSA sort-mask pipeline is terminal: %s", error.what());
++        }
+     }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-qsa-sort-mask.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-sort-mask.hpp
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-qsa-sort-mask.hpp
+@@ -0,0 +1,108 @@
++#pragma once
++
++#include "ggml-webgpu-checked-tensor-binding.hpp"
++#include "ggml-webgpu-qsa-radix-topk.hpp"
++
++namespace webgpu_qsa_sort_mask {
++
++using namespace webgpu_checked_tensor_binding;
++
++constexpr uint32_t lanes = 1024;
++constexpr uint32_t scratch_bytes = lanes * 2 * sizeof(uint32_t) + 128 * sizeof(uint32_t);
++
++struct dispatch_plan {
++    std::array<binding, 5> bindings;
++    std::array<uint32_t, 2> params;
++};
++
++static bool measured_shape(int64_t cells, int64_t pools) {
++    return (cells == 2048 && pools == 576) || (cells == 3072 && pools == 832) ||
++           (cells == 3840 && pools == 960) || (cells == 4096 && pools == 1024);
++}
++
++static std::optional<dispatch_plan> make_plan(webgpu_context & ctx, const ggml_cgraph & graph,
++                                              int index, webgpu_fusion_view_sources & views) {
++    namespace topk = webgpu_qsa_radix_topk;
++    if (index < 0 || index >= graph.n_nodes - 1 || ctx->global_ctx->vendor != "apple") {
++        return {};
++    }
++    const auto * top = graph.nodes[index];
++    const auto * mask = graph.nodes[index + 1];
++    if (!top || !mask || !top->src[0] || top->op != GGML_OP_TOP_K || top->view_src || top->view_offs ||
++        !(top->flags & GGML_TENSOR_FLAG_COMPUTE) || (top->flags & GGML_TENSOR_FLAG_OUTPUT) ||
++        ggml_get_op_params_i32(top, topk::marker_slot) != topk::marker ||
++        ggml_get_op_params_i32(top, topk::mask_only_slot) != 1 || mask->op != GGML_OP_TOP_K_MASK ||
++        mask->type != GGML_TYPE_F16 || mask->ne[1] != 1 || !shape(top, GGML_TYPE_I32, topk::picks, 1)) {
++        return {};
++    }
++    const auto pools = top->src[0]->ne[0];
++    const auto cells = mask->ne[0];
++    if (!measured_shape(cells, pools)) {
++        return {};
++    }
++    const auto & caps = ctx->global_ctx->capabilities.limits;
++    const auto width = ggml_webgpu_argsort_workgroups(pools, ggml_webgpu_argsort_max_workgroup_size(caps),
++                                                       caps.maxComputeWorkgroupStorageSize);
++    if (width.workgroup_size != lanes || width.network_size != lanes ||
++        caps.maxComputeWorkgroupStorageSize < scratch_bytes ||
++        ctx->param_arena.next_slot >= ctx->param_arena.slot_count ||
++        ctx->param_arena.slot_size < sizeof(dispatch_plan::params) ||
++        ctx->param_arena.slot_size > caps.maxUniformBufferBindingSize ||
++        !topk::private_mask(ctx, graph, index, top, views)) {
++        return {};
++    }
++#ifdef GGML_WEBGPU_GPU_PROFILE
++    if (ctx->profile_timestamp_query_count > WEBGPU_MAX_PROFILE_QUERY_COUNT - 2) {
++        return {};
++    }
++#endif
++
++    // All five storage bindings use the proved shader's original access
++    // mode. Subranges of one physical buffer are allowed only when disjoint.
++    const std::array<const ggml_tensor *, 5> tensors{ mask->src[2], mask->src[3], mask->src[4], mask->src[0], mask };
++    dispatch_plan plan{{}, { uint32_t(pools), uint32_t(cells) }};
++    std::array<buffer_facts, 5> facts{};
++    for (size_t i = 0; i < tensors.size(); ++i) {
++        auto & range = plan.bindings[i];
++        if (!get_binding(ctx, tensors[i], facts, range) || range.element_offset != 0) {
++            return {};
++        }
++        for (size_t j = 0; j < i; ++j) {
++            if (bindings_overlap(plan.bindings[j], range)) {
++                return {};
++            }
++        }
++    }
++    return plan;
++}
++
++static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                               webgpu_fusion_view_sources & views, int & consumed, bool & created) {
++    auto plan = make_plan(ctx, graph, index, views);
++    if (!plan) {
++        return {};
++    }
++    const auto pipeline = ctx->shader_lib->get_qsa_sort_mask_pipeline(created);
++    if (created) {
++        views.invalidate();
++    }
++    if (!pipeline.pipeline) {
++        return {};
++    }
++    if (created) {
++        plan = make_plan(ctx, graph, index, views);
++        if (!plan) {
++            return {};
++        }
++    }
++
++    std::array<wgpu::BindGroupEntry, 5> entries;
++    for (size_t i = 0; i < entries.size(); ++i) {
++        const auto & range = plan->bindings[i];
++        entries[i] = ggml_webgpu_make_bind_group_entry(i, range.buffer, range.offset, range.size);
++    }
++    consumed = 2;
++    return ggml_backend_webgpu_build(ctx, pipeline, plan->params, entries, 1);
++}
++
++} // namespace webgpu_qsa_sort_mask
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/top_k_mask_qsa_one_tile.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/top_k_mask_qsa_one_tile.wgsl
+new file mode 100644
+--- /dev/null
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/top_k_mask_qsa_one_tile.wgsl
+@@ -0,0 +1,92 @@
++struct Params {
++    pool_count: u32,
++    cache_cells: u32,
++};
++
++@group(0) @binding(0) var<storage, read_write> scores: array<u32>;
++@group(0) @binding(1) var<storage, read_write> blocks: array<i32>;
++@group(0) @binding(2) var<storage, read_write> tails: array<i32>;
++@group(0) @binding(3) var<storage, read_write> source_mask: array<u32>;
++@group(0) @binding(4) var<storage, read_write> destination: array<u32>;
++@group(0) @binding(5) var<uniform> params: Params;
++
++const lanes = 1024u;
++const picks = 512u;
++const mask_words = 128u;
++const block_size = 4u;
++const tail_count = 3u;
++var<workgroup> entries: array<vec2<u32>, lanes>;
++var<workgroup> retained_cells: array<atomic<u32>, mask_words>;
++
++fn select_cell(cell: i32) {
++    if (cell >= 0 && u32(cell) < params.cache_cells) {
++        let index = u32(cell);
++        atomicOr(&retained_cells[index / 32u], 1u << (index % 32u));
++    }
++}
++
++fn select_pool(entry: vec2<u32>) {
++    if (entry.y >= params.pool_count) { return; }
++    let bits = entry.x;
++    if (bits == 0xff800000u || (bits & 0x7fffffffu) > 0x7f800000u) { return; }
++    let index = entry.y * block_size;
++    for (var pos = 0u; pos < block_size; pos++) {
++        select_cell(blocks[index + pos]);
++    }
++}
++
++fn sort_tile(lane: u32) {
++    var stage = 2u;
++    while (stage <= lanes) {
++        var distance = stage >> 1u;
++        while (distance > 0u) {
++            let partner = lane ^ distance;
++            if (partner > lane) {
++                let a = entries[lane];
++                let b = entries[partner];
++                let a_score = bitcast<f32>(a.x);
++                let b_score = bitcast<f32>(b.x);
++                // Preserve the stock descending network and sentinel
++                // comparisons, including equal scores and unordered NaNs.
++                let descending = (lane & stage) == 0u;
++                let swap = select(
++                    b.y >= params.pool_count || (a.y < params.pool_count && a_score > b_score),
++                    a.y >= params.pool_count || (b.y < params.pool_count && a_score < b_score),
++                    descending);
++                if (swap) {
++                    entries[lane] = b;
++                    entries[partner] = a;
++                }
++            }
++            workgroupBarrier();
++            distance >>= 1u;
++        }
++        stage <<= 1u;
++    }
++}
++
++@compute @workgroup_size(1024)
++fn main(@builtin(local_invocation_index) lane: u32) {
++    var entry = vec2<u32>(0u, params.pool_count);
++    if (lane < params.pool_count) { entry = vec2<u32>(scores[lane], lane); }
++    entries[lane] = entry;
++    if (lane < mask_words) { atomicStore(&retained_cells[lane], 0u); }
++    workgroupBarrier();
++    sort_tile(lane);
++
++    if (lane < picks) { select_pool(entries[lane]); }
++    if (lane < tail_count) { select_cell(tails[lane]); }
++    workgroupBarrier();
++
++    for (var word = lane; word < params.cache_cells / 2u; word += lanes) {
++        let visible = atomicLoad(&retained_cells[word / 16u]) >> ((word % 16u) * 2u);
++        var bits = 0xfc00fc00u;
++        if ((visible & 3u) != 0u) {
++            let original = source_mask[word];
++            let lo = select(0x0000fc00u, original & 0xffffu, (visible & 1u) != 0u);
++            let hi = select(0xfc000000u, original & 0xffff0000u, (visible & 2u) != 0u);
++            bits = lo | hi;
++        }
++        destination[word] = bits;
++    }
++}

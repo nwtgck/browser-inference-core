@@ -158,7 +158,23 @@ jobs:
               tests.runtimes.llama_cpp.source.test_q4_reference \
               tests.runtimes.llama_cpp.source.test_iq3_fixtures \
               tests.runtimes.llama_cpp.test_cmake_property_snapshot
-            node --test build/tooling/tests/runtimes/llama-cpp/native-validation.test.js
+            report_native_memory() {
+              local name
+              for name in memory.max memory.peak memory.events; do
+                if [[ -r "/sys/fs/cgroup/$name" ]]; then
+                  printf '%s\n' "$name"
+                  cat "/sys/fs/cgroup/$name" || true
+                fi
+              done
+            }
+            date -u '+Native validation started at %FT%TZ'
+            report_native_memory
+            node --test build/tooling/tests/runtimes/llama-cpp/native-validation.test.js || {
+              status=$?
+              date -u '+Native validation exited at %FT%TZ'
+              report_native_memory
+              exit "$status"
+            }
           OFFLINE
       - name: Read the pinned compiler settings
         id: plan

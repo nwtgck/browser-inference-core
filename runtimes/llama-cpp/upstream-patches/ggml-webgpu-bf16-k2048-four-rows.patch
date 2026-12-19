@@ -1,0 +1,63 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2053,7 +2053,7 @@
+ struct ggml_webgpu_mul_mat_vec_pipeline_key {
+     enum class subgroup_mode_kind : uint32_t {
+         legacy, requested_size, compact_bf16, single_block_q8, single_block_q4_0, f32_projection_k2304, paired_bf16,
+-        f32_gate_k4608, packed_q4_k, packed_q6_k_r8, vector_q6_k_r8, paired_bf16_k8192
++        f32_gate_k4608, packed_q4_k, packed_q6_k_r8, vector_q6_k_r8, paired_bf16_k8192, bf16_four_row_scalar
+     };
+     subgroup_mode_kind subgroup_mode = subgroup_mode_kind::legacy;
+     uint32_t requested_subgroup_size = 0;
+@@ -4542,6 +4542,27 @@
+             key.workgroup_size = 128;
+             key.q6_packed_vec4 = true;
+         }
++        // Use a vector accumulator for complete BF16 row tiles and keep the
++        // scalar kernel's lane/K order and reduction tree.
++        if (vec4_aligned && key.src0_type == GGML_TYPE_BF16 && key.src1_type == GGML_TYPE_F32 &&
++            context.dst->type == GGML_TYPE_F32 && key.num_cols == 1 && !key.src_overlap && !key.use_mmvq &&
++            !key.qwen4_hc_interleaved && key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::legacy &&
++            key.epilogue == post_op::none && key.workgroup_size == 256 && context.supports_subgroups &&
++            context.min_subgroup_size == 32 && context.max_subgroup_size == 32 &&
++            WEBGPU_MUL_MAT_VEC_FLOAT_OUTPUTS_PER_WG == 4 &&
++            context.src0->ne[0] == 2048 && context.src0->ne[1] == 12288 &&
++            context.src1->ne[0] == 2048 && context.src1->ne[1] == 1 &&
++            context.dst->ne[0] == 12288 && context.dst->ne[1] == 1 &&
++            context.src0->ne[2] == 1 && context.src0->ne[3] == 1 &&
++            context.src1->ne[2] == 1 && context.src1->ne[3] == 1 &&
++            context.dst->ne[2] == 1 && context.dst->ne[3] == 1 &&
++            ggml_is_contiguous(context.src0) && ggml_is_contiguous(context.src1) && ggml_is_contiguous(context.dst) &&
++            ggml_prec_get_acc(context.dst) == GGML_PREC_UNDEFINED &&
++            ggml_prec_get_src(context.dst, 0) == GGML_PREC_UNDEFINED &&
++            ggml_prec_get_src(context.dst, 1) == GGML_PREC_UNDEFINED &&
++            !ggml_get_src_scale(context.dst, 0) && !ggml_get_src_scale(context.dst, 1)) {
++            key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::bf16_four_row_scalar;
++        }
+         if (key.src0_type == GGML_TYPE_BF16 && key.src1_type == GGML_TYPE_F32 &&
+             context.dst->type == GGML_TYPE_F32 && key.num_cols == 1 && !key.src_overlap &&
+             key.epilogue == ggml_webgpu_shader_lib_context::matvec_post_op::none &&
+@@ -4998,6 +5019,10 @@
+             variant += "_k4608";
+         }
+ 
++        if (key.subgroup_mode == ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::bf16_four_row_scalar) {
++            defines.push_back("BICORE_BF16_FOUR_ROW_SCALAR");
++            variant += "_k2048_row4";
++        }
+         if (key.epilogue == post_op::scale_sigmoid_scale) {
+             variant += "_scale_sigmoid_scale";
+         } else if (key.epilogue == post_op::depth_score_softmax) {
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -220,7 +220,7 @@
+     return array<array<f32, OUTPUTS_PER_WG>, NUM_COLS>(array<f32, OUTPUTS_PER_WG>(sums.x, sums.y, sums.z, sums.w));
+ #endif
+ #endif
+-#elif defined(COMPACT_BF16_MATVEC)
++#elif defined(COMPACT_BF16_MATVEC) || defined(BICORE_BF16_FOUR_ROW_SCALAR)
+     // A full four-row tile with even weight strides. Each lane keeps its
+     // original K indices, all with the same half-word position.
+     let first_element = src0_batch_offset + row_base * params.stride_01 + thread_id;

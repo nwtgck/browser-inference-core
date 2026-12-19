@@ -1,0 +1,16 @@
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -1509,6 +1509,12 @@
+                 model.layers[il].ffn_down_shexp, NULL,
+                 NULL,
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
++        if (llm_is_qwen4_short_projection_batch(cparams, ubatch, n_outputs) &&
++            (llama_model_bicore_arch_optimizations(&model) & LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4) &&
++            ffn_shexp->op == GGML_OP_MUL_MAT && ffn_shexp->src[0] == model.layers[il].ffn_down_shexp &&
++            ffn_shexp->src[1]->op == GGML_OP_GLU) {
++            webgpu_qwen4_verification::mark_shared_swiglu(*ffn_shexp->src[1]);
++        }
+         cb(ffn_shexp, "ffn_shexp", il);
+ 
+         // shared expert has its own sigmoided gate (ffn_gate_inp_shexp, one value per token)

@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-static void check_unused_leaf(ggml_type type, bool multiple_buffers, bool start_preallocated) {
+static void check_unused_leaf(ggml_type type, bool multiple_buffers, std::string_view reuse) {
     auto * cpu_type = ggml_backend_cpu_buffer_type();
     // Distinct types make gallocr allocate two independent buffers.
     auto unused_type = *cpu_type;
@@ -18,7 +18,7 @@ static void check_unused_leaf(ggml_type type, bool multiple_buffers, bool start_
     BICORE_CHECK(allocator);
     const int unused_id = multiple_buffers ? 1 : 0;
 
-    auto allocate = [&](int64_t elements, bool preallocated, bool needs_reserve) {
+    auto allocate = [&](int64_t elements, bool preallocated, bool needs_reserve, bool measure_only = false) {
         constexpr int graph_size = 16;
         const size_t metadata = 3 * ggml_tensor_overhead() + ggml_graph_overhead_custom(graph_size, false);
         const auto ctx = std::unique_ptr<ggml_context, decltype(&ggml_free)>(
@@ -43,12 +43,19 @@ static void check_unused_leaf(ggml_type type, bool multiple_buffers, bool start_
 
         const size_t before = ggml_gallocr_get_buffer_size(allocator.get(), unused_id);
         const size_t main_before = ggml_gallocr_get_buffer_size(allocator.get(), 0);
+        const int node_ids[] = {0};
+        const int leaf_ids[] = {unused_id, 0};
+        if (measure_only) {
+            size_t sizes[2] = {};
+            ggml_gallocr_reserve_n_size(allocator.get(), graph, node_ids, leaf_ids, sizes);
+            BICORE_CHECK(sizes[unused_id] > before);
+            BICORE_CHECK(!unused->data && !input->data && !output->data);
+            BICORE_CHECK(ggml_gallocr_get_buffer_size(allocator.get(), unused_id) <= before);
+        }
         const bool allocated = ggml_gallocr_alloc_graph(allocator.get(), graph);
         if (multiple_buffers && needs_reserve) {
             BICORE_CHECK(!allocated);
             BICORE_CHECK(!output->data && !input->data && (preallocated || !unused->data));
-            const int node_ids[] = {0};
-            const int leaf_ids[] = {unused_id, 0};
             BICORE_CHECK(ggml_gallocr_reserve_n(allocator.get(), graph, node_ids, leaf_ids));
             BICORE_CHECK(ggml_gallocr_alloc_graph(allocator.get(), graph));
         } else {
@@ -72,7 +79,13 @@ static void check_unused_leaf(ggml_type type, bool multiple_buffers, bool start_
         BICORE_CHECK(needs_reserve || after == before);
     };
 
-    if (start_preallocated) {
+    if (reuse == "size-initial" || reuse == "size-growth") {
+        if (reuse == "size-growth") {
+            allocate(64, false, true);
+        }
+        allocate(4096, false, true, true);
+        allocate(4096, false, false);
+    } else if (reuse == "preallocated") {
         allocate(4096, true, true);
         allocate(4096, false, true);
         allocate(16384, true, false);
@@ -92,9 +105,9 @@ int main(int argc, char ** argv) {
         const std::string_view buffers = argv[1];
         const std::string_view reuse = argv[2];
         BICORE_CHECK(buffers == "single" || buffers == "multiple");
-        BICORE_CHECK(reuse == "grow" || reuse == "preallocated");
+        BICORE_CHECK(reuse == "grow" || reuse == "preallocated" || reuse == "size-initial" || reuse == "size-growth");
         for (const auto type : {GGML_TYPE_F16, GGML_TYPE_F32}) {
-            check_unused_leaf(type, buffers == "multiple", reuse == "preallocated");
+            check_unused_leaf(type, buffers == "multiple", reuse);
         }
         std::printf("PASS unused leaf (%s, %s)\n", argv[1], argv[2]);
     } catch (const std::exception & error) {

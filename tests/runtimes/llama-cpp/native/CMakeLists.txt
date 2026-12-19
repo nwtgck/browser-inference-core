@@ -37,11 +37,29 @@ if(LCB_NATIVE_GPU_PROFILE)
     target_sources(webgpu-transfer PRIVATE
         "${LCB_COMPILE_ROOT}/runtimes/llama-cpp/native/diagnostics/webgpu-q8-diagnostic.cpp")
     target_compile_definitions(webgpu-transfer PRIVATE LCB_WEBGPU_Q8_DIAGNOSTIC=1)
+    add_executable(grammar-rank-observation grammar-rank-observation.cpp)
+    target_include_directories(grammar-rank-observation PRIVATE
+        "${LCB_PREPARED_SOURCE}/src" "${LCB_PREPARED_SOURCE}/include" "${LCB_PREPARED_SOURCE}/ggml/include")
+    add_test(NAME grammar-rank-observation COMMAND grammar-rank-observation)
 endif()
 native_contract(webgpu-readback readback.cpp)
 target_compile_definitions(webgpu-readback PRIVATE __EMSCRIPTEN__)
+# These fixtures each include the full WebGPU implementation. Keep their
+# compiler peaks separate while allowing the CPU fixtures to build in parallel.
+set_property(GLOBAL APPEND PROPERTY JOB_POOLS lcb_full_webgpu_compile=1)
+set_target_properties(webgpu-provider webgpu-transfer webgpu-readback PROPERTIES
+    JOB_POOL_COMPILE lcb_full_webgpu_compile)
 if(NOT LCB_NATIVE_GPU_PROFILE)
     native_contract(hc-admission hc-admission.cpp)
+    add_executable(qwen4-pair-backoff qwen4-pair-backoff.cpp)
+    target_include_directories(qwen4-pair-backoff PRIVATE
+        "${LCB_COMPILE_ROOT}/runtimes/llama-cpp/native/qwen4-pair/src"
+        "${LCB_PREPARED_SOURCE}/include" "${LCB_PREPARED_SOURCE}/ggml/include")
+    add_test(NAME qwen4-pair-backoff COMMAND qwen4-pair-backoff)
+    add_executable(qwen4-projection-reuse qwen4-projection-reuse.cpp)
+    target_include_directories(qwen4-projection-reuse PRIVATE
+        "${LCB_PREPARED_SOURCE}/src" "${LCB_PREPARED_SOURCE}/include" "${LCB_PREPARED_SOURCE}/ggml/include")
+    add_test(NAME qwen4-projection-reuse COMMAND qwen4-projection-reuse)
 endif()
 
 if(LCB_NATIVE_CPU_CONTRACTS)
@@ -67,10 +85,10 @@ if(LCB_NATIVE_CPU_CONTRACTS)
     add_subdirectory("${LCB_COMPILE_ROOT}/tests/runtimes/llama_cpp/inkling-output" inkling-output)
 
     add_executable(sampler-grammar-greedy sampler-grammar-greedy.cpp)
-    # The fixture supplies context outputs and runs the complete sampler and vocabulary code.
-    foreach(unit llama llama-grammar llama-vocab llama-model-loader llama-arch llama-mmap llama-impl
-            unicode unicode-data llama-model llama-hparams llama-adapter llama-graph llama-batch
-            llama-moe-cache llama-cparams)
+    # The fixture supplies the vocabulary-only model and context outputs. Keep the real
+    # vocabulary loader and sampler independent of the model's virtual memory factories.
+    foreach(unit llama llama-grammar llama-vocab llama-vocab-regex llama-model-loader llama-arch llama-mmap llama-impl
+            unicode unicode-data llama-moe-cache)
         target_sources(sampler-grammar-greedy PRIVATE "${LCB_PREPARED_SOURCE}/src/${unit}.cpp")
     endforeach()
     get_target_property(llama_binary_dir llama BINARY_DIR)

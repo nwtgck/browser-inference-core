@@ -358,7 +358,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/
 -}
 +#include "accumulate_k_packet_f16.tmpl"
  #else
- var<workgroup> shmem: array<f16, TILE_SRC0_SHMEM + TILE_SRC1_SHMEM>;
+ var<workgroup> shmem: array<SHMEM_ELEM_TYPE, TILE_SRC0_SHMEM + TILE_SRC1_SHMEM>;
  #endif
 diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
 --- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl

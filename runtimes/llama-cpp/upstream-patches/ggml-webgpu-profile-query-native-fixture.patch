@@ -1,0 +1,41 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -58,6 +58,9 @@
+ #if defined(GGML_WEBGPU_DEBUG) || defined(GGML_WEBGPU_CPU_PROFILE) || defined(GGML_WEBGPU_GPU_PROFILE)
+ #    include <iostream>
+ #endif
++#if defined(GGML_WEBGPU_GPU_PROFILE) && defined(BICORE_REAL_GGML)
++#    include <functional>
++#endif
+ #include <memory>
+ #include <mutex>
+ #include <new>
+@@ -672,6 +675,11 @@
+ struct ggml_backend_webgpu_context {
+     webgpu_context webgpu_ctx;
+     std::string    name;
++#if defined(GGML_WEBGPU_GPU_PROFILE) && defined(BICORE_REAL_GGML)
++    // Let the native query-budget fixture prescribe each node's dispatch count.
++    std::function<std::optional<webgpu_encoded_op>(webgpu_context &, ggml_cgraph *, int, int &)>
++        profile_query_fixture_encoder;
++#endif
+ };
+ 
+ // Per-thread data related to buffers
+@@ -8424,7 +8432,14 @@
+         if (cgraph->nodes[node_idx]->op == GGML_OP_SET_ROWS) {
+             contains_set_rows = true;
+         }
+-        if (auto cmd = encode(ctx, cgraph, node_idx, num_encoded_ops)) {
++#if defined(GGML_WEBGPU_GPU_PROFILE) && defined(BICORE_REAL_GGML)
++        const auto & fixture_encoder = backend_ctx->profile_query_fixture_encoder;
++        auto cmd = fixture_encoder ? fixture_encoder(ctx, cgraph, node_idx, num_encoded_ops)
++                                   : encode(ctx, cgraph, node_idx, num_encoded_ops);
++#else
++        auto cmd = encode(ctx, cgraph, node_idx, num_encoded_ops);
++#endif
++        if (cmd) {
+             num_batched_kernels += cmd.value().num_kernels;
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+             profile_pipeline_names.insert(profile_pipeline_names.end(), cmd->pipeline_names.begin(),

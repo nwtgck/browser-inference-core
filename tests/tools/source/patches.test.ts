@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { ProcessError } from '#tools/shared/process';
 import { applyPatch, applyRecipe, type Patch } from '#tools/source/patches';
 import { git, initializeRepository, temporaryDirectory } from '#tests/tools/shared/fixtures.test-support';
 import { stubEnvironment } from '#tests/tools/shared/node-env.test-support';
@@ -56,7 +57,13 @@ test('scope mismatch, linked inputs and context errors fail without changing the
   assert.equal(await readFile(join(sourceRoot, 'a.txt'), 'utf8'), 'one\nbefore\n');
   await writeFile(join(patchRoot, 'fix.patch'), patchText);
   await writeFile(join(sourceRoot, 'a.txt'), 'one\nchanged contract\n');
-  await assert.rejects(applyPatch({ sourceRoot, patchRoot, patch: declaration }));
+  await assert.rejects(applyPatch({ sourceRoot, patchRoot, patch: declaration }), (error: unknown) => {
+    assert.ok(error instanceof ProcessError);
+    assert.match(error.message, /^Source patch fix\.patch \(upstream, apply\) failed\n/u);
+    const stderr = error.stderr.toString('utf8').trimEnd();
+    assert.ok(stderr.length && error.message.includes(stderr));
+    return true;
+  });
   await symlink(sourceRoot, join(sourceRoot, 'alias'));
   await writeFile(join(patchRoot, 'fix.patch'), patchText.replaceAll('a.txt', 'alias/b.txt'));
   await assert.rejects(applyPatch({ sourceRoot, patchRoot, patch: { ...declaration, files: ['alias/b.txt'] } }), /Linked/u);

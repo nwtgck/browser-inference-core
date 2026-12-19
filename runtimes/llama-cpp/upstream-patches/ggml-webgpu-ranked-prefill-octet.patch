@@ -1,0 +1,39 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -650,4 +650,10 @@
+ };
+ 
++struct webgpu_ranked_prefill_octet_resources {
++    webgpu_pipeline attention;
++
++    bool valid() const { return bool(attention.pipeline); }
++};
++
+ // All the base objects needed to run operations on a WebGPU device
+ struct webgpu_context_struct {
+@@ -681,4 +687,6 @@
+     std::optional<ggml_webgpu_optional::Attempt<webgpu_ranked_prefill_pair_resources>> ranked_prefill_pair;
+     bool ranked_prefill_pair_requested = false;
++    std::optional<ggml_webgpu_optional::Attempt<webgpu_ranked_prefill_octet_resources>> ranked_prefill_octet;
++    bool ranked_prefill_octet_requested = false;
+ 
+     webgpu_param_arena       param_arena;
+@@ -8404,3 +8412,4 @@
+     ctx->ranked_prefill_requested = false;
+     ctx->ranked_prefill_pair_requested = false;
++    ctx->ranked_prefill_octet_requested = false;
+     WEBGPU_CPU_PROFILE_TOTAL_START(graph_compute);
+@@ -9617,4 +9626,12 @@
+         out.attention = ctx->shader_lib->create_flash_attn_ranked_prefill_pair_pipeline(subgroup_width);
+         return out;
++    }, true));
++}
++
++void webgpu_qsa_prefill::issue_octet(webgpu_context & ctx) {
++    auto & global = *ctx->global_ctx;
++    ctx->ranked_prefill_octet.emplace(ggml_webgpu_checked_create(global, [&] {
++        return webgpu_ranked_prefill_octet_resources{
++            ggml_webgpu_create_pipeline(global.device, wgsl_flash_attn_ranked_tile_octet, "flash_attn_ranked_tile_octet_sg32")};
+     }, true));
+ }

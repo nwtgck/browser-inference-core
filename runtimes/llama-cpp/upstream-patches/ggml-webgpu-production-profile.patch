@@ -1,0 +1,366 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -48,6 +48,10 @@
+ 
+ #include <webgpu/webgpu_cpp.h>
+ 
++#ifdef LCB_WEBGPU_PRODUCTION_PROFILE
++extern "C" int lcb_webgpu_profile_production_mode();
++#endif
++
+ #include <array>
+ #include <atomic>
+ #include <cstdint>
+@@ -396,7 +400,7 @@
+     }
+ };
+ 
+-#if defined(GGML_WEBGPU_BATCH_PARAM_UPLOADS) && !defined(GGML_WEBGPU_GPU_PROFILE) && !defined(GGML_WEBGPU_DEBUG)
++#if defined(GGML_WEBGPU_BATCH_PARAM_UPLOADS) && (!defined(GGML_WEBGPU_GPU_PROFILE) || defined(LCB_WEBGPU_PRODUCTION_PROFILE)) && !defined(GGML_WEBGPU_DEBUG)
+ // A bounded cache shared by the guarded stages in one backend context. Their
+ // graph positions are not interchangeable. The hash selects a set only; the
+ // same complete binding comparison as the ordinary cache validates a hit.
+@@ -620,7 +624,7 @@
+ 
+ enum class webgpu_iq3s_prefill_graph_state { cold, issue_after_submit, fallback, ready };
+ 
+-#if defined(GGML_WEBGPU_BATCH_PARAM_UPLOADS) && !defined(GGML_WEBGPU_GPU_PROFILE) && !defined(GGML_WEBGPU_DEBUG)
++#if defined(GGML_WEBGPU_BATCH_PARAM_UPLOADS) && (!defined(GGML_WEBGPU_GPU_PROFILE) || defined(LCB_WEBGPU_PRODUCTION_PROFILE)) && !defined(GGML_WEBGPU_DEBUG)
+ #define GGML_WEBGPU_QWEN4_T1_PLAN
+ #include "ggml-webgpu-qwen4-t1-plan.hpp"
+ #endif
+@@ -1180,69 +1184,56 @@
+     }
+ #endif
+ 
+-#ifdef GGML_WEBGPU_GPU_PROFILE
+-    for (size_t i = 0; i < dispatch_count; i++) {
+-        if constexpr (requires { launch.untimed(i); }) {
+-            if (launch.untimed(i)) {
+-                wgpu::ComputePassDescriptor descriptor = {};
+-                descriptor.label = dispatches[i].pipeline.profile_pass_label.c_str();
+-                auto pass = ctx->active_command_encoder.BeginComputePass(&descriptor);
+-                pass.SetPipeline(dispatches[i].pipeline.pipeline);
+-                pass.SetBindGroup(0, states[i].group);
+-                launch(pass, dispatches[i].workgroups, i);
+-                pass.End();
+-                continue;
+-            }
+-        }
+-        GGML_ASSERT(ctx->profile_timestamp_query_count + 2 <= WEBGPU_MAX_PROFILE_QUERY_COUNT);
+-        const uint32_t query_begin = ctx->profile_timestamp_query_count++;
+-        const uint32_t query_end   = ctx->profile_timestamp_query_count++;
+-
+-        wgpu::PassTimestampWrites ts_writes   = {};
+-        ts_writes.querySet                    = ctx->profile_timestamp_query_set;
+-        ts_writes.beginningOfPassWriteIndex   = query_begin;
+-        ts_writes.endOfPassWriteIndex         = query_end;
+-        wgpu::ComputePassDescriptor pass_desc = {};
+-        pass_desc.timestampWrites             = &ts_writes;
+-        char profile_label[256]{};
+-        if (!dispatches[i].pipeline.profile_pass_label.empty()) {
+-            pass_desc.label = dispatches[i].pipeline.profile_pass_label.c_str();
+-        } else {
+-            ggml_prefill_profile::format(profile_label, i, dispatches[i].pipeline.name);
+-            if (profile_label[0]) {
+-                pass_desc.label = profile_label;
+-            }
+-        }
+-
+-        wgpu::ComputePassEncoder pass = ctx->active_command_encoder.BeginComputePass(&pass_desc);
+-
+-        pass.SetPipeline(dispatches[i].pipeline.pipeline);
+-        pass.SetBindGroup(0, states[i].group);
+-        launch(pass, dispatches[i].workgroups, i);
+-        pass.End();
+-        result.pipeline_names.push_back(dispatches[i].pipeline.name);
+-    }
+-#else
+-    for (size_t i = 0; i < dispatch_count; i++) {
+-        if (ctx->batch_compute_passes) {
+-            if constexpr (requires { launch.split_before(i); }) {
+-                if (launch.split_before(i)) {
+-                    ctx->active_compute_pass.End();
+-                    ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
++    if (!ctx->batch_compute_passes) {
++        for (size_t i = 0; i < dispatch_count; i++) {
++            if constexpr (requires { launch.untimed(i); }) {
++                if (launch.untimed(i)) {
++                    wgpu::ComputePassDescriptor descriptor = {};
++                    descriptor.label = dispatches[i].pipeline.profile_pass_label.c_str();
++                    auto pass = ctx->active_command_encoder.BeginComputePass(&descriptor);
++                    pass.SetPipeline(dispatches[i].pipeline.pipeline);
++                    pass.SetBindGroup(0, states[i].group);
++                    launch(pass, dispatches[i].workgroups, i);
++                    pass.End();
++                    continue;
+                 }
+             }
+-            ctx->active_compute_pass.SetPipeline(dispatches[i].pipeline.pipeline);
+-            ctx->active_compute_pass.SetBindGroup(0, states[i].group);
+-            launch(ctx->active_compute_pass, dispatches[i].workgroups, i);
+-        } else {
+-            wgpu::ComputePassEncoder pass = ctx->active_command_encoder.BeginComputePass();
++            GGML_ASSERT(ctx->profile_timestamp_query_count + 2 <= WEBGPU_MAX_PROFILE_QUERY_COUNT);
++            const uint32_t query_begin = ctx->profile_timestamp_query_count++;
++            const uint32_t query_end   = ctx->profile_timestamp_query_count++;
++
++            wgpu::PassTimestampWrites ts_writes   = {};
++            ts_writes.querySet                    = ctx->profile_timestamp_query_set;
++            ts_writes.beginningOfPassWriteIndex   = query_begin;
++            ts_writes.endOfPassWriteIndex         = query_end;
++            wgpu::ComputePassDescriptor pass_desc = {};
++            pass_desc.timestampWrites             = &ts_writes;
++            char profile_label[256]{};
++            if (!dispatches[i].pipeline.profile_pass_label.empty()) {
++                pass_desc.label = dispatches[i].pipeline.profile_pass_label.c_str();
++            } else {
++                ggml_prefill_profile::format(profile_label, i, dispatches[i].pipeline.name);
++                if (profile_label[0]) {
++                    pass_desc.label = profile_label;
++                }
++            }
++
++            wgpu::ComputePassEncoder pass = ctx->active_command_encoder.BeginComputePass(&pass_desc);
++
+             pass.SetPipeline(dispatches[i].pipeline.pipeline);
+             pass.SetBindGroup(0, states[i].group);
+             launch(pass, dispatches[i].workgroups, i);
+             pass.End();
+-        }
+-    }
+-#endif
++            result.pipeline_names.push_back(dispatches[i].pipeline.name);
++        }
++        return result;
++    }
++
++    for (size_t i = 0; i < dispatch_count; ++i) {
++        ctx->active_compute_pass.SetPipeline(dispatches[i].pipeline.pipeline);
++        ctx->active_compute_pass.SetBindGroup(0, states[i].group);
++        launch(ctx->active_compute_pass, dispatches[i].workgroups, i);
++    }
+ 
+     return result;
+ }
+@@ -3694,7 +3685,7 @@
+                          webgpu_dispatch_indexed_indirect{*indirect_args}) :
+                          ggml_backend_webgpu_build_multi(ctx, dispatches);
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+-    if (src0->type == GGML_TYPE_Q4_K && src0->ne[0] == 2048 && src0->ne[1] == 512 && src0->ne[2] == 256 &&
++    if (!ctx->batch_compute_passes && src0->type == GGML_TYPE_Q4_K && src0->ne[0] == 2048 && src0->ne[1] == 512 && src0->ne[2] == 256 &&
+         src1->type == GGML_TYPE_F32 && param_n_expert_used == 8 && param_n_tokens <= 128) {
+         // The sampled range is the gather's descriptor binding, in dst scratch.
+         // Append the copy before another node can reuse that allocation.
+@@ -4656,7 +4647,7 @@
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+         encoded.pipeline_names.insert(encoded.pipeline_names.end(), selected.pipeline_names.begin(), selected.pipeline_names.end());
+         encoded.pipeline_names.insert(encoded.pipeline_names.end(), reduced.pipeline_names.begin(), reduced.pipeline_names.end());
+-        if (webgpu_profile_distributions::is_ranked_mask(mask)) {
++        if (!ctx->batch_compute_passes && webgpu_profile_distributions::is_ranked_mask(mask)) {
+             ctx->profile_distributions.topology_unavailable();
+             ctx->profile_distributions.capture_qsa(ctx->active_command_encoder, ctx->profile_timestamp_host_buf,
+                 ggml_webgpu_tensor_buf(mask), ggml_webgpu_tensor_offset(mask), uint32_t(K->ne[1]), decisions->kv_tile);
+@@ -4683,7 +4674,7 @@
+                webgpu_profile_distributions::is_ranked_mask(mask)) {
+         ctx->profile_distributions.topology_unavailable();
+     }
+-    if (!indexed && mask && Q->ne[0] == 256 && Q->ne[1] == 1 && Q->ne[2] == 16 && Q->ne[3] == 1 && K->ne[1] >= 16384 &&
++    if (!ctx->batch_compute_passes && !indexed && mask && Q->ne[0] == 256 && Q->ne[1] == 1 && Q->ne[2] == 16 && Q->ne[3] == 1 && K->ne[1] >= 16384 &&
+         K->ne[1] <= UINT32_MAX && mask->type == GGML_TYPE_F16 && ggml_is_contiguous(mask) &&
+         mask->ne[0] == K->ne[1] && mask->ne[1] == 1 && mask->ne[2] == 1 && mask->ne[3] == 1 &&
+         webgpu_profile_distributions::is_ranked_mask(mask)) {
+@@ -8740,7 +8731,8 @@
+             ctx->param_arena.reset();
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+             // Include multi-dispatch overshoot: every accepted batch fits in the arena.
+-            if (ctx->profile_timestamp_query_count + 2 * ctx->param_arena.slot_count >=
++            if (!ctx->batch_compute_passes &&
++                ctx->profile_timestamp_query_count + 2 * ctx->param_arena.slot_count >=
+                 WEBGPU_MAX_PROFILE_QUERY_COUNT) {
+                 ggml_backend_webgpu_collect_profile_results(ctx, profile_pipeline_names, num_inflight_batches);
+                 // reset profile timestamp state
+@@ -8775,8 +8767,10 @@
+     ctx->active_command_encoder = nullptr;
+ 
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+-    ggml_backend_webgpu_collect_profile_results(ctx, profile_pipeline_names, num_inflight_batches);
+-    ctx->profile_distributions.report_coverage();
++    if (!ctx->batch_compute_passes) {
++        ggml_backend_webgpu_collect_profile_results(ctx, profile_pipeline_names, num_inflight_batches);
++        ctx->profile_distributions.report_coverage();
++    }
+ #endif
+ 
+     if (contains_set_rows && !guarded_recording) {
+@@ -9760,11 +9754,13 @@
+         webgpu_ranked_prefill_resources out;
+         ggml_webgpu_create_buffer(global.device, out.scratch, scratch_bytes, wgpu::BufferUsage::Storage,
+                                   "ranked prefill attention scratch");
+-        ggml_webgpu_create_buffer(global.device, out.args, args_bytes,
+-                                  wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect | wgpu::BufferUsage::CopySrc,
+-                                  "ranked prefill attention indirect arguments");
++        const bool collect_routes = !ctx->batch_compute_passes;
++        const auto args_usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect |
++            (collect_routes ? wgpu::BufferUsage::CopySrc : wgpu::BufferUsage::None);
++        ggml_webgpu_create_buffer(global.device, out.args, collect_routes ? args_bytes : indirect_bytes,
++                                  args_usage, "ranked prefill attention indirect arguments");
+         out.index = ggml_webgpu_create_pipeline(global.device, wgsl_flash_attn_ranked_tile_index, "flash_attn_ranked_tile_index");
+-        out.select = ctx->shader_lib->create_flash_attn_ranked_prefill_select_pipeline(false);
++        out.select = ctx->shader_lib->create_flash_attn_ranked_prefill_select_pipeline(false, collect_routes);
+         out.finite = ggml_webgpu_create_pipeline(global.device, wgsl_flash_attn_ranked_tile_finite, "flash_attn_ranked_tile_finite");
+         out.indexed = ctx->shader_lib->create_flash_attn_ranked_tile_pipeline(subgroup_width);
+         return out;
+@@ -9778,7 +9774,7 @@
+         ggml_webgpu_create_buffer(global.device, out.replay_args, indirect_stride,
+                                   wgpu::BufferUsage::Storage | wgpu::BufferUsage::Indirect,
+                                   "ranked prefill fallback indirect arguments");
+-        out.select = ctx->shader_lib->create_flash_attn_ranked_prefill_select_pipeline(true);
++        out.select = ctx->shader_lib->create_flash_attn_ranked_prefill_select_pipeline(true, !ctx->batch_compute_passes);
+         out.attention = ctx->shader_lib->create_flash_attn_ranked_prefill_pair_pipeline(subgroup_width);
+         return out;
+     }, true));
+@@ -10329,32 +10325,38 @@
+                               wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, "set_rows_host_error_buf");
+ 
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+-    // A fresh query set must fit every arena slot, including batch overshoot.
+-    // This bound also keeps the query lookahead arithmetic within uint32_t.
+-    GGML_ASSERT(webgpu_ctx->param_arena.slot_count <= WEBGPU_MAX_PROFILE_QUERY_COUNT / 2);
++#ifdef LCB_WEBGPU_PRODUCTION_PROFILE
++    webgpu_ctx->batch_compute_passes = lcb_webgpu_profile_production_mode() != 0;
++#else
+     webgpu_ctx->batch_compute_passes = false;
+-    const auto & profile_limits = webgpu_ctx->global_ctx->capabilities.limits;
+-    const bool topology_storage = profile_limits.maxStorageBuffersPerShaderStage >= 8 &&
+-        profile_limits.maxBindingsPerBindGroup >= 9 &&
+-        profile_limits.maxBufferSize >= webgpu_profile_distributions::topology_device_bytes &&
+-        profile_limits.maxStorageBufferBindingSize >= webgpu_profile_distributions::topology_bytes &&
+-        profile_limits.minStorageBufferOffsetAlignment != 0 &&
+-        webgpu_profile_distributions::topology_device_offset % profile_limits.minStorageBufferOffsetAlignment == 0;
+-    ggml_webgpu_create_buffer(
+-        webgpu_ctx->global_ctx->device, webgpu_ctx->profile_timestamp_dev_buf,
+-        topology_storage ? webgpu_profile_distributions::topology_device_bytes : WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES,
+-        wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc |
+-            (topology_storage ? wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst : wgpu::BufferUsage::None),
+-        "profile_timestamp_dev_buf");
+-    const auto host_size = webgpu_profile_distributions::host_bytes <=
+-            webgpu_ctx->global_ctx->capabilities.limits.maxBufferSize ? webgpu_profile_distributions::host_bytes :
+-            WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES;
+-    ggml_webgpu_create_buffer(webgpu_ctx->global_ctx->device, webgpu_ctx->profile_timestamp_host_buf, host_size,
+-                              wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, "profile_timestamp_host_buf");
+-    wgpu::QuerySetDescriptor query_set_desc = {};
+-    query_set_desc.type                     = wgpu::QueryType::Timestamp;
+-    query_set_desc.count                    = WEBGPU_MAX_PROFILE_QUERY_COUNT;
+-    webgpu_ctx->profile_timestamp_query_set = webgpu_ctx->global_ctx->device.CreateQuerySet(&query_set_desc);
++#endif
++    if (!webgpu_ctx->batch_compute_passes) {
++        // A fresh query set must fit every arena slot, including batch overshoot.
++        // This bound also keeps the query lookahead arithmetic within uint32_t.
++        GGML_ASSERT(webgpu_ctx->param_arena.slot_count <= WEBGPU_MAX_PROFILE_QUERY_COUNT / 2);
++        const auto & profile_limits = webgpu_ctx->global_ctx->capabilities.limits;
++        const bool topology_storage = profile_limits.maxStorageBuffersPerShaderStage >= 8 &&
++            profile_limits.maxBindingsPerBindGroup >= 9 &&
++            profile_limits.maxBufferSize >= webgpu_profile_distributions::topology_device_bytes &&
++            profile_limits.maxStorageBufferBindingSize >= webgpu_profile_distributions::topology_bytes &&
++            profile_limits.minStorageBufferOffsetAlignment != 0 &&
++            webgpu_profile_distributions::topology_device_offset % profile_limits.minStorageBufferOffsetAlignment == 0;
++        ggml_webgpu_create_buffer(
++            webgpu_ctx->global_ctx->device, webgpu_ctx->profile_timestamp_dev_buf,
++            topology_storage ? webgpu_profile_distributions::topology_device_bytes : WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES,
++            wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc |
++                (topology_storage ? wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst : wgpu::BufferUsage::None),
++            "profile_timestamp_dev_buf");
++        const auto host_size = webgpu_profile_distributions::host_bytes <=
++                webgpu_ctx->global_ctx->capabilities.limits.maxBufferSize ? webgpu_profile_distributions::host_bytes :
++                WEBGPU_TIMESTAMP_QUERY_BUF_SIZE_BYTES;
++        ggml_webgpu_create_buffer(webgpu_ctx->global_ctx->device, webgpu_ctx->profile_timestamp_host_buf, host_size,
++                                  wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, "profile_timestamp_host_buf");
++        wgpu::QuerySetDescriptor query_set_desc = {};
++        query_set_desc.type                     = wgpu::QueryType::Timestamp;
++        query_set_desc.count                    = WEBGPU_MAX_PROFILE_QUERY_COUNT;
++        webgpu_ctx->profile_timestamp_query_set = webgpu_ctx->global_ctx->device.CreateQuerySet(&query_set_desc);
++    }
+ #endif
+ 
+ #ifdef GGML_WEBGPU_DEBUG
+@@ -11644,18 +11646,24 @@
+ static void * ggml_backend_webgpu_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
+ #if defined(GGML_WEBGPU_QWEN4_EXACT_GREEDY) && defined(__EMSCRIPTEN__) && defined(__wasm64__) && \
+     defined(GGML_WEBGPU_QWEN4_T1_PLAN)
+-    if (name && strcmp(name, ggml_webgpu_qwen4_exact_name) == 0) {
+-        ggml_webgpu_get_qwen4_exact_v1 get = ggml_webgpu_qwen4_exact;
+-        return reinterpret_cast<void *>(get);
+-    }
+-    if (name && strcmp(name, GGML_WEBGPU_QWEN4_DEVICE_STORAGE_V1) == 0) {
+-        ggml_webgpu_get_qwen4_device_storage_v1_t get = ggml_webgpu_qwen4_device_storage_api;
+-        return reinterpret_cast<void *>(get);
+-    }
+-    if (name && strcmp(name, GGML_WEBGPU_QWEN4_WINDOW_V4) == 0) {
+-        ggml_webgpu_get_qwen4_window_v4_t get = ggml_webgpu_qwen4_window_api;
+-        return reinterpret_cast<void *>(get);
+-    }
++#ifdef LCB_WEBGPU_PRODUCTION_PROFILE
++    if (lcb_webgpu_profile_production_mode() != 0) {
++#endif
++        if (name && strcmp(name, ggml_webgpu_qwen4_exact_name) == 0) {
++            ggml_webgpu_get_qwen4_exact_v1 get = ggml_webgpu_qwen4_exact;
++            return reinterpret_cast<void *>(get);
++        }
++        if (name && strcmp(name, GGML_WEBGPU_QWEN4_DEVICE_STORAGE_V1) == 0) {
++            ggml_webgpu_get_qwen4_device_storage_v1_t get = ggml_webgpu_qwen4_device_storage_api;
++            return reinterpret_cast<void *>(get);
++        }
++        if (name && strcmp(name, GGML_WEBGPU_QWEN4_WINDOW_V4) == 0) {
++            ggml_webgpu_get_qwen4_window_v4_t get = ggml_webgpu_qwen4_window_api;
++            return reinterpret_cast<void *>(get);
++        }
++#ifdef LCB_WEBGPU_PRODUCTION_PROFILE
++    }
++#endif
+ #endif
+     GGML_UNUSED(reg);
+     if (name && strcmp(name, GGML_BACKEND_REGISTER_FRESH_FINITE_KV_V1) == 0) {
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp
+@@ -245,7 +245,7 @@
+     };
+     const std::array<wgpu::BindGroupEntry, 2> index_bindings{at(3, 0), scratch(1)};
+     const std::array<wgpu::BindGroupEntry, 2> select_bindings{
+-        scratch(0), ggml_webgpu_make_bind_group_entry(1, resources->args, 0, args_bytes)};
++        scratch(0), ggml_webgpu_make_bind_group_entry(1, resources->args, 0, ctx->batch_compute_passes ? indirect_bytes : args_bytes)};
+     const std::array<wgpu::BindGroupEntry, 3> finite_bindings{at(1, 0), at(2, 1), scratch(2)};
+     std::array<wgpu::BindGroupEntry, 6> indexed_bindings;
+     std::copy(op.entries.begin(), op.entries.end(), indexed_bindings.begin());
+@@ -289,8 +289,10 @@
+ #ifdef GGML_WEBGPU_GPU_PROFILE
+     // The profiled builder closes its compute passes. Capture before another
+     // eligible op on the same encoder can reuse these arguments.
+-    ctx->profile_distributions.capture_qsa_prefill(ctx->active_command_encoder, ctx->profile_timestamp_host_buf,
+-                                                   resources->args, p[8], p[7]);
++    if (!ctx->batch_compute_passes) {
++        ctx->profile_distributions.capture_qsa_prefill(ctx->active_command_encoder, ctx->profile_timestamp_host_buf,
++                                                       resources->args, p[8], p[7]);
++    }
+ #endif
+     return encoded;
+ }
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -7214,9 +7214,10 @@
+         return defines;
+     }
+ 
+-    webgpu_pipeline create_flash_attn_ranked_prefill_select_pipeline(bool paired) {
+-        const std::vector<std::string> defines = paired ?
+-            std::vector<std::string>{"BICORE_QSA_PREFILL_PAIRED_SELECT"} : std::vector<std::string>{};
++    webgpu_pipeline create_flash_attn_ranked_prefill_select_pipeline(bool paired, bool collect_routes) {
++        std::vector<std::string> defines;
++        if (paired) defines.push_back("BICORE_QSA_PREFILL_PAIRED_SELECT");
++        if (collect_routes) defines.push_back("BICORE_QSA_PREFILL_PROFILE_ROUTE");
+         const auto source = preprocessor.preprocess(wgsl_flash_attn_ranked_tile_select, defines);
+         return ggml_webgpu_create_pipeline(device, source,
+             paired ? "flash_attn_ranked_tile_pair_select" : "flash_attn_ranked_tile_select");

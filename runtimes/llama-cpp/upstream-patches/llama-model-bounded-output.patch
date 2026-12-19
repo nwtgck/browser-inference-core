@@ -1,7 +1,7 @@
 diff --git a/include/llama.h b/include/llama.h
 --- a/include/llama.h
 +++ b/include/llama.h
-@@ -555,7 +555,16 @@
+@@ -598,7 +598,29 @@ extern "C" {
                                   size_t    n_paths,
                struct llama_model_params    params);
  
@@ -14,6 +14,19 @@ diff --git a/include/llama.h b/include/llama.h
 +                                 size_t    n_paths,
 +        const struct llama_model_params * params,
 +                               uint32_t    maximum_output_columns);
++
++    enum llama_model_output_column_placement {
++        LLAMA_MODEL_OUTPUT_COLUMN_NOT_REQUESTED = 0,
++        LLAMA_MODEL_OUTPUT_COLUMN_NOT_EVALUATED = 1,
++        LLAMA_MODEL_OUTPUT_COLUMN_EVALUATED = 2,
++    };
++
++    // Report whether the load considered the requested width, including before an
++    // internal allocation retry. On return, an effective limit of zero means that
++    // the loaded model uses ordinary output storage. The output pointer may be NULL.
++    LLAMA_API enum llama_model_output_column_placement llama_model_get_output_column_placement(
++        const struct llama_model * model,
++                        uint32_t * effective_limit);
 +
 +    // Reload after optional WebGPU weight placement exhausted context memory.
      // The model and its other placements use the same ordinary file-load rules.
@@ -110,7 +123,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
 --- a/src/llama-model-loader.cpp
 +++ b/src/llama-model-loader.cpp
-@@ -1014,7 +1014,8 @@
+@@ -1016,7 +1016,8 @@ const struct ggml_tensor * llama_model_loader::check_tensor_dims(
  // checks if the weight tensor can be used with the specified buffer type and device
  static bool weight_buft_supported(const llama_hparams & hparams, ggml_tensor * w, const ggml_tensor * scale_meta, ggml_op op,
                                    ggml_backend_buffer_type_t buft, ggml_backend_dev_t dev,
@@ -120,7 +133,7 @@ diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
      GGML_ASSERT(w != nullptr);
  
      if (op == GGML_OP_NONE) {
-@@ -1157,14 +1158,21 @@
+@@ -1159,14 +1160,22 @@ static bool weight_buft_supported(const llama_hparams & hparams, ggml_tensor * w
      ggml_backend_buffer_ptr probe(ggml_backend_buft_alloc_buffer(buft, 0));
      w->buffer = probe.get();
      const bool op_supported = ggml_backend_dev_supports_op(dev, op_tensor);
@@ -136,7 +149,8 @@ diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
              if (get) {
                  const auto * api = get();
 -                if (api->supports(dev, op_tensor)) {
-+                if (try_bounded_output) {
++                if (try_bounded_output && api) {
++                    *bounded_output->evaluated = true;
 +                    auto * b = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, w->ne[0], bounded_output->maximum_columns);
 +                    op_tensor = ggml_mul_mat(ctx, w, b);
 +                }
@@ -144,7 +158,7 @@ diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
                      optional = api;
                  }
              }
-@@ -1173,18 +1181,22 @@
+@@ -1175,18 +1184,22 @@ static bool weight_buft_supported(const llama_hparams & hparams, ggml_tensor * w
      w->buffer = nullptr;
      if (optional) {
          expert_storage->try_emplace(buft, optional);
@@ -169,7 +183,7 @@ diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
              return cur_buft;
          }
      }
-@@ -1402,6 +1414,7 @@
+@@ -1404,6 +1417,7 @@ struct ggml_tensor * llama_model_loader::create_tensor(
          }
  
          ggml_backend_buffer_type_t buft = nullptr;
@@ -177,7 +191,7 @@ diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
  
          // check overrides
          if (tensor_buft_overrides) {
-@@ -1409,6 +1422,7 @@
+@@ -1411,6 +1425,7 @@ struct ggml_tensor * llama_model_loader::create_tensor(
              for (const auto * overrides = tensor_buft_overrides; overrides->pattern != nullptr; ++overrides) {
                  std::regex pattern(overrides->pattern);
                  if (std::regex_search(tensor_name, pattern)) {
@@ -185,7 +199,7 @@ diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
                      if (overrides->buft == ggml_backend_cpu_buffer_type()) {
                          // when overriding to a CPU buffer, consider the extra buffer types
                          buft = select_weight_buft(hparams, t_meta, scale_meta, op, buft_list_cpu, nullptr);
-@@ -1432,8 +1446,21 @@
+@@ -1434,8 +1449,21 @@ struct ggml_tensor * llama_model_loader::create_tensor(
          }
  
          if (!buft) {
@@ -211,13 +225,15 @@ diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
 diff --git a/src/llama-model-loader.h b/src/llama-model-loader.h
 --- a/src/llama-model-loader.h
 +++ b/src/llama-model-loader.h
-@@ -89,6 +89,11 @@
+@@ -92,6 +92,13 @@ struct llama_model_loader {
      bool try_expert_storage = false;
      llama_expert_storage_map expert_storage;
  
 +    struct bounded_output_placement {
 +        uint32_t maximum_columns = 0;
 +        ggml_backend_buffer_type_t selected_buft = nullptr;
++        // One load request owns this observation across allocation attempts.
++        bool * evaluated = nullptr;
 +    } bounded_output;
 +
      // handle TENSOR_READ_LAZY
@@ -267,7 +283,7 @@ diff --git a/src/llama-model.cpp b/src/llama-model.cpp
 diff --git a/src/llama-model.h b/src/llama-model.h
 --- a/src/llama-model.h
 +++ b/src/llama-model.h
-@@ -812,8 +812,9 @@
+@@ -815,8 +815,10 @@ struct llama_rope_params {
  };
  
  struct llama_model {
@@ -276,28 +292,30 @@ diff --git a/src/llama-model.h b/src/llama-model.h
 +    // Only file loads that promoted weights require checked context allocations.
 +    ggml_backend_dev_t optional_storage_device = nullptr;
 +    uint32_t maximum_output_columns = 0;
++    enum llama_model_output_column_placement output_column_placement = LLAMA_MODEL_OUTPUT_COLUMN_NOT_REQUESTED;
      llm_type type = LLM_TYPE_UNKNOWN;
      llm_arch arch = LLM_ARCH_UNKNOWN;
  
 diff --git a/src/llama.cpp b/src/llama.cpp
 --- a/src/llama.cpp
 +++ b/src/llama.cpp
-@@ -322,5 +322,5 @@
+@@ -322,5 +322,5 @@ static constexpr int llama_model_load_optional_storage_oom = -3;
  // An exhausted optional WebGPU allocation has its own retryable status.
  static std::pair<int, llama_model *> llama_model_load(struct gguf_context * metadata, llama_model_set_tensor_data_t set_tensor_data, void * set_tensor_data_ud,
          const std::string & fname, std::vector<std::string> & splits, FILE * file, llama_model_params & params,
 -        bool try_expert_storage) {
-+        bool try_expert_storage, uint32_t maximum_output_columns) {
++        bool try_expert_storage, uint32_t maximum_output_columns, bool & output_columns_evaluated) {
      try {
-@@ -332,6 +332,7 @@
+@@ -332,6 +332,8 @@ static std::pair<int, llama_model *> llama_model_load(struct gguf_context * meta
  
          ml.lazy.mode = params.lazy_mode;
          ml.try_expert_storage = try_expert_storage;
 +        ml.bounded_output.maximum_columns = maximum_output_columns;
++        ml.bounded_output.evaluated = &output_columns_evaluated;
  
          ml.print_info();
          std::unique_ptr<llama_model> model_ptr(llama_model_create(ml, params));
-@@ -402,7 +403,8 @@
+@@ -402,7 +404,8 @@ static struct llama_model * llama_model_load_from_file_impl(
          std::vector<std::string> & splits,
          FILE * file,
          struct llama_model_params params,
@@ -307,12 +325,15 @@ diff --git a/src/llama.cpp b/src/llama.cpp
      {
          int n_sources_defined = 0;
          if (metadata != nullptr) {
-@@ -447,15 +449,15 @@
+@@ -446,16 +449,18 @@ static struct llama_model * llama_model_load_from_file_impl(
+ 
      // Memory-fit probes estimate ordinary placement without making allocations.
      const bool try_expert_storage = allow_optional_expert_storage && !path_model.empty() && !params.no_alloc;
++    bool output_columns_evaluated = false;
      auto [status, model] = llama_model_load(metadata, set_tensor_data, set_tensor_data_ud, path_model, splits, file,
 -                                           params, try_expert_storage);
-+                                           params, try_expert_storage, try_expert_storage ? maximum_output_columns : 0);
++                                           params, try_expert_storage, try_expert_storage ? maximum_output_columns : 0,
++                                           output_columns_evaluated);
      if (status == llama_model_load_optional_storage_oom) {
          // The first model and its provisional buffers have already unwound.
          // Reopen the same files with the ordinary placement policy.
@@ -322,11 +343,22 @@ diff --git a/src/llama.cpp b/src/llama.cpp
 +                LLAMA_LOG_WARN("%s: insufficient WebGPU memory for optional weights; retrying model load\n", __func__);
                  const auto retry = llama_model_load(metadata, set_tensor_data, set_tensor_data_ud, path_model, splits, file,
 -                                                    params, false);
-+                                                    params, false, 0);
++                                                    params, false, 0, output_columns_evaluated);
                  status = retry.first;
                  model = retry.second;
              } else {
-@@ -507,7 +509,8 @@
+@@ -480,6 +485,10 @@ static struct llama_model * llama_model_load_from_file_impl(
+         return nullptr;
+     }
+ 
++    if (maximum_output_columns > 0) {
++        model->output_column_placement = output_columns_evaluated
++            ? LLAMA_MODEL_OUTPUT_COLUMN_EVALUATED : LLAMA_MODEL_OUTPUT_COLUMN_NOT_EVALUATED;
++    }
+     return model;
+ }
+ 
+@@ -507,7 +516,8 @@ static struct llama_model * llama_model_load_explicit_splits(
          const char ** paths,
          size_t n_paths,
          struct llama_model_params params,
@@ -336,7 +368,7 @@ diff --git a/src/llama.cpp b/src/llama.cpp
      std::vector<std::string> splits;
      if (n_paths == 0) {
          LLAMA_LOG_ERROR("%s: list of splits is empty\n", __func__);
-@@ -518,7 +521,7 @@
+@@ -518,7 +528,7 @@ static struct llama_model * llama_model_load_explicit_splits(
          splits.push_back(paths[i]);
      }
      return llama_model_load_from_file_impl(nullptr, nullptr, nullptr, splits.front(), splits, /*file*/ nullptr, params,
@@ -345,7 +377,7 @@ diff --git a/src/llama.cpp b/src/llama.cpp
  }
  
  struct llama_model * llama_model_load_from_splits(
-@@ -528,23 +531,41 @@
+@@ -528,23 +538,49 @@ struct llama_model * llama_model_load_from_splits(
      return llama_model_load_explicit_splits(paths, n_paths, params, true);
  }
  
@@ -381,6 +413,14 @@ diff --git a/src/llama.cpp b/src/llama.cpp
 +        const struct llama_model_params * params,
 +        uint32_t maximum_output_columns) {
 +    return llama_model_load_path_list(paths, n_paths, params, true, maximum_output_columns);
++}
++
++enum llama_model_output_column_placement llama_model_get_output_column_placement(
++        const struct llama_model * model, uint32_t * effective_limit) {
++    if (effective_limit) {
++        *effective_limit = model ? model->maximum_output_columns : 0;
++    }
++    return model ? model->output_column_placement : LLAMA_MODEL_OUTPUT_COLUMN_NOT_REQUESTED;
 +}
 +
 +struct llama_model * llama_model_load_without_optional_expert_storage(

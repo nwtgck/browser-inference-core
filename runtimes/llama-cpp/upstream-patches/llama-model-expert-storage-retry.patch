@@ -132,8 +132,7 @@ diff --git a/src/llama-model-loader.h b/src/llama-model-loader.h
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -2006,6 +2006,28 @@
- 
+@@ -2051,4 +2051,26 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
      load_prec_policy(ml);
  
 +    // WebGPU uses one non-lazy context per device buffer type and cannot map
@@ -158,11 +157,9 @@ diff --git a/src/llama-model.cpp b/src/llama-model.cpp
 +        }
 +    }
 +
-     ml.init_mappings(true, use_mlock ? &pimpl->mlock_mmaps : nullptr);
-     pimpl->mappings.reserve(ml.mappings.size());
- 
-@@ -2068,20 +2090,22 @@
-                 }
+     // simple heuristic to disable prefetch when it is (probably) not helpful
+     // if the model (without the lazy tensors, which are never prefetched) is larger than host RAM, then the first shards may be evicted before they are uploaded,
+@@ -2126,12 +2148,14 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
              }
          } else {
 -            ggml_backend_buffer_t buf;
@@ -172,9 +169,8 @@ diff --git a/src/llama-model.cpp b/src/llama-model.cpp
 +                buf.reset(ggml_backend_buft_alloc_buffer(buft, /*size =*/ 0)); // dummy buffer
                  for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
 -                    t->buffer = buf; // set dummy buffer for weights so that the backend scheduler won't try to allocate them
--                }
 +                    t->buffer = buf.get(); // set dummy buffer for weights so that the backend scheduler won't try to allocate them
-+                }
+                 }
 +            } else if (auto found = checked_buffers.find(ctx); found != checked_buffers.end()) {
 +                buf = std::move(found->second);
              } else {
@@ -182,23 +178,20 @@ diff --git a/src/llama-model.cpp b/src/llama-model.cpp
 +                buf.reset(ggml_backend_alloc_ctx_tensors_from_buft(ctx, buft)); // real buffer
              }
              if (buf == nullptr) {
-                 throw std::runtime_error(format("unable to allocate %s buffer", ggml_backend_buft_name(buft)));
+@@ -2139,5 +2163,5 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
              }
              // lock the buffers that hold the tensors: a multi_buffer has no base, and its parts are pageable memory when pinning fails
 -            if (use_mlock && !ml.no_alloc && ggml_backend_buffer_is_host(buf)) {
 +            if (use_mlock && !ml.no_alloc && ggml_backend_buffer_is_host(buf.get())) {
                  std::vector<ggml_backend_buffer_t> lock_bufs;
                  for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
-                     if (t->buffer != nullptr && std::find(lock_bufs.begin(), lock_bufs.end(), t->buffer) == lock_bufs.end()) {
-@@ -2095,7 +2119,7 @@
-                     mlock_buf->grow_to(ggml_backend_buffer_get_size(lock_buf));
+@@ -2153,5 +2177,5 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
                  }
              }
 -            bufs.emplace_back(buf);
 +            bufs.emplace_back(std::move(buf));
          }
  
-         std::vector<ggml_backend_buffer_t> buf_ptrs;
 diff --git a/src/llama.cpp b/src/llama.cpp
 --- a/src/llama.cpp
 +++ b/src/llama.cpp

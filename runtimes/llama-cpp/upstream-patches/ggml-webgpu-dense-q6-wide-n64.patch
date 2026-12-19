@@ -17,7 +17,7 @@
          half_pairs_iq4_xs_m8_k4,
      };
      quant_shared_mode shared_mode = quant_shared_mode::scalar;
-@@ -4714,6 +4715,12 @@
+@@ -4714,7 +4715,13 @@
              }
          }
  
@@ -29,8 +29,9 @@
 +
          // Keep the paired-half m8 geometry and activation tail behavior.
          key.dense_q4_shared_k4 = key.shared_mode == shared_mode::half_pairs_m8 &&
-             ((key.src0_type == GGML_TYPE_Q4_K && k == 6656 && m == 19968 && n >= 32) ||
-@@ -4754,7 +4761,8 @@
+             ((key.src0_type == GGML_TYPE_Q4_K &&
+               ((k == 6656 && m == 19968 && n >= 32) || (k == 5120 && m == 17408 && n == 128))) ||
+@@ -4755,7 +4762,8 @@
                                                  key.shared_mode == shared_mode::half_pairs_n24 ? 3u : 0u;
          const bool q2_m128 = key.shared_mode == shared_mode::half_pairs_q2_m128;
          const bool iq4_xs_m8_k4 = key.shared_mode == shared_mode::half_pairs_iq4_xs_m8_k4;
@@ -40,7 +41,7 @@
                              key.shared_mode == shared_mode::half_pairs_m8_partial_n ||
                              key.shared_mode == shared_mode::half_pairs_m8_n8 ||
                              key.shared_mode == shared_mode::half_pairs_m8_n16;
-@@ -4767,7 +4775,7 @@
+@@ -4768,7 +4776,7 @@
                                  WEBGPU_MUL_MAT_TILE_N;
          const uint32_t wg_m   = q2_m128 ? WEBGPU_MUL_MAT_Q2_M128_WG_M :
                                  key.small_m_tile ? 1u : WEBGPU_MUL_MAT_WG_SIZE_M;
@@ -49,7 +50,7 @@
          const char * shader_src = key.use_subgroup_matrix ? wgsl_mul_mat_subgroup_matrix : wgsl_mul_mat_reg_tile;
          if (key.shared_mode != shared_mode::scalar) {
              shader_src = wgsl_mul_mat_reg_tile_half_pairs;
-@@ -4931,6 +4939,9 @@
+@@ -4932,6 +4940,9 @@
          }
          if (q2_m128) {
              variant += "_wg128";

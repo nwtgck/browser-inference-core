@@ -28,6 +28,9 @@ enum class Guard {
     packed_missing_feature,
     packed_rejected,
     packed_cold_unaligned,
+    packed_non_apple,
+    raw_misaligned_weight,
+    raw_cold_misaligned_weight,
 };
 
 static void run(Guard guard, const std::filesystem::path & output, uint32_t tokens = 1) {
@@ -62,7 +65,12 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
 
     const std::array roots{gate_weight, up_weight, input, ids->view_src, gate, up, dst, other_input, other_ids};
     const bool aligned_input = guard == Guard::packed || guard == Guard::packed_missing_feature ||
-                               guard == Guard::packed_rejected || guard == Guard::packed_cold_unaligned;
+                               guard == Guard::packed_rejected || guard == Guard::packed_cold_unaligned ||
+                               guard == Guard::packed_non_apple ||
+                               guard == Guard::raw_misaligned_weight || guard == Guard::raw_cold_misaligned_weight;
+    if (aligned_input) {
+        gpu.context->global_ctx->vendor = guard == Guard::packed_non_apple ? "intel" : "apple";
+    }
     const size_t input_prefix = aligned_input ? 16 : 20;
     const std::array<size_t, roots.size()> prefixes{144, 288, input_prefix, 12, 28, 52, 84, 68, 36};
     std::array<ggml_backend_buffer, roots.size()> buffers{};
@@ -243,6 +251,30 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
         BICORE_CHECK(check_plan());
     }
 
+    if (guard == Guard::packed) {
+        using namespace webgpu_indexed_q4_swiglu;
+        webgpu_fusion_view_sources views(slice);
+        const auto aligned = plan(gpu.context, slice, 0, views);
+        BICORE_CHECK(aligned && aligned->can_use_raw_vec2(caps));
+        for (const auto index : {0, 2}) {
+            auto wrong_offset = *aligned;
+            wrong_offset.bindings[index].offset += 4;
+            BICORE_CHECK(wrong_offset.can_use_packed_activation(caps) && !wrong_offset.can_use_raw_vec2(caps));
+            auto wrong_size = *aligned;
+            wrong_size.bindings[index].size -= 4;
+            BICORE_CHECK(wrong_size.can_use_packed_activation(caps) && !wrong_size.can_use_raw_vec2(caps));
+        }
+    }
+    const auto misalign_weight = [&] {
+        limits.minStorageBufferOffsetAlignment = 4;
+        up_weight->data = address(292);
+    };
+    if (guard == Guard::raw_misaligned_weight) {
+        misalign_weight();
+    }
+    if (guard == Guard::raw_cold_misaligned_weight) {
+        on_wait_once = misalign_weight;
+    }
     const auto before = pushes;
     if (guard == Guard::rejection || guard == Guard::packed_rejected) {
         inject = WGPUErrorType_Validation;
@@ -312,8 +344,13 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
                 continue;
             }
             const bool split = guard == Guard::split_weights || guard == Guard::cold_split;
-            const bool packed = guard == Guard::packed;
+            const bool packed = guard == Guard::packed || guard == Guard::packed_rejected ||
+                                guard == Guard::packed_non_apple ||
+                                guard == Guard::raw_misaligned_weight || guard == Guard::raw_cold_misaligned_weight;
             std::string name = packed ? "indexed_q4_swiglu_r8_sg32_wg128_packed" : "indexed_q4_swiglu_r4_sg32_wg128";
+            if (guard == Guard::packed) {
+                name += "_raw_vec2";
+            }
             if (tokens > 1) {
                 name += "_short_batch";
             }
@@ -346,11 +383,12 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
                     BICORE_CHECK(high.offset == entry.offset + split_bytes && high.size == split_bytes);
                 }
             }
-            const uint32_t up_offset = guard == Guard::cold_rebase ? 3u : 2u;
-            const uint32_t input_offset = guard == Guard::packed_cold_unaligned ? 5 : uint32_t(input_prefix / 4);
-            const std::array<uint32_t, 15> expected_params{split ? 0u : 1u,
+            const bool small_alignment = guard == Guard::raw_misaligned_weight || guard == Guard::raw_cold_misaligned_weight;
+            const uint32_t up_offset = small_alignment ? 0u : guard == Guard::cold_rebase ? 3u : 2u;
+            const uint32_t input_offset = small_alignment ? 0u : guard == Guard::packed_cold_unaligned ? 5u : uint32_t(input_prefix / 4);
+            const std::array<uint32_t, 15> expected_params{split || small_alignment ? 0u : 1u,
                                                            input_offset,
-                                                           21,
+                                                           small_alignment ? 0u : 21u,
                                                            512,
                                                            8,
                                                            2048,
@@ -358,7 +396,7 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
                                                            2048,
                                                            4096,
                                                            split ? 0u : up_offset,
-                                                           3,
+                                                           small_alignment ? 0u : 3u,
                                                            256,
                                                            tokens,
                                                            256,
@@ -373,8 +411,8 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
     const bool attempted = ready || guard == Guard::rejection || guard == Guard::cold_input ||
                            guard == Guard::cold_raw_view || guard == Guard::cold_reader ||
                            guard == Guard::cold_subgroup;
-    const bool two_attempts =
-        guard == Guard::cold_split || guard == Guard::packed_rejected || guard == Guard::packed_cold_unaligned;
+    const bool two_attempts = guard == Guard::cold_split || guard == Guard::packed_rejected ||
+                              guard == Guard::packed_cold_unaligned || guard == Guard::raw_cold_misaligned_weight;
     BICORE_CHECK(pushes == before + (two_attempts ? 6 : attempted ? 3 : 0));
 }
 
@@ -403,6 +441,9 @@ static void all(const std::filesystem::path & output = {}) {
     run(Guard::packed_missing_feature, output);
     run(Guard::packed_rejected, output);
     run(Guard::packed_cold_unaligned, output);
+    run(Guard::packed_non_apple, output);
+    run(Guard::raw_misaligned_weight, output);
+    run(Guard::raw_cold_misaligned_weight, output);
     std::cout << "indexed Q4 SwiGLU closure, binding, cache, cold-yield and dispatch contracts passed\n";
 }
 

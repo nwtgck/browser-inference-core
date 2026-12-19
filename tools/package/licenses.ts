@@ -8,7 +8,7 @@ export const embeddedNotices: Record<RuntimeName, Readonly<Record<string, readon
   'speech-cpp': {},
   'llama-cpp': {
     'vendor/miniaudio/miniaudio.h': ['miniaudio', 'miniaudio'],
-    'vendor/stb/stb_image.h': ['stb_image', 'stb_image'],
+    'vendor/wuffs/wuffs-v0.4.c': ['wuffs', 'Wuffs'],
     'vendor/nlohmann/json.hpp': ['nlohmann-json', 'nlohmann/json'],
     'vendor/nlohmann/json_fwd.hpp': ['nlohmann-json', 'nlohmann/json'],
     'vendor/sheredom/subprocess.h': ['subprocess.h', 'subprocess.h'],
@@ -126,6 +126,7 @@ export function embeddedComments({ original }: { original: string }): string {
 
 const llamaNoticeOwners = new Map<string, readonly [string, string]>([
   ['licenses/LICENSE-jsonhpp', ['nlohmann-json', 'nlohmann/json']],
+  ['licenses/LICENSE-shaderc', ['shaderc', 'Shaderc and SPIRV-Tools']],
   ['ui/apps/chat/LICENSE', ['@ggml-org/llama-chat', '@ggml-org/llama-chat']],
   ['ui/apps/chat/alias/LICENSE', ['llama-chat', 'llama-chat']],
   ['ui/apps/chat/src/lib/vendors/big-integer/LICENSE', ['big-integer', 'big-integer']],
@@ -133,8 +134,10 @@ const llamaNoticeOwners = new Map<string, readonly [string, string]>([
   ['ui/lib/demo/LICENSE', ['@ggml-org/llama-demo', '@ggml-org/llama-demo']],
   ['ui/lib/harness/LICENSE', ['@ggml-org/llama-harness', '@ggml-org/llama-harness']],
   ['ui/lib/huggingface/LICENSE', ['@ggml-org/llama-huggingface', '@ggml-org/llama-huggingface']],
+  ['ui/lib/mcp/LICENSE', ['@ggml-org/llama-mcp', '@ggml-org/llama-mcp']],
   ['ui/lib/ui/LICENSE', ['@ggml-org/llama-ui', '@ggml-org/llama-ui']],
   ['ui/lib/voice/LICENSE', ['@ggml-org/llama-voice', '@ggml-org/llama-voice']],
+  ['vendor/wuffs/LICENSE', ['wuffs', 'Wuffs']],
 ]);
 
 const sourceNoticePrefix = /^(LICENSE|COPYING|COPYRIGHT)/iu;

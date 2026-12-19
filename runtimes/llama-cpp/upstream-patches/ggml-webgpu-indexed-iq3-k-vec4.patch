@@ -36,7 +36,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/
 +    return result;
 +}
 +#else
- var<workgroup> shmem: array<f16, TILE_SRC0_SHMEM + TILE_SRC1_SHMEM>;
+ var<workgroup> shmem: array<SHMEM_ELEM_TYPE, TILE_SRC0_SHMEM + TILE_SRC1_SHMEM>;
 +#endif
  var<workgroup> gathered_dst_offset: array<u32, TILE_N * WORKGROUP_SIZE_N>;
  var<workgroup> gathered_src1_offset: array<u32, TILE_N * WORKGROUP_SIZE_N>;
@@ -120,7 +120,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl b/ggm
  #define SRC1_TYPE SRC1_INNER_TYPE
  
 +#ifndef BICORE_INDEXED_K_VEC4
- fn store_shmem(val: f16, idx: u32) {
+ fn store_shmem(val: SHMEM_ELEM_TYPE, idx: u32) {
      shmem[idx] = val;
  }
 +#endif // BICORE_INDEXED_K_VEC4

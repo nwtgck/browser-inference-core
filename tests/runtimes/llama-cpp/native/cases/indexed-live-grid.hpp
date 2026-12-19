@@ -634,23 +634,26 @@ static void check_iq4_stream_row_pairs() {
             Graph fixture(matrix, vendor);
             auto & global = *fixture.gpu.context->global_ctx;
             global.indexed_live_grid_state.store(webgpu_global_context_struct::indexed_live_grid_phase::rejected);
-            const auto check_pipeline = [](WGPUComputePipeline pipeline, bool k64, bool streams) {
+            const auto check_pipeline = [](WGPUComputePipeline pipeline, bool k64, bool streams, bool column_pairs) {
                 const auto & name = pipeline->name;
                 BICORE_CHECK((name.find("_tk64") != std::string::npos) == k64);
                 BICORE_CHECK(name.find("_k_vec4") != std::string::npos);
                 BICORE_CHECK((name.find("_iq4_stream_row_pairs") != std::string::npos) == streams);
+                BICORE_CHECK((name.find("_live_column_pairs") != std::string::npos) == column_pairs);
             };
             const auto run = [&](uint32_t bytes, bool streams) {
                 global.capabilities.limits.maxComputeWorkgroupStorageSize = bytes;
                 const auto selected = fixture.run(Grid::direct);
-                check_pipeline(fixture.gpu.context->bind_group_cache.slots[1].pipeline.Get(), wide_k, streams);
+                check_pipeline(fixture.gpu.context->bind_group_cache.slots[1].pipeline.Get(), wide_k, streams,
+                               streams && !wide_k);
                 return selected;
             };
             const auto fast = run(limit, true);
             const auto base = run(limit - 1, false);
             BICORE_CHECK(fast != base && run(limit, true) == fast && run(limit - 1, false) == base);
 
-            for (const auto [tokens, max_tiles] : {std::pair{11u, 88u}, std::pair{12u, 96u}, std::pair{127u, 155u}}) {
+            for (const auto [tokens, max_tiles] : {std::pair{11u, 88u}, {12u, 96u}, {48u, 136u},
+                                                  {96u, 148u}, {127u, 155u}}) {
                 auto partial = matrix;
                 partial.tokens = tokens;
                 partial.max_tiles = max_tiles;
@@ -661,21 +664,35 @@ static void check_iq4_stream_row_pairs() {
                     webgpu_global_context_struct::indexed_live_grid_phase::rejected);
                 tail.run(Grid::direct);
                 check_pipeline(tail.gpu.context->bind_group_cache.slots[1].pipeline.Get(), wide_k && tokens >= 12,
-                               !wide_k && tokens >= 12);
+                               !wide_k && tokens >= 12, false);
             }
 
+            global.capabilities.limits.maxComputeWorkgroupStorageSize = limit;
+            global.capabilities.limits.maxStorageBufferBindingSize = 128 * 1024 * 1024;
+            commands = {};
+            BICORE_CHECK(ggml_backend_graph_compute_async(&fixture.gpu.backend, fixture.graph) ==
+                         GGML_STATUS_SUCCESS);
+            drain_queue(global.queue.Get());
+            const auto & main = fixture.gpu.context->bind_group_cache.slots[1];
+            const bool three_windows = matrix.input_rows == 1;
+            BICORE_CHECK(main.bindings.size() == (three_windows ? 8 : 7));
+            BICORE_CHECK(main.pipeline.Get()->name.ends_with(three_windows ? "_split_weights3" : "_split_weights"));
+            BICORE_CHECK(main.pipeline.Get()->name.find("_live_column_pairs") == std::string::npos);
             if (wide_k) {
-                global.capabilities.limits.maxComputeWorkgroupStorageSize = limit;
-                global.capabilities.limits.maxStorageBufferBindingSize = 128 * 1024 * 1024;
-                commands = {};
-                BICORE_CHECK(ggml_backend_graph_compute_async(&fixture.gpu.backend, fixture.graph) ==
-                             GGML_STATUS_SUCCESS);
-                drain_queue(global.queue.Get());
-                const auto & main = fixture.gpu.context->bind_group_cache.slots[1];
-                const bool three_windows = matrix.input_rows == 1;
-                BICORE_CHECK(main.bindings.size() == (three_windows ? 8 : 7));
-                check_pipeline(main.pipeline.Get(), true, true);
-                BICORE_CHECK(main.pipeline.Get()->name.ends_with(three_windows ? "_split_weights3" : "_split_weights"));
+                check_pipeline(main.pipeline.Get(), true, true, false);
+            } else {
+                auto smaller = matrix;
+                smaller.experts = 64;
+                smaller.max_tiles = 94;
+                smaller.row_tile = 32;
+                Graph smaller_fixture(smaller, vendor);
+                auto & smaller_global = *smaller_fixture.gpu.context->global_ctx;
+                smaller_global.capabilities.limits.maxComputeWorkgroupStorageSize = limit;
+                smaller_global.indexed_live_grid_state.store(
+                    webgpu_global_context_struct::indexed_live_grid_phase::rejected);
+                smaller_fixture.run(Grid::direct);
+                BICORE_CHECK(smaller_fixture.gpu.context->bind_group_cache.slots[1].pipeline.Get()->name.find(
+                                 "_live_column_pairs") == std::string::npos);
             }
         }
     }

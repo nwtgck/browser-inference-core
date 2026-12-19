@@ -1,0 +1,38 @@
+diff --git a/src/llama-context.h b/src/llama-context.h
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -205,6 +205,7 @@
+     int finish_qwen4_window(uint64_t ticket, uint32_t sampled, uint32_t accepted, bool commit);
+     bool has_qwen4_window() const noexcept;
+     uint32_t qwen4_window_capacity(const llama_sampler * sampler) const;
++    uint32_t qwen4_ranked_window_capacity(const llama_sampler * sampler) const;
+ #if defined(LCB_QWEN4_WINDOW_REGISTRY)
+     std::unique_ptr<llama_qwen4_window_device> make_qwen4_registry_window(llama_qwen4_window_sealer seal);
+     std::unique_ptr<llama_qwen4_window_plan> seal_qwen4_window_graphs(
+diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -2962,6 +2962,12 @@
+         return nullptr;
+     }
+     return static_cast<const llama_sampler_dist *>(children[3].ptr->ctx);
++}
++
++bool llama_sampler_qwen4_ranked_window_admitted(const llama_sampler * sampler) {
++    float top_p;
++    float temperature;
++    return llama_sampler_qwen4_stock_dist(sampler, top_p, temperature) != nullptr;
+ }
+ 
+ bool llama_sampler_qwen4_preview(const llama_sampler * sampler, llama_qwen4_sampler_preview & output) {
+diff --git a/src/llama-sampler.h b/src/llama-sampler.h
+--- a/src/llama-sampler.h
++++ b/src/llama-sampler.h
+@@ -50,6 +50,7 @@
+ 
+ // The window owns the sampler from preview through settlement. Peeking does
+ // not call apply or accept and leaves the sampler unchanged.
++bool llama_sampler_qwen4_ranked_window_admitted(const llama_sampler * sampler);
+ bool llama_sampler_qwen4_preview(const llama_sampler * sampler, llama_qwen4_sampler_preview & output);
+ 
+ // Requires a compact row already authenticated by the Qwen4 output contract.

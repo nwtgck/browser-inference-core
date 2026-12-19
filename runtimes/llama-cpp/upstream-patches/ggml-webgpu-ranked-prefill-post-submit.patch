@@ -1,0 +1,15 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -656,2 +656,3 @@
+     std::optional<ggml_webgpu_optional::Attempt<webgpu_ranked_prefill_resources>> ranked_prefill;
++    bool ranked_prefill_requested = false;
+ 
+@@ -8040,2 +8041,3 @@
+     ctx->graph_iq3xxs_prefill = webgpu_iq3s_prefill::snapshot(ctx, GGML_TYPE_IQ3_XXS);
++    ctx->ranked_prefill_requested = false;
+     WEBGPU_CPU_PROFILE_TOTAL_START(graph_compute);
+@@ -8060,2 +8062,3 @@
+         webgpu_iq3s_prefill::issue_after_submit(ctx, GGML_TYPE_IQ3_XXS);
++        webgpu_qsa_prefill::issue_after_submit(ctx);
+     };

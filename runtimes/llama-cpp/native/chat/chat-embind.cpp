@@ -208,13 +208,22 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
     // Keep template/input segments and byte-aligned token identity. Flattening
     // these values at the boundary would undo upstream's special-token handling.
     class_<common_chat_prompt_part>("common_chat_prompt_part")
-        .constructor<>() FIELD(common_chat_prompt_part, text) FIELD(common_chat_prompt_part, is_input);
+        .constructor<>() FIELD(common_chat_prompt_part, text)
+        .property(
+            "is_input", select_overload<bool() const, common_chat_prompt_part>(&common_chat_prompt_part::is_input),
+            +[](common_chat_prompt_part & part, bool input) {
+                // Preserve a media marker when callers write its current input flag back.
+                if (part.is_input() != input) {
+                    part.mark = input ? COMMON_CHAT_MARK_INPUT : 0;
+                }
+            });
     class_<common_chat_prompt>("common_chat_prompt")
         .constructor<>()
         .constructor<std::string>() FIELD(common_chat_prompt, parts)
         .function("str", select_overload<std::string() const, common_chat_prompt>(&common_chat_prompt::str))
-        .function("append",
-                  select_overload<void(const std::string &, bool), common_chat_prompt>(&common_chat_prompt::append))
+        .function(
+            "append", +[](common_chat_prompt & prompt, const std::string & text,
+                          bool input) { prompt.append(text, input ? COMMON_CHAT_MARK_INPUT : 0); })
         .function("replace_last", select_overload<void(const std::string &, const std::string &), common_chat_prompt>(
                                       &common_chat_prompt::replace_last));
     class_<common_chat_input>("common_chat_input")

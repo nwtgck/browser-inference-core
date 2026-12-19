@@ -1,16 +1,17 @@
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -2171,11 +2171,19 @@
+@@ -2263,12 +2263,20 @@
  }
  
  // returns true if the copy is reading asynchronously from host memory, to safely write to the memory a synchronization on the split backend is then needed
--static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split, struct ggml_tensor * input) {
+-static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split, int input_id) {
 +static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split,
-+                                          struct ggml_tensor * input, bool * destination_waited = nullptr) {
++                                          int input_id, bool * destination_waited = nullptr) {
      const int split_backend_id = split->backend_id;
      ggml_backend_t split_backend = sched->backends[split_backend_id];
+     struct ggml_tensor * input = split->inputs[input_id].tensor;
      ggml_backend_t input_backend = ggml_backend_sched_get_tensor_backend(sched, input);
-     struct ggml_tensor * input_cpy = tensor_copy(input, split_backend_id, sched->cur_copy);
+     struct ggml_tensor * input_cpy = ggml_backend_sched_split_input_copy(sched, split, input_id);
 +
 +    const auto synchronize_destination = [&] {
 +        ggml_backend_synchronize(split_backend);
@@ -21,7 +22,7 @@
  
      // read before the previous split, wait for the copy only
      if (ggml_backend_sched_is_prefetched(sched, split, input)) {
-@@ -2195,12 +2203,14 @@
+@@ -2288,12 +2296,14 @@
      // Only an explicit opt-in can consume host bytes immediately while ordering
      // destination reuse on its compute queue. Ordinary async-copy support alone
      // does not provide that contract. Keep parallel-copy events and host-weight
@@ -33,15 +34,15 @@
 +    // can occupy that slot, so also accept a destination wait completed by
 +    // a required input in this execution of the split.
      const auto snapshot = sched->host_input_snapshot[split_backend_id];
--    if (input != split->inputs[0] &&
--        sched->hv_tensor_requires_copy[hash_id(split->inputs[0])] && snapshot && sched->n_copies == 1 &&
-+    const bool first_input_copied = input != split->inputs[0] &&
-+        sched->hv_tensor_requires_copy[hash_id(split->inputs[0])];
+-    if (input_id != 0 &&
+-        ggml_backend_sched_split_input_requires_copy(sched, &split->inputs[0]) && snapshot && sched->n_copies == 1 &&
++    const bool first_input_copied = input_id != 0 &&
++        ggml_backend_sched_split_input_requires_copy(sched, &split->inputs[0]);
 +    if ((first_input_copied || (destination_waited && *destination_waited)) && snapshot && sched->n_copies == 1 &&
          sched->events[split_backend_id][sched->cur_copy] == NULL &&
          !ggml_backend_sched_is_host_weight(input) && snapshot(input_backend, split_backend, input, input_cpy)) {
          return false;
-@@ -2211,7 +2221,7 @@
+@@ -2304,7 +2314,7 @@
          if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
              ggml_backend_event_synchronize(sched->events[split_backend_id][sched->cur_copy]);
          } else {
@@ -50,7 +51,7 @@
          }
          ggml_backend_tensor_copy(input, input_cpy);
          return false;
-@@ -2221,7 +2231,7 @@
+@@ -2314,7 +2324,7 @@
      if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
          ggml_backend_event_wait(split_backend, sched->events[split_backend_id][sched->cur_copy]);
      } else {
@@ -59,7 +60,7 @@
      }
  
      if (sched->callback_copy != NULL && ggml_backend_sched_is_host_weight(input) &&
-@@ -2236,7 +2246,7 @@
+@@ -2329,7 +2339,7 @@
          if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
              ggml_backend_event_synchronize(sched->events[split_backend_id][sched->cur_copy]);
          } else {
@@ -68,7 +69,7 @@
          }
          ggml_backend_tensor_copy(input, input_cpy);
      }
-@@ -2449,6 +2459,7 @@
+@@ -2542,6 +2552,7 @@
          // the weights in host memory are copied last, so that the copy callback can read the other inputs of the split
          const bool ordered_readback = ggml_backend_sched_uses_ordered_readback(sched, split);
          bool host_read_pending = false;
@@ -76,12 +77,12 @@
          for (int input_id = 0; input_id < split->n_inputs; input_id++) {
              if (ordered_readback) {
                  const int count = ggml_backend_sched_readback_run(sched, split, input_id);
-@@ -2459,7 +2470,7 @@
+@@ -2552,7 +2563,7 @@
              }
-             struct ggml_tensor * input = split->inputs[input_id];
-             if (!ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
--                host_read_pending |= ggml_backend_sched_copy_input(sched, split, input);
-+                host_read_pending |= ggml_backend_sched_copy_input(sched, split, input, &destination_waited);
+             struct ggml_tensor * input = split->inputs[input_id].tensor;
+             if (!ggml_backend_sched_is_host_weight(input) && ggml_backend_sched_split_input_requires_copy(sched, &split->inputs[input_id])) {
+-                host_read_pending |= ggml_backend_sched_copy_input(sched, split, input_id);
++                host_read_pending |= ggml_backend_sched_copy_input(sched, split, input_id, &destination_waited);
              }
          }
          // the host data of async copies can be overwritten by later splits or by the user after this function returns

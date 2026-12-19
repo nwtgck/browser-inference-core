@@ -1,0 +1,121 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2300,6 +2300,7 @@
+     bool      nvfp4_stream_columns;
+     bool      nvfp4_column_vectors;
+     bool      iq4_stream_row_pairs;
++    bool      iq4_live_column_pairs;
+     bool      prefill_row_vectors;
+     bool      short_batch_matvec;
+ 
+@@ -2312,7 +2313,8 @@
+                activation_vec4 == other.activation_vec4 && iq3_stream_columns == other.iq3_stream_columns &&
+                nvfp4_stream_columns == other.nvfp4_stream_columns &&
+                nvfp4_column_vectors == other.nvfp4_column_vectors &&
+-               iq4_stream_row_pairs == other.iq4_stream_row_pairs && prefill_row_vectors == other.prefill_row_vectors &&
++               iq4_stream_row_pairs == other.iq4_stream_row_pairs &&
++               iq4_live_column_pairs == other.iq4_live_column_pairs && prefill_row_vectors == other.prefill_row_vectors &&
+                short_batch_matvec == other.short_batch_matvec;
+     }
+ };
+@@ -2337,6 +2339,7 @@
+         ggml_webgpu_hash_combine(seed, key.nvfp4_stream_columns);
+         ggml_webgpu_hash_combine(seed, key.nvfp4_column_vectors);
+         ggml_webgpu_hash_combine(seed, key.iq4_stream_row_pairs);
++        ggml_webgpu_hash_combine(seed, key.iq4_live_column_pairs);
+         ggml_webgpu_hash_combine(seed, key.prefill_row_vectors);
+         ggml_webgpu_hash_combine(seed, key.short_batch_matvec);
+         return seed;
+@@ -6234,6 +6237,11 @@
+             context.src1->ne[3] == 1 && ids && ids->type == GGML_TYPE_I32 && ids->ne[0] == 8 &&
+             ids->ne[1] == tokens && ids->ne[2] == 1 && ids->ne[3] == 1 && context.dst->type == GGML_TYPE_F32 &&
+             context.dst->ne[0] == m && context.dst->ne[1] == 8 && context.dst->ne[3] == 1;
++        // This measured extension changes only the runtime nine-to-sixteen-column branch.
++        key.iq4_live_column_pairs = key.iq4_stream_row_pairs && context.prefer_narrow_indexed_k &&
++            tokens == 128 && key.tile_k == 32 && key.tile_m == double_row_tile_m &&
++            key.n_experts == 128 && !key.extra_weight_bindings && m == 2304 &&
++            ((k == 1152 && context.src1->ne[1] == 8) || (k == 2304 && context.src1->ne[1] == 1));
+         const bool iq1_full_prefill = (key.src0_type == GGML_TYPE_IQ1_S || key.src0_type == GGML_TYPE_IQ1_M) &&
+             tokens == 128 && key.extra_weight_bindings == 0;
+         const bool short_iq2_s_prefill = key.src0_type == GGML_TYPE_IQ2_S && k == 2304 && m == 2304 &&
+@@ -6398,6 +6406,10 @@
+         if (key.iq4_stream_row_pairs) {
+             defines.push_back("BICORE_IQ4_STREAM_ROW_PAIRS");
+             variant += "_iq4_stream_row_pairs";
++        }
++        if (key.iq4_live_column_pairs) {
++            defines.push_back("BICORE_IQ4_LIVE_COLUMN_PAIRS");
++            variant += "_live_column_pairs";
+         }
+         if (key.activation_vec4) {
+             defines.push_back("BICORE_INDEXED_ACTIVATION_VEC4");
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+@@ -358,6 +358,52 @@
+ const IQ4_STREAM_K = 512u;
+ const_assert 2u * TOTAL_WORKGROUP_SIZE == WORKGROUP_SIZE_M * TILE_M;
+ const_assert 2u * IQ4_STREAM_K <= TILE_SRC0_SHMEM / 4u;
++#ifdef BICORE_IQ4_LIVE_COLUMN_PAIRS
++
++const_assert TILE_N == 4u;
++const_assert WORKGROUP_SIZE_N * 2u == 16u;
++const_assert WORKGROUP_SIZE_M * TILE_M == 128u;
++
++fn iq4_group_two_columns(thread_id: u32, local_m: u32, local_n: u32, offset_m: u32,
++                         batch: u32, columns: u32) {
++    let col = local_n * 2u;
++    let local_row = local_m * TILE_M;
++    var first: array<f16, TILE_M>;
++    var second: array<f16, TILE_M>;
++    for (var k_outer = 0u; k_outer < params.k; k_outer += TILE_K) {
++        init_shmem_src0(thread_id, batch, offset_m, k_outer);
++        init_shmem_id_src1(thread_id, columns, k_outer);
++        workgroupBarrier();
++
++        if (col < columns) {
++            for (var packet = 0u; packet < K_PACKETS; packet++) {
++                let x0 = activation_vectors[col * K_PACKETS + packet];
++                // The stock staging already zero-fills the final four-column block.
++                let x1 = activation_vectors[(col + 1u) * K_PACKETS + packet];
++                for (var tm = 0u; tm < TILE_M; tm++) {
++                    let w = weight_vectors[(local_row + tm) * K_PACKETS + packet];
++                    first[tm] = accumulate_k_packet(w, x0, first[tm]);
++                    second[tm] = accumulate_k_packet(w, x1, second[tm]);
++                }
++            }
++        }
++
++        workgroupBarrier();
++    }
++    if (col < columns) {
++        let dst_base = gathered_dst_offset[col] + offset_m + local_row;
++        for (var tm = 0u; tm < TILE_M; tm++) {
++            dst[dst_base + tm] = f32(first[tm]);
++        }
++    }
++    if (col + 1u < columns) {
++        let dst_base = gathered_dst_offset[col + 1u] + offset_m + local_row;
++        for (var tm = 0u; tm < TILE_M; tm++) {
++            dst[dst_base + tm] = f32(second[tm]);
++        }
++    }
++}
++#endif
+ #endif
+ 
+ @compute @workgroup_size(TOTAL_WORKGROUP_SIZE)
+@@ -490,6 +536,12 @@
+     } else if (columns == 0u) {
+         return;
+     }
++#ifdef BICORE_IQ4_LIVE_COLUMN_PAIRS
++    if (columns >= 9u && columns <= 16u) {
++        iq4_group_two_columns(thread_id, local_m, local_n, offset_wg_m, src0_batch_offset, columns);
++        return;
++    }
++#endif
+ #elif defined(BICORE_IQ4_PAIRED_HALF) && defined(BICORE_INDEXED_ACTIVATION_VEC4) && defined(BICORE_INDEXED_K_VEC4)
+     // Every live vec4 activation offset is divisible by four.
+     const empty_offset = 1u;

@@ -174,6 +174,68 @@ static void verify(bool alias, Consumer consumer, int64_t width = 16, int64_t he
 #endif
 }
 
+static void capture_four_token_replay(const std::filesystem::path & output, uint32_t storage_bindings) {
+    using namespace transfer_cases;
+    constexpr int64_t width = 128, query_heads = 16, value_heads = 32, tokens = 4;
+    Backend gpu(BackendKind::webgpu);
+    auto & webgpu = gpu.context;
+    auto & limits = webgpu->global_ctx->capabilities.limits;
+    limits.maxStorageBuffersPerShaderStage = storage_bindings;
+    limits.maxBufferSize = limits.maxStorageBufferBindingSize = 16 * 1024 * 1024;
+    gpu.type.iface.get_max_size = [](ggml_backend_buffer_type_t) -> size_t { return 16 * 1024 * 1024; };
+    const Memory memory(ggml_init({32768, nullptr, true}), ggml_free);
+    auto * ctx = memory.get();
+    auto * q = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, width, query_heads, tokens, 1);
+    auto * k = ggml_dup_tensor(ctx, q);
+    auto * v = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, width, value_heads, tokens, 1);
+    auto * gate = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 1, value_heads, tokens, 1);
+    auto * beta = ggml_dup_tensor(ctx, gate);
+    auto * state = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, width, width, value_heads, 1);
+    auto * pending_k = ggml_dup_tensor(ctx, k);
+    auto * pending_v = ggml_dup_tensor(ctx, v);
+    auto * pending_gates = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 1, value_heads, 2 * tokens, 1);
+    auto * pending_count = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, 1);
+    auto * gdn = ggml_gated_delta_net_ext(ctx, q, k, v, gate, beta, state, pending_k, pending_v, pending_gates,
+                                          pending_count, true);
+    const Buffer allocation(ggml_backend_alloc_ctx_tensors_from_buft(ctx, &gpu.type), ggml_backend_buffer_free);
+    BICORE_CHECK(allocation);
+
+    commands = {};
+    webgpu->bind_group_cache.begin_graph(0);
+    webgpu->active_command_encoder = webgpu->global_ctx->device.CreateCommandEncoder();
+#ifndef GGML_WEBGPU_GPU_PROFILE
+    webgpu->active_compute_pass = webgpu->active_command_encoder.BeginComputePass();
+#endif
+    const auto encoded = ggml_webgpu_gated_delta_net(webgpu, q, k, v, gate, beta, state, gdn, nullptr);
+    const bool split = storage_bindings == 8;
+    BICORE_CHECK(commands.dispatches.size() == (split ? 2 : 1) && encoded.num_kernels == commands.dispatches.size());
+    const auto & slots = webgpu->bind_group_cache.slots;
+    for (size_t i = 0; i < commands.dispatches.size(); ++i) {
+        BICORE_CHECK(commands.dispatches[i].x == value_heads && commands.dispatches[i].y == 1);
+        const auto & slot = slots[i];
+        const auto & pipeline = *slot.pipeline.Get();
+        const bool state_replay = split && i == 0;
+        const auto * expected = state_replay ? "gated_delta_net_replay_f32"
+                                : split      ? "gated_delta_net_f32_replay_split"
+                                             : "gated_delta_net_f32_replay";
+        BICORE_CHECK(pipeline.name == expected);
+        BICORE_CHECK(slot.bindings.size() == (state_replay ? 7 : split ? 7 : 12));
+        std::ofstream shader(output / (pipeline.name + ".wgsl"));
+        shader << pipeline.code;
+        BICORE_CHECK(shader.good());
+        const auto offset = slot.bindings.back().offset;
+        const size_t bytes = (state_replay ? 13 : 30) * sizeof(uint32_t);
+        BICORE_CHECK(offset + bytes <= webgpu->param_arena.upload_data.size());
+        std::ofstream params(output / (pipeline.name + ".params"), std::ios::binary);
+        params.write(reinterpret_cast<const char *>(webgpu->param_arena.upload_data.data() + offset), bytes);
+        BICORE_CHECK(params.good());
+    }
+#ifndef GGML_WEBGPU_GPU_PROFILE
+    webgpu->active_compute_pass.End();
+    webgpu->active_compute_pass = nullptr;
+#endif
+}
+
 static void all(const std::filesystem::path & shader_output) {
     for (const bool alias : {false, true}) {
         for (const auto consumer : {Consumer::none, Consumer::snapshot, Consumer::whole_output, Consumer::cpu_snapshot,
@@ -187,6 +249,8 @@ static void all(const std::filesystem::path & shader_output) {
     verify(true, Consumer::none, 128, 32, {.prefix = 4, .alignment = 4});
     verify(false, Consumer::none, 128, 32);
     verify(true, Consumer::snapshot, 128, 32);
+    capture_four_token_replay(shader_output, 8);
+    capture_four_token_replay(shader_output, 11);
 }
 
 } // namespace gdn_cache_cases

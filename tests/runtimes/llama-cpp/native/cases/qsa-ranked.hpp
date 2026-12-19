@@ -202,6 +202,16 @@ static void stock_ties(StockTies test, uint32_t short_context_width = 0) {
     }
     commands = {};
     ctx->bind_group_cache.begin_graph(0);
+#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+    const bool verify_replay = test == StockTies::eligible && !short_context;
+    const auto & arena = ctx->param_arena;
+    const webgpu_qwen4_t1::epoch replay_epoch{
+        1, 1, 1, 1, arena.buffer.Get(), nullptr, arena.slot_stride, arena.slot_size, batch, 0, 0, false,
+    };
+    if (verify_replay) {
+        ctx->qwen4_t1.emplace(replay_epoch);
+    }
+#endif
 #ifndef GGML_WEBGPU_GPU_PROFILE
     ctx->active_compute_pass = ctx->active_command_encoder.BeginComputePass();
 #endif
@@ -235,8 +245,8 @@ static void stock_ties(StockTies test, uint32_t short_context_width = 0) {
         const auto & args = first.bindings[1];
         BICORE_CHECK(args.size == ggml_webgpu_qsa_ranked_args_bytes);
         const auto args_buffer = args.buffer.Get();
-        const bool stock = test == StockTies::special_scores;
-        commands.on_direct_dispatch = [&, args_buffer](const WGPUBindGroupImpl & group) {
+        bool stock = test == StockTies::special_scores;
+        const auto classify = [&, args_buffer](const WGPUBindGroupImpl & group) {
             BICORE_CHECK(group.bindings[1].buffer == args_buffer);
             const auto & uniform = group.bindings.back();
             BICORE_CHECK(std::memcmp(uniform.buffer->bytes.data() + uniform.offset, params.data(), sizeof(params)) ==
@@ -250,6 +260,14 @@ static void stock_ties(StockTies test, uint32_t short_context_width = 0) {
             }
             std::memcpy(args_buffer->bytes.data(), dispatched.data(), sizeof(dispatched));
         };
+        commands.on_direct_dispatch = classify;
+#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+        if (verify_replay) {
+            ctx->qwen4_t1->close_batch(arena.upload_data.data(), arena.slot_stride * arena.next_slot, arena.next_slot);
+            ctx->qwen4_t1->finish(replay_epoch, false);
+            BICORE_CHECK(ctx->qwen4_t1->is_ready());
+        }
+#endif
         ctx->param_arena.flush(ctx->global_ctx->queue);
         const auto finished = ctx->active_command_encoder.Finish();
         ctx->global_ctx->queue.Submit(1, &finished);
@@ -259,6 +277,26 @@ static void stock_ties(StockTies test, uint32_t short_context_width = 0) {
         for (size_t i = 0; i < commands.indirect_grids.size(); ++i) {
             BICORE_CHECK(commands.indirect_grids[i][0] == ((i >= 9) == stock ? params[4 + i] : 0));
         }
+#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+        if (verify_replay) {
+            const auto recorded = commands.dispatches;
+            commands = {};
+            stock = !stock;
+            commands.on_direct_dispatch = classify;
+            const auto submit = [&](const wgpu::CommandBuffer & buffer) { ctx->global_ctx->queue.Submit(1, &buffer); };
+            BICORE_CHECK(ctx->qwen4_t1->execute(
+                ctx.get(), ctx->global_ctx->device, ctx->global_ctx->queue, arena.buffer, [] {}, submit));
+            drain_queue(ctx->global_ctx->queue.Get());
+            commands.on_direct_dispatch = {};
+            BICORE_CHECK(commands.dispatches.size() == recorded.size() && commands.indirect_grids.size() == total);
+            for (size_t i = 0; i < total; ++i) {
+                const auto & replayed = commands.dispatches[i + 1];
+                BICORE_CHECK(replayed.pipeline == recorded[i + 1].pipeline && replayed.group == recorded[i + 1].group);
+                BICORE_CHECK(replayed.arguments == args_buffer && replayed.argument_offset == 12 * i);
+                BICORE_CHECK(commands.indirect_grids[i][0] == ((i >= 9) == stock ? params[4 + i] : 0));
+            }
+        }
+#endif
     } else {
         BICORE_CHECK(label == (legacy_radix ? "qsa_radix_topk_histogram" : "argsort_order1"));
         const auto kernels = short_context

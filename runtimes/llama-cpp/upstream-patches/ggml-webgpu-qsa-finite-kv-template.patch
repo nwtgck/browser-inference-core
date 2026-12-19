@@ -1,0 +1,300 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_decls.tmpl
+@@ -102,6 +102,9 @@
+     tmp_data_base: u32,
+     tmp_stats_base: u32,
+     nwg: u32,
++#ifdef BICORE_VEC_FINITE_KV
++    proof_word: u32,
++#endif
+ #endif
+ };
+ 
+@@ -152,6 +155,11 @@
+ #else
+ #define PARAMS_BINDING (DST_BINDING + 1)
+ #endif
++#ifdef BICORE_VEC_FINITE_KV
++@group(0) @binding(PARAMS_BINDING) var<storage, read_write> kv_proof: array<atomic<u32>>;
++#undef PARAMS_BINDING
++#define PARAMS_BINDING (DST_BINDING + 2)
++#endif
+ #ifdef BICORE_FLASH_ATTN_RANKED_TILE_INDEX
+ @group(0) @binding(PARAMS_BINDING) var<storage, read_write> index_aux: array<u32>;
+ #undef PARAMS_BINDING
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
+@@ -34,7 +34,11 @@
+ #endif
+ 
+ #ifdef BICORE_MASK_BLOCK_BITSET
++#ifdef BICORE_VEC_FINITE_KV
++var<workgroup> block_states: vec3<u32>;
++#else
+ var<workgroup> block_states: vec2<u32>;
++#endif
+ #endif
+ 
+ #ifdef BICORE_VEC_HEAD_PAIR
+@@ -129,6 +133,16 @@
+     return vec2<f32>(final_max, exp_sum * cur_exp + total_exp_term);
+ }
+ 
++#ifdef BICORE_VEC_FINITE_KV
++// Positive zero and finite-normal values are unchanged by adding either signed zero.
++fn preserves_accumulator(value: vec4<f32>) -> bool {
++    let bits = bitcast<vec4<u32>>(value);
++    let smallest_normal = vec4<u32>(0x00800000u);
++    let magnitude = select(bits & vec4<u32>(0x7fffffffu), smallest_normal, bits == vec4<u32>(0u));
++    return all(magnitude - smallest_normal < vec4<u32>(0x7f000000u));
++}
++#endif
++
+ fn paired_accumulate_output(lo: vec4<f32>, output_base: u32, vec_col: u32, ty_pv: u32,
+                             ne_threads: u32, nl_threads: u32, selected_lane: bool) {
+     var lo_x = lo.x;
+@@ -211,7 +225,11 @@
+ #ifdef BICORE_VEC_TWO_KEY_ROWS
+ fn paired_qk_needs_dot(kv_idx: u32, kv_tile: u32, tx: u32, ty: u32, num_of_threads: u32,
+                        first_lane: u32, sg_inv_id: u32, selected_lane: bool, inspect_keys: bool,
+-                       q_can_skip: bool, blk_state: u32, mask_global_offset: u32, k_head_offset: u32) -> bool {
++                       q_can_skip: bool, blk_state: u32, mask_global_offset: u32,
++#ifdef BICORE_VEC_FINITE_KV
++                       cached_k_finite: bool,
++#endif
++                       k_head_offset: u32) -> bool {
+     let kv_valid = selected_lane && kv_idx < 32 && (kv_tile + kv_idx) < params.seq_len_kv;
+     var need_dot = kv_valid;
+     if (inspect_keys && blk_state != 2u) {
+@@ -222,6 +240,11 @@
+       }
+       mask_bits = subgroupShuffle(mask_bits, first_lane + ty * 4u);
+       let check_bits = kv_valid && q_can_skip && mask_bits == 0xff800000u;
++#ifdef BICORE_VEC_FINITE_KV
++      if (cached_k_finite) {
++          return kv_valid && !check_bits;
++      }
++#endif
+       var nonfinite = vec2<u32>(0u);
+       if (check_bits) {
+           for (var i = tx; i < (256u / 4u); i += num_of_threads) {
+@@ -425,7 +448,15 @@
+                 live |= select(0u, 1u << bit, state != 0u);
+                 masked |= select(0u, 1u << bit, state != 2u);
+             }
++#ifdef BICORE_VEC_FINITE_KV
++            var proof_flags = 3u;
++            if (partial_masked_dot && countOneBits(live & masked) >= 4u) {
++                proof_flags = 4u | atomicLoad(&kv_proof[params.proof_word]);
++            }
++            block_states = vec3<u32>(live, masked, proof_flags);
++#else
+             block_states = vec2<u32>(live, masked);
++#endif
+         }
+         let states = workgroupUniformLoad(&block_states);
+ #ifdef BICORE_VEC_MASKED_DOT
+@@ -458,7 +489,14 @@
+             q_checked = true;
+         }
+ #elif defined(BICORE_VEC_PARTIAL_MASKED_DOT)
++#ifdef BICORE_VEC_FINITE_KV
++        let dense_mixed = (states.z & 4u) != 0u;
++        let cached_k_finite = (states.z & 1u) == 0u;
++        let cached_v_finite = (states.z & 2u) == 0u;
++        let inspect_values = partial_masked_dot && dense_mixed && query_subgroup && cached_v_finite;
++#else
+         let dense_mixed = countOneBits(states.x & states.y) >= 4u;
++#endif
+         let inspect_keys = partial_masked_dot && dense_mixed && query_subgroup;
+         if (inspect_keys && !q_checked) {
+ #ifdef BICORE_VEC_TWO_KEY_ROWS
+@@ -601,7 +639,11 @@
+                   let kv_b = kv_a + stripe_count;
+                   let valid_a = selected_lane && kv_a < KV_TILE && kv_tile + kv_a < params.seq_len_kv;
+                   let need_a = paired_qk_needs_dot(kv_a, kv_tile, tx, ty, num_of_threads, first_lane, sg_inv_id,
+-                                                   selected_lane, inspect_keys, q_can_skip, blk_state, mask_global_offset, k_head_offset);
++                                                   selected_lane, inspect_keys, q_can_skip, blk_state, mask_global_offset,
++#ifdef BICORE_VEC_FINITE_KV
++                                                   cached_k_finite,
++#endif
++                                                   k_head_offset);
+                   var sum_0_a = 0.0;
+                   var sum_1_a = 0.0;
+                   var sum_2_a = 0.0;
+@@ -612,7 +654,11 @@
+                   var sum_7_a = 0.0;
+                   let valid_b = selected_lane && kv_b < KV_TILE && kv_tile + kv_b < params.seq_len_kv;
+                   let need_b = paired_qk_needs_dot(kv_b, kv_tile, tx, ty, num_of_threads, first_lane, sg_inv_id,
+-                                                   selected_lane, inspect_keys, q_can_skip, blk_state, mask_global_offset, k_head_offset);
++                                                   selected_lane, inspect_keys, q_can_skip, blk_state, mask_global_offset,
++#ifdef BICORE_VEC_FINITE_KV
++                                                   cached_k_finite,
++#endif
++                                                   k_head_offset);
+                   var sum_0_b = 0.0;
+                   var sum_1_b = 0.0;
+                   var sum_2_b = 0.0;
+@@ -1144,6 +1190,42 @@
+           let tx_pv = sg_inv_id % nl_threads;
+           let ty_pv = sg_inv_id / nl_threads;
+           if (query_subgroup && q_row_start < params.seq_len_q) {
++#ifdef BICORE_VEC_FINITE_KV
++              let skip_gaps = inspect_values && apply_mask && (ne_threads == 4u || ne_threads == 8u);
++              var live_p = 0xffffffffu;
++              if (skip_gaps) {
++                  var lane_p = 0u;
++                  // Bounded finite QK and finite maxima imply positive-zero
++                  // probability for an exact -Inf mask. Otherwise check P itself.
++                  let maxima0 = bitcast<vec4<u32>>(vec4<f32>(row_max, second_max, max_2, max_3));
++                  let maxima1 = bitcast<vec4<u32>>(vec4<f32>(max_4, max_5, max_6, max_7));
++                  let exponent_mask = vec4<u32>(0x7f800000u);
++                  let mask_only = cached_k_finite && q_can_skip
++                      && all((maxima0 & exponent_mask) != exponent_mask)
++                      && all((maxima1 & exponent_mask) != exponent_mask);
++                  if (selected_lane) {
++                      for (var row = sg_inv_id; row < KV_TILE && kv_tile + row < params.seq_len_kv; row += subgroup_size) {
++                          var nonzero_p = false;
++                          if (mask_only) {
++                              nonzero_p = bitcast<u32>(mask_shmem[row]) != 0xff800000u;
++                          } else {
++                              let bits = bitcast<u32>(inter_shmem[row])
++                                  | bitcast<u32>(inter_shmem[32u + row])
++                                  | bitcast<u32>(inter_shmem[64u + row])
++                                  | bitcast<u32>(inter_shmem[96u + row])
++                                  | bitcast<u32>(inter_shmem[128u + row])
++                                  | bitcast<u32>(inter_shmem[160u + row])
++                                  | bitcast<u32>(inter_shmem[192u + row])
++                                  | bitcast<u32>(inter_shmem[224u + row]);
++                              nonzero_p = bits != 0u;
++                          }
++                          lane_p |= select(0u, 1u << row, nonzero_p);
++                      }
++                  }
++                  live_p = subgroupOr(lane_p);
++              }
++              let live_stride = live_p & (select(0x11111111u, 0x01010101u, ne_threads == 8u) << ty_pv);
++#endif
+               for (var vec_col = tx_pv; vec_col < (HEAD_DIM_V / 4u); vec_col += nl_threads) {
+                   var lo = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+ #ifdef BICORE_VEC_HEAD_PAIR
+@@ -1159,8 +1241,15 @@
+ #endif
+ #endif
+ #endif
++#ifdef BICORE_VEC_FINITE_KV
++                  var cc = 0u;
++                  while (cc * ne_threads < KV_TILE) {
++                      let kv_idx = cc * ne_threads + ty_pv;
++                      cc += 1u;
++#else
+                   for (var cc = 0u; cc * ne_threads < KV_TILE; cc += 1u) {
+                       let kv_idx = cc * ne_threads + ty_pv;
++#endif
+                       if (!selected_lane || kv_idx >= KV_TILE) {
+                           continue;
+                       }
+@@ -1169,6 +1258,23 @@
+                           continue;
+                       }
+ 
++#ifdef BICORE_VEC_FINITE_KV
++                      // All skipped probabilities are positive zero and their
++                      // V rows are finite. Keep each nonzero accumulation in order.
++                      if (skip_gaps && (live_p & (1u << kv_idx)) == 0u &&
++                          preserves_accumulator(lo) && preserves_accumulator(second_lo) &&
++                          preserves_accumulator(lo_2) && preserves_accumulator(lo_3) &&
++                          preserves_accumulator(lo_4) && preserves_accumulator(lo_5) &&
++                          preserves_accumulator(lo_6) && preserves_accumulator(lo_7)) {
++                          let remaining = live_stride & (0xffffffffu << kv_idx);
++                          if (remaining == 0u) {
++                              break;
++                          }
++                          let next = firstTrailingBit(remaining);
++                          cc = (next - ty_pv) / ne_threads;
++                          continue;
++                      }
++#endif
+                       let p = inter_shmem[kv_idx];
+ #ifdef V_DIRECT
+ #if defined(V_Q8_0)
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/set_rows.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/set_rows.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/set_rows.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/set_rows.wgsl
+@@ -21,7 +21,11 @@
+ #endif
+ 
+ @group(0) @binding(0)
++#ifdef BICORE_TRACK_FINITE_KV
++var<storage, read_write> src: array<vec4<u32>>;
++#else
+ var<storage, read_write> src: array<SRC_TYPE>;
++#endif
+ 
+ @group(0) @binding(1)
+ var<storage, read_write> idx: array<u32>;
+@@ -32,7 +36,13 @@
+ #ifdef I64_IDX
+ @group(0) @binding(3)
+ var<storage, read_write> error: atomic<u32>;
++#ifdef BICORE_TRACK_FINITE_KV
++@group(0) @binding(4)
++var<storage, read_write> finite_kv_flags: array<atomic<u32>>;
++#define PARAMS_BINDING 5
++#else
+ #define PARAMS_BINDING 4
++#endif
+ #else
+ #define PARAMS_BINDING 3
+ #endif
+@@ -64,6 +74,11 @@
+     // Shape of idx
+     idx1: u32,
+     idx2: u32,
++#ifdef BICORE_TRACK_FINITE_KV
++    cache_rows: u32,
++    proof_word: u32,
++    proof_bit: u32,
++#endif
+ };
+ 
+ @group(0) @binding(PARAMS_BINDING)
+@@ -100,8 +115,19 @@
+     if (idx_low_val != 0) {
+         // Upper bits of index are not zero, output will be incorrect
+         atomicStore(&error, 1);
++#ifdef BICORE_TRACK_FINITE_KV
++        atomicOr(&finite_kv_flags[params.proof_word], params.proof_bit);
++#endif
+         return;
+     }
++#ifdef BICORE_TRACK_FINITE_KV
++    if (idx_val >= params.cache_rows) {
++        // Reject before multiplication can wrap into a valid storage row.
++        atomicStore(&error, 1);
++        atomicOr(&finite_kv_flags[params.proof_word], params.proof_bit);
++        return;
++    }
++#endif
+ #else
+     let idx_i = params.offset_idx + i_idx0 * params.stride_idx0 + i_idx1 * params.stride_idx1 + i_idx2 * params.stride_idx2;
+     let idx_val = idx[idx_i];
+@@ -111,5 +137,16 @@
+     let i_src_row = params.offset_src + i_src1 * params.stride_src1 + i_src2 * params.stride_src2 + i_src3 * params.stride_src3;
+ 
+     let col_idx = gid_i % elems_per_row;
++#ifdef BICORE_TRACK_FINITE_KV
++    // Prove the input has a finite, representable F16 magnitude without
++    // depending on a floating-point nonfinite check or rounding mode.
++    let raw = src[i_src_row / VEC_SIZE + col_idx];
++    let abs_bits = raw & vec4<u32>(0x7fffffffu);
++    if (any(abs_bits > vec4<u32>(0x477fe000u))) {
++        atomicOr(&finite_kv_flags[params.proof_word], params.proof_bit);
++    }
++    dst[i_dst_row / VEC_SIZE + col_idx] = DST_TYPE(bitcast<vec4<f32>>(raw));
++#else
+     dst[i_dst_row / VEC_SIZE + col_idx] = DST_TYPE(src[i_src_row / VEC_SIZE + col_idx]);
++#endif
+ }
