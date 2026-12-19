@@ -37,7 +37,7 @@ jobs:
           # dependencies, evaluates its YAML, or executes downloaded artifacts.
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22.16.0
       - name: Acquire trusted tooling dependencies (online)
