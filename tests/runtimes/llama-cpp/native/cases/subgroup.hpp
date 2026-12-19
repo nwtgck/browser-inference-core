@@ -163,6 +163,52 @@ static void requests(const std::filesystem::path & output) {
     }
 }
 
+// Keep both packet shapes in one cache. Long Q4_K rows use the same
+// subgroup reduction but cover four rows per workgroup on Apple SG32.
+static void q4_long_down(const std::filesystem::path & output) {
+    auto ctx = recording_context();
+    auto & library = *ctx->shader_lib;
+    Fixture f(GGML_TYPE_Q4_K);
+    f.a.ne[0] = f.x.ne[0] = 19968;
+    f.a.ne[1] = f.dst.ne[0] = 6656;
+    auto c = f.context(32, 32, false);
+    c.vendor = "apple";
+    c.max_workgroups_per_dim = 1664;
+    c.mat_max_workgroup_x = 1024;
+    const auto select = [&](const auto & input, bool aligned = true, bool overlap = false) {
+        return library.get_mul_mat_vec_pipeline(input, overlap, aligned);
+    };
+    const auto chosen = select(c);
+    const auto & plan = decisions(chosen);
+    BICORE_CHECK(plan.logical_subgroup_size == 32 && plan.requested_subgroup_size == 0);
+    BICORE_CHECK(plan.wg_size == 64 && plan.outputs_per_wg == 4);
+    for (uint32_t offset : {0u, 16u}) {
+        BICORE_CHECK((production_dispatch(c, 1664, false, true, 0, offset, 1024) == std::array<uint32_t, 2>{1664, 1}));
+    }
+    BICORE_CHECK((production_dispatch(c, 1664, false, true, 0, 4, 1024) == std::array<uint32_t, 2>{416, 1}));
+    auto other = c;
+    other.vendor.clear();
+    const auto original = select(other);
+    BICORE_CHECK(decisions(original).wg_size == 128 && decisions(original).outputs_per_wg == 32);
+    const auto same = [&](const auto & pipe) { return pipe.pipeline.Get() == chosen.pipeline.Get(); };
+    BICORE_CHECK(!same(original) && !same(select(c, false)) && !same(select(c, true, true)));
+    other = c;
+    other.max_workgroups_per_dim = 1663;
+    BICORE_CHECK(select(other).pipeline.Get() == original.pipeline.Get());
+    BICORE_CHECK((production_dispatch(other, 1663, false, true, 0, 0, 1024) == std::array<uint32_t, 2>{208, 1}));
+    other = c;
+    other.min_subgroup_size = 16;
+    BICORE_CHECK(!same(select(other)));
+    f.x.ne[2] = f.dst.ne[2] = 2;
+    BICORE_CHECK(!same(select(c)));
+    f.x.ne[2] = f.dst.ne[2] = 1;
+    f.a.ne[0] = f.x.ne[0] = 19712;
+    BICORE_CHECK(!same(select(c)));
+    f.a.ne[0] = f.x.ne[0] = 19968;
+    BICORE_CHECK(same(select(c)));
+    emit(output, "q4_K-down-19968-6656.wgsl", chosen);
+}
+
 // Each specialization must have a distinct pipeline key. Exercise the
 // ordinary encoder too, including a wrapped grid with a partial last row.
 static void q4_complete_rows(const std::filesystem::path & output) {
@@ -506,6 +552,7 @@ static void q6(const std::filesystem::path & output) {
 static void all(const std::filesystem::path & output) {
     requests(output);
     q4_complete_rows(output);
+    q4_long_down(output);
     q4_narrow_requests();
     q4_512_requested(output);
     q6(output);

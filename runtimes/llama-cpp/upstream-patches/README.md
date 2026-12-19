@@ -135,6 +135,26 @@ four-value tile and the Apple device check in `ggml-webgpu-q4-wide-split.patch`.
   and resource requirements on update. Remove this choice when upstream
   handles the two projections as efficiently.
 
+## Two-row subgroups for the long Q4_K down projection
+
+`ggml-webgpu-q4-long-down-wg64.patch` applies to both WebGPU modes at
+llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061`.
+
+- Only the aligned, unbatched Q4_K projection with K=19968, M=6656 and
+  one column on fixed Apple SG32 uses this variant. It keeps the packed
+  accumulator, reduces each subgroup's share from eight rows to two and
+  uses two subgroups per workgroup. Require room for a 64-thread X
+  dimension and 1664 workgroups. The previous packet stays available.
+- Public settings cannot select the rows per subgroup. Paired tests on
+  real weights from two models found lower GPU time for this projection
+  and identical output bits. Other drivers may trade the extra parallelism
+  for more activation reads. This comparison covers one operation.
+- This depends on the long-projection selector and the workgroup limit
+  exposed by `ggml-webgpu-q4-k-full-rows.patch`. Native subgroup tests
+  check the cached shape, neighboring layouts and the encoder grid. Recheck
+  the row mapping, partial subgroup handling and cache separation after
+  updates. Remove when the default selector matches this throughput.
+
 ## Model memory placement policy
 
 - **Scope.** `llama-bicore-memory-placement.patch` accepts a memory placement
