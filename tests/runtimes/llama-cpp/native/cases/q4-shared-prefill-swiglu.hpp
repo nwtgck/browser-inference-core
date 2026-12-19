@@ -215,6 +215,42 @@ static void ordered(const std::filesystem::path & output, bool reject) {
     BICORE_CHECK(run_prefill(gpu, slice, 2).pipeline.Get()->name == full_name);
     global.vendor = "apple";
     BICORE_CHECK(run_prefill(gpu, slice, 4).pipeline.Get()->name == ordered_name);
+
+    // The scheduler budgets two timestamps per arena slot. Exercise the
+    // tightest such budget, including the one-pass fallback just below it.
+    auto & ctx = gpu.context;
+    ctx->batch_compute_passes = false;
+    auto & arena = ctx->param_arena;
+    for (uint32_t available : {3u, 2u}) {
+        commands = {};
+        arena.next_slot = arena.slot_count - available;
+        const uint32_t expected = available == 3 ? 3 : 1;
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        const uint32_t start = WEBGPU_MAX_PROFILE_QUERY_COUNT - 2 * available;
+        ctx->profile_timestamp_query_count = start;
+#endif
+        ctx->active_command_encoder = global.device.CreateCommandEncoder();
+        ctx->bind_group_cache.begin_graph(global.buffer_generation.load());
+        webgpu_fusion_view_sources views(slice);
+        int consumed = 1;
+        const auto encoded = ggml_webgpu_encode(ctx, &slice, 0, views, consumed);
+        BICORE_CHECK(encoded && consumed == 3 && encoded->num_kernels == expected);
+        BICORE_CHECK(arena.next_slot == arena.slot_count - available + expected);
+        ctx->bind_group_cache.end_graph();
+        const auto buffer = ctx->active_command_encoder.Finish();
+        arena.flush(global.queue);
+        global.queue.Submit(1, &buffer);
+        drain_queue(global.queue.Get());
+        BICORE_CHECK(commands.dispatches.size() == expected && commands.executed == expected);
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        BICORE_CHECK(ctx->profile_timestamp_query_count == start + 2 * expected);
+        BICORE_CHECK(commands.timestamp_pairs.size() == expected);
+        for (uint32_t i = 0; i < expected; ++i) {
+            BICORE_CHECK(commands.timestamp_pairs[i] == std::make_pair(start + 2 * i, start + 2 * i + 1));
+        }
+#endif
+        arena.reset();
+    }
 }
 
 static void all(const std::filesystem::path & output) {
