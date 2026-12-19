@@ -324,6 +324,10 @@ bool llama_context::prepare_qwen4_gpu_rows() {
             exact_output.gpu_rows = configure(resident);
             if (exact_output.gpu_rows)
                 return true;
+            // Rebinding shared weights can suspend. Publishing a file-backed
+            // directory on cancellation would prevent a retry on this context.
+            if (abort_callback && abort_callback(abort_callback_data))
+                return false;
         } else if (!qwen4.bicore_resident_ple_attempted.exchange(true)) {
             static_assert(GGML_WEBGPU_QWEN4_PLE_IQ4_NL_ROW_BYTES == lcb_file_backed_rows::iq4_nl_row_bytes);
             const auto packed = reader->can_capture_q5_0()    ? storage::q5_0_128

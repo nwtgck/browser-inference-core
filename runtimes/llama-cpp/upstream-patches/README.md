@@ -488,7 +488,9 @@ comparisons, when retained by tests, own their reference inputs separately.
   querying window capacity or drawing a token. The call synchronizes the
   context and may suspend. It borrows the sampler without advancing it.
   Honor `BUSY` for outstanding selections and transactions. On cancellation
-  stop the request and query again before retrying. Discard the context on
+  stop the request and query again before retrying. If a second context
+  is cancelled while binding already resident weights, keep its directory
+  deferred so it can retry without another upload. Discard the context on
   failure. A ready directory can use the file-backed fallback after a
   rejected allocation. Inspect model memory placement separately. The
   provider reuses published weights only on a compatible device and epoch.
