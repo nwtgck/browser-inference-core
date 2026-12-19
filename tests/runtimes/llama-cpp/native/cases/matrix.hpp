@@ -436,6 +436,40 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(q4_down, 98, 0, false, true, nullptr, Precision::automatic, 32, false, 12, 32, false, 16) ==
                  q4_tail);
 
+    // The wide down projection shares the K4 pipeline with gate and up,
+    // including its own guarded load on the two incomplete tiles.
+    {
+        auto & global = *ctx->global_ctx;
+        auto & caps = global.capabilities;
+        const auto saved = caps;
+        const auto vendor = global.vendor;
+        global.vendor = "apple";
+        caps.supports_subgroups = true;
+        caps.min_subgroup_size = caps.max_subgroup_size = 32;
+        limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 1024;
+        for (const auto n : {128, 98, 127}) {
+            BICORE_CHECK(run(q4_down, n, 0, false, true, nullptr, Precision::automatic, 32, true) == qwen27_k4);
+        }
+        BICORE_CHECK(run(q4_down, 98, 144, false, true, nullptr, Precision::automatic, 32, true, 12, 32) == qwen27_k4);
+        BICORE_CHECK(run(q4_down, 98, 0, false, true, nullptr, Precision::automatic, 32, false, 12, 32, false, 16) ==
+                     q4_tail);
+        BICORE_CHECK(run(q4_down, 97, 0, false, true, nullptr) == q4_tail);
+        BICORE_CHECK(run(q4_down, 129, 0, false, true, nullptr) == q4_tail);
+        BICORE_CHECK(run(q4_down, 96, 0, false, true, nullptr) == q4_full);
+        BICORE_CHECK(run(q4_down, 128, 0, false, true, nullptr, Precision::accumulator) == q4_full);
+        BICORE_CHECK(run(q4_down, 98, 0, false, true, nullptr, Precision::input) == q4_tail);
+        limits.maxComputeWorkgroupSizeX = 256;
+        BICORE_CHECK(run(q4_down, 128, 0, false, true, nullptr) == q4_full);
+        limits.maxComputeWorkgroupSizeX = 1024;
+        caps.min_subgroup_size = 16;
+        BICORE_CHECK(run(q4_down, 128, 0, false, true, nullptr) == q4_full);
+        caps.min_subgroup_size = 32;
+        global.vendor = "other";
+        BICORE_CHECK(run(q4_down, 98, 0, false, true, nullptr) == q4_tail);
+        caps = saved;
+        global.vendor = vendor;
+    }
+
     // The K/V projection reuses the K4 cache entry, including its N112 tail.
     constexpr Shape kv{2048, 512, GGML_TYPE_Q4_0};
     BICORE_CHECK(run(kv, 112, 36, false, true, "q4-zero-kv-n112-k4", Precision::automatic, 32, true, 12, 32) == e2b_k4);

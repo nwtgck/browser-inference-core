@@ -323,6 +323,51 @@ static void q4_k_swiglu(uint32_t n) {
     BICORE_CHECK(params == expected);
 }
 
+static void wide_q4_k_split() {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    configure(gpu);
+    auto & global = *gpu.context->global_ctx;
+    auto & caps = global.capabilities;
+    global.vendor = "apple";
+    caps.supports_subgroups = true;
+    caps.min_subgroup_size = caps.max_subgroup_size = 32;
+    caps.limits.maxComputeInvocationsPerWorkgroup = caps.limits.maxComputeWorkgroupSizeX = 1024;
+    PrefillGraph fixture(gpu, GGML_TYPE_Q4_K, 128);
+    const auto before = pushes;
+    const auto split = [&] {
+        const auto & first = run_prefill(gpu, fixture.slice, 4);
+        const auto & calls = commands.dispatches;
+        BICORE_CHECK(first.pipeline.Get()->name == "mul_mat_reg_tile_q4_K_f32_half_pairs_m8_k4");
+        BICORE_CHECK(calls[0].x == 1248 && calls[1].x == 1248 && calls[0].pipeline == calls[1].pipeline);
+        const auto & slots = gpu.context->bind_group_cache.slots;
+        BICORE_CHECK(slots.size() == 4 && slots[2].pipeline.Get()->name == "glu_swiglu_f32_split" &&
+                     calls[2].x == 2496 && slots[2].bindings.size() == 4);
+        // Each projection writes the existing intermediate consumed by SwiGLU.
+        for (size_t i = 0; i < 2; ++i) {
+            const auto & written = slots[i].bindings.at(2);
+            const auto & read = slots[2].bindings[i];
+            BICORE_CHECK(written.buffer.Get() == read.buffer.Get() && written.offset == read.offset &&
+                         written.size == read.size && written.size == 19968u * 128 * sizeof(float));
+        }
+        return first.pipeline.Get()->id;
+    };
+    const auto pipeline = split();
+    BICORE_CHECK(pushes == before);
+    const auto fused = [&] {
+        BICORE_CHECK(run_prefill(gpu, fixture.slice, 2).pipeline.Get()->name == "q4_k_prefill_swiglu_m64_n32_k32");
+    };
+    global.vendor = "other";
+    fused();
+    global.vendor = "apple";
+    caps.min_subgroup_size = 16;
+    fused();
+    caps.min_subgroup_size = 32;
+    caps.limits.maxComputeInvocationsPerWorkgroup = 256;
+    fused();
+    caps.limits.maxComputeInvocationsPerWorkgroup = 1024;
+    BICORE_CHECK(split() == pipeline && pushes == before + 3);
+}
+
 static void cold_mode_change() {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     configure(gpu);
@@ -353,6 +398,7 @@ static void all() {
     }
     q4_k_swiglu(128);
     q4_k_swiglu(127);
+    wide_q4_k_split();
     cold_mode_change();
 }
 

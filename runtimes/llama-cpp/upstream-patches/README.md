@@ -86,6 +86,34 @@ projection with N=33 stages 64 columns from a 33-column activation.
   or measure throughput. Remove this patch when upstream protects these
   loads before dereferencing exact-size bindings.
 
+## Wide Q4_K prefill on Apple devices
+
+`ggml-webgpu-q4-wide-split.patch` adjusts existing provider decisions at
+llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061` in both WebGPU modes.
+It requires fixed 32-lane subgroups, no subgroup matrix path, a 1024-thread
+workgroup limit and a matching X dimension.
+
+- At K=6656, M=19968 and N=128 the matched Q4_K split SwiGLU uses the
+  ordinary gate and up projections followed by GLU. Each projection
+  keeps one 8 by 4 accumulator array per lane. The fused kernel keeps two.
+  The scheduler has already allocated both intermediates. Separating them
+  adds two dispatches and writes and reads two 9.75 MiB results per layer.
+- At K=19968, M=6656 and N=98, 127 or 128 the contiguous, default precision
+  Q4_K down projection may reuse the existing four-value staging shader
+  with the same output tile and guarded column loads. This applies to any
+  matching weights, independent of their scale codes. Other column counts, Q6_K
+  weights and other devices retain their existing choices.
+- Public settings cannot select staging or fusion per shape. Reusing these
+  kernels avoids adding a shader or changing model storage. On an Apple
+  GPU the separate projections were faster in paired tests on real weights
+  with identical output bits. The measured scope was the FFN operation.
+  Whole-model throughput and driver memory usage can differ by device.
+- Native matrix and prefill tests cover the device and shape guards,
+  pipeline reuse, bindings and grids. Recheck scratch lifetime, GLU width
+  and the four-value shader's accumulation order and bounds on updates.
+  Remove the exception when the upstream provider handles these shapes
+  as efficiently or the existing paired projection can replace the split.
+
 ## Model memory placement policy
 
 - **Scope.** `llama-bicore-memory-placement.patch` accepts a memory placement
