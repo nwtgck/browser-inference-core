@@ -3297,7 +3297,7 @@ export const modelPatches = {
   webgpuIndexedQ4PrefillSwiglu: {
     file: 'ggml-webgpu-indexed-q4-prefill-swiglu.patch',
     target: 'llama-webgpu',
-    reason: 'Share indexed route gathering and exact F16 gate/up panels for the measured 32-token SwiGLU shape.',
+    reason: 'Share indexed route gathering and exact F16 gate/up panels for measured E256 SwiGLU prefill widths on Apple SG32.',
     files: ['ggml/src/ggml-webgpu/ggml-webgpu.cpp', 'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
   },
   webgpuQwen4TranslationUnit: {

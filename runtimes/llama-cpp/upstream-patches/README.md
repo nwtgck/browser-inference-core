@@ -4606,39 +4606,46 @@ transpose with equivalent precision and dispatch behavior.
 - **Removal:** use the separate indexed matrix operations and SwiGLU for short
   batches when equivalent upstream fusion is available.
 
-### Indexed Q4_K SwiGLU for 32- and 36-token prefill
+### Indexed Q4_K SwiGLU for short and medium prefill
 
-- **Patch:** `ggml-webgpu-indexed-q4-prefill-swiglu.patch` against llama.cpp
-  `78ab1ed`, after the existing indexed projection and fusion overlays.
-- **Scope:** fixed-SG32 Apple devices without subgroup matrices, K2048/M512,
-  256 experts, eight routes and exactly 32 or 36 tokens. Both Q4_K banks must each
-  fit one binding; the F32 activation must support aligned vec4 loads. Require
-  256-invocation workgroups and 20,752 bytes of workgroup storage. Other token
-  counts, split banks, precision requests, external readers and overlapping
-  live bindings retain their existing projection and SwiGLU implementations.
-- **Contract:** use the ordinary indexed matrix path's ascending-K F16
+- **Patch** `ggml-webgpu-indexed-q4-prefill-swiglu.patch` against llama.cpp
+  `79513e8f`, after the existing indexed projection and fusion overlays.
+- **Scope** Fixed SG32 Apple devices without subgroup matrices, K2048/M512,
+  256 experts, eight routes and 20,752 bytes of workgroup storage. At 32 and
+  36 tokens, the original gather needs a workgroup of 256. The 45 other
+  widths from 12 through 60 excluding 17 and 35 use the ordinary indexed
+  gather shader with a workgroup of 1024. Require a device limit of 1024
+  invocations and support for 1024 threads along X for those widths.
+  Keep the transposed indexed projections at 17 and 35 tokens.
+  Each Q4_K bank must fit one binding and F32 activations must support aligned
+  vec4 loads. Split banks, nondefault precision, external readers, overlapping
+  bindings and unsupported devices or widths retain their existing paths.
+- **Contract** Use the ordinary indexed matrix path's ascending-K F16
   accumulation and split SwiGLU expression. Gather routes once and share the
   two decoded weight panels and activation staging in a second dispatch. Tiles
   with one to four columns use the same scalar K order with one row per lane.
   Keep the original weight bytes and graph allocator's intermediate storage.
-- **Resources:** the two pipelines and one bounded route-scratch buffer form
-  one optional, device-generation cache entry per admitted width. With 256-byte
-  alignment the buffer is 4,100 bytes for 32 tokens or 4,368 bytes for 36 tokens.
-  Use the ordinary indexed gather's tile capacity for each width. Recheck live
-  graph, width, readers, placement and capabilities
-  after cold validation. Validation or allocation rejection is memoized and
-  selects the original path. Consecutive gather/consumer pairs reuse scratch
-  on the same ordered queue; ordinary warm execution adds no readback or wait.
-- **Validation:** native transfer checks both projection orders, exact binding
-  and parameter ranges, warm resource reuse, 2D grids, cold mutations and
-  rejection. Normal and diagnostic providers must emit the same measured
-  shaders. Physical Apple comparisons include gathering and SwiGLU on real
-  Q4_K weights with synthetic activations/routes; model prefill and time to
-  first token are separate, unmeasured contracts.
-- **Alternative and removal:** the upstream path already handles this graph
-  with two gathers, two projections and split SwiGLU. Use it unchanged when
-  the shape or device does not qualify, or remove the overlay when upstream
-  supplies equivalent exact fusion. No input rebatching is introduced.
+- **Resources** Keep the original per-width optional cache entries for 32
+  and 36 tokens. With 256-byte alignment their scratch buffers use 4,100 and
+  4,368 bytes. All 45 additional widths share a single optional cache entry
+  with two pipelines and one scratch buffer per device generation. The
+  maximum of 480 slots and 263 tiles needs 5,208 bytes at that alignment.
+  Compute the live bindings and grids for each invocation. Recheck graph,
+  width, readers, placement and capabilities after cold validation.
+  Memoize validation and allocation rejection and fall back to the original
+  path. Consecutive gather/consumer pairs reuse scratch on the same ordered
+  queue. Warm execution adds no readback or wait.
+- **Validation** Native transfer tests cover both projection orders, each
+  admitted width, reuse across alternating widths, exact binding and
+  parameter ranges, 2D grids, cold mutations and rejection. Normal and
+  diagnostic providers must emit the same measured shaders. Physical Apple
+  comparisons used real Q4_K weights, synthetic activations and reconstructed
+  or synthetic routes. They cover gathering through SwiGLU. Model prefill
+  and time to first token require separate measurements.
+- **Alternative and removal** The upstream path supports this graph using
+  two gathers, two projections and split SwiGLU. Retain that path when the
+  graph or device does not qualify. Remove the overlay when upstream supplies
+  equivalent exact fusion. The overlay does not change the input batches.
 
 ### Packed single-token indexed Q4_K SwiGLU
 
