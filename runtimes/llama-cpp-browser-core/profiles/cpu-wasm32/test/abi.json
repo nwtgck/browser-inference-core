@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "e8b7b407e9327cc440c814752714b402d7bfaa406330a413bdaa081f0ffa5ec1",
+  "schemaSha256": "f2c898168238da4d8afc7588419da677bd14597898464dd6776357c175157ebe",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -3311,6 +3311,29 @@
       "bridge": false
     },
     {
+      "name": "ggml_backend_sched_can_reuse",
+      "export": "_ggml_backend_sched_can_reuse",
+      "returnType": "bool",
+      "returnKind": "boolean",
+      "abiType": {
+        "kind": "integer",
+        "bits": 8,
+        "signed": false
+      },
+      "parameters": [
+        {
+          "name": "sched",
+          "cType": "ggml_backend_sched_t",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
       "name": "ggml_backend_sched_free",
       "export": "_ggml_backend_sched_free",
       "returnType": "void",
@@ -3601,6 +3624,87 @@
         "bits": 32
       },
       "parameters": [
+        {
+          "name": "backends",
+          "cType": "ggml_backend_t *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "bufts",
+          "cType": "ggml_backend_buffer_type_t *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "n_backends",
+          "cType": "int",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          }
+        },
+        {
+          "name": "graph_size",
+          "cType": "size_t",
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false,
+            "pointerSized": true
+          }
+        },
+        {
+          "name": "parallel",
+          "cType": "bool",
+          "kind": "boolean",
+          "abiType": {
+            "kind": "integer",
+            "bits": 8,
+            "signed": false
+          }
+        },
+        {
+          "name": "op_offload",
+          "cType": "bool",
+          "kind": "boolean",
+          "abiType": {
+            "kind": "integer",
+            "bits": 8,
+            "signed": false
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "ggml_backend_sched_new_child",
+      "export": "_ggml_backend_sched_new_child",
+      "returnType": "ggml_backend_sched_t",
+      "returnKind": "pointer",
+      "abiType": {
+        "kind": "pointer",
+        "bits": 32
+      },
+      "parameters": [
+        {
+          "name": "parent",
+          "cType": "ggml_backend_sched_t",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
         {
           "name": "backends",
           "cType": "ggml_backend_t *",
@@ -9706,6 +9810,29 @@
       "bridge": false
     },
     {
+      "name": "ggml_gallocr_can_reuse",
+      "export": "_ggml_gallocr_can_reuse",
+      "returnType": "bool",
+      "returnKind": "boolean",
+      "abiType": {
+        "kind": "integer",
+        "bits": 8,
+        "signed": false
+      },
+      "parameters": [
+        {
+          "name": "galloc",
+          "cType": "ggml_gallocr_t",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
       "name": "ggml_gallocr_free",
       "export": "_ggml_gallocr_free",
       "returnType": "void",
@@ -9773,6 +9900,28 @@
         {
           "name": "buft",
           "cType": "ggml_backend_buffer_type_t",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "ggml_gallocr_new_child",
+      "export": "_ggml_gallocr_new_child",
+      "returnType": "ggml_gallocr_t",
+      "returnKind": "pointer",
+      "abiType": {
+        "kind": "pointer",
+        "bits": 32
+      },
+      "parameters": [
+        {
+          "name": "parent",
+          "cType": "ggml_gallocr_t",
           "kind": "pointer",
           "abiType": {
             "kind": "pointer",
@@ -10634,6 +10783,29 @@
         {
           "name": "a",
           "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "ggml_get_compute_type",
+      "export": "_ggml_get_compute_type",
+      "returnType": "enum ggml_type",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": false
+      },
+      "parameters": [
+        {
+          "name": "ctx",
+          "cType": "const struct ggml_context *",
           "kind": "pointer",
           "abiType": {
             "kind": "pointer",
@@ -20122,6 +20294,37 @@
       "bridge": false
     },
     {
+      "name": "ggml_set_compute_type",
+      "export": "_ggml_set_compute_type",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "ctx",
+          "cType": "struct ggml_context *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "type",
+          "cType": "enum ggml_type",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
       "name": "ggml_set_f32",
       "export": "_ggml_set_f32",
       "returnType": "struct ggml_tensor *",
@@ -20680,6 +20883,37 @@
           "abiType": {
             "kind": "pointer",
             "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "ggml_set_type",
+      "export": "_ggml_set_type",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "tensor",
+          "cType": "struct ggml_tensor *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "type",
+          "cType": "enum ggml_type",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
           }
         }
       ],
@@ -29938,6 +30172,29 @@
       "bridge": false
     },
     {
+      "name": "llama_model_n_embd_nextn",
+      "export": "_llama_model_n_embd_nextn",
+      "returnType": "int32_t",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "model",
+          "cType": "const struct llama_model *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
       "name": "llama_model_n_embd_out",
       "export": "_llama_model_n_embd_out",
       "returnType": "int32_t",
@@ -30032,6 +30289,29 @@
     {
       "name": "llama_model_n_layer_nextn",
       "export": "_llama_model_n_layer_nextn",
+      "returnType": "int32_t",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "model",
+          "cType": "const struct llama_model *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "llama_model_n_layer_swa",
+      "export": "_llama_model_n_layer_swa",
       "returnType": "int32_t",
       "returnKind": "signed",
       "abiType": {
@@ -40873,10 +41153,56 @@
       ]
     },
     {
+      "name": "llama_model_probe_data",
+      "cType": "struct llama_model_probe_data",
+      "id": 30,
+      "size": 16,
+      "alignment": 8,
+      "fields": [
+        {
+          "name": "name",
+          "cType": "const char *",
+          "id": 0,
+          "offset": 0,
+          "size": 4,
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "type",
+          "cType": "enum ggml_type",
+          "id": 1,
+          "offset": 4,
+          "size": 4,
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
+          }
+        },
+        {
+          "name": "dkl",
+          "cType": "double",
+          "id": 2,
+          "offset": 8,
+          "size": 8,
+          "kind": "float",
+          "abiType": {
+            "kind": "float",
+            "bits": 64
+          }
+        }
+      ]
+    },
+    {
       "name": "llama_model_quantize_params",
       "cType": "struct llama_model_quantize_params",
-      "id": 30,
-      "size": 88,
+      "id": 31,
+      "size": 96,
       "alignment": 8,
       "fields": [
         {
@@ -41180,13 +41506,25 @@
             "kind": "pointer",
             "bits": 32
           }
+        },
+        {
+          "name": "dkl_probes",
+          "cType": "const struct llama_model_probe_data *",
+          "id": 24,
+          "offset": 88,
+          "size": 4,
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
         }
       ]
     },
     {
       "name": "llama_model_tensor_buft_override",
       "cType": "struct llama_model_tensor_buft_override",
-      "id": 31,
+      "id": 32,
       "size": 8,
       "alignment": 4,
       "fields": [
@@ -41219,7 +41557,7 @@
     {
       "name": "llama_model_tensor_override",
       "cType": "struct llama_model_tensor_override",
-      "id": 32,
+      "id": 33,
       "size": 8,
       "alignment": 4,
       "fields": [
@@ -41253,7 +41591,7 @@
     {
       "name": "llama_opt_params",
       "cType": "struct llama_opt_params",
-      "id": 33,
+      "id": 34,
       "size": 24,
       "alignment": 4,
       "fields": [
@@ -41338,7 +41676,7 @@
     {
       "name": "llama_perf_context_data",
       "cType": "struct llama_perf_context_data",
-      "id": 34,
+      "id": 35,
       "size": 56,
       "alignment": 8,
       "fields": [
@@ -41460,7 +41798,7 @@
     {
       "name": "llama_perf_sampler_data",
       "cType": "struct llama_perf_sampler_data",
-      "id": 35,
+      "id": 36,
       "size": 16,
       "alignment": 8,
       "fields": [
@@ -41494,7 +41832,7 @@
     {
       "name": "llama_qwen4_window_result",
       "cType": "struct llama_qwen4_window_result",
-      "id": 36,
+      "id": 37,
       "size": 32,
       "alignment": 8,
       "fields": [
@@ -41551,7 +41889,7 @@
     {
       "name": "llama_sampler",
       "cType": "struct llama_sampler",
-      "id": 37,
+      "id": 38,
       "size": 8,
       "alignment": 4,
       "fields": [
@@ -41584,7 +41922,7 @@
     {
       "name": "llama_sampler_chain_params",
       "cType": "struct llama_sampler_chain_params",
-      "id": 38,
+      "id": 39,
       "size": 1,
       "alignment": 1,
       "fields": [
@@ -41606,7 +41944,7 @@
     {
       "name": "llama_sampler_data",
       "cType": "struct llama_sampler_data",
-      "id": 39,
+      "id": 40,
       "size": 16,
       "alignment": 4,
       "fields": [
@@ -41663,7 +42001,7 @@
     {
       "name": "llama_sampler_i",
       "cType": "struct llama_sampler_i",
-      "id": 40,
+      "id": 41,
       "size": 48,
       "alignment": 4,
       "fields": [
@@ -41816,7 +42154,7 @@
     {
       "name": "llama_sampler_seq_config",
       "cType": "struct llama_sampler_seq_config",
-      "id": 41,
+      "id": 42,
       "size": 8,
       "alignment": 4,
       "fields": [
@@ -41850,7 +42188,7 @@
     {
       "name": "llama_token_data",
       "cType": "struct llama_token_data",
-      "id": 42,
+      "id": 43,
       "size": 12,
       "alignment": 4,
       "fields": [
@@ -41896,7 +42234,7 @@
     {
       "name": "llama_token_data_array",
       "cType": "struct llama_token_data_array",
-      "id": 43,
+      "id": 44,
       "size": 24,
       "alignment": 8,
       "fields": [
@@ -41957,7 +42295,7 @@
     {
       "name": "llama_webgpu_memory_v1",
       "cType": "struct llama_webgpu_memory_v1",
-      "id": 44,
+      "id": 45,
       "size": 48,
       "alignment": 8,
       "fields": [
@@ -42070,7 +42408,7 @@
     {
       "name": "mtmd_audio_stream_params",
       "cType": "struct mtmd_audio_stream_params",
-      "id": 45,
+      "id": 46,
       "size": 12,
       "alignment": 4,
       "fields": [
@@ -42118,7 +42456,7 @@
     {
       "name": "mtmd_caps",
       "cType": "struct mtmd_caps",
-      "id": 46,
+      "id": 47,
       "size": 3,
       "alignment": 1,
       "fields": [
@@ -42166,7 +42504,7 @@
     {
       "name": "mtmd_context_params",
       "cType": "struct mtmd_context_params",
-      "id": 47,
+      "id": 48,
       "size": 60,
       "alignment": 4,
       "fields": [
@@ -42365,7 +42703,7 @@
     {
       "name": "mtmd_decoder_pos",
       "cType": "struct mtmd_decoder_pos",
-      "id": 48,
+      "id": 49,
       "size": 16,
       "alignment": 4,
       "fields": [
@@ -42426,7 +42764,7 @@
     {
       "name": "mtmd_gen_audio_info",
       "cType": "struct mtmd_gen_audio_info",
-      "id": 49,
+      "id": 50,
       "size": 20,
       "alignment": 4,
       "fields": [
@@ -42499,7 +42837,7 @@
     {
       "name": "mtmd_gen_inp",
       "cType": "struct mtmd_gen_inp",
-      "id": 50,
+      "id": 51,
       "size": 72,
       "alignment": 4,
       "fields": [
@@ -42736,7 +43074,7 @@
     {
       "name": "mtmd_gen_out",
       "cType": "struct mtmd_gen_out",
-      "id": 51,
+      "id": 52,
       "size": 32,
       "alignment": 4,
       "fields": [
@@ -42848,7 +43186,7 @@
     {
       "name": "mtmd_gen_state_params",
       "cType": "struct mtmd_gen_state_params",
-      "id": 52,
+      "id": 53,
       "size": 4,
       "alignment": 4,
       "fields": [
@@ -42870,7 +43208,7 @@
     {
       "name": "mtmd_helper_bitmap_wrapper",
       "cType": "struct mtmd_helper_bitmap_wrapper",
-      "id": 53,
+      "id": 54,
       "size": 8,
       "alignment": 4,
       "fields": [
@@ -42903,7 +43241,7 @@
     {
       "name": "mtmd_helper_cap",
       "cType": "struct mtmd_helper_cap",
-      "id": 54,
+      "id": 55,
       "size": 9,
       "alignment": 1,
       "fields": [
@@ -43029,7 +43367,7 @@
     {
       "name": "mtmd_helper_embd_batch",
       "cType": "struct mtmd_helper_embd_batch",
-      "id": 55,
+      "id": 56,
       "size": 24,
       "alignment": 4,
       "fields": [
@@ -43114,7 +43452,7 @@
     {
       "name": "mtmd_helper_gen_audio_inp",
       "cType": "struct mtmd_helper_gen_audio_inp",
-      "id": 56,
+      "id": 57,
       "size": 72,
       "alignment": 4,
       "fields": [
@@ -43349,8 +43687,8 @@
     {
       "name": "mtmd_helper_init_opt",
       "cType": "struct mtmd_helper_init_opt",
-      "id": 57,
-      "size": 24,
+      "id": 58,
+      "size": 40,
       "alignment": 8,
       "fields": [
         {
@@ -43358,11 +43696,24 @@
           "cType": "struct mtmd_helper_video_init_params",
           "id": 0,
           "offset": 0,
-          "size": 24,
+          "size": 32,
           "kind": "record",
           "abiType": {
             "kind": "record",
             "record": "mtmd_helper_video_init_params"
+          }
+        },
+        {
+          "name": "audio_resample_sinc",
+          "cType": "bool",
+          "id": 1,
+          "offset": 32,
+          "size": 1,
+          "kind": "boolean",
+          "abiType": {
+            "kind": "integer",
+            "bits": 8,
+            "signed": false
           }
         }
       ]
@@ -43370,7 +43721,7 @@
     {
       "name": "mtmd_helper_media_meta",
       "cType": "struct mtmd_helper_media_meta",
-      "id": 58,
+      "id": 59,
       "size": 24,
       "alignment": 4,
       "fields": [
@@ -43456,7 +43807,7 @@
     {
       "name": "mtmd_helper_video_decoder",
       "cType": "struct mtmd_helper_video_decoder",
-      "id": 59,
+      "id": 60,
       "size": 24,
       "alignment": 4,
       "fields": [
@@ -43537,7 +43888,7 @@
     {
       "name": "mtmd_helper_video_info",
       "cType": "struct mtmd_helper_video_info",
-      "id": 60,
+      "id": 61,
       "size": 16,
       "alignment": 4,
       "fields": [
@@ -43597,8 +43948,8 @@
     {
       "name": "mtmd_helper_video_init_params",
       "cType": "struct mtmd_helper_video_init_params",
-      "id": 61,
-      "size": 24,
+      "id": 62,
+      "size": 32,
       "alignment": 8,
       "fields": [
         {
@@ -43662,14 +44013,27 @@
             "kind": "pointer",
             "bits": 32
           }
+        },
+        {
+          "name": "no_pixel_aspect",
+          "cType": "bool",
+          "id": 5,
+          "offset": 24,
+          "size": 1,
+          "kind": "boolean",
+          "abiType": {
+            "kind": "integer",
+            "bits": 8,
+            "signed": false
+          }
         }
       ]
     },
     {
       "name": "mtmd_helper_video_stream_info",
       "cType": "struct mtmd_helper_video_stream_info",
-      "id": 62,
-      "size": 20,
+      "id": 63,
+      "size": 28,
       "alignment": 4,
       "fields": [
         {
@@ -43734,13 +44098,39 @@
             "kind": "float",
             "bits": 32
           }
+        },
+        {
+          "name": "stored_width",
+          "cType": "uint32_t",
+          "id": 5,
+          "offset": 20,
+          "size": 4,
+          "kind": "unsigned",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
+          }
+        },
+        {
+          "name": "stored_height",
+          "cType": "uint32_t",
+          "id": 6,
+          "offset": 24,
+          "size": 4,
+          "kind": "unsigned",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
+          }
         }
       ]
     },
     {
       "name": "mtmd_input_part",
       "cType": "struct mtmd_input_part",
-      "id": 63,
+      "id": 64,
       "size": 8,
       "alignment": 4,
       "fields": [
@@ -43773,7 +44163,7 @@
     {
       "name": "mtmd_input_text",
       "cType": "struct mtmd_input_text",
-      "id": 64,
+      "id": 65,
       "size": 12,
       "alignment": 4,
       "fields": [
@@ -43834,7 +44224,7 @@
     {
       "name": "mtmd_video_config",
       "cType": "struct mtmd_video_config",
-      "id": 65,
+      "id": 66,
       "size": 20,
       "alignment": 4,
       "fields": [
@@ -43907,7 +44297,7 @@
     {
       "name": "mtmd_vision_bf16_load_report",
       "cType": "struct mtmd_vision_bf16_load_report",
-      "id": 66,
+      "id": 67,
       "size": 24,
       "alignment": 4,
       "fields": [
@@ -45496,6 +45886,7 @@
     "GGML_FTYPE_MOSTLY_IQ4_XS",
     "GGML_FTYPE_MOSTLY_MXFP4",
     "GGML_FTYPE_MOSTLY_NVFP4",
+    "GGML_FTYPE_MOSTLY_PTQ1_0",
     "GGML_FTYPE_MOSTLY_Q1_0",
     "GGML_FTYPE_MOSTLY_Q2_0",
     "GGML_FTYPE_MOSTLY_Q2_K",
@@ -45720,6 +46111,7 @@
     "GGML_TYPE_IQ4_XS",
     "GGML_TYPE_MXFP4",
     "GGML_TYPE_NVFP4",
+    "GGML_TYPE_PTQ1_0",
     "GGML_TYPE_Q1_0",
     "GGML_TYPE_Q2_0",
     "GGML_TYPE_Q2_K",
@@ -45827,6 +46219,7 @@
     "LLAMA_FTYPE_MOSTLY_IQ4_XS",
     "LLAMA_FTYPE_MOSTLY_MXFP4_MOE",
     "LLAMA_FTYPE_MOSTLY_NVFP4",
+    "LLAMA_FTYPE_MOSTLY_PTQ1_0",
     "LLAMA_FTYPE_MOSTLY_Q1_0",
     "LLAMA_FTYPE_MOSTLY_Q2_0",
     "LLAMA_FTYPE_MOSTLY_Q2_K",
@@ -45949,6 +46342,7 @@
     "MTMD_GEN_AUDIO_TYPE_NONE",
     "MTMD_GEN_AUDIO_TYPE_POCKETTTS",
     "MTMD_GEN_AUDIO_TYPE_QWEN3TTS",
+    "MTMD_GEN_AUDIO_TYPE_REVERB",
     "MTMD_GEN_AUDIO_TYPE_SOPRANO",
     "MTMD_GEN_AUDIO_TYPE_TINY_VOCA",
     "MTMD_GEN_AUDIO_TYPE_VOXCPM2",
@@ -45973,6 +46367,7 @@
     "MTMD_VIDEO_TEMPLATE_DEFAULT",
     "MTMD_VIDEO_TEMPLATE_LFM3",
     "MTMD_VIDEO_TEMPLATE_LFM3_OMNI",
+    "MTMD_VIDEO_TEMPLATE_MUSE_GLIMMER",
     "MTMD_VIDEO_TEMPLATE_QWEN3VL",
     "MTMD_VISION_BF16_CANDIDATE_LEGACY_FIRST",
     "MTMD_VISION_BF16_CANDIDATE_NOT_APPLICABLE",
@@ -46045,6 +46440,7 @@
     "GGML_FTYPE_MOSTLY_IQ4_XS": "22",
     "GGML_FTYPE_MOSTLY_MXFP4": "25",
     "GGML_FTYPE_MOSTLY_NVFP4": "26",
+    "GGML_FTYPE_MOSTLY_PTQ1_0": "129",
     "GGML_FTYPE_MOSTLY_Q1_0": "27",
     "GGML_FTYPE_MOSTLY_Q2_0": "28",
     "GGML_FTYPE_MOSTLY_Q2_K": "10",
@@ -46249,7 +46645,7 @@
     "GGML_TRI_TYPE_UPPER": "1",
     "GGML_TRI_TYPE_UPPER_DIAG": "0",
     "GGML_TYPE_BF16": "30",
-    "GGML_TYPE_COUNT": "44",
+    "GGML_TYPE_COUNT": "144",
     "GGML_TYPE_F16": "1",
     "GGML_TYPE_F32": "0",
     "GGML_TYPE_F64": "28",
@@ -46269,6 +46665,7 @@
     "GGML_TYPE_IQ4_XS": "23",
     "GGML_TYPE_MXFP4": "39",
     "GGML_TYPE_NVFP4": "40",
+    "GGML_TYPE_PTQ1_0": "143",
     "GGML_TYPE_Q1_0": "41",
     "GGML_TYPE_Q2_0": "42",
     "GGML_TYPE_Q2_K": "10",
@@ -46376,6 +46773,7 @@
     "LLAMA_FTYPE_MOSTLY_IQ4_XS": "30",
     "LLAMA_FTYPE_MOSTLY_MXFP4_MOE": "38",
     "LLAMA_FTYPE_MOSTLY_NVFP4": "39",
+    "LLAMA_FTYPE_MOSTLY_PTQ1_0": "143",
     "LLAMA_FTYPE_MOSTLY_Q1_0": "40",
     "LLAMA_FTYPE_MOSTLY_Q2_0": "41",
     "LLAMA_FTYPE_MOSTLY_Q2_K": "10",
@@ -46498,6 +46896,7 @@
     "MTMD_GEN_AUDIO_TYPE_NONE": "0",
     "MTMD_GEN_AUDIO_TYPE_POCKETTTS": "2",
     "MTMD_GEN_AUDIO_TYPE_QWEN3TTS": "1",
+    "MTMD_GEN_AUDIO_TYPE_REVERB": "15",
     "MTMD_GEN_AUDIO_TYPE_SOPRANO": "3",
     "MTMD_GEN_AUDIO_TYPE_TINY_VOCA": "13",
     "MTMD_GEN_AUDIO_TYPE_VOXCPM2": "14",
@@ -46522,6 +46921,7 @@
     "MTMD_VIDEO_TEMPLATE_DEFAULT": "0",
     "MTMD_VIDEO_TEMPLATE_LFM3": "1",
     "MTMD_VIDEO_TEMPLATE_LFM3_OMNI": "2",
+    "MTMD_VIDEO_TEMPLATE_MUSE_GLIMMER": "4",
     "MTMD_VIDEO_TEMPLATE_QWEN3VL": "3",
     "MTMD_VISION_BF16_CANDIDATE_LEGACY_FIRST": "2",
     "MTMD_VISION_BF16_CANDIDATE_NOT_APPLICABLE": "3",
@@ -46762,6 +47162,7 @@
     "_ggml_backend_reg_name",
     "_ggml_backend_register",
     "_ggml_backend_sched_alloc_graph",
+    "_ggml_backend_sched_can_reuse",
     "_ggml_backend_sched_free",
     "_ggml_backend_sched_get_backend",
     "_ggml_backend_sched_get_buffer_size",
@@ -46773,6 +47174,7 @@
     "_ggml_backend_sched_graph_compute",
     "_ggml_backend_sched_graph_compute_async",
     "_ggml_backend_sched_new",
+    "_ggml_backend_sched_new_child",
     "_ggml_backend_sched_reserve",
     "_ggml_backend_sched_reserve_size",
     "_ggml_backend_sched_reset",
@@ -46923,9 +47325,11 @@
     "_ggml_free",
     "_ggml_ftype_to_ggml_type",
     "_ggml_gallocr_alloc_graph",
+    "_ggml_gallocr_can_reuse",
     "_ggml_gallocr_free",
     "_ggml_gallocr_get_buffer_size",
     "_ggml_gallocr_new",
+    "_ggml_gallocr_new_child",
     "_ggml_gallocr_new_n",
     "_ggml_gallocr_reserve",
     "_ggml_gallocr_reserve_n",
@@ -46947,6 +47351,7 @@
     "_ggml_gelu_inplace",
     "_ggml_gelu_quick",
     "_ggml_gelu_quick_inplace",
+    "_ggml_get_compute_type",
     "_ggml_get_data",
     "_ggml_get_data_f32",
     "_ggml_get_f32_1d",
@@ -47162,6 +47567,7 @@
     "_ggml_set_2d",
     "_ggml_set_2d_inplace",
     "_ggml_set_abort_callback",
+    "_ggml_set_compute_type",
     "_ggml_set_f32",
     "_ggml_set_f32_1d",
     "_ggml_set_f32_nd",
@@ -47176,6 +47582,7 @@
     "_ggml_set_output",
     "_ggml_set_param",
     "_ggml_set_rows",
+    "_ggml_set_type",
     "_ggml_set_zero",
     "_ggml_sgn",
     "_ggml_sgn_inplace",
@@ -47428,11 +47835,13 @@
     "_llama_model_n_ctx_train",
     "_llama_model_n_embd",
     "_llama_model_n_embd_inp",
+    "_llama_model_n_embd_nextn",
     "_llama_model_n_embd_out",
     "_llama_model_n_head",
     "_llama_model_n_head_kv",
     "_llama_model_n_layer",
     "_llama_model_n_layer_nextn",
+    "_llama_model_n_layer_swa",
     "_llama_model_n_params",
     "_llama_model_n_swa",
     "_llama_model_quantize",
@@ -47820,6 +48229,7 @@
     "ggml_backend_reg_name",
     "ggml_backend_register",
     "ggml_backend_sched_alloc_graph",
+    "ggml_backend_sched_can_reuse",
     "ggml_backend_sched_free",
     "ggml_backend_sched_get_backend",
     "ggml_backend_sched_get_buffer_size",
@@ -47831,6 +48241,7 @@
     "ggml_backend_sched_graph_compute",
     "ggml_backend_sched_graph_compute_async",
     "ggml_backend_sched_new",
+    "ggml_backend_sched_new_child",
     "ggml_backend_sched_reserve",
     "ggml_backend_sched_reserve_size",
     "ggml_backend_sched_reset",
@@ -47981,9 +48392,11 @@
     "ggml_free",
     "ggml_ftype_to_ggml_type",
     "ggml_gallocr_alloc_graph",
+    "ggml_gallocr_can_reuse",
     "ggml_gallocr_free",
     "ggml_gallocr_get_buffer_size",
     "ggml_gallocr_new",
+    "ggml_gallocr_new_child",
     "ggml_gallocr_new_n",
     "ggml_gallocr_reserve",
     "ggml_gallocr_reserve_n",
@@ -48005,6 +48418,7 @@
     "ggml_gelu_inplace",
     "ggml_gelu_quick",
     "ggml_gelu_quick_inplace",
+    "ggml_get_compute_type",
     "ggml_get_data",
     "ggml_get_data_f32",
     "ggml_get_f32_1d",
@@ -48219,6 +48633,7 @@
     "ggml_set_2d",
     "ggml_set_2d_inplace",
     "ggml_set_abort_callback",
+    "ggml_set_compute_type",
     "ggml_set_f32",
     "ggml_set_f32_1d",
     "ggml_set_f32_nd",
@@ -48233,6 +48648,7 @@
     "ggml_set_output",
     "ggml_set_param",
     "ggml_set_rows",
+    "ggml_set_type",
     "ggml_set_zero",
     "ggml_sgn",
     "ggml_sgn_inplace",
@@ -48471,11 +48887,13 @@
     "llama_model_n_ctx_train",
     "llama_model_n_embd",
     "llama_model_n_embd_inp",
+    "llama_model_n_embd_nextn",
     "llama_model_n_embd_out",
     "llama_model_n_head",
     "llama_model_n_head_kv",
     "llama_model_n_layer",
     "llama_model_n_layer_nextn",
+    "llama_model_n_layer_swa",
     "llama_model_n_params",
     "llama_model_n_swa",
     "llama_model_quantize",
@@ -52677,6 +53095,27 @@
           ]
         }
       },
+      "ggml_backend_sched_can_reuse": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "builtin",
+            "name": "bool"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "record",
+                "name": "ggml_backend_sched"
+              }
+            }
+          ]
+        }
+      },
       "ggml_backend_sched_free": {
         "declaration": {
           "kind": "function",
@@ -52949,6 +53388,66 @@
             }
           },
           "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "pointer",
+                "target": {
+                  "kind": "record",
+                  "name": "ggml_backend"
+                }
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "pointer",
+                "target": {
+                  "kind": "record",
+                  "name": "ggml_backend_buffer_type"
+                }
+              }
+            },
+            {
+              "kind": "builtin",
+              "name": "int"
+            },
+            {
+              "kind": "builtin",
+              "name": "unsigned long"
+            },
+            {
+              "kind": "builtin",
+              "name": "bool"
+            },
+            {
+              "kind": "builtin",
+              "name": "bool"
+            }
+          ]
+        }
+      },
+      "ggml_backend_sched_new_child": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "pointer",
+            "target": {
+              "kind": "record",
+              "name": "ggml_backend_sched"
+            }
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "record",
+                "name": "ggml_backend_sched"
+              }
+            },
             {
               "kind": "pointer",
               "target": {
@@ -58365,6 +58864,27 @@
           ]
         }
       },
+      "ggml_gallocr_can_reuse": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "builtin",
+            "name": "bool"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "record",
+                "name": "ggml_gallocr"
+              }
+            }
+          ]
+        }
+      },
       "ggml_gallocr_free": {
         "declaration": {
           "kind": "function",
@@ -58430,6 +58950,30 @@
               "target": {
                 "kind": "record",
                 "name": "ggml_backend_buffer_type"
+              }
+            }
+          ]
+        }
+      },
+      "ggml_gallocr_new_child": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "pointer",
+            "target": {
+              "kind": "record",
+              "name": "ggml_gallocr"
+            }
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "record",
+                "name": "ggml_gallocr"
               }
             }
           ]
@@ -59251,6 +59795,33 @@
               "target": {
                 "kind": "record",
                 "name": "ggml_tensor"
+              }
+            }
+          ]
+        }
+      },
+      "ggml_get_compute_type": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "enum",
+            "name": "ggml_type"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "kind": "record",
+                  "name": "ggml_context"
+                }
               }
             }
           ]
@@ -67959,6 +68530,31 @@
           ]
         }
       },
+      "ggml_set_compute_type": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "builtin",
+            "name": "void"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "record",
+                "name": "ggml_context"
+              }
+            },
+            {
+              "kind": "enum",
+              "name": "ggml_type"
+            }
+          ]
+        }
+      },
       "ggml_set_f32": {
         "declaration": {
           "kind": "function",
@@ -68420,6 +69016,31 @@
                 "kind": "record",
                 "name": "ggml_tensor"
               }
+            }
+          ]
+        }
+      },
+      "ggml_set_type": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "builtin",
+            "name": "void"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "record",
+                "name": "ggml_tensor"
+              }
+            },
+            {
+              "kind": "enum",
+              "name": "ggml_type"
             }
           ]
         }
@@ -77956,6 +78577,33 @@
           ]
         }
       },
+      "llama_model_n_embd_nextn": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "builtin",
+            "name": "int"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "kind": "record",
+                  "name": "llama_model"
+                }
+              }
+            }
+          ]
+        }
+      },
       "llama_model_n_embd_out": {
         "declaration": {
           "kind": "function",
@@ -78065,6 +78713,33 @@
         }
       },
       "llama_model_n_layer_nextn": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "builtin",
+            "name": "int"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "kind": "record",
+                  "name": "llama_model"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "llama_model_n_layer_swa": {
         "declaration": {
           "kind": "function",
           "convention": "cdecl",
@@ -88955,6 +89630,35 @@
           }
         }
       },
+      "llama_model_probe_data": {
+        "type": {
+          "kind": "record",
+          "name": "llama_model_probe_data"
+        },
+        "fields": {
+          "name": {
+            "kind": "pointer",
+            "target": {
+              "kind": "qualified",
+              "qualifiers": [
+                "const"
+              ],
+              "target": {
+                "kind": "builtin",
+                "name": "char"
+              }
+            }
+          },
+          "type": {
+            "kind": "enum",
+            "name": "ggml_type"
+          },
+          "dkl": {
+            "kind": "builtin",
+            "name": "double"
+          }
+        }
+      },
       "llama_model_quantize_params": {
         "type": {
           "kind": "record",
@@ -89166,6 +89870,19 @@
             "target": {
               "kind": "builtin",
               "name": "void"
+            }
+          },
+          "dkl_probes": {
+            "kind": "pointer",
+            "target": {
+              "kind": "qualified",
+              "qualifiers": [
+                "const"
+              ],
+              "target": {
+                "kind": "record",
+                "name": "llama_model_probe_data"
+              }
             }
           }
         }
@@ -90626,6 +91343,10 @@
           "video_params": {
             "kind": "record",
             "name": "mtmd_helper_video_init_params"
+          },
+          "audio_resample_sinc": {
+            "kind": "builtin",
+            "name": "bool"
           }
         }
       },
@@ -90947,6 +91668,10 @@
                 "name": "mtmd_helper_video_decoder"
               }
             }
+          },
+          "no_pixel_aspect": {
+            "kind": "builtin",
+            "name": "bool"
           }
         }
       },
@@ -90975,6 +91700,14 @@
           "duration": {
             "kind": "builtin",
             "name": "float"
+          },
+          "stored_width": {
+            "kind": "builtin",
+            "name": "unsigned int"
+          },
+          "stored_height": {
+            "kind": "builtin",
+            "name": "unsigned int"
           }
         }
       },
@@ -93052,6 +93785,10 @@
         "kind": "enum",
         "name": "llama_ftype"
       },
+      "LLAMA_FTYPE_MOSTLY_PTQ1_0": {
+        "kind": "enum",
+        "name": "llama_ftype"
+      },
       "LLAMA_FTYPE_GUESSED": {
         "kind": "enum",
         "name": "llama_ftype"
@@ -93528,6 +94265,10 @@
         "kind": "enum",
         "name": "ggml_type"
       },
+      "GGML_TYPE_PTQ1_0": {
+        "kind": "enum",
+        "name": "ggml_type"
+      },
       "GGML_TYPE_COUNT": {
         "kind": "enum",
         "name": "ggml_type"
@@ -93677,6 +94418,10 @@
         "name": "ggml_ftype"
       },
       "GGML_FTYPE_MOSTLY_F8_E4M3": {
+        "kind": "enum",
+        "name": "ggml_ftype"
+      },
+      "GGML_FTYPE_MOSTLY_PTQ1_0": {
         "kind": "enum",
         "name": "ggml_ftype"
       },
@@ -94564,6 +95309,10 @@
         "kind": "enum",
         "name": "mtmd_video_template"
       },
+      "MTMD_VIDEO_TEMPLATE_MUSE_GLIMMER": {
+        "kind": "enum",
+        "name": "mtmd_video_template"
+      },
       "MTMD_GEN_AUDIO_TYPE_NONE": {
         "kind": "enum",
         "name": "mtmd_gen_audio_type"
@@ -94621,6 +95370,10 @@
         "name": "mtmd_gen_audio_type"
       },
       "MTMD_GEN_AUDIO_TYPE_VOXCPM2": {
+        "kind": "enum",
+        "name": "mtmd_gen_audio_type"
+      },
+      "MTMD_GEN_AUDIO_TYPE_REVERB": {
         "kind": "enum",
         "name": "mtmd_gen_audio_type"
       },

@@ -45,6 +45,17 @@
       ]
     },
     {
+      "id": "@ggml-org/llama-mcp",
+      "name": "@ggml-org/llama-mcp",
+      "version": null,
+      "license": null,
+      "notices": [
+        {
+          "path": "licenses/2/ui/lib/mcp/LICENSE"
+        }
+      ]
+    },
+    {
       "id": "@ggml-org/llama-ui",
       "name": "@ggml-org/llama-ui",
       "version": null,
@@ -3180,14 +3191,13 @@
       ]
     },
     {
-      "id": "stb_image",
-      "name": "stb_image",
+      "id": "shaderc",
+      "name": "Shaderc and SPIRV-Tools",
       "version": null,
       "license": null,
       "notices": [
         {
-          "path": "licenses/extracted/vendor/stb/stb_image.h.txt",
-          "sourcePath": "licenses/embedded/vendor/stb/stb_image.h.txt"
+          "path": "licenses/2/licenses/LICENSE-shaderc"
         }
       ]
     },
@@ -3200,6 +3210,21 @@
         {
           "path": "licenses/extracted/vendor/sheredom/subprocess.h.txt",
           "sourcePath": "licenses/embedded/vendor/sheredom/subprocess.h.txt"
+        }
+      ]
+    },
+    {
+      "id": "wuffs",
+      "name": "Wuffs",
+      "version": null,
+      "license": null,
+      "notices": [
+        {
+          "path": "licenses/2/vendor/wuffs/LICENSE"
+        },
+        {
+          "path": "licenses/extracted/vendor/wuffs/wuffs-v0.4.c.txt",
+          "sourcePath": "licenses/embedded/vendor/wuffs/wuffs-v0.4.c.txt"
         }
       ]
     },

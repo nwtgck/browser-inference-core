@@ -200,6 +200,7 @@ export type CLlamaModelKvOverrideType = CEnum<"llama_model_kv_override_type">;
 export type CLlamaModelMetaKey = CEnum<"llama_model_meta_key">;
 export type CLlamaModelOutputColumnPlacement = CEnum<"llama_model_output_column_placement">;
 export type CLlamaModelParams = CRecord<"llama_model_params">;
+export type CLlamaModelProbeData = CRecord<"llama_model_probe_data">;
 export type CLlamaModelQuantizeParams = CRecord<"llama_model_quantize_params">;
 export type CLlamaModelSetTensorDataT = CPointer<CFunction<[CPointer<CGgmlTensor>, CPointer<CVoid>], CVoid, "cdecl", false, true, undefined>>;
 export type CLlamaModelTensorBuftOverride = CRecord<"llama_model_tensor_buft_override">;
@@ -412,6 +413,7 @@ export interface LowLevelFunctions {
   ggml_backend_reg_name(reg: PointerArgument<CGgmlBackendReg>): Promise<NullablePtr<CQualified<CChar, "const">>>;
   ggml_backend_register(reg: PointerArgument<CGgmlBackendReg>): Promise<void>;
   ggml_backend_sched_alloc_graph(sched: PointerArgument<CGgmlBackendSched>, graph: PointerArgument<CGgmlCgraph>): Promise<CNumber<0 | 1>>;
+  ggml_backend_sched_can_reuse(sched: PointerArgument<CGgmlBackendSched>): Promise<CNumber<0 | 1>>;
   ggml_backend_sched_free(sched: PointerArgument<CGgmlBackendSched>): Promise<void>;
   ggml_backend_sched_get_backend(sched: PointerArgument<CGgmlBackendSched>, i: CNumber<number>): Promise<NullablePtr<CGgmlBackend>>;
   ggml_backend_sched_get_buffer_size(sched: PointerArgument<CGgmlBackendSched>, backend: PointerArgument<CGgmlBackend>): Promise<CNumber<bigint>>;
@@ -423,6 +425,7 @@ export interface LowLevelFunctions {
   ggml_backend_sched_graph_compute(sched: PointerArgument<CGgmlBackendSched>, graph: PointerArgument<CGgmlCgraph>): Promise<CEnumValue<CGgmlStatus>>;
   ggml_backend_sched_graph_compute_async(sched: PointerArgument<CGgmlBackendSched>, graph: PointerArgument<CGgmlCgraph>): Promise<CEnumValue<CGgmlStatus>>;
   ggml_backend_sched_new(backends: PointerArgument<CPointer<CGgmlBackend>>, bufts: PointerArgument<CPointer<CGgmlBackendBufferType>>, n_backends: CNumber<number>, graph_size: CNumber<bigint>, parallel: CNumber<0 | 1>, op_offload: CNumber<0 | 1>): Promise<NullablePtr<CGgmlBackendSched>>;
+  ggml_backend_sched_new_child(parent: PointerArgument<CGgmlBackendSched>, backends: PointerArgument<CPointer<CGgmlBackend>>, bufts: PointerArgument<CPointer<CGgmlBackendBufferType>>, n_backends: CNumber<number>, graph_size: CNumber<bigint>, parallel: CNumber<0 | 1>, op_offload: CNumber<0 | 1>): Promise<NullablePtr<CGgmlBackendSched>>;
   ggml_backend_sched_reserve(sched: PointerArgument<CGgmlBackendSched>, measure_graph: PointerArgument<CGgmlCgraph>): Promise<CNumber<0 | 1>>;
   ggml_backend_sched_reserve_size(sched: PointerArgument<CGgmlBackendSched>, measure_graph: PointerArgument<CGgmlCgraph>, sizes: PointerArgument<CULong>): Promise<void>;
   ggml_backend_sched_reset(sched: PointerArgument<CGgmlBackendSched>): Promise<void>;
@@ -575,9 +578,11 @@ export interface LowLevelFunctions {
   ggml_free(ctx: PointerArgument<CGgmlContext>): Promise<void>;
   ggml_ftype_to_ggml_type(ftype: CEnumValue<CGgmlFtype>): Promise<CEnumValue<CGgmlType>>;
   ggml_gallocr_alloc_graph(galloc: PointerArgument<CGgmlGallocr>, graph: PointerArgument<CGgmlCgraph>): Promise<CNumber<0 | 1>>;
+  ggml_gallocr_can_reuse(galloc: PointerArgument<CGgmlGallocr>): Promise<CNumber<0 | 1>>;
   ggml_gallocr_free(galloc: PointerArgument<CGgmlGallocr>): Promise<void>;
   ggml_gallocr_get_buffer_size(galloc: PointerArgument<CGgmlGallocr>, buffer_id: CNumber<number>): Promise<CNumber<bigint>>;
   ggml_gallocr_new(buft: PointerArgument<CGgmlBackendBufferType>): Promise<NullablePtr<CGgmlGallocr>>;
+  ggml_gallocr_new_child(parent: PointerArgument<CGgmlGallocr>): Promise<NullablePtr<CGgmlGallocr>>;
   ggml_gallocr_new_n(bufts: PointerArgument<CPointer<CGgmlBackendBufferType>>, n_bufs: CNumber<number>): Promise<NullablePtr<CGgmlGallocr>>;
   ggml_gallocr_reserve(galloc: PointerArgument<CGgmlGallocr>, graph: PointerArgument<CGgmlCgraph>): Promise<CNumber<0 | 1>>;
   ggml_gallocr_reserve_n(galloc: PointerArgument<CGgmlGallocr>, graph: PointerArgument<CGgmlCgraph>, node_buffer_ids: PointerArgument<CQualified<CInt, "const">>, leaf_buffer_ids: PointerArgument<CQualified<CInt, "const">>): Promise<CNumber<0 | 1>>;
@@ -599,6 +604,7 @@ export interface LowLevelFunctions {
   ggml_gelu_inplace(ctx: PointerArgument<CGgmlContext>, a: PointerArgument<CGgmlTensor>): Promise<NullablePtr<CGgmlTensor>>;
   ggml_gelu_quick(ctx: PointerArgument<CGgmlContext>, a: PointerArgument<CGgmlTensor>): Promise<NullablePtr<CGgmlTensor>>;
   ggml_gelu_quick_inplace(ctx: PointerArgument<CGgmlContext>, a: PointerArgument<CGgmlTensor>): Promise<NullablePtr<CGgmlTensor>>;
+  ggml_get_compute_type(ctx: PointerArgument<CQualified<CGgmlContext, "const">>): Promise<CEnumValue<CGgmlType>>;
   ggml_get_data(tensor: PointerArgument<CQualified<CGgmlTensor, "const">>): Promise<NullablePtr<CVoid>>;
   ggml_get_data_f32(tensor: PointerArgument<CQualified<CGgmlTensor, "const">>): Promise<NullablePtr<CFloat>>;
   ggml_get_f32_1d(tensor: PointerArgument<CQualified<CGgmlTensor, "const">>, i: CNumber<number>): Promise<CNumber<number>>;
@@ -820,6 +826,7 @@ export interface LowLevelFunctions {
   ggml_set_2d(ctx: PointerArgument<CGgmlContext>, a: PointerArgument<CGgmlTensor>, b: PointerArgument<CGgmlTensor>, nb1: CNumber<bigint>, offset: CNumber<bigint>): Promise<NullablePtr<CGgmlTensor>>;
   ggml_set_2d_inplace(ctx: PointerArgument<CGgmlContext>, a: PointerArgument<CGgmlTensor>, b: PointerArgument<CGgmlTensor>, nb1: CNumber<bigint>, offset: CNumber<bigint>): Promise<NullablePtr<CGgmlTensor>>;
   ggml_set_abort_callback(callback: NullableFnPtr<CFunction<[CPointer<CQualified<CChar, "const">>], CVoid, "cdecl", false, true, undefined>>): Promise<NullableFnPtr<CFunction<[CPointer<CQualified<CChar, "const">>], CVoid, "cdecl", false, true, undefined>>>;
+  ggml_set_compute_type(ctx: PointerArgument<CGgmlContext>, type: CEnumValue<CGgmlType>): Promise<void>;
   ggml_set_f32(tensor: PointerArgument<CGgmlTensor>, value: CNumber<number>): Promise<NullablePtr<CGgmlTensor>>;
   ggml_set_f32_1d(tensor: PointerArgument<CQualified<CGgmlTensor, "const">>, i: CNumber<number>, value: CNumber<number>): Promise<void>;
   ggml_set_f32_nd(tensor: PointerArgument<CQualified<CGgmlTensor, "const">>, i0: CNumber<number>, i1: CNumber<number>, i2: CNumber<number>, i3: CNumber<number>, value: CNumber<number>): Promise<void>;
@@ -834,6 +841,7 @@ export interface LowLevelFunctions {
   ggml_set_output(tensor: PointerArgument<CGgmlTensor>): Promise<void>;
   ggml_set_param(tensor: PointerArgument<CGgmlTensor>): Promise<void>;
   ggml_set_rows(ctx: PointerArgument<CGgmlContext>, a: PointerArgument<CGgmlTensor>, b: PointerArgument<CGgmlTensor>, c: PointerArgument<CGgmlTensor>): Promise<NullablePtr<CGgmlTensor>>;
+  ggml_set_type(tensor: PointerArgument<CGgmlTensor>, type: CEnumValue<CGgmlType>): Promise<void>;
   ggml_set_zero(tensor: PointerArgument<CGgmlTensor>): Promise<NullablePtr<CGgmlTensor>>;
   ggml_sgn(ctx: PointerArgument<CGgmlContext>, a: PointerArgument<CGgmlTensor>): Promise<NullablePtr<CGgmlTensor>>;
   ggml_sgn_inplace(ctx: PointerArgument<CGgmlContext>, a: PointerArgument<CGgmlTensor>): Promise<NullablePtr<CGgmlTensor>>;
@@ -1097,11 +1105,13 @@ export interface LowLevelFunctions {
   llama_model_n_ctx_train(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
   llama_model_n_embd(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
   llama_model_n_embd_inp(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
+  llama_model_n_embd_nextn(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
   llama_model_n_embd_out(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
   llama_model_n_head(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
   llama_model_n_head_kv(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
   llama_model_n_layer(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
   llama_model_n_layer_nextn(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
+  llama_model_n_layer_swa(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
   llama_model_n_params(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<bigint>>;
   llama_model_n_swa(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
   llama_model_quantize(fname_inp: PointerArgument<CQualified<CChar, "const">>, fname_out: PointerArgument<CQualified<CChar, "const">>, params: PointerArgument<CQualified<CLlamaModelQuantizeParams, "const">>): Promise<CNumber<number>>;
@@ -1718,6 +1728,15 @@ interface NativeRecords {
       "load_mtp": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
     };
   };
+  "llama_model_probe_data": {
+    pointer: Ptr<CLlamaModelProbeData>;
+    readonlyPointer: Ptr<CQualified<CLlamaModelProbeData, "const">>;
+    fields: {
+      "name": { read: NullablePtr<CQualified<CChar, "const">>; write: PointerArgument<CQualified<CChar, "const">>; address: Ptr<CPointer<CQualified<CChar, "const">>>; readonlyAddress: Ptr<CQualified<CPointer<CQualified<CChar, "const">>, "const">> };
+      "type": { read: CEnumValue<CGgmlType>; write: CEnumValue<CGgmlType>; address: Ptr<CGgmlType>; readonlyAddress: Ptr<CQualified<CGgmlType, "const">> };
+      "dkl": { read: CNumber<number>; write: CNumber<number>; address: Ptr<CDouble>; readonlyAddress: Ptr<CQualified<CDouble, "const">> };
+    };
+  };
   "llama_model_quantize_params": {
     pointer: Ptr<CLlamaModelQuantizeParams>;
     readonlyPointer: Ptr<CQualified<CLlamaModelQuantizeParams, "const">>;
@@ -1746,6 +1765,7 @@ interface NativeRecords {
       "target_exclude": { read: NullablePtr<CQualified<CGgmlType, "const">>; write: PointerArgument<CQualified<CGgmlType, "const">>; address: Ptr<CPointer<CQualified<CGgmlType, "const">>>; readonlyAddress: Ptr<CQualified<CPointer<CQualified<CGgmlType, "const">>, "const">> };
       "abort_callback": { read: NullableFnPtr<CFunction<[CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>; write: NullableFnPtr<CFunction<[CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>; address: Ptr<CPointer<CFunction<[CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>>; readonlyAddress: Ptr<CQualified<CPointer<CFunction<[CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>, "const">> };
       "abort_callback_data": { read: NullablePtr<CVoid>; write: PointerArgument<CVoid>; address: Ptr<CPointer<CVoid>>; readonlyAddress: Ptr<CQualified<CPointer<CVoid>, "const">> };
+      "dkl_probes": { read: NullablePtr<CQualified<CLlamaModelProbeData, "const">>; write: PointerArgument<CQualified<CLlamaModelProbeData, "const">>; address: Ptr<CPointer<CQualified<CLlamaModelProbeData, "const">>>; readonlyAddress: Ptr<CQualified<CPointer<CQualified<CLlamaModelProbeData, "const">>, "const">> };
     };
   };
   "llama_model_tensor_buft_override": {
@@ -2061,6 +2081,7 @@ interface NativeRecords {
     readonlyPointer: Ptr<CQualified<CMtmdHelperInitOpt, "const">>;
     fields: {
       "video_params": { read: never; write: never; address: Ptr<CMtmdHelperVideoInitParams>; readonlyAddress: Ptr<CQualified<CMtmdHelperVideoInitParams, "const">> };
+      "audio_resample_sinc": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
     };
   };
   "mtmd_helper_media_meta": {
@@ -2106,6 +2127,7 @@ interface NativeRecords {
       "timestamp_interval_ms": { read: CNumber<bigint>; write: CNumber<bigint>; address: Ptr<CLongLong>; readonlyAddress: Ptr<CQualified<CLongLong, "const">> };
       "no_soundtrack": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
       "decoder": { read: NullablePtr<CQualified<CMtmdHelperVideoDecoder, "const">>; write: PointerArgument<CQualified<CMtmdHelperVideoDecoder, "const">>; address: Ptr<CPointer<CQualified<CMtmdHelperVideoDecoder, "const">>>; readonlyAddress: Ptr<CQualified<CPointer<CQualified<CMtmdHelperVideoDecoder, "const">>, "const">> };
+      "no_pixel_aspect": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
     };
   };
   "mtmd_helper_video_stream_info": {
@@ -2117,6 +2139,8 @@ interface NativeRecords {
       "fps": { read: CNumber<number>; write: CNumber<number>; address: Ptr<CFloat>; readonlyAddress: Ptr<CQualified<CFloat, "const">> };
       "n_frames": { read: CNumber<number>; write: CNumber<number>; address: Ptr<CInt>; readonlyAddress: Ptr<CQualified<CInt, "const">> };
       "duration": { read: CNumber<number>; write: CNumber<number>; address: Ptr<CFloat>; readonlyAddress: Ptr<CQualified<CFloat, "const">> };
+      "stored_width": { read: CNumber<number>; write: CNumber<number>; address: Ptr<CUInt>; readonlyAddress: Ptr<CQualified<CUInt, "const">> };
+      "stored_height": { read: CNumber<number>; write: CNumber<number>; address: Ptr<CUInt>; readonlyAddress: Ptr<CQualified<CUInt, "const">> };
     };
   };
   "mtmd_input_part": {
@@ -2205,6 +2229,7 @@ interface NativeConstants {
   "GGML_FTYPE_MOSTLY_IQ4_XS": CEnumValue<CGgmlFtype>;
   "GGML_FTYPE_MOSTLY_MXFP4": CEnumValue<CGgmlFtype>;
   "GGML_FTYPE_MOSTLY_NVFP4": CEnumValue<CGgmlFtype>;
+  "GGML_FTYPE_MOSTLY_PTQ1_0": CEnumValue<CGgmlFtype>;
   "GGML_FTYPE_MOSTLY_Q1_0": CEnumValue<CGgmlFtype>;
   "GGML_FTYPE_MOSTLY_Q2_0": CEnumValue<CGgmlFtype>;
   "GGML_FTYPE_MOSTLY_Q2_K": CEnumValue<CGgmlFtype>;
@@ -2429,6 +2454,7 @@ interface NativeConstants {
   "GGML_TYPE_IQ4_XS": CEnumValue<CGgmlType>;
   "GGML_TYPE_MXFP4": CEnumValue<CGgmlType>;
   "GGML_TYPE_NVFP4": CEnumValue<CGgmlType>;
+  "GGML_TYPE_PTQ1_0": CEnumValue<CGgmlType>;
   "GGML_TYPE_Q1_0": CEnumValue<CGgmlType>;
   "GGML_TYPE_Q2_0": CEnumValue<CGgmlType>;
   "GGML_TYPE_Q2_K": CEnumValue<CGgmlType>;
@@ -2536,6 +2562,7 @@ interface NativeConstants {
   "LLAMA_FTYPE_MOSTLY_IQ4_XS": CEnumValue<CLlamaFtype>;
   "LLAMA_FTYPE_MOSTLY_MXFP4_MOE": CEnumValue<CLlamaFtype>;
   "LLAMA_FTYPE_MOSTLY_NVFP4": CEnumValue<CLlamaFtype>;
+  "LLAMA_FTYPE_MOSTLY_PTQ1_0": CEnumValue<CLlamaFtype>;
   "LLAMA_FTYPE_MOSTLY_Q1_0": CEnumValue<CLlamaFtype>;
   "LLAMA_FTYPE_MOSTLY_Q2_0": CEnumValue<CLlamaFtype>;
   "LLAMA_FTYPE_MOSTLY_Q2_K": CEnumValue<CLlamaFtype>;
@@ -2658,6 +2685,7 @@ interface NativeConstants {
   "MTMD_GEN_AUDIO_TYPE_NONE": CEnumValue<CMtmdGenAudioType>;
   "MTMD_GEN_AUDIO_TYPE_POCKETTTS": CEnumValue<CMtmdGenAudioType>;
   "MTMD_GEN_AUDIO_TYPE_QWEN3TTS": CEnumValue<CMtmdGenAudioType>;
+  "MTMD_GEN_AUDIO_TYPE_REVERB": CEnumValue<CMtmdGenAudioType>;
   "MTMD_GEN_AUDIO_TYPE_SOPRANO": CEnumValue<CMtmdGenAudioType>;
   "MTMD_GEN_AUDIO_TYPE_TINY_VOCA": CEnumValue<CMtmdGenAudioType>;
   "MTMD_GEN_AUDIO_TYPE_VOXCPM2": CEnumValue<CMtmdGenAudioType>;
@@ -2682,6 +2710,7 @@ interface NativeConstants {
   "MTMD_VIDEO_TEMPLATE_DEFAULT": CEnumValue<CMtmdVideoTemplate>;
   "MTMD_VIDEO_TEMPLATE_LFM3": CEnumValue<CMtmdVideoTemplate>;
   "MTMD_VIDEO_TEMPLATE_LFM3_OMNI": CEnumValue<CMtmdVideoTemplate>;
+  "MTMD_VIDEO_TEMPLATE_MUSE_GLIMMER": CEnumValue<CMtmdVideoTemplate>;
   "MTMD_VIDEO_TEMPLATE_QWEN3VL": CEnumValue<CMtmdVideoTemplate>;
   "MTMD_VISION_BF16_CANDIDATE_LEGACY_FIRST": CEnumValue<CMtmdVisionBf16Candidate>;
   "MTMD_VISION_BF16_CANDIDATE_NOT_APPLICABLE": CEnumValue<CMtmdVisionBf16Candidate>;
