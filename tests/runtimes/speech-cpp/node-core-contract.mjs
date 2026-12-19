@@ -1,4 +1,4 @@
-// Real packaged Wasm interop checks. No browser, device queries or model files.
+// Real packaged Wasm interop checks. No browser, device queries or model weights.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -22,39 +22,44 @@ if (!globalThis.navigator) {
   Object.defineProperty(globalThis, 'navigator', { value: navigator });
 }
 const root = path.resolve(directory);
-const { attachCore, schema, fromNativePointer } = await import(pathToFileURL(path.join(root, 'host/index.mjs')).href);
+const { attachCore, schema, fromNativePointer, mountReadOnlyFile } = await import(pathToFileURL(path.join(root, 'host/index.mjs')).href);
 const { default: createModule } = await import(pathToFileURL(path.join(root, 'profiles/webgpu-wasm32-jspi/test/core.mjs')).href);
 const wasmBinary = new Uint8Array(await readFile(path.join(root, 'profiles/webgpu-wasm32-jspi/test/core.wasm')));
 const module = await createModule({ wasmBinary });
 const core = attachCore(module, schema, { suspension: 'jspi' });
-await checkSpeechStartup({ core, pointerBytes: 4 });
+const startup = await checkSpeechStartup({ core, pointerBytes: 4 });
 const checks = ['packaged module, schema fingerprint, wasm32 pointers and upstream API version'];
 
-function readPointer({ storage }) {
-  const bytes = core.bytes(storage, core.pointerBytes);
-  return BigInt(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0, true));
-}
-
-const output = core.alloc(core.pointerBytes);
+const output = core.allocPointer();
 let params = 0n;
 try {
-  core.bytes(output, core.pointerBytes).fill(0);
+  assert.equal(core.readPointer(output), 0n);
   assert.equal(await core.api.speech_load_params_new(output), core.constant('SPEECH_OK'));
-  params = readPointer({ storage: output });
+  params = core.readPointer(output);
   assert.notEqual(params, 0n);
   assert.equal(await core.api.speech_load_params_set_threads(params, 1), core.constant('SPEECH_OK'));
-  assert.equal(await core.api.speech_load_params_set_threads(params, 0), core.constant('SPEECH_ERROR_INVALID_ARGUMENT'));
-  assert.equal(core.readUtf8(await core.api.speech_last_error_option()), 'threads');
-  assert.match(core.readUtf8(await core.api.speech_last_error()), /threads/u);
-  checks.push('opaque load-parameter allocation, pointer output, validation and synchronous error access');
+  for (const threads of [0, 2]) {
+    assert.equal(await core.api.speech_load_params_set_threads(params, threads), core.constant('SPEECH_ERROR_INVALID_ARGUMENT'));
+    assert.equal(core.readUtf8(await core.api.speech_last_error_option()), 'threads');
+    assert.match(core.readUtf8(await core.api.speech_last_error()), /threads/u);
+  }
+  checks.push('opaque load-parameter allocation, single-thread Wasm limits and synchronous error access');
   core.bytes(output, core.pointerBytes).fill(0xa5);
   assert.equal(await core.api.speech_dialogue_start(0n, 24000, 0n, 0n, output), core.constant('SPEECH_ERROR_INVALID_ARGUMENT'));
-  assert.equal(readPointer({ storage: output }), 0n);
+  assert.equal(core.readPointer(output), 0n);
   await core.api.speech_dialogue_free(0n);
   await core.api.speech_request_cancel(0n);
   assert.equal(module._speech_request_cancel(0), undefined);
   assert.equal(typeof await core.api.speech_option_count(), 'bigint');
   checks.push('Haru dialogue null-request rejection resets caller output; null release and cancellation');
+  core.bytes(output, core.pointerBytes).fill(0xa5);
+  assert.equal(await core.api.speech_transcription_start(0n, 16000, output), core.constant('SPEECH_ERROR_INVALID_ARGUMENT'));
+  assert.equal(core.readPointer(output), 0n);
+  assert.equal(await core.api.speech_transcription_text(0n), 0n);
+  assert.equal(await core.api.speech_transcription_result(0n), 0n);
+  await core.api.speech_transcription_free(0n);
+  assert.equal(await core.api.speech_detection_ending(0n, 0n), 0);
+  checks.push('streaming transcription clears failed outputs and returns null borrowed pointers, detection reports no end');
 } finally {
   if (params !== 0n) {
     await core.api.speech_load_params_free(params);
@@ -64,6 +69,64 @@ try {
 
 assert.equal(module._spc_test_gguf_large_file(), 0);
 checks.push('real GGUF parser preserves metadata-only tensor offsets above 4 GiB and rejects invalid native blob/range sizes');
+
+// GGUF v3, no tensors. Only a registered family reaches the layout check
+// that reports the file's required release. No weights or device are needed.
+function futureModelHeader({ architecture, requires }) {
+  const data = Buffer.alloc(256);
+  let offset = data.write('GGUF');
+  offset = data.writeUInt32LE(3, offset);
+  offset = data.writeBigUInt64LE(0n, offset);
+  offset = data.writeBigUInt64LE(3n, offset);
+  function writeString({ value }) {
+    offset = data.writeBigUInt64LE(BigInt(Buffer.byteLength(value)), offset);
+    offset += data.write(value, offset);
+  }
+  writeString({ value: 'general.architecture' });
+  offset = data.writeUInt32LE(8, offset); // GGUF_TYPE_STRING
+  writeString({ value: architecture });
+  writeString({ value: 'speech.layout' });
+  offset = data.writeUInt32LE(4, offset); // GGUF_TYPE_UINT32
+  offset = data.writeUInt32LE(0xffff_ffff, offset);
+  writeString({ value: 'speech.requires' });
+  offset = data.writeUInt32LE(8, offset);
+  writeString({ value: requires });
+  return data.subarray(0, offset);
+}
+
+const requires = '99.42.17';
+const families = [
+  'haru', 'fastconformer', 'kanaria', 'cohere-transcribe', 'qwen3-asr', 'nemotron-transcribe',
+  'qwen3-tts', 'irodori-tts', 'drama3', 'silero-vad', 'sortformer', 'semamba',
+];
+const modelPath = '/models/metadata.gguf';
+const filename = core.utf8(modelPath);
+const info = core.allocPointer();
+try {
+  for (const architecture of [...families, 'unknown-family']) {
+    const data = futureModelHeader({ architecture, requires });
+    const mounted = mountReadOnlyFile(core, modelPath, {
+      size: data.length,
+      read(destination, offset) {
+        destination.set(data.subarray(offset, offset + destination.length));
+        return destination.length;
+      },
+    }, { maxChunkBytes: 64 });
+    try {
+      core.bytes(info, core.pointerBytes).fill(0xa5);
+      assert.equal(await core.api.speech_model_info_open(filename, info), core.constant('SPEECH_ERROR_MODEL_FILE'));
+      const message = core.readUtf8(await core.api.speech_last_error());
+      assert.equal(message.includes(requires), families.includes(architecture), `${architecture}: ${message}`);
+      assert.equal(core.readPointer(info), 0n);
+    } finally {
+      mounted.remove();
+    }
+  }
+} finally {
+  core.free(info);
+  core.free(filename);
+}
+checks.push('compiled model families recognize mounted GGUF headers before rejecting unsupported future layouts');
 
 const callbackData = 0xf000_0042n;
 const received = [];
@@ -86,7 +149,7 @@ try {
 console.log(JSON.stringify({
   passed: true,
   runtime: 'speech-cpp',
-  pointerBytes: core.pointerBytes,
+  ...startup,
   schemaSha256: core.schema.schemaSha256,
   checks,
   scope: 'Node real packaged Wasm ABI, opaque ownership, input validation and callback interop; no browser, GPU initialization or trained-model inference',

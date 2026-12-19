@@ -11,13 +11,18 @@ import { temporaryDirectory } from '#tests/tools/shared/fixtures.test-support';
 
 const schemaPath = READ_ENV_BICORE_SPEECH_ABI_SCHEMA();
 
-test('actual speech metadata preserves opaque handles, Haru dialogue callbacks and cancellation', { skip: schemaPath === undefined }, async () => {
+test('actual speech metadata preserves streaming recognition, Haru dialogue callbacks and cancellation', { skip: schemaPath === undefined }, async () => {
   assert.ok(schemaPath);
   const schema = await readJson({ path: schemaPath, decode: decodeAbiSchema });
   assert.equal(schema.runtime, 'speech-cpp');
   assert.equal(schema.schemaSha256, abiSchemaFingerprint({ schema }));
   const functions = new Map(schema.functions.map(fn => [fn.name, fn]));
-  for (const name of ['speech_api_version_major', 'speech_api_version_minor', 'speech_load_params_new', 'speech_model_info_open', 'speech_model_load', 'speech_request_new', 'speech_synthesize', 'speech_transcribe', 'speech_dialogue_start', 'speech_dialogue_push', 'speech_dialogue_end', 'speech_dialogue_free']) {
+  for (const name of [
+    'speech_api_version_major', 'speech_api_version_minor', 'speech_load_params_new', 'speech_model_info_open', 'speech_model_load', 'speech_request_new',
+    'speech_synthesize', 'speech_transcribe', 'speech_detection_ending',
+    'speech_transcription_start', 'speech_transcription_push', 'speech_transcription_end', 'speech_transcription_text', 'speech_transcription_result', 'speech_transcription_free',
+    'speech_dialogue_start', 'speech_dialogue_push', 'speech_dialogue_end', 'speech_dialogue_free',
+  ]) {
     const fn = functions.get(name);
     assert.ok(fn, name);
     assert.ok(schema.exports.includes(fn.export), name);
@@ -35,7 +40,9 @@ test('actual speech metadata preserves opaque handles, Haru dialogue callbacks a
   assert.equal(callback.parameters[0]?.abiType.bits, schema.pointerBytes * 8);
   assert.equal(callback.parameters[1]?.abiType.bits, schema.pointerBytes * 8);
   assert.equal(functions.get('speech_result_seed')?.abiType.bits, 64);
-  assert.ok(schema.suspendingExports.includes('speech_dialogue_push'));
+  for (const name of ['speech_dialogue_push', 'speech_transcription_push', 'speech_transcription_end', 'speech_synthesize', 'speech_transcribe']) {
+    assert.ok(schema.suspendingExports.includes(name), name);
+  }
   for (const name of ['speech_request_cancel', 'speech_last_error', 'speech_last_error_option']) {
     assert.ok(schema.callbackMetadata.getters.some(fn => fn.name === name));
     assert.ok(!schema.suspendingExports.includes(name));
@@ -72,7 +79,7 @@ test('a consumer compiles against the actual generated speech C API declarations
   const nativeTable = actualSchema.pointerBytes === 4 ? 'Number(frameCallback)' : 'BigInt(frameCallback)';
   const consumer = join(temporary.root, 'consumer.ts');
   await writeFile(consumer, `\
-import type { CFloat, CSpeechDialogue, CSpeechRequest, LowLevelFunctions, NativeCallbackRegistry, NativeMemory, Ptr } from '${fromPackage ? `${packageName}/api/functions` : './functions.js'}';
+import type { CFloat, CSpeechDialogue, CSpeechRequest, CSpeechTranscription, LowLevelFunctions, NativeCallbackRegistry, NativeMemory, Ptr } from '${fromPackage ? `${packageName}/api/functions` : './functions.js'}';
 import type { SpeechModule } from '${fromPackage ? `${packageName}/${profileDirectory}/core.mjs` : './core.js'}';
 import { createAbiCaller, type AbiSchema } from '${fromPackage ? `${packageName}/host/abi` : './host-abi.js'}';
 declare const api: LowLevelFunctions;
@@ -89,6 +96,19 @@ const callback = memory.addCallback('speech_dialogue_callback', (_samples, count
 });
 const start: Promise<number> = api.speech_dialogue_start(request, 24000, callback, 0n, output);
 const push: Promise<number> = api.speech_dialogue_push(dialogue, samples, 3200n);
+const streamOutput = memory.allocPointer<CSpeechTranscription>();
+await api.speech_request_set_int(request, memory.constant('SPEECH_OPT_RIGHT_CONTEXT_MS'), 160n);
+await api.speech_transcription_start(request, 16000, streamOutput);
+const stream = memory.readPointer(streamOutput);
+await api.speech_transcription_push(stream, samples, 3200n);
+memory.readUtf8(await api.speech_transcription_text(stream));
+await api.speech_transcription_end(stream);
+memory.readUtf8(await api.speech_result_text(await api.speech_transcription_result(stream)));
+await api.speech_transcription_free(stream);
+memory.free(streamOutput);
+const audio = memory.addCallback('speech_audio_callback', (_samples, count) => count === 0n ? 1 : 0);
+await api.speech_synthesize(request, audio, 0n);
+memory.removeCallback(audio);
 const version: Promise<bigint> = api.speech_version();
 const cancel: Promise<void> = api.speech_request_cancel(request);
 const seed: bigint | Promise<bigint> = module._speech_result_seed(${nativeOne});
@@ -108,6 +128,10 @@ const syncCancel: number | bigint | void = caller.callSync({ name: 'speech_reque
 api.speech_dialogue_push(1n, samples, 3200n);
 // @ts-expect-error Dialogue and request handles belong to different C types.
 api.speech_request_cancel(dialogue);
+// @ts-expect-error A dialogue cannot be used as a streaming transcription.
+api.speech_transcription_push(dialogue, samples, 3200n);
+// @ts-expect-error Synthesis takes an audio callback without a dialogue text parameter.
+api.speech_synthesize(request, callback, 0n);
 // @ts-expect-error Raw table indices do not carry the callback prototype.
 api.speech_dialogue_start(request, 24000, 2n, 0n, output);
 // @ts-expect-error Callback parameters are native scalars, not JavaScript objects.

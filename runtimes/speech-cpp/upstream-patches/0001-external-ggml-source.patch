@@ -1,7 +1,7 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -22,7 +22,8 @@ if (SPEECH_INSTALLED_GGML)
+@@ -44,7 +44,8 @@ if (SPEECH_INSTALLED_GGML)
  else()
      set(GGML_BUILD_TESTS OFF CACHE BOOL "" FORCE)
      set(GGML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -11,3 +11,25 @@ diff --git a/CMakeLists.txt b/CMakeLists.txt
  endif()
  
  # Source files are UTF-8; MSVC otherwise reads them in the system code page.
+@@ -343,7 +344,8 @@
+ # Emscripten gives the stack 64 KB, and ggml builds a graph by recursing once for each node of its longest chain:
+ # RE-USE's graph on 2 s of audio overflowed 64 KB and ran in 128 KB (Emscripten 7.0.0, 2026-11-21). The stack is 1 MB,
+ # as on Windows' main thread, the least the library runs on in a native build.
+-if (EMSCRIPTEN)
++option(SPEECH_STATIC_ONLY "Build only speech-static and its dependencies" OFF)
++if (EMSCRIPTEN AND NOT SPEECH_STATIC_ONLY)
+     if (SPEECH_WASM_THREADS)
+         set(output libspeech-threads)
+         set(memory -sMAXIMUM_MEMORY=1GB -sPTHREAD_POOL_SIZE=navigator.hardwareConcurrency -sPTHREAD_POOL_SIZE_STRICT=2)
+@@ -382,7 +384,10 @@ add_library(speech-static STATIC ${SPEECH_SOURCES})
+ target_include_directories(speech-static PUBLIC include PRIVATE src/engines)
+ target_link_libraries(speech-static PUBLIC ${SPEECH_FAMILY_LIBRARIES})
+ target_compile_definitions(speech-static PRIVATE SPEECH_VERSION="${PROJECT_VERSION}")
+-
++if (SPEECH_STATIC_ONLY)
++    return()
++endif()
++
+ add_library(speech SHARED ${SPEECH_SOURCES})
+ target_include_directories(speech PUBLIC include PRIVATE src/engines)
+ target_link_libraries(speech PRIVATE ${SPEECH_FAMILY_LIBRARIES})

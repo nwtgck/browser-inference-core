@@ -36,6 +36,12 @@ void option_contract() {
     }
     check(speech_option_type(SPEECH_OPT_SEED) == SPEECH_TYPE_INT, "seed lost its integer type");
     check(speech_option_type(SPEECH_OPT_SPEAK_FIRST) == SPEECH_TYPE_BOOL, "speak_first lost its boolean type");
+    check(speech_option_type(SPEECH_OPT_CHUNK_SIZE_MS) == SPEECH_TYPE_INT &&
+              speech_option_type(SPEECH_OPT_RIGHT_CONTEXT_MS) == SPEECH_TYPE_INT,
+          "streaming recognition no longer takes integer chunk and context durations");
+    check(speech_option_type(SPEECH_OPT_VOICE_CAPTION) == SPEECH_TYPE_STRING &&
+              speech_option_type(SPEECH_OPT_CODEC_DECODER) == SPEECH_TYPE_STRING,
+          "synthesis no longer takes string voice captions and decoder names");
     speech_option parsed = SPEECH_OPT_VOICE;
     check(speech_option_from_name("unknown_option", &parsed) == SPEECH_ERROR_INVALID_ARGUMENT,
           "an unknown option was accepted");
@@ -65,6 +71,18 @@ void ownership_and_error_contract() {
           "dialogue push accepted a missing handle");
     check(speech_dialogue_end(nullptr) == SPEECH_ERROR_INVALID_ARGUMENT, "dialogue end accepted a missing handle");
     speech_dialogue_free(nullptr);
+    auto * transcription = reinterpret_cast<speech_transcription *>(uintptr_t{1});
+    check(speech_transcription_start(nullptr, 16000, &transcription) == SPEECH_ERROR_INVALID_ARGUMENT &&
+              transcription == nullptr,
+          "a failed transcription start left an owned handle");
+    check(speech_transcription_push(nullptr, nullptr, 0) == SPEECH_ERROR_INVALID_ARGUMENT,
+          "transcription push accepted a missing handle");
+    check(speech_transcription_end(nullptr) == SPEECH_ERROR_INVALID_ARGUMENT,
+          "transcription end accepted a missing handle");
+    check(!speech_transcription_text(nullptr) && !speech_transcription_result(nullptr),
+          "a missing transcription returned borrowed data");
+    speech_transcription_free(nullptr);
+    check(!speech_detection_ending(nullptr, nullptr), "a missing detection reported the end of speech");
     speech_request_free(nullptr);
     speech_model_free(nullptr);
     speech_request_cancel(nullptr);

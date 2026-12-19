@@ -6,11 +6,13 @@ private trees, and records the original commits and patch identities in the
 receipt used by the build and package tools.
 
 `0001-external-ggml-source.patch` gives upstream's ggml source directory a CMake
-cache setting. Its default retains upstream's bundled directory. This runtime
-passes its independently pinned, prepared ggml tree so updates cannot bind it to
-another runtime's ggml. The patch does not alter inference operations or model
-formats. The owned CMake target depends on `speech-static`; upstream CLI, server,
-shared-library and check targets are excluded from the default target graph.
+cache setting and adds the opt-in `SPEECH_STATIC_ONLY` build. Upstream normally
+returns from its Emscripten configuration after defining its own Worker module,
+before it declares `speech-static`. This runtime needs the static library with
+its prepared ggml tree so it can supply its own filesystem, JSPI exports and
+WebGPU entry point. It sets `SPEECH_WASM_FAMILIES=all` explicitly because the
+upstream Wasm default includes only Silero VAD. The patch leaves the upstream
+defaults intact when these options are omitted.
 
 `0002-webgpu-matmul-vec4-layout.patch` checks actual binding offsets and active
 tensor strides before selecting vec4 matrix kernels, including indexed matrix
@@ -35,8 +37,6 @@ stay wide through the speech loader's existing bounded 16 MiB transfers. The
 native and Wasm test variants parse a small virtual GGUF whose aggregate payload
 exceeds 4 GiB without allocating or reading that payload.
 
-The initial source pair is speech.cpp `2f51f66164a906b322a48303bfbcdd6936833302`
-and its ggml pin `e1a9ac12edbb57402618fd6936598603f5ee6266`. Current identities
-remain the submodule gitlinks and source-bound preparation receipts. Updating a
-pin requires rechecking its public API, source configuration, and runtime
-contracts; a historical digest is not a behavioral admission rule.
+When updating the speech.cpp gitlink, match the independent ggml pin to the
+new revision's `ggml` gitlink. Recheck the public API, the compiled families
+and the runtime contracts against the prepared sources.

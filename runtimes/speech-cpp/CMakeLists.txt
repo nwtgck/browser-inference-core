@@ -64,6 +64,9 @@ foreach(flag OPENMP BLAS METAL CUDA VULKAN BACKEND_DL BUILD_TESTS BUILD_EXAMPLES
 endforeach()
 if(EMSCRIPTEN)
     set(GGML_WEBGPU ON CACHE BOOL "" FORCE)
+    # Match native coverage instead of upstream's single-family Worker module.
+    set(SPEECH_WASM_FAMILIES all CACHE STRING "" FORCE)
+    set(SPEECH_WASM_THREADS OFF CACHE BOOL "" FORCE)
     add_compile_options(-msimd128 -fwasm-exceptions)
     add_link_options(-fwasm-exceptions)
     if(SPCB_MEMORY64)
@@ -76,14 +79,15 @@ endif()
 set(GGML_WEBGPU_JSPI ON CACHE BOOL "" FORCE)
 set(SPEECH_INSTALLED_GGML OFF CACHE BOOL "" FORCE)
 set(SPEECH_GGML_SOURCE_DIR "${SPCB_GGML_SOURCE}" CACHE PATH "" FORCE)
+# Build the same upstream library on both platforms. core owns the Wasm
+# entry points, filesystem, JSPI bindings and memory settings.
+set(SPEECH_STATIC_ONLY ON CACHE BOOL "" FORCE)
 function(add_prepared_upstreams)
     # Pin ggml metadata without letting its Git probes discover the enclosing
     # checkout. The source preparation receipt remains the full provenance.
     set(GIT_EXE OFF)
     set(GGML_GIT_DIRTY 0)
     set(GGML_BUILD_COMMIT "${SPCB_COMMIT_ggml}-bicore")
-    # Upstream also declares CLI/shared/check targets. Only speech-static and its
-    # model-family dependencies participate in this runtime's target graph.
     add_subdirectory("${SPCB_SOURCE}" upstream EXCLUDE_FROM_ALL)
 endfunction()
 add_prepared_upstreams()
@@ -140,8 +144,9 @@ endif()
 
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/target-sources")
 include("${SPCB_COMPILE_ROOT}/tools/shared/TargetSources.cmake")
-foreach(SPCB_INPUT_TARGET core speech-static speechcommon qwen3tts irodoritts drama3 haru fastconformer
-        qwen3asr nemotrontranscribe silerovad sortformer semamba ggml-base ggml-cpu ggml-webgpu)
+# Upstream links the selected family targets directly to speech-static.
+get_target_property(SPCB_FAMILY_TARGETS speech-static LINK_LIBRARIES)
+foreach(SPCB_INPUT_TARGET core speech-static speechcommon ${SPCB_FAMILY_TARGETS} ggml-base ggml-cpu ggml-webgpu)
     if(TARGET ${SPCB_INPUT_TARGET})
         bicore_record_target_sources(TARGET ${SPCB_INPUT_TARGET}
             OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/target-sources/${SPCB_INPUT_TARGET}.txt")
