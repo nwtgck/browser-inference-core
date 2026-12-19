@@ -189,14 +189,14 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t requ
         };
     }
     const bool supported =
-        count == 32 || count == 36 || (workgroup == 1024 && count >= 12 && count <= 60 && count != 17 && count != 35);
+        count == 32 || count == 36 || (workgroup == 1024 && count >= 9 && count <= 60 && count != 17 && count != 35);
     const bool eligible =
         supported && (guard == Guard::ordinary || guard == Guard::reverse || guard == Guard::cold_rebase ||
                       guard == Guard::disjoint_weights || guard == Guard::cold_width || guard == Guard::variable_width);
     WGPUBuffer scratch = nullptr;
     unsigned main_pipeline = 0, gather_pipeline = 0;
     // Prime with a short width, then reuse both pipelines and scratch at the largest width.
-    constexpr uint32_t widths[] = {12, 60, 18, 31, 33, 42, 43, 23, 24, 57, 12};
+    constexpr uint32_t widths[] = {9, 60, 10, 18, 31, 33, 42, 43, 23, 24, 57, 12, 11, 9};
     const size_t attempts = guard == Guard::variable_width ? std::size(widths) : guard == Guard::cold_width ? 3 : 2;
     for (size_t iteration = 0; iteration < attempts; ++iteration) {
         if (guard == Guard::variable_width) {
@@ -327,11 +327,12 @@ static void all(const std::filesystem::path & output) {
         run(guard, output, 32);
         run(guard, output, 36);
     }
-    for (const uint32_t tokens : {17u, 35u, 37u, 61u}) {
+    for (const uint32_t tokens : {9u, 10u, 11u, 17u, 35u, 37u, 61u}) {
         run(Guard::ordinary, output, tokens);
     }
     run(Guard::cold_width, output, 36);
-    for (uint32_t tokens = 11; tokens <= 61; ++tokens) {
+    BICORE_CHECK(!webgpu_indexed_q4_prefill_swiglu::supported_tokens(8));
+    for (uint32_t tokens = 9; tokens <= 61; ++tokens) {
         run(Guard::ordinary, output, tokens, 1024);
     }
     run(Guard::variable_width, output, 60, 1024);

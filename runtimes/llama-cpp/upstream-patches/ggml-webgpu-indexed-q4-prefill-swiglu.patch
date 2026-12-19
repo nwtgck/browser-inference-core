@@ -21,7 +21,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +
 +static bool supported_tokens(int64_t count) {
 +    // Keep the separately tuned 17- and 35-token indexed projections.
-+    return count >= 12 && count <= max_tokens && count != 17 && count != 35;
++    return count >= 9 && count <= max_tokens && count != 17 && count != 35;
 +}
 +
 +static bool use_large_gather(uint32_t tokens) { return tokens != 32 && tokens != 36; }

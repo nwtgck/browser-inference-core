@@ -4615,8 +4615,8 @@ transpose with equivalent precision and dispatch behavior.
   `79513e8f`, after the existing indexed projection and fusion overlays.
 - **Scope** Fixed SG32 Apple devices without subgroup matrices, K2048/M512,
   256 experts, eight routes and 20,752 bytes of workgroup storage. At 32 and
-  36 tokens, the original gather needs a workgroup of 256. The 45 other
-  widths from 12 through 60 excluding 17 and 35 use the ordinary indexed
+  36 tokens, the original gather needs a workgroup of 256. The 48 other
+  widths from 9 through 60 excluding 17 and 35 use the ordinary indexed
   gather shader with a workgroup of 1024. Require a device limit of 1024
   invocations and support for 1024 threads along X for those widths.
   Keep the transposed indexed projections at 17 and 35 tokens.
@@ -4630,7 +4630,7 @@ transpose with equivalent precision and dispatch behavior.
   Keep the original weight bytes and graph allocator's intermediate storage.
 - **Resources** Keep the original per-width optional cache entries for 32
   and 36 tokens. With 256-byte alignment their scratch buffers use 4,100 and
-  4,368 bytes. All 45 additional widths share a single optional cache entry
+  4,368 bytes. All 48 additional widths share a single optional cache entry
   with two pipelines and one scratch buffer per device generation. The
   maximum of 480 slots and 263 tiles needs 5,208 bytes at that alignment.
   Compute the live bindings and grids for each invocation. Admit only grids
