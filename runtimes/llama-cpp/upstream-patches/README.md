@@ -192,6 +192,31 @@ projection with N=33 stages 64 columns from a 33-column activation.
 - **Removal.** Replace the private reads when a stable upstream API reports
   the owned allocation breakdown with checked widths.
 
+## Fresh decoder sequence removal
+
+- **Scope.** `native/abi/sequence-removal.cpp` exports the ordinary
+  `bicore_llama_sequence_removal_v1` query on all profiles. The caller owns
+  an unwritten context. The query predicts the result of removing the last
+  of two successfully decoded tokens, without allocating a batch or running
+  the model. A caller that cannot establish freshness must skip the query.
+  The public API alternative is to run the two-token probe and clear its data.
+- **Coupling.** At `79513e8fbb9d1d668b5d5f085789576aa077b061`, exact KV
+  and iSWA caches accept the edit. Exact hybrid and indexed hybrid caches
+  consult the recurrent module first. A retained state tensor and zero
+  rollback slots preclude this edit. Other types, rollback configurations
+  and ambiguous cases return unknown. The answer describes the memory
+  operation only. It cannot establish prior use, buffer contents or whether
+  inference will fit. Recheck type identities, layer filtering, rollback
+  semantics and zero initialization in `llama_memory_bufs::emplace` on updates.
+- **Validation.** The CPU `sequence-removal` test uses upstream synthetic
+  models to compare the two-token probe and a fresh metadata-only reset
+  followed by synchronization, including output logits, serialized state
+  and restored-prefix continuation. The generated ABI test checks the
+  normal export, constants and context pointer width. These checks do
+  not establish physical WebGPU performance.
+- **Removal.** Replace this private classification when a public upstream
+  capability query covers the same operation.
+
 ## Current preparation contract
 
 The production recipe is `runtimes/llama-cpp/tools/recipe.ts`, executed by

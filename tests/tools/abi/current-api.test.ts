@@ -175,6 +175,23 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   }
 });
 
+test('sequence removal is a regular context query on both pointer widths', { skip: llamaSchema === undefined }, async () => {
+  assert.ok(llamaSchema);
+  const schema = await readJson({ path: llamaSchema, decode: decodeAbiSchema });
+  const name = 'bicore_llama_sequence_removal_v1';
+  const query = schema.functions.find(fn => fn.name === name);
+  assert.ok(query);
+  assert.equal(query.export, '_' + name);
+  assert.equal(query.returnKind, 'signed');
+  assert.deepEqual(query.parameters.map(parameter => parameter.kind), ['pointer']);
+  assert.equal(query.parameters[0]?.abiType.bits, schema.pointerBytes * 8);
+  assert.ok(schema.exports.includes(query.export));
+  assert.ok(!schema.callbackMetadata.getters.some(getter => getter.name === name));
+  assert.equal(schema.constantValues.LLAMA_BICORE_REMOVAL_UNKNOWN_V1, '0');
+  assert.equal(schema.constantValues.LLAMA_BICORE_REMOVAL_PARTIAL_V1, '1');
+  assert.equal(schema.constantValues.LLAMA_BICORE_REMOVAL_FULL_ONLY_V1, '2');
+});
+
 test('WebGPU memory report retains the synchronous 64-bit allocation ABI', { skip: llamaSchema === undefined }, async () => {
   assert.ok(llamaSchema);
   const schema = await readJson({ path: llamaSchema, decode: decodeAbiSchema });
