@@ -9,6 +9,7 @@
 #include "cases/scheduler.hpp"
 #include "cases/split-batch-readback.hpp"
 #include "cases/fusion.hpp"
+#include "cases/fusion-span.hpp"
 #include "cases/raw-view-fusions.hpp"
 #include "cases/indexed-decode.hpp"
 #include "cases/indexed-iq3s-coacc.hpp"
@@ -55,6 +56,7 @@ int main(int argc, char ** argv) {
     transfer_cases::all();
     split_batch_cases::all();
     fusion_cases::all();
+    fusion_span_cases::all();
     raw_view_fusion_cases::all();
     indexed_decode_cases::all();
     indexed_iq3s_coacc_cases::all();

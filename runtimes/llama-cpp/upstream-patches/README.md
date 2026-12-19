@@ -2171,6 +2171,7 @@ ordering.
 ## Fused WebGPU SSM convolution and SiLU
 
 - **Patch:** `ggml-webgpu-ssm-conv-silu.patch`.
+- **Span limit** On llama.cpp `79513e8f`, check each tensor and backing view root in both host `size_t` bytes and WGSL `u32` words. The transfer contract covers padded strides at both limits.
 - **Scope:** fuse only eligible adjacent F32 SSM_CONV/UNARY-SILU graphs with one use of the convolution result. Preserve canonical scalar/vec4 dot arithmetic, the SiLU expression and existing single-token workgroup specialization. No model graph or CPU behavior changes.
 - **Safety and integration:** compose after the other checked WebGPU overlays, for existing WebGPU profiles. Preserve intermediate observers, outputs and callback graph slices through shared fusion checks; validate shapes, u32/grid/device bounds, view roots, buffer ownership and disjoint payload/aligned bindings. The final SiLU may reuse the unused convolution allocation. A dedicated embedded shader keeps canonical sources unchanged; profiling uses only the existing optional profile.
 - **No-patch alternative:** retain the existing separate dispatches or wait for upstream fusion. There is no existing runtime setting for this epilogue.
@@ -2235,6 +2236,7 @@ ordering.
 ## Fused WebGPU gather normalization tail
 
 - **Patch:** `ggml-webgpu-router-tail.patch`.
+- **Span limit** On llama.cpp `79513e8f`, check each tensor and backing view root in both host `size_t` bytes and WGSL `u32` words. The transfer contract covers padded strides at both limits.
 - **Scope:** generic F32 GET_ROWS/RESHAPE/SUM_ROWS/CLAMP/DIV/RESHAPE fusion. Preserve the selected IDs, original maximum-workgroup reduction tree, clamp and direct division. No softmax, sorting, quantization or model-specific behavior changes.
 - **Aliasing:** disjoint bindings use three storage buffers. Only one-token, one-workgroup execution may merge overlapping probability/output ranges into one storage binding; all selected loads precede a uniform storage barrier and every store. IDs stay disjoint from the full union. Multi-token overlap retains the existing staged path, with no extra model scratch or weight copy.
 - **Integration:** compose near the end of the ordinary WebGPU source preparation, before host assembly and the optional profile-only Q8 diagnostic. Emit only dedicated helper/shader headers. CPU profiles and the base bindings/schema remain unchanged.
