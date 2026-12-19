@@ -9,10 +9,35 @@ diff --git a/include/llama.h b/include/llama.h
  
          // [EXPERIMENTAL]
          // backend sampler chain configuration (make sure the caller keeps the sampler chains alive)
-@@ -1054,6 +1055,42 @@
+@@ -444,3 +445,4 @@
+         // can be utilized in various ways, for example by sharing results or llama_memory between 2 contexts
+         struct llama_context * ctx_other;
++        bool bicore_qwen4_defer_rows; // defer speed-priority row setup when bicore_qwen4_pair is enabled
+     };
+@@ -1054,6 +1056,62 @@
                struct llama_batch   batch),
              "use llama_process with LLAMA_PROCESS_TYPE_DECODE instead");
  
++    enum llama_bicore_qwen4_rows_status_v1 {
++        LLAMA_BICORE_QWEN4_ROWS_FAILED_V1              = -1,
++        LLAMA_BICORE_QWEN4_ROWS_UNAVAILABLE_V1         =  0,
++        LLAMA_BICORE_QWEN4_ROWS_DEFERRED_V1            =  1,
++        LLAMA_BICORE_QWEN4_ROWS_READY_V1               =  2,
++        LLAMA_BICORE_QWEN4_ROWS_CANCELLED_V1           =  3,
++        LLAMA_BICORE_QWEN4_ROWS_BUSY_V1                =  4,
++        LLAMA_BICORE_QWEN4_ROWS_UNSUPPORTED_SAMPLER_V1 =  5,
++    };
++
++    // A null sampler only queries this context's row directory. With a supported
++    // sampler, finish deferred setup before the first pair or window. Hold both
++    // objects exclusively through the call. No sample, token or ticket is spent.
++    // READY includes file-backed row caches. Check model placement separately.
++    // FAILED requires discarding this context, CANCELLED ends the request, and
++    // BUSY leaves an existing result or transaction for its owner to settle.
++    LLAMA_API int32_t llama_bicore_qwen4_prepare_rows_v1(
++                  struct llama_context * ctx,
++            const struct llama_sampler * sampler);
++
 +    // Same status and output as llama_decode. The optional sampler is a borrowed
 +    // hint for preparing logits. This call does not apply or advance it.
 +    LLAMA_API int32_t llama_decode_bicore_with_sampler(
@@ -55,7 +80,7 @@ diff --git a/include/llama.h b/include/llama.h
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -4559,6 +4559,7 @@
+@@ -4559,7 +4559,9 @@
          /*.swa_full                    =*/ true,
          /*.kv_unified                  =*/ false,
          /*.qsa_compact_pool            =*/ false,
@@ -63,7 +88,9 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
          /*.sampler                     =*/ nullptr,
          /*.n_sampler                   =*/ 0,
          /*.ctx_other                   =*/ nullptr,
-@@ -5254,15 +5255,39 @@
++        /*.bicore_qwen4_defer_rows     =*/ false,
+     };
+@@ -5254,15 +5256,45 @@
      return ret;
  }
  
@@ -82,6 +109,12 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +
 +int32_t llama_decode(llama_context * ctx, llama_batch batch) {
 +    return llama_decode_batch(ctx, batch);
++}
++
++int32_t llama_bicore_qwen4_prepare_rows_v1(llama_context * ctx, const llama_sampler * sampler) {
++    GGML_UNUSED(ctx);
++    GGML_UNUSED(sampler);
++    return LLAMA_BICORE_QWEN4_ROWS_UNAVAILABLE_V1;
 +}
 +
 +int32_t llama_decode_bicore_with_sampler(
@@ -107,7 +140,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
  }
  
  //
-@@ -5350,3 +5375,13 @@
+@@ -5350,3 +5382,13 @@
  llama_context * llama_get_ctx_other(struct llama_context * ctx) {
      return ctx->get_cparams().ctx_other;
  }

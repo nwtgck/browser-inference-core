@@ -89,6 +89,7 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   assert.ok(schema.exports.includes(decodeWithSampler.export));
   assert.ok(schema.suspendingExports.includes(decodeWithSampler.name));
   for (const [name, parameters] of [
+    ['llama_bicore_qwen4_prepare_rows_v1', ['struct llama_context *', 'const struct llama_sampler *']],
     ['llama_decode_bicore_qwen4_pair', ['struct llama_context *', 'const struct llama_batch *', 'const struct llama_sampler *', 'uint64_t *']],
     ['llama_finish_bicore_qwen4_pair', ['struct llama_context *', 'uint64_t', 'llama_token', 'bool']],
     ['llama_finish_bicore_qwen4_pair_and_continue', ['struct llama_context *', 'uint64_t', 'llama_token', 'const struct llama_sampler *', 'uint64_t *']],
@@ -139,6 +140,25 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   assert.ok(records.get('llama_context_params')?.fields.some(field => field.name === 'moe_cache_cpu_share' && field.cType === 'float'));
   assert.ok(records.get('llama_context_params')?.fields.some(field => field.name === 'moe_cache_size'));
   assert.equal(records.get('llama_context_params')?.fields.find(field => field.name === 'bicore_qwen4_pair')?.kind, 'boolean');
+  const context = records.get('llama_context_params');
+  assert.ok(context);
+  const previous = context.fields.at(-2);
+  const rows = context.fields.at(-1);
+  assert.equal(previous?.name, 'ctx_other');
+  assert.equal(previous.offset, schema.pointerBytes === 8 ? 168 : 132);
+  assert.equal(previous.size, schema.pointerBytes);
+  assert.equal(rows?.name, 'bicore_qwen4_defer_rows');
+  assert.equal(rows.kind, 'boolean');
+  assert.equal(rows.size, 1);
+  assert.equal(rows.offset, previous.offset + previous.size);
+  assert.equal(context.alignment, schema.pointerBytes);
+  assert.equal(context.size, rows.offset + context.alignment);
+  for (const [status, code] of [
+    ['FAILED', -1], ['UNAVAILABLE', 0], ['DEFERRED', 1], ['READY', 2],
+    ['CANCELLED', 3], ['BUSY', 4], ['UNSUPPORTED_SAMPLER', 5],
+  ] as const) {
+    assert.equal(schema.constantValues[`LLAMA_BICORE_QWEN4_ROWS_${status}_V1`], String(code), status);
+  }
   assert.ok(records.get('mtmd_gen_audio_info')?.fields.some(field => field.name === 'n_voices'));
   assert.ok(records.get('mtmd_helper_gen_audio_inp')?.fields.some(field => field.name === 'speaker_ref'));
   assert.ok(records.get('mtmd_helper_gen_audio_inp')?.fields.some(field => field.name === 'temp' && field.cType === 'float'));

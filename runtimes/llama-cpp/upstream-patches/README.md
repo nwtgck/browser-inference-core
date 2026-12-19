@@ -470,6 +470,28 @@ comparisons, when retained by tests, own their reference inputs separately.
   greedy or compact-compatible sampler and the next input rows are available.
   All source profiles declare the same function. Unsupported profiles clear
   the output ticket and return `-3`.
+- **Deferred row setup.** At pin `79513e8f`, reserving the recurrent and
+  rollback storage when creating a context is necessary to enable a later
+  pair or window. Uploading an entire speed-priority PLE table and token
+  embedding at that point can waste work for callers that only decode
+  ordinary tokens. With pair reservation enabled, the optional trailing
+  `bicore_qwen4_defer_rows` flag postpones that upload and row configuration
+  on the speed-priority path. Leaving the flag false preserves eager setup.
+  The trailing field keeps existing offsets but increases the size of
+  `llama_context_params`. Always use matching headers, schema and runtime.
+  `llama-bicore-sampling-decode-api.patch` exposes the same interface on
+  every profile. Implementations without the guarded provider return
+  `UNAVAILABLE`.
+- **First use.** Query `llama_bicore_qwen4_prepare_rows_v1` with a null
+  sampler to distinguish a deferred directory from an unavailable or ready
+  one. On first use, pass a supported greedy or compact sampler before
+  querying window capacity or drawing a token. The call synchronizes the
+  context and may suspend. It borrows the sampler without advancing it.
+  Honor `BUSY` for outstanding selections and transactions. On cancellation
+  stop the request and query again before retrying. Discard the context on
+  failure. A ready directory can use the file-backed fallback after a
+  rejected allocation. Inspect model memory placement separately. The
+  provider reuses published weights only on a compatible device and epoch.
 - **Ownership.** `llama_sampler_sample` applies and accepts the real host
   sampler once. A native sample record binds the first output generation,
   sampler, row and ID to the ticket. The follow-on is committed only after
@@ -498,8 +520,10 @@ comparisons, when retained by tests, own their reference inputs separately.
 - **Validation.** Verify the fallback signatures in ordinary profiles and
   both transaction outcomes against sequential decode. Include wrong
   samples, cancellation, stale commands, raw logits, and the same seeded
-  sampler sequence. Timing and the proposal acceptance rate depend on the
-  device and input.
+  sampler sequence. For deferred rows check zero initial uploads, recovery
+  from cancellation, rejected allocations, shared model ownership and a
+  return to single-token decode after settling a window. Timing and the
+  proposal acceptance rate depend on the device and input.
 - **Graph input view.** `llama-qwen4-guarded-suffix-view.patch` supplies
   up to two later graph inputs over the clean single-sequence prefix. The
   views share live KV and the first reserved recurrent destination. The first
