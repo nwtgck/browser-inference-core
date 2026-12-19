@@ -10,7 +10,7 @@ import { assembleAndFreezePackage, freezePackage, confirmPublication, checkFroze
 import type { MeasurePublication } from '#tools/publication/metrics';
 import { artifactIntegrityPath, readArtifactIntegrity } from '#tools/package/integrity';
 import { validatePackage } from '#tools/package/aggregate';
-import { readConfirmedGuide, writeConfirmedGuide, writeConfirmedReport } from '#tools/publication/consumer';
+import { readConfirmedGuide, writeConfirmedReport } from '#tools/publication/consumer';
 import { extractNpmResolution, prepareNpmResolution } from '#tools/publication/npm-lock';
 import { localGit, verifyGitTree } from '#tools/publication/git';
 import { runProcess } from '#tools/shared/process';
@@ -51,21 +51,31 @@ test('freeze validates source once and reuses the same report after immutable Gi
   const repository = 'fixture/browser-inference-core';
   const run = { id: 123, run_attempt: 2, head_sha: fixtureSource, head_branch: 'feature/runtime', head_repository: { full_name: repository }, event: 'push', status: 'completed', conclusion: 'failure', html_url: `https://github.com/${repository}/actions/runs/123` };
   const guide = join(fixture.root, 'guide');
+  const gitGuide = join(fixture.root, 'git-guide');
   const identity = { id: run.id, attempt: run.run_attempt };
-  await writeConfirmedGuide({ publication, repository, output: guide, run: identity });
+  await createCli({ modules: undefined, writeJson: undefined }).parseAsync([
+    'publication', 'guide', '--work-root', work, '--receipt', receipt, '--commit', commit,
+    '--repository', repository, '--run-id', String(identity.id), '--run-attempt', String(identity.attempt),
+    '--output', gitGuide, '--release-output', guide,
+  ]);
   assert.deepEqual((await readdir(guide)).sort(), ['consumer-update.md', 'frozen.json', 'report.json']);
   const guideArchive = join(fixture.root, 'publication-guide-2.zip');
   await runProcess({ command: 'zip', args: ['-q', guideArchive, 'report.json', 'consumer-update.md', 'frozen.json'], cwd: guide });
   const guideReader = { path: guideArchive, repository, run };
   const guideMarkdown = await readConsumerReport({ ...guideReader, kind: 'guide' });
-  const artifact = `github:${repository}#${commit}`;
-  const packages = ['llama-cpp-browser-core', 'stable-diffusion-cpp-browser-core', 'speech-cpp-browser-core'].map(name => `${name}@${artifact}`);
-  const combinedInstall = `npm install ${packages.join(' ')}`;
-  assert.deepEqual(guideMarkdown.split('\n').filter(line => line.startsWith('npm install ')), [
-    `npm install ${artifact}`,
-    ...packages.map(specifier => `npm install ${specifier}`),
-    combinedInstall,
-  ]);
+  const [visible, folded] = guideMarkdown.split('<details>');
+  assert.ok(visible && folded);
+  assert.ok(folded.trimEnd().endsWith('</details>'));
+  const tag = `s-${fixtureSource.slice(0, 12)}-a-${commit.slice(0, 12)}`;
+  const url = `https://github.com/${repository}/releases/download/${tag}/browser-inference-core.tgz`;
+  for (const [section, specifier] of [[visible, url], [folded, `github:${repository}#${commit}`]] as const) {
+    const packages = ['llama-cpp-browser-core', 'stable-diffusion-cpp-browser-core', 'speech-cpp-browser-core'].map(name => `${name}@${specifier}`);
+    assert.deepEqual(section.split('\n').filter(line => line.startsWith('npm install ')), [
+      `npm install ${specifier}`,
+      ...packages.map(value => `npm install ${value}`),
+      `npm install ${packages.join(' ')}`,
+    ]);
+  }
   assert.ok(guideMarkdown.includes(fixtureSource));
   await assert.rejects(readConsumerReport(guideReader), /archive member/u);
   await assert.rejects(readConsumerReport({ ...guideReader, kind: 'guide', attempt: 1 }), /identity/u);
@@ -74,7 +84,11 @@ test('freeze validates source once and reuses the same report after immutable Gi
   await assert.rejects(readConsumerReport({ ...guideReader, run: rerun, attempt: 3, kind: 'guide' }), /eligible/u);
   await assert.rejects(readConsumerReport({ ...guideReader, run: { ...run, actor: { login: 'dependabot[bot]' } }, kind: 'guide' }), /eligible/u);
   const handoff = { directory: guide, repository, commit, sourceCommit: fixtureSource, run: identity };
-  assert.deepEqual(await readConfirmedGuide(handoff), publication);
+  const confirmedGuide = await readConfirmedGuide(handoff);
+  assert.deepEqual(confirmedGuide, { ...publication, guide: guideMarkdown });
+  const fallback = await readConfirmedGuide({ ...handoff, directory: gitGuide });
+  assert.ok(fallback.guide.includes(`npm install github:${repository}#${commit}`));
+  assert.ok(!fallback.guide.includes('<details>') && !fallback.guide.includes('/releases/'));
   for (const mismatch of [{ repository: 'fixture/other' }, { commit: 'd'.repeat(40) }, { sourceCommit: 'e'.repeat(40) }, { run: { ...identity, id: 124 } }, { run: { ...identity, attempt: 3 } }]) {
     await assert.rejects(readConfirmedGuide({ ...handoff, ...mismatch }), /guide identity/u);
   }
@@ -106,31 +120,9 @@ test('freeze validates source once and reuses the same report after immutable Gi
   await prepareNpmResolution({ directory: npmFixture, repository, commit, version });
   await writeFile(join(npmFixture, 'package-lock.json'), JSON.stringify(lock));
   const summary = join(fixture.root, 'job summary.md');
-  const initialGuide = `\
-## Runtime artifact commit
-
-\`\`\`sh
-npm install github:fixture/browser-inference-core#${commit}
-\`\`\`
-
-\`\`\`sh
-npm install llama-cpp-browser-core@github:fixture/browser-inference-core#${commit}
-\`\`\`
-
-\`\`\`sh
-npm install stable-diffusion-cpp-browser-core@github:fixture/browser-inference-core#${commit}
-\`\`\`
-
-\`\`\`sh
-npm install speech-cpp-browser-core@github:fixture/browser-inference-core#${commit}
-\`\`\`
-
-\`\`\`sh
-${combinedInstall}
-\`\`\`
-`;
+  const initialGuide = guideMarkdown;
   await writeFile(summary, initialGuide);
-  const result = await writeConfirmedReport({ publication, repository: 'fixture/browser-inference-core', resolution, output: join(fixture.root, 'report'), run: { id: 123, attempt: 2 }, summary });
+  const result = await writeConfirmedReport({ publication: confirmedGuide, repository: 'fixture/browser-inference-core', resolution, output: join(fixture.root, 'report'), run: { id: 123, attempt: 2 }, summary });
   assert(result.markdown.includes(commit));
   assert.ok(result.markdown.startsWith(guideMarkdown));
   const reportFromGuide = join(fixture.root, 'report-from-guide');
@@ -173,7 +165,7 @@ ${combinedInstall}
   await runProcess({ command: 'zip', args: ['-q', archive, 'report.json', 'consumer-update.md', 'consumer-update.yaml', 'metadata.json', 'report.md', 'package-lock-entry.json'], cwd: join(fixture.root, 'report') });
   const decoded = await readConsumerReport({ path: archive, repository, run });
   assert.equal(decoded, result.markdown);
-  await writeConfirmedReport({ publication, repository: 'fixture/browser-inference-core', resolution, output: join(fixture.root, 'report'), run: undefined, summary: undefined });
+  await writeConfirmedReport({ publication: confirmedGuide, repository: 'fixture/browser-inference-core', resolution, output: join(fixture.root, 'report'), run: undefined, summary: undefined });
   await assert.rejects(readFile(join(fixture.root, 'report/report.json')), { code: 'ENOENT' });
   assert.equal(await readFile(join(fixture.root, 'report/report.md'), 'utf8'), result.markdown);
   assert.equal(checks, 1);
@@ -301,19 +293,22 @@ test('direct publication checks the selected source and binds copied files to th
   await assert.rejects(lstat(receipt), { code: 'ENOENT' });
 });
 
-test('receipt activation rolls back the snapshot if another writer claims the receipt', async () => {
+test('receipt activation rolls back the snapshot and release if another writer claims the receipt', async () => {
   await using fixture = await packageFixture();
   const work = join(fixture.root, 'publication');
   const receipt = join(fixture.root, 'frozen.json');
+  const releaseDirectory = join(fixture.root, 'release');
   const common = { sourceRoot, inputs: join(fixture.root, 'package-inputs'), work, receipt, branch: 'artifacts', expectedSource: fixtureSource, repository: 'fixture/browser-inference-core' };
   await assert.rejects(assembleAndFreezePackage({
     ...common,
+    releaseDirectory,
     verifySource: async ({ sourceCommit }) => {
       await writeFile(receipt, 'concurrent receipt', { flag: 'wx' });
       return fixtureSourceFacts({ sourceCommit });
     },
   }), { code: 'EEXIST' });
   await assert.rejects(lstat(work), { code: 'ENOENT' });
+  await assert.rejects(lstat(releaseDirectory), { code: 'ENOENT' });
   assert.equal(await readFile(receipt, 'utf8'), 'concurrent receipt');
   assert.equal((await readdir(fixture.root)).some(name => name.startsWith('bicore-output-') || name.startsWith('bicore-receipt-')), false);
 });

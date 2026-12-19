@@ -27,7 +27,9 @@ always creates it and later publication revalidation requires it.
 2. The publish job validates source snapshots, prepared-source receipts, actual
    compiler inputs and package inventories, then creates a private package copy.
 3. It fingerprints the selected committed source and recursively initialized
-   submodules, creates the YAML, and checks the complete npm package list.
+   submodules, creates the YAML and checks the complete npm package list.
+   It extracts the npm tarball and verifies its contents against the same
+   file inventory used for Git publication.
 4. It stages the complete tree and verifies every Git blob against the validated
    SHA-256 inventory. A private version-3 receipt records the YAML's hash and the
    fixed tree identity.
@@ -37,6 +39,11 @@ always creates it and later publication revalidation requires it.
 6. Only a successful attestation permits the append-only artifact push. A push
    conflict changes the commit's parent, never the fixed artifact tree. The
    returned commit is confirmed against the receipt and the YAML Git blob.
+7. The job checks the saved SHA-512 digest of the tarball before attaching
+   it to a prerelease for the confirmed artifact commit. The signed subject
+   remains the YAML inside the package. A lockfile pins the compressed bytes
+   for subsequent installs. Keep a copy of the archive for offline recovery
+   if the asset becomes unavailable.
 
 The artifact commit is deliberately absent from the YAML: its tree includes the
 YAML, so embedding that commit would introduce another self-reference. The
@@ -47,7 +54,7 @@ attestation followed by a failed push may leave an attestation for an unpublishe
 candidate; attestation existence alone does not establish publication. A later
 reporting failure leaves the already published commit intact.
 
-The publishing job needs `contents: write` for its existing Git push,
+The publishing job needs `contents: write` for the Git push and prerelease,
 `id-token: write` to obtain its OpenID Connect (OIDC) signing identity, and
 `attestations: write` to store the attestation. Storage records for container
 registries are disabled, so `artifact-metadata: write` is unnecessary. See the

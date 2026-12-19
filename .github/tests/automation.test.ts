@@ -81,7 +81,7 @@ async function executeReporter({ root, value }: { root: string; value: Scenario 
     if (malformed) {
       await writeFile(path, 'malformed');
     } else {
-      const body = kind === 'guide' ? renderInstallGuide({ repository, commit: artifact, sourceCommit: run.head_sha }) : undefined;
+      const body = kind === 'guide' ? renderInstallGuide({ repository, commit: artifact, sourceCommit: run.head_sha, format: 'release' }) : undefined;
       const report = await reportArchive({ root, run, changes: { runAttempt: attempt }, body, envelope: undefined, yaml: kind === 'details' ? '' : undefined });
       await writeFile(path, await readFile(report.path));
     }
@@ -194,13 +194,12 @@ test('literal reporter displays the guide for a failed run and keeps its attempt
     assert.match(body, /Runtime publication confirmed for this PR head. \[Publication run summary\]\(https:\/\/github.com\/example\/core\/actions\/runs\/123\/attempts\/1\)/u);
     assert.match(body, /Consumer integration details are unavailable/u);
     assert.match(body, /Report retrieval error/u);
-    const specifier = `github:${repository}#${artifact}`;
-    const packages = ['llama-cpp-browser-core', 'stable-diffusion-cpp-browser-core', 'speech-cpp-browser-core'].map(name => `${name}@${specifier}`);
-    assert.deepEqual(body.split('\n').filter(line => line.startsWith('npm install ')), [
-      `npm install ${specifier}`,
-      ...packages.map(value => `npm install ${value}`),
-      `npm install ${packages.join(' ')}`,
-    ]);
+    const tag = `s-${source.slice(0, 12)}-a-${artifact.slice(0, 12)}`;
+    const [visible, folded] = body.split('<details>');
+    assert.ok(visible && folded && folded.includes('</details>'));
+    assert.ok(visible.includes(`npm install https://github.com/${repository}/releases/download/${tag}/browser-inference-core.tgz`));
+    assert.ok(!visible.includes('github:'));
+    assert.ok(folded.includes(`npm install github:${repository}#${artifact}`));
     const calls = await recorded({ root: temporary.root, name: 'calls.jsonl' });
     assert.deepEqual(requestedArchiveIds({ calls }), [91, 92]);
   }

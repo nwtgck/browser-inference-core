@@ -15,14 +15,17 @@ independent runtimes from the same source commit. Independently supplied saved
 packages are decoded at their entry and checked against their actual files.
 Typed values then pass between local stages without repeated parsing.
 
-`npm pack --dry-run --json --ignore-scripts --offline` checks npm's actual package
-file list and sizes. Ordinary package/verify commands perform their requested
-pack check. CI can defer that check during assembly because publication checks
-the final private snapshot. It does not maintain a second npm packlist algorithm.
+`npm pack --json --ignore-scripts --offline` supplies the package file list
+and sizes. Ordinary checks add `--dry-run`. CI defers the aggregate check
+until publication and passes `--release-directory` to `publication assemble-freeze`.
+That invocation keeps the tarball from the same pack operation, extracts it
+in a temporary directory and checks every unpacked file against the validated
+SHA-256 inventory. The archive and the private Git snapshot have separate
+output directories. Both roll back if the receipt cannot be installed.
 
 CI calls the offline `publication assemble-freeze` entry with the three saved
 runtime packages. Local callers with an independently saved aggregate use
-`publication freeze`. Both entries:
+`publication freeze`. Both follow the same validation sequence.
 
 1. Validate the package, source identity and all three runtime inventories.
 2. Write the validated byte inventory into a fresh private snapshot. The CI
@@ -39,19 +42,31 @@ runtime packages. Local callers with an independently saved aggregate use
    report data with its canonical digest.
 
 The receipt remains outside the runtime package and is not a cache admission
-record. The workflow attests the receipt's YAML digest before its visible online
-push loop appends a commit using that same
-verified tree. Conflicts retry on the new parent; they do not recompile, repack or
-force-push. An accepted push with a lost response is resolved by ancestry checks.
+record. The workflow attests the receipt's YAML digest before the online push
+loop appends a commit using that same verified tree. Conflicts retry on the new
+parent without compiling, packing again or force-pushing. Ancestry checks
+resolve an accepted push with a lost response.
 
 ## Confirmation and reporting
 
-Once Git accepts the artifact commit, the publish job writes the four install
-commands to its Summary and uploads the guide before the job finishes. A separate
-`consumer-report` job uses that guide and its hash-bound publication facts for
-npm resolution and reporting. Both reports refer to the original publication
-attempt. The guide allows PR comments to link the immutable publication when
-an independent check fails.
+Once Git accepts the artifact commit, the publish job confirms it and prepares
+two installation guides offline. It checks the compressed bytes against the
+SHA-512 digest saved at freeze and attaches `browser-inference-core.tgz` to a
+GitHub prerelease. The tag `s-<source>-a-<artifact>` uses the first 12 digits
+of each SHA. The tag targets the full artifact commit. The release notes record
+both full SHAs and the compressed archive's npm integrity. The workflow leaves
+the latest release selection unchanged and never replaces an existing asset.
+
+On success the job summary shows the five archive commands and folds the five
+Git commands under **Install from Git (legacy)**. A failed upload fails the job
+and selects the Git-only guide. The job uploads the selected guide for pull
+request comments. If guide preparation itself fails after the Git push, the
+summary can still display the Git commands independently.
+
+A separate `consumer-report` job uses the guide and its hash-bound publication
+facts for Git dependency resolution and reporting. Both reports refer to the
+original publication attempt. The guide allows PR comments to link the
+artifact commit when an independent check fails.
 
 `publication confirm` reads this job's private receipt, checks its source/report
 binding, and compares the returned artifact commit's tree, YAML and manifest blobs.
@@ -84,8 +99,8 @@ claim to protect a runner whose tools or credentials are controlled by an attack
 
 Local preparation, packing, source verification and reporting run as typed Node
 tools in network-disabled containers started by `.github/scripts/run-offline.sh`.
-Command bodies, network acquisition, Actions transfers, npm resolution and remote
-Git writes remain inline in workflow YAML.
+Command bodies, network acquisition, Actions transfers, npm resolution, Git
+pushes and release creation remain inline in workflow YAML.
 
 `tests/tools/publication/` covers source collection, immutable Git bytes, frozen
 report reuse and npm-lock constraints. `tests/tools/package/` covers real npm

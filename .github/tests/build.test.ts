@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { load } from 'js-yaml';
 import ts from 'typescript';
 import { ProcessError, runProcess } from '#tools/shared/process';
+import { renderInstallGuide } from '#tools/publication/consumer';
 import llamaProfiles from '#runtimes/llama-cpp/config/profiles.json' with { type: 'json' };
 import imageProfiles from '#runtimes/stable-diffusion-cpp/config/profiles.json' with { type: 'json' };
 import speechProfiles from '#runtimes/speech-cpp/config/profiles.json' with { type: 'json' };
@@ -469,11 +470,11 @@ test('all workflow shell parses and local phases actually invoke isolated Docker
     name: 'docker',
     source: `\
 const fs = require('node:fs');
-fs.appendFileSync(process.env.CALLS, JSON.stringify({command:'docker',args:process.argv.slice(2)})+'\\n');
+fs.appendFileSync(process.env.CALLS, JSON.stringify({command:'docker',args:process.argv.slice(2),environment:{step:process.env.STEP_NAME}})+'\\n');
 `,
   });
-  const hostSteps = new Set(['Read the pinned compiler settings', 'Show install commands for the published artifact', 'Preserve publication status after a reporting failure']);
-  const online = new Set(['Acquire offline execution image (online)', 'Acquire locked development dependencies (online)', 'Acquire pinned Dawn headers for native contracts (online)', 'Acquire pinned compiler (online)', 'Acquire pinned Dawn archive (online on cache miss)', 'Install browser test harness (online)', 'Prepare Chromium (online)', 'Publish append-only artifact commit', 'Resolve the published npm dependency (online)']);
+  const hostSteps = new Set(['Read the pinned compiler settings', 'Preserve publication status after a reporting failure']);
+  const online = new Set(['Acquire offline execution image (online)', 'Acquire locked development dependencies (online)', 'Acquire pinned Dawn headers for native contracts (online)', 'Acquire pinned compiler (online)', 'Acquire pinned Dawn archive (online on cache miss)', 'Install browser test harness (online)', 'Prepare Chromium (online)', 'Publish append-only artifact commit', 'Publish the verified npm tarball (online)', 'Resolve the published npm dependency (online)']);
   for (const filename of await readdir(join(checkoutRoot, '.github/workflows'))) {
     if (!filename.endsWith('.yml')) {
       continue;
@@ -497,11 +498,20 @@ fs.appendFileSync(process.env.CALLS, JSON.stringify({command:'docker',args:proce
       if (step.run === undefined || hostSteps.has(text({ value: step.name })) || online.has(text({ value: step.name })) || text({ value: step.name }).startsWith('Check out')) {
         continue;
       }
-      await executeShell({ root, script: text({ value: step.run }), environment: { CALLS: join(root, 'calls.jsonl'), GITHUB_WORKSPACE: root, RUNNER_TEMP: root, BIC_OFFLINE_IMAGE: 'fixture' } });
+      await executeShell({ root, script: text({ value: step.run }), environment: { CALLS: join(root, 'calls.jsonl'), GITHUB_WORKSPACE: root, RUNNER_TEMP: root, BIC_OFFLINE_IMAGE: 'fixture', STEP_NAME: text({ value: step.name }) } });
     }
   }
   const calls = await readCalls({ root });
   assert.ok(calls.length >= 20);
+  // These steps need the publication image and their explicit inputs even on the Git-only path.
+  for (const name of ['Prepare the verified npm release', 'Show install commands for the published artifact']) {
+    const call = calls.find(entry => entry.environment?.step === name);
+    assert.ok(call, `${name} must run offline`);
+    const forwarded = call.args.filter((_, index) => call.args[index - 1] === '-e');
+    for (const key of Object.keys(object({ value: namedStep({ job: 'publish', name }).env }))) {
+      assert.ok(forwarded.includes(key), `${name} requires ${key} in the container`);
+    }
+  }
   for (const { args } of calls) {
     assert.ok(args.includes('--pull=never'));
     assert.equal(args[args.indexOf('--network') + 1], 'none');
@@ -780,7 +790,10 @@ const path=require('node:path');
 const args=process.argv.slice(2);
 if(args[1]==='publication'&&args[2]==='assemble-freeze'){
   const receipt=args[args.indexOf('--receipt')+1];
-  fs.mkdirSync(path.dirname(receipt),{recursive:true});
+  const release=args[args.indexOf('--release-directory')+1];
+  if(!args.includes('--release-directory')) process.exit(8);
+  fs.mkdirSync(release,{recursive:true});
+  fs.writeFileSync(path.join(release,'browser-inference-core.tgz'),'verified npm bytes');
   fs.writeFileSync(receipt,JSON.stringify({tree:process.env.TREE,sourceCommit:process.env.LCB_SOURCE_COMMIT,integrity:{sha256:process.env.INTEGRITY}}));
   process.stdout.write('receipt stdout\\n');
   process.stderr.write('freeze diagnostic\\n');
@@ -794,12 +807,105 @@ process.exit(8);
       const result = await operation;
       assert.equal(result.stdout.toString(), '');
       assert.equal(result.stderr.toString(), 'freeze diagnostic\n');
-      assert.equal(await readFile(output, 'utf8'), `tree=${tree}\nsource-commit=${source}\nintegrity-sha256=${integrity}\n`);
+      const digest = createHash('sha512').update('verified npm bytes').digest('base64');
+      assert.equal(await readFile(output, 'utf8'), `tarball-integrity=sha512-${digest}\ntree=${tree}\nsource-commit=${source}\nintegrity-sha256=${integrity}\n`);
     } else {
       await assert.rejects(operation, (error: unknown) => error instanceof ProcessError && error.exitCode === code && error.stderr.toString() === 'freeze diagnostic\n' && error.stdout.toString() === '');
       await assert.rejects(readFile(output));
     }
     assert.deepEqual(JSON.parse(await readFile(join(root, 'build/publication/frozen.json'), 'utf8')), { tree, sourceCommit: source, integrity: { sha256: integrity } });
+  }
+});
+
+test('release creation binds the verified tarball to the confirmed artifact commit and leaves Git instructions intact on failure', async () => {
+  const steps = jobSteps({ name: 'publish' });
+  const prepare = namedStep({ job: 'publish', name: 'Prepare the verified npm release' });
+  const step = namedStep({ job: 'publish', name: 'Publish the verified npm tarball (online)' });
+  const guide = steps.findIndex(entry => entry.id === 'publication-guide');
+  assert.ok(guide > steps.findIndex(entry => entry.id === 'publish') && steps.indexOf(prepare) > guide);
+  assert.equal(steps.indexOf(step), steps.indexOf(prepare) + 1);
+  assert.equal(prepare.id, 'prepare-release');
+  assert.equal(prepare.if, undefined);
+  assert.equal(prepare['continue-on-error'], undefined);
+  assert.equal(step.if, undefined);
+  assert.deepEqual(prepare.env, { ARTIFACT_COMMIT: '${{ steps.publish.outputs.commit }}', TARBALL_INTEGRITY: '${{ steps.freeze.outputs.tarball-integrity }}' });
+  assert.deepEqual(step.env, { GH_TOKEN: '${{ github.token }}', ARTIFACT_COMMIT: '${{ steps.publish.outputs.commit }}', RELEASE_TAG: '${{ steps.prepare-release.outputs.tag }}', RELEASE_TITLE: '${{ steps.prepare-release.outputs.title }}' });
+  assert.equal(step['continue-on-error'], undefined);
+  await using temporary = await temporaryDirectory();
+  const root = temporary.root;
+  const script = text({ value: step.run });
+  const directory = join(root, 'build/publication/release');
+  const archive = join(directory, 'browser-inference-core.tgz');
+  const summary = join(root, 'summary');
+  const earlier = 'Git install instructions\n';
+  const repository = 'owner/repo';
+  const commit = 'a'.repeat(40);
+  const source = 'b'.repeat(40);
+  const tag = 's-bbbbbbbbbbbb-a-aaaaaaaaaaaa';
+  const url = `https://github.com/${repository}/releases/download/${tag}/browser-inference-core.tgz`;
+  const integrity = 'sha512-' + createHash('sha512').update('verified npm bytes').digest('base64');
+  const environment = { GITHUB_WORKSPACE: root, GITHUB_REPOSITORY: repository, GITHUB_STEP_SUMMARY: summary, ARTIFACT_COMMIT: commit, LCB_SOURCE_COMMIT: source, CALLS: join(root, 'calls.jsonl') };
+  const output = join(root, 'outputs');
+  const preparation = { root, script: offlineScript({ step: prepare }), environment: { ...environment, GITHUB_OUTPUT: output, TARBALL_INTEGRITY: integrity } };
+  await executable({
+    root,
+    name: 'gh',
+    source: `\
+require('node:fs').appendFileSync(process.env.CALLS,JSON.stringify({command:'gh',args:process.argv.slice(2)})+'\\n');
+if (process.env.FAIL_UPLOAD) process.exit(7);
+`,
+  });
+  await mkdir(directory, { recursive: true });
+  await writeFile(summary, earlier);
+  await writeFile(archive, 'modified npm bytes');
+  await assert.rejects(executeShell(preparation), /changed after verification/u);
+  await assert.rejects(readFile(output), { code: 'ENOENT' });
+  await assert.rejects(readFile(environment.CALLS), { code: 'ENOENT' });
+  await writeFile(archive, 'verified npm bytes');
+  await executeShell(preparation);
+  await assert.rejects(readFile(environment.CALLS), { code: 'ENOENT' });
+  const outputs = Object.fromEntries((await readFile(output, 'utf8')).trimEnd().split('\n').map(line => line.split('=')));
+  const online = { ...environment, RELEASE_TAG: text({ value: outputs.tag }), RELEASE_TITLE: text({ value: outputs.title }) };
+  await assert.rejects(executeShell({ root, script, environment: { ...online, FAIL_UPLOAD: '1' } }), /exited with 7/u);
+  assert.equal(await readFile(summary, 'utf8'), earlier);
+  await executeShell({ root, script, environment: online });
+  const calls = await readCalls({ root });
+  assert.equal(calls.length, 2);
+  for (const { args } of calls) {
+    assert.deepEqual(args.slice(0, 4), ['release', 'create', tag, archive]);
+    assert.equal(args[args.indexOf('--repo') + 1], repository);
+    assert.equal(args[args.indexOf('--target') + 1], commit);
+    assert.equal(args[args.indexOf('--title') + 1], 'Source bbbbbbbbbbbb · Artifact aaaaaaaaaaaa');
+    assert.ok(args.includes('--prerelease') && args.includes('--latest=false'));
+    const notes = await readFile(text({ value: args[args.indexOf('--notes-file') + 1] }), 'utf8');
+    assert.ok(notes.includes(source) && notes.includes(integrity) && notes.includes(`npm install ${url}`));
+  }
+  const show = namedStep({ job: 'publish', name: 'Show install commands for the published artifact' });
+  const upload = actionSteps({ job: 'publish', action: 'actions/upload-artifact' }).find(entry => object({ value: entry.with }).name === 'publication-guide-${{ github.run_attempt }}');
+  const selection = text({ value: object({ value: show.env }).GUIDE });
+  assert.equal(object({ value: upload?.with }).path, selection);
+  assert.ok(steps.indexOf(show) > steps.indexOf(step));
+  for (const [format, path] of [['git', 'build/publication-guide'], ['release', 'build/release-guide']] as const) {
+    await mkdir(join(root, path));
+    await writeFile(join(root, path, 'consumer-update.md'), renderInstallGuide({ repository, commit, sourceCommit: source, format }));
+  }
+  for (const outcome of ['success', 'failure']) {
+    const context = { steps: { release: { outcome } } };
+    const selected = text({ value: runInNewContext(selection.slice(3, -2), context, { timeout: 100 }) });
+    await writeFile(summary, earlier);
+    await executeShell({ root, script: offlineScript({ step: show }), environment: { ...environment, GUIDE: selected, TARBALL_INTEGRITY: outcome === 'success' ? integrity : '' } });
+    const displayed = await readFile(summary, 'utf8');
+    assert.ok(displayed.startsWith(earlier));
+    const [visible, legacy] = displayed.split('<details>');
+    assert.ok(visible);
+    const git = `github:${repository}#${commit}`;
+    assert.ok(visible.includes(`npm install ${outcome === 'success' ? url : git}`));
+    assert.equal(visible.includes(integrity), outcome === 'success');
+    assert.equal(visible.includes(git), outcome === 'failure');
+    assert.equal(displayed.includes(url), outcome === 'success');
+    if (outcome === 'success') {
+      assert.ok(legacy?.includes(`npm install ${git}`));
+    }
   }
 });
 
@@ -888,8 +994,8 @@ process.stdout.write('feat: runtime <one> & "two"\\n');
   const packages = ['llama-cpp-browser-core', 'stable-diffusion-cpp-browser-core', 'speech-cpp-browser-core'].map(name => `${name}@${artifact}`);
   for (const failsTitle of ['false', 'true']) {
     await writeFile(summary, previousSummary);
-    await executeShell({ root, script: text({ value: step.run }), environment: { ...environment, FAIL_TITLE: failsTitle } });
     await assert.rejects(executeShell({ root, script: offlineScript({ step: guide }), environment }));
+    await executeShell({ root, script: offlineScript({ step }), environment: { ...environment, FAIL_TITLE: failsTitle, GUIDE: 'build/publication-guide', TARBALL_INTEGRITY: '' } });
     const displayed = await readFile(summary, 'utf8');
     assert.ok(displayed.startsWith(previousSummary));
     assert.deepEqual(displayed.split('\n').filter(line => line.startsWith('npm install ')), [

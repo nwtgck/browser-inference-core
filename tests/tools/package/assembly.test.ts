@@ -13,7 +13,10 @@ import { verifyRuntimePackage as verifyLlama } from '#runtimes/llama-cpp/tools/v
 import { verifyRuntimePackage as verifySpeech } from '#runtimes/speech-cpp/tools/verify';
 import { verifyRuntimePackage as verifyImage } from '#runtimes/stable-diffusion-cpp/tools/verify';
 import { assembleAndFreezePackage, freezePackage, type VerifySource } from '#tools/publication/artifacts';
+import { verifyGitTree } from '#tools/publication/git';
 import { assemblePackage, validatePackage } from '#tools/package/aggregate';
+import { packageFiles } from '#tools/package/files';
+import { runProcess } from '#tools/shared/process';
 import { artifactDirectories } from '#tools/shared/contracts';
 import { decodePackageMetadata } from '#dto/shared';
 import { makeRuntime, packageFixture, rehashRuntime, sourceRoot, fixtureSource, fixtureTreeFingerprint, write } from './fixtures.test-support.js';
@@ -167,10 +170,13 @@ child.on('close', code => { process.exitCode = code === null ? 1 : code; });
   assert.equal(sourceChecks, 1);
   await write({ path: log, data: '' });
   const phases: string[] = [];
+  const releaseDirectory = join(fixture.root, 'release');
+  const work = join(fixture.root, 'direct-publication');
   const direct = await assembleAndFreezePackage({
     ...common,
     inputs: join(fixture.root, 'package-inputs'),
-    work: join(fixture.root, 'direct-publication'),
+    work,
+    releaseDirectory,
     receipt: join(fixture.root, 'direct-frozen.json'),
     measure: async ({ phase, operation }) => {
       phases.push(phase);
@@ -181,6 +187,16 @@ child.on('close', code => { process.exitCode = code === null ? 1 : code; });
   assert.equal(sourceChecks, 2);
   assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n').map(line => (JSON.parse(line) as { name: string }).name), ['browser-inference-core']);
   assert.deepEqual(phases, ['publication.freeze.validate-inputs', 'publication.freeze.copy', 'publication.freeze.public-exports', 'publication.freeze.npm-pack', 'publication.freeze.git-stage', 'publication.freeze.git-verify']);
+  // Exercise npm's tarball consumer, including the envelope and all runtime payloads.
+  await using consumer = await temporaryDirectory();
+  await write({ path: join(consumer.root, 'package.json'), data: '{"private":true}' });
+  await runProcess({
+    command: npm,
+    args: ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--cache', join(consumer.root, 'cache'), join(releaseDirectory, 'browser-inference-core.tgz')],
+    cwd: consumer.root,
+  });
+  const installed = join(consumer.root, 'node_modules/browser-inference-core');
+  await verifyGitTree({ work, tree: direct.tree, files: await packageFiles({ root: installed, exclude: [] }) });
   const root = join(fixture.directory, artifactDirectories['llama-cpp']);
   const metadata = decodePackageMetadata({ input: JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) });
   await write({ path: join(root, 'package.json'), data: JSON.stringify({ ...metadata, private: true, files: ['api/'] }) });

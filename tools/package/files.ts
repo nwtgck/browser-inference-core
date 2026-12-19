@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { cp, open, readdir, lstat } from 'node:fs/promises';
+import { cp, open, readdir, lstat, rename } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { directory, fileIdentities, fileIdentity, regularFile, optionalStat, relativePath, type FileIdentity } from '#tools/shared/files';
 import { parseJson } from '#tools/shared/json';
 import { runProcess } from '#tools/shared/process';
-import { inventory } from '#tools/shared/contracts';
+import { inventory, packageName } from '#tools/shared/contracts';
+import { temporaryDirectory } from '#tools/shared/temporary-directory';
 import { decodeNpmPack, type FileEntry } from '#dto/shared';
 
 export const maxArtifactBytes = 100 * 1024 ** 2;
@@ -131,8 +132,9 @@ export async function copyBoundTree({ source, destination, files }: { source: st
   assertSame({ actual: [...await listPackagePaths({ root: destination, exclude: [] })].sort(), expected: [...files.keys()].sort(), message: 'Copied package tree changed' });
 }
 
-export async function checkNpmPack({ directory: root, files }: { directory: string; files: ReadonlyMap<string, FileEntry> }): Promise<void> {
-  const result = await runProcess({ command: 'npm', args: ['pack', '--dry-run', '--json', '--ignore-scripts', '--offline'], cwd: root, env: { kind: 'inherit', removePrefixes: [], overrides: { npm_config_ignore_scripts: 'true', npm_config_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false' } }, capture: 'file' });
+export async function checkNpmPack({ directory: root, files, releaseDirectory }: { directory: string; files: ReadonlyMap<string, FileEntry>; releaseDirectory?: string | undefined }): Promise<void> {
+  const output = releaseDirectory === undefined ? ['--dry-run'] : ['--pack-destination', releaseDirectory];
+  const result = await runProcess({ command: 'npm', args: ['pack', ...output, '--json', '--ignore-scripts', '--offline'], cwd: root, env: { kind: 'inherit', removePrefixes: [], overrides: { npm_config_ignore_scripts: 'true', npm_config_offline: 'true', npm_config_audit: 'false', npm_config_fund: 'false' } }, capture: 'file' });
   const packed = parseJson({ text: result.stdout.toString('utf8'), decode: decodeNpmPack });
   if (packed.length !== 1) {
     throw new Error('npm pack returned more than one package');
@@ -147,6 +149,24 @@ export async function checkNpmPack({ directory: root, files }: { directory: stri
       throw new Error(`npm pack size mismatch: ${entry.path}`);
     }
   }
+  if (releaseDirectory !== undefined) {
+    await verifyReleaseArchive({ releaseDirectory, files });
+  }
+}
+
+/** npm's listing cannot detect a same-size substitution inside the compressed payload. */
+async function verifyReleaseArchive({ releaseDirectory, files }: { releaseDirectory: string; files: ReadonlyMap<string, FileEntry> }): Promise<void> {
+  const [name, extra] = await readdir(releaseDirectory);
+  if (!name?.endsWith('.tgz') || extra !== undefined) {
+    throw new Error('Expected one npm release archive');
+  }
+  const archive = await regularFile({ path: join(releaseDirectory, name) });
+  await using extracted = await temporaryDirectory({ prefix: join(releaseDirectory, 'verify-') });
+  await runProcess({ command: 'tar', args: ['-xzf', archive, '--no-same-owner'], cwd: extracted.root });
+  assertSame({ actual: await readdir(extracted.root), expected: ['package'], message: 'Unexpected npm archive root' });
+  const actual = await packageFiles({ root: join(extracted.root, 'package'), exclude: [] });
+  assertSame({ actual, expected: files, message: 'npm release archive differs from the validated package' });
+  await rename(archive, join(releaseDirectory, `${packageName}.tgz`));
 }
 
 export async function readBoundFile({ root, entry }: { root: string; entry: FileEntry }): Promise<Buffer> {

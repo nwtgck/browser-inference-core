@@ -88,17 +88,21 @@ export async function freezePackage({ sourceRoot, packageDirectory, work, receip
   return installFrozenSnapshot({
     snapshot,
     receiptPath,
-    prepare: async ({ staging }) => {
+    releaseDirectory: undefined,
+    prepare: async ({ staging, release }) => {
       await observe({ phase: 'publication.freeze.copy', operation: () => copyBoundTree({ source: input, destination: staging, files: validated.files }) });
-      return freezeSnapshot({ snapshot: staging, validated, branch, repository, verifySource, measure: observe });
+      return freezeSnapshot({ snapshot: staging, release, validated, branch, repository, verifySource, measure: observe });
     },
   });
 }
 
 /** CI entry for downloaded runtime packages. Assemble directly into the tree to be staged. */
-export async function assembleAndFreezePackage({ sourceRoot, inputs, work, receipt, branch, expectedSource, repository, verifySource, measure }: { sourceRoot: string; inputs: string; work: string; receipt: string; branch: string; expectedSource: string; repository: string; verifySource: VerifySource; measure?: MeasurePublication }): Promise<FrozenPublication> {
+export async function assembleAndFreezePackage({ sourceRoot, inputs, work, receipt, releaseDirectory, branch, expectedSource, repository, verifySource, measure }: { sourceRoot: string; inputs: string; work: string; receipt: string; releaseDirectory?: string | undefined; branch: string; expectedSource: string; repository: string; verifySource: VerifySource; measure?: MeasurePublication }): Promise<FrozenPublication> {
   const observe = measure ?? unmeasuredPublication;
   const input = resolve(inputs);
+  if (releaseDirectory !== undefined && [input, receipt].some(path => isContained({ root: path, path: releaseDirectory }) || isContained({ root: releaseDirectory, path }))) {
+    throw new Error('Release output must be separate from package inputs and receipt');
+  }
   const { snapshot, receiptPath } = await publicationPaths({ sourceRoot, input, work, receipt, branch });
   const sourceCommit = gitObjectId({ value: expectedSource });
   const runtimes = await observe({ phase: 'publication.freeze.validate-inputs', operation: () => readRuntimePackages({ sourceRoot, inputs: input, checkNpm: false }) });
@@ -108,36 +112,37 @@ export async function assembleAndFreezePackage({ sourceRoot, inputs, work, recei
   return installFrozenSnapshot({
     snapshot,
     receiptPath,
-    prepare: async ({ staging }) => {
+    releaseDirectory,
+    prepare: async ({ staging, release }) => {
       const validated = await observe({ phase: 'publication.freeze.copy', operation: () => assembleValidatedPackage({ sourceRoot, runtimes, output: staging, checkNpm: false }) });
-      return freezeSnapshot({ snapshot: staging, validated, branch, repository, verifySource, measure: observe });
+      return freezeSnapshot({ snapshot: staging, release, validated, branch, repository, verifySource, measure: observe });
     },
   });
 }
 
-async function installFrozenSnapshot({ snapshot, receiptPath, prepare }: { snapshot: string; receiptPath: string; prepare: ({ staging }: { staging: string }) => Promise<FrozenPublication> }): Promise<FrozenPublication> {
+async function installFrozenSnapshot({ snapshot, receiptPath, releaseDirectory, prepare }: { snapshot: string; receiptPath: string; releaseDirectory: string | undefined; prepare: ({ staging, release }: { staging: string; release: string | undefined }) => Promise<FrozenPublication> }): Promise<FrozenPublication> {
   await using temporary = await temporaryDirectory({ prefix: join(dirname(receiptPath), 'bicore-receipt-') });
   const candidate = join(temporary.root, 'receipt.json');
   return await withOutputDirectories({
-    destinations: [snapshot],
+    destinations: releaseDirectory === undefined ? [snapshot] : [snapshot, releaseDirectory],
     replace: false,
-    prepare: async ({ paths: [staging] }) => {
+    prepare: async ({ paths: [staging, release] }) => {
       if (staging === undefined) {
         throw new Error('Missing publication snapshot');
       }
-      const frozen = await prepare({ staging });
+      const frozen = await prepare({ staging, release });
       await writeFile(candidate, JSON.stringify(frozen, undefined, 2) + '\n', { flag: 'wx', mode: 0o600 });
       return frozen;
     },
     finalize: async () => {
-      // Install the complete receipt exclusively, rolling back the snapshot if it cannot be linked.
+      // Install the receipt exclusively, rolling back both outputs if it cannot be linked.
       await directory({ path: dirname(receiptPath) });
       await link(candidate, receiptPath);
     },
   });
 }
 
-async function freezeSnapshot({ snapshot, validated, branch, repository, verifySource, measure }: { snapshot: string; validated: ValidatedPackage; branch: string; repository: string; verifySource: VerifySource; measure: MeasurePublication }): Promise<FrozenPublication> {
+async function freezeSnapshot({ snapshot, release, validated, branch, repository, verifySource, measure }: { snapshot: string; release: string | undefined; validated: ValidatedPackage; branch: string; repository: string; verifySource: VerifySource; measure: MeasurePublication }): Promise<FrozenPublication> {
   await measure({ phase: 'publication.freeze.public-exports', operation: () => checkPublicExports({ directory: snapshot, runtimes: validated.runtimes }) });
   const data = await createReportData({ validated, verifySource });
   const sourceCommit = validated.manifest.sourceCommit;
@@ -147,7 +152,7 @@ async function freezeSnapshot({ snapshot, validated, branch, repository, verifyS
   await writeFile(join(snapshot, artifactIntegrityPath), integrityBytes, { flag: 'wx' });
   const files = new Map(validated.files);
   files.set(artifactIntegrityPath, { path: artifactIntegrityPath, ...integrity });
-  await measure({ phase: 'publication.freeze.npm-pack', operation: () => checkNpmPack({ directory: snapshot, files }) });
+  await measure({ phase: 'publication.freeze.npm-pack', operation: () => checkNpmPack({ directory: snapshot, files, releaseDirectory: release }) });
   const tree = await measure({
     phase: 'publication.freeze.git-stage',
     operation: async () => {

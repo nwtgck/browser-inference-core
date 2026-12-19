@@ -120,14 +120,32 @@ validated outside the JSON inventories to avoid a circular self-hash. See
 source verification, offline preservation, and the distinction between a
 pull-request event's merge commit and its actual checked-out source head.
 
-Install the exact artifact commit reported after successful publication, then
-use the `browser-inference-core` package name and runtime-specific imports. The
-package name, exports and physical layout are an intentional consumer migration;
-application imports, manifest paths and lock metadata must follow the same
-artifact. Native instances and upstream pins remain independent. Never put a
-fictional artifact commit into a consumer lockfile. A local `dist/package` may
-also be selected explicitly for development. See the
-[installed-package guide](tools/package/runtime-readme.md) for examples.
+## Install a published runtime
+
+Copy the prepacked npm install command from the build summary or GitHub
+prerelease. Each tag uses the first 12 hexadecimal digits of the source commit
+and the first 12 of the artifact commit (`s-<source>-a-<artifact>`). Rebuilding
+the same source produces a new artifact commit. The package version stays
+the same across builds, so select the exact release tag and commit the npm lockfile.
+
+```sh
+# Set TAG to the tag shown on the prerelease.
+npm install "https://github.com/nwtgck/browser-inference-core/releases/download/${TAG}/browser-inference-core.tgz"
+```
+
+The attached archive contains all three runtimes and the integrity YAML.
+Compare the lockfile's `integrity` with the SHA-512 value in the build summary.
+The [artifact verification steps](docs/artifact-integrity.md) apply to the
+installed files. GitHub's automatic source archives have different bytes.
+
+The summary and pull request comment also list commands for individual npm
+aliases and all three aliases together. Expand **Install from Git (legacy)**
+to use the artifact commit directly. If the release upload fails, the Git
+commands appear in full. Use the `browser-inference-core` package
+name and runtime-specific imports. Application imports, manifest paths and
+lock metadata must follow the same artifact. Native instances and upstream pins
+remain independent. A local `dist/package` may also be selected for development.
+See the [installed-package guide](tools/package/runtime-readme.md) for examples.
 
 The image and speech runtimes are experimental. Native tests, browser ABI smoke
 checks and compilation are distinct from actual GPU model inference. Consult

@@ -5,9 +5,21 @@ import filesystem from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { copyRegular, copyRegularTree, packageFiles, readMetadataBytes, maxArtifactBytes } from '#tools/package/files';
+import { checkNpmPack, copyRegular, copyRegularTree, packageFiles, readMetadataBytes, maxArtifactBytes } from '#tools/package/files';
+import { temporaryDirectory } from '#tests/tools/shared/fixtures.test-support';
 import { write } from './fixtures.test-support.js';
 import { runProcess } from '#tools/shared/process';
+
+test('release packing rejects a same-size payload substitution that passes npm file-list checks', async () => {
+  await using source = await temporaryDirectory();
+  await using release = await temporaryDirectory();
+  await write({ path: join(source.root, 'package.json'), data: JSON.stringify({ name: 'browser-inference-core', version: '0.1.0', private: true }) });
+  const payload = join(source.root, 'core.wasm');
+  await write({ path: payload, data: 'original' });
+  const files = await packageFiles({ root: source.root, exclude: [] });
+  await write({ path: payload, data: 'modified' });
+  await assert.rejects(checkNpmPack({ directory: source.root, files, releaseDirectory: release.root }), /archive differs from the validated package/u);
+});
 
 test('regular copy preserves executable permissions and never follows destination links', async () => {
   const root = await mkdtemp(join(tmpdir(), 'bicore-package-files-'));

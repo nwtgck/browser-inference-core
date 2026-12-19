@@ -150,7 +150,7 @@ export function createCli({ modules, writeJson }: { modules: CliModules | undefi
     return observer ? observer.measure({ phase, packageKind, operation }) : operation();
   }
   const measurePublication: MeasurePublication = ({ phase, operation }) => measured({ phase, packageKind: 'root', operation });
-  async function freeze({ options, input }: { options: InferredOptionTypes<typeof publicationFreezeOptions>; input: { packageDirectory: string } | { inputs: string } }): Promise<void> {
+  async function freeze({ options, input }: { options: InferredOptionTypes<typeof publicationFreezeOptions>; input: { packageDirectory: string } | { inputs: string; releaseDirectory: string | undefined } }): Promise<void> {
     const sourceRoot = resolve(options['checkout-root']);
     const workRoot = resolve(options['source-work-root']);
     const { freezePackage, assembleAndFreezePackage } = await tools.publication();
@@ -167,7 +167,7 @@ export function createCli({ modules, writeJson }: { modules: CliModules | undefi
       verifySource,
     };
     const frozen = 'inputs' in input
-      ? await assembleAndFreezePackage({ ...common, inputs: input.inputs })
+      ? await assembleAndFreezePackage({ ...common, ...input })
       : await freezePackage({ ...common, packageDirectory: input.packageDirectory });
     await emit({ value: frozen, output: undefined });
   }
@@ -283,9 +283,10 @@ export function createCli({ modules, writeJson }: { modules: CliModules | undefi
       }))
       .command('assemble-freeze', 'Assemble runtime packages into a frozen publication tree', command => command
         .options(publicationFreezeOptions)
+        .option('release-directory', { ...optionalString, description: 'Keep the verified npm tarball in a fresh directory' })
         .option('inputs', requiredString), async options => measurePublication({
         phase: 'cli.publication.assemble-freeze',
-        operation: () => freeze({ options, input: { inputs: resolve(options.inputs) } }),
+        operation: () => freeze({ options, input: { inputs: resolve(options.inputs), releaseDirectory: options['release-directory'] } }),
       }))
       .command('confirm', 'Confirm the published commit against this job\'s frozen receipt', command => command
         .option('work-root', requiredString)
@@ -300,6 +301,7 @@ export function createCli({ modules, writeJson }: { modules: CliModules | undefi
         },
       }))
       .command('guide', 'Record installation commands for a confirmed publication', command => command
+        .option('release-output', { ...optionalString, description: 'Additional guide for use only after the npm archive is published' })
         .option('work-root', requiredString)
         .option('receipt', requiredString)
         .option('commit', requiredString)
@@ -313,7 +315,11 @@ export function createCli({ modules, writeJson }: { modules: CliModules | undefi
           const { confirmPublication } = await tools.publication();
           const { writeConfirmedGuide } = await tools.report();
           const publication = await confirmPublication({ work: resolve(options['work-root']), receipt: resolve(options.receipt), commit: options.commit });
-          await writeConfirmedGuide({ publication, repository: options.repository, output: resolve(options.output), run: { id: options['run-id'], attempt: options['run-attempt'] } });
+          const guide = { publication, repository: options.repository, run: { id: options['run-id'], attempt: options['run-attempt'] } };
+          await writeConfirmedGuide({ ...guide, output: resolve(options.output), format: 'git' });
+          if (options['release-output'] !== undefined) {
+            await writeConfirmedGuide({ ...guide, output: resolve(options['release-output']), format: 'release' });
+          }
         },
       }))
       .command('npm-fixture', 'Prepare local files for the workflow-owned npm resolution', command => command
@@ -375,7 +381,7 @@ export function createCli({ modules, writeJson }: { modules: CliModules | undefi
           packageKind: 'root',
           operation: async () => {
             const { readConfirmedGuide, writeConfirmedReport } = await tools.report();
-            let publication: ConfirmedPublication;
+            let publication: ConfirmedPublication & { guide?: string };
             switch (input.kind) {
             case 'guide':
               publication = await readConfirmedGuide({ directory: input.directory, repository, commit, sourceCommit: input.sourceCommit, run: input.run });

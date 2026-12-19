@@ -1934,9 +1934,12 @@ jobs:
             mkdir -p "$HOME"
             node build/tooling/tools/cli.js publication assemble-freeze --checkout-root "$GITHUB_WORKSPACE" \
               --inputs "$GITHUB_WORKSPACE/build/package-inputs" --work-root "$GITHUB_WORKSPACE/build/publication/package" \
+              --release-directory "$GITHUB_WORKSPACE/build/publication/release" \
               --receipt "$GITHUB_WORKSPACE/build/publication/frozen.json" --branch artifacts \
               --repository "$GITHUB_REPOSITORY" \
               --source-commit "$LCB_SOURCE_COMMIT" --source-work-root "$GITHUB_WORKSPACE/build/publication/sources" --python python3 > /dev/null
+            digest="$(openssl dgst -sha512 -binary build/publication/release/browser-inference-core.tgz | base64 -w 0)"
+            printf 'tarball-integrity=sha512-%s\n' "$digest" >> "$GITHUB_OUTPUT"
             jq -r '"tree=\(.tree)\nsource-commit=\(.sourceCommit)\nintegrity-sha256=\(.integrity.sha256)"' build/publication/frozen.json >> "$GITHUB_OUTPUT"
           OFFLINE
       - name: Attest the frozen artifact integrity envelope
@@ -2020,32 +2023,6 @@ jobs:
           done
           echo 'Publication conflicted repeatedly; rerun this job. No history was overwritten.' >&2
           exit 1
-      - name: Show install commands for the published artifact
-        env:
-          ARTIFACT_COMMIT: ${{ steps.publish.outputs.commit }}
-        shell: bash
-        run: |
-          test -n "$ARTIFACT_COMMIT"
-          artifact_ref="github:$GITHUB_REPOSITORY#$ARTIFACT_COMMIT"
-          runtime_packages=(
-            "llama-cpp-browser-core@$artifact_ref"
-            "stable-diffusion-cpp-browser-core@$artifact_ref"
-            "speech-cpp-browser-core@$artifact_ref"
-          )
-          {
-            printf '## Runtime artifact commit\n\n`%s`\n\n**Source commit:** `%s`\n\n' "$ARTIFACT_COMMIT" "$LCB_SOURCE_COMMIT"
-            if source_title="$(git -C "$GITHUB_WORKSPACE" show -s --format=%s "$LCB_SOURCE_COMMIT" | jq -Rr @html)"; then
-              printf '**Source commit title:** <code>%s</code>\n\n' "$source_title"
-            fi
-            printf '```sh\nnpm install %s\n```\n\n' "$artifact_ref"
-            printf '**Install with explicit package names:**\n\n'
-            for package in "${runtime_packages[@]}"; do
-              printf '```sh\nnpm install %s\n```\n\n' "$package"
-            done
-            printf '**Install all three packages together**\n\n```sh\nnpm install'
-            printf ' %s' "${runtime_packages[@]}"
-            printf '\n```\n\n'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Record the published installation guide
         id: publication-guide
         env:
@@ -2057,13 +2034,87 @@ jobs:
             node build/tooling/tools/cli.js publication guide --work-root "$GITHUB_WORKSPACE/build/publication/package" \
               --receipt "$GITHUB_WORKSPACE/build/publication/frozen.json" --commit "$ARTIFACT_COMMIT" \
               --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
-              --output "$GITHUB_WORKSPACE/build/publication-guide"
+              --output "$GITHUB_WORKSPACE/build/publication-guide" --release-output "$GITHUB_WORKSPACE/build/release-guide"
             printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           OFFLINE
+      - name: Prepare the verified npm release
+        id: prepare-release
+        shell: bash
+        env:
+          ARTIFACT_COMMIT: ${{ steps.publish.outputs.commit }}
+          TARBALL_INTEGRITY: ${{ steps.freeze.outputs.tarball-integrity }}
+        run: |
+          .github/scripts/run-offline.sh -e ARTIFACT_COMMIT -e TARBALL_INTEGRITY "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            [[ "$ARTIFACT_COMMIT" =~ ^[0-9a-f]{40}$ && "$LCB_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+            archive="$GITHUB_WORKSPACE/build/publication/release/browser-inference-core.tgz"
+            [[ -f "$archive" && ! -L "$archive" ]]
+            digest="$(openssl dgst -sha512 -binary "$archive" | base64 -w 0)"
+            if [[ "sha512-$digest" != "$TARBALL_INTEGRITY" ]]; then
+              echo 'The npm tarball changed after verification.' >&2
+              exit 1
+            fi
+            tag="s-${LCB_SOURCE_COMMIT:0:12}-a-${ARTIFACT_COMMIT:0:12}"
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/browser-inference-core.tgz"
+            printf 'Source commit: `%s`\n\nArtifact commit: `%s`\n\nnpm integrity: `%s`\n\n```sh\nnpm install %s\n```\n' \
+              "$LCB_SOURCE_COMMIT" "$ARTIFACT_COMMIT" "$TARBALL_INTEGRITY" "$url" > build/publication/release-notes.md
+            printf 'tag=%s\ntitle=Source %s · Artifact %s\n' "$tag" "${LCB_SOURCE_COMMIT:0:12}" "${ARTIFACT_COMMIT:0:12}" >> "$GITHUB_OUTPUT"
+          OFFLINE
+      - name: Publish the verified npm tarball (online)
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_COMMIT: ${{ steps.publish.outputs.commit }}
+          RELEASE_TAG: ${{ steps.prepare-release.outputs.tag }}
+          RELEASE_TITLE: ${{ steps.prepare-release.outputs.title }}
+        run: |
+          gh release create "$RELEASE_TAG" "$GITHUB_WORKSPACE/build/publication/release/browser-inference-core.tgz" \
+            --repo "$GITHUB_REPOSITORY" --target "$ARTIFACT_COMMIT" --prerelease --latest=false \
+            --title "$RELEASE_TITLE" --notes-file "$GITHUB_WORKSPACE/build/publication/release-notes.md"
+      - name: Show install commands for the published artifact
+        if: ${{ !cancelled() && steps.publish.outputs.commit != '' }}
+        env:
+          GUIDE: &published-guide ${{ steps.release.outcome == 'success' && 'build/release-guide' || 'build/publication-guide' }}
+          TARBALL_INTEGRITY: ${{ steps.release.outcome == 'success' && steps.freeze.outputs.tarball-integrity || '' }}
+          ARTIFACT_COMMIT: ${{ steps.publish.outputs.commit }}
+        shell: bash
+        run: |
+          .github/scripts/run-offline.sh -e ARTIFACT_COMMIT -e GUIDE -e TARBALL_INTEGRITY "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            test -n "$ARTIFACT_COMMIT"
+            {
+              if source_title="$(git -C "$GITHUB_WORKSPACE" show -s --format=%s "$LCB_SOURCE_COMMIT" | jq -Rr @html)"; then
+                printf '**Source commit title:** <code>%s</code>\n\n' "$source_title"
+              fi
+              if [[ -n "$TARBALL_INTEGRITY" ]]; then
+                printf 'npm integrity: `%s`\n\n' "$TARBALL_INTEGRITY"
+              fi
+              if [[ -f "$GITHUB_WORKSPACE/$GUIDE/consumer-update.md" ]]; then
+                cat "$GITHUB_WORKSPACE/$GUIDE/consumer-update.md"
+              else
+                # Git already accepted the commit even if offline guide generation failed.
+                artifact_ref="github:$GITHUB_REPOSITORY#$ARTIFACT_COMMIT"
+                runtime_packages=(
+                  "llama-cpp-browser-core@$artifact_ref"
+                  "stable-diffusion-cpp-browser-core@$artifact_ref"
+                  "speech-cpp-browser-core@$artifact_ref"
+                )
+                printf '## Runtime artifact commit\n\n`%s`\n\n**Source commit:** `%s`\n\n' "$ARTIFACT_COMMIT" "$LCB_SOURCE_COMMIT"
+                printf '```sh\nnpm install %s\n```\n\n' "$artifact_ref"
+                printf '**Install with explicit package names:**\n\n'
+                for package in "${runtime_packages[@]}"; do
+                  printf '```sh\nnpm install %s\n```\n\n' "$package"
+                done
+                printf '**Install all three packages together**\n\n```sh\nnpm install'
+                printf ' %s' "${runtime_packages[@]}"
+                printf '\n```\n\n'
+              fi
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          OFFLINE
       - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() && steps.publication-guide.outcome == 'success' }}
         with:
           name: publication-guide-${{ github.run_attempt }}
-          path: build/publication-guide/
+          path: *published-guide
           if-no-files-found: error
           retention-days: 90
       - &summarize-publication-metrics
