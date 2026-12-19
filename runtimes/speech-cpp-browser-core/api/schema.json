@@ -3,7 +3,7 @@
   "runtime": "speech-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "7e57ea606a8d6795f8452c8d4f4644329cdcc4d1092e5ebd0fed3c18d125d914",
+  "schemaSha256": "c4a99fe13eb0e515e0ec295c1dd6665ec68cd8167d3ae5de5e90497bf55103a4",
   "functions": [
     {
       "name": "speech_api_version_major",
@@ -68,6 +68,38 @@
         {
           "name": "detection",
           "cType": "speech_detection *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "speech_detection_ending",
+      "export": "_speech_detection_ending",
+      "returnType": "int",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "detection",
+          "cType": "const speech_detection *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "end",
+          "cType": "double *",
           "kind": "pointer",
           "abiType": {
             "kind": "pointer",
@@ -3856,6 +3888,179 @@
       "bridge": false
     },
     {
+      "name": "speech_transcription_end",
+      "export": "_speech_transcription_end",
+      "returnType": "speech_status",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "transcription",
+          "cType": "speech_transcription *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "speech_transcription_free",
+      "export": "_speech_transcription_free",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "transcription",
+          "cType": "speech_transcription *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "speech_transcription_push",
+      "export": "_speech_transcription_push",
+      "returnType": "speech_status",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "transcription",
+          "cType": "speech_transcription *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "samples",
+          "cType": "const float *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "n_samples",
+          "cType": "size_t",
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false,
+            "pointerSized": true
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "speech_transcription_result",
+      "export": "_speech_transcription_result",
+      "returnType": "const speech_result *",
+      "returnKind": "pointer",
+      "abiType": {
+        "kind": "pointer",
+        "bits": 32
+      },
+      "parameters": [
+        {
+          "name": "transcription",
+          "cType": "const speech_transcription *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "speech_transcription_start",
+      "export": "_speech_transcription_start",
+      "returnType": "speech_status",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "request",
+          "cType": "const speech_request *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "sample_rate",
+          "cType": "int",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          }
+        },
+        {
+          "name": "transcription",
+          "cType": "speech_transcription **",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "speech_transcription_text",
+      "export": "_speech_transcription_text",
+      "returnType": "const char *",
+      "returnKind": "pointer",
+      "abiType": {
+        "kind": "pointer",
+        "bits": 32
+      },
+      "parameters": [
+        {
+          "name": "transcription",
+          "cType": "const speech_transcription *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
       "name": "speech_version",
       "export": "_speech_version",
       "returnType": "const char *",
@@ -4490,16 +4695,23 @@
     "SPEECH_OPT_CFG_GUIDANCE_MODE",
     "SPEECH_OPT_CFG_MAX_T",
     "SPEECH_OPT_CFG_MIN_T",
+    "SPEECH_OPT_CFG_MIN_T_INSTRUCTIONS",
+    "SPEECH_OPT_CFG_MIN_T_TAG",
+    "SPEECH_OPT_CFG_MIN_T_VOICE_CAPTION",
     "SPEECH_OPT_CFG_SCALE_INSTRUCTIONS",
     "SPEECH_OPT_CFG_SCALE_SPEAKER",
+    "SPEECH_OPT_CFG_SCALE_TAG",
     "SPEECH_OPT_CFG_SCALE_TEXT",
+    "SPEECH_OPT_CFG_SCALE_VOICE_CAPTION",
     "SPEECH_OPT_CHUNK_LEN",
     "SPEECH_OPT_CHUNK_RIGHT_CONTEXT",
     "SPEECH_OPT_CHUNK_SIZE_IN_SECONDS",
+    "SPEECH_OPT_CHUNK_SIZE_MS",
     "SPEECH_OPT_CODE_PREDICTOR_DO_SAMPLE",
     "SPEECH_OPT_CODE_PREDICTOR_TEMPERATURE",
     "SPEECH_OPT_CODE_PREDICTOR_TOP_K",
     "SPEECH_OPT_CODE_PREDICTOR_TOP_P",
+    "SPEECH_OPT_CODEC_DECODER",
     "SPEECH_OPT_DECODE_ON_CPU",
     "SPEECH_OPT_DECODING",
     "SPEECH_OPT_DO_SAMPLE",
@@ -4526,6 +4738,7 @@
     "SPEECH_OPT_NAME",
     "SPEECH_OPT_OFFSET",
     "SPEECH_OPT_ONSET",
+    "SPEECH_OPT_ORIGINAL_TEXT",
     "SPEECH_OPT_OTHER_NAME",
     "SPEECH_OPT_PAD_OFFSET",
     "SPEECH_OPT_PAD_ONSET",
@@ -4535,6 +4748,7 @@
     "SPEECH_OPT_REPETITION_PENALTY",
     "SPEECH_OPT_RESCALE_K",
     "SPEECH_OPT_RESCALE_SIGMA",
+    "SPEECH_OPT_RIGHT_CONTEXT_MS",
     "SPEECH_OPT_SECONDS",
     "SPEECH_OPT_SEED",
     "SPEECH_OPT_SITUATION",
@@ -4559,8 +4773,10 @@
     "SPEECH_OPT_TIMESTAMPS",
     "SPEECH_OPT_TOP_K",
     "SPEECH_OPT_TOP_P",
+    "SPEECH_OPT_TRANSCRIPT_MODE",
     "SPEECH_OPT_TRUNCATION_FACTOR",
     "SPEECH_OPT_VOICE",
+    "SPEECH_OPT_VOICE_CAPTION",
     "SPEECH_STOP_CANCELLED",
     "SPEECH_STOP_COMPLETE",
     "SPEECH_STOP_MAX_SECONDS",
@@ -4586,7 +4802,7 @@
     "SEEK_END": "2",
     "SEEK_SET": "0",
     "SPEECH_API_VERSION_MAJOR": "4",
-    "SPEECH_API_VERSION_MINOR": "2",
+    "SPEECH_API_VERSION_MINOR": "8",
     "SPEECH_CANCELLED": "1",
     "SPEECH_DEVICE_CPU": "0",
     "SPEECH_DEVICE_GPU": "1",
@@ -4609,16 +4825,23 @@
     "SPEECH_OPT_CFG_GUIDANCE_MODE": "23",
     "SPEECH_OPT_CFG_MAX_T": "25",
     "SPEECH_OPT_CFG_MIN_T": "24",
+    "SPEECH_OPT_CFG_MIN_T_INSTRUCTIONS": "81",
+    "SPEECH_OPT_CFG_MIN_T_TAG": "83",
+    "SPEECH_OPT_CFG_MIN_T_VOICE_CAPTION": "80",
     "SPEECH_OPT_CFG_SCALE_INSTRUCTIONS": "38",
     "SPEECH_OPT_CFG_SCALE_SPEAKER": "22",
+    "SPEECH_OPT_CFG_SCALE_TAG": "82",
     "SPEECH_OPT_CFG_SCALE_TEXT": "21",
+    "SPEECH_OPT_CFG_SCALE_VOICE_CAPTION": "79",
     "SPEECH_OPT_CHUNK_LEN": "50",
     "SPEECH_OPT_CHUNK_RIGHT_CONTEXT": "51",
     "SPEECH_OPT_CHUNK_SIZE_IN_SECONDS": "63",
+    "SPEECH_OPT_CHUNK_SIZE_MS": "76",
     "SPEECH_OPT_CODE_PREDICTOR_DO_SAMPLE": "16",
     "SPEECH_OPT_CODE_PREDICTOR_TEMPERATURE": "19",
     "SPEECH_OPT_CODE_PREDICTOR_TOP_K": "17",
     "SPEECH_OPT_CODE_PREDICTOR_TOP_P": "18",
+    "SPEECH_OPT_CODEC_DECODER": "85",
     "SPEECH_OPT_DECODE_ON_CPU": "44",
     "SPEECH_OPT_DECODING": "10",
     "SPEECH_OPT_DO_SAMPLE": "11",
@@ -4645,6 +4868,7 @@
     "SPEECH_OPT_NAME": "67",
     "SPEECH_OPT_OFFSET": "54",
     "SPEECH_OPT_ONSET": "53",
+    "SPEECH_OPT_ORIGINAL_TEXT": "84",
     "SPEECH_OPT_OTHER_NAME": "70",
     "SPEECH_OPT_PAD_OFFSET": "56",
     "SPEECH_OPT_PAD_ONSET": "55",
@@ -4654,6 +4878,7 @@
     "SPEECH_OPT_REPETITION_PENALTY": "15",
     "SPEECH_OPT_RESCALE_K": "27",
     "SPEECH_OPT_RESCALE_SIGMA": "28",
+    "SPEECH_OPT_RIGHT_CONTEXT_MS": "86",
     "SPEECH_OPT_SECONDS": "4",
     "SPEECH_OPT_SEED": "2",
     "SPEECH_OPT_SITUATION": "72",
@@ -4678,8 +4903,10 @@
     "SPEECH_OPT_TIMESTAMPS": "8",
     "SPEECH_OPT_TOP_K": "12",
     "SPEECH_OPT_TOP_P": "13",
+    "SPEECH_OPT_TRANSCRIPT_MODE": "77",
     "SPEECH_OPT_TRUNCATION_FACTOR": "26",
     "SPEECH_OPT_VOICE": "0",
+    "SPEECH_OPT_VOICE_CAPTION": "78",
     "SPEECH_STOP_CANCELLED": "3",
     "SPEECH_STOP_COMPLETE": "0",
     "SPEECH_STOP_MAX_SECONDS": "1",
@@ -4707,6 +4934,7 @@
     "_speech_api_version_minor",
     "_speech_detect",
     "_speech_detection_end",
+    "_speech_detection_ending",
     "_speech_detection_free",
     "_speech_detection_push",
     "_speech_detection_region",
@@ -4830,6 +5058,12 @@
     "_speech_stop_name",
     "_speech_synthesize",
     "_speech_transcribe",
+    "_speech_transcription_end",
+    "_speech_transcription_free",
+    "_speech_transcription_push",
+    "_speech_transcription_result",
+    "_speech_transcription_start",
+    "_speech_transcription_text",
     "_speech_version",
     "_speech_voice_add",
     "_speech_voice_make",
@@ -4849,6 +5083,7 @@
     "speech_api_version_minor",
     "speech_detect",
     "speech_detection_end",
+    "speech_detection_ending",
     "speech_detection_free",
     "speech_detection_push",
     "speech_detection_region",
@@ -4969,6 +5204,12 @@
     "speech_stop_name",
     "speech_synthesize",
     "speech_transcribe",
+    "speech_transcription_end",
+    "speech_transcription_free",
+    "speech_transcription_push",
+    "speech_transcription_result",
+    "speech_transcription_start",
+    "speech_transcription_text",
     "speech_version",
     "speech_voice_add",
     "speech_voice_make",
@@ -5073,6 +5314,40 @@
               "target": {
                 "name": "speech_detection",
                 "kind": "record"
+              }
+            }
+          ]
+        }
+      },
+      "speech_detection_ending": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "int",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "name": "speech_detection",
+                  "kind": "record"
+                }
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "double",
+                "kind": "builtin"
               }
             }
           ]
@@ -9285,6 +9560,199 @@
           ]
         }
       },
+      "speech_transcription_end": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "speech_status",
+            "kind": "enum"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "speech_transcription",
+                "kind": "record"
+              }
+            }
+          ]
+        }
+      },
+      "speech_transcription_free": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "void",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "speech_transcription",
+                "kind": "record"
+              }
+            }
+          ]
+        }
+      },
+      "speech_transcription_push": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "speech_status",
+            "kind": "enum"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "speech_transcription",
+                "kind": "record"
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "name": "float",
+                  "kind": "builtin"
+                }
+              }
+            },
+            {
+              "name": "unsigned long",
+              "kind": "builtin"
+            }
+          ]
+        }
+      },
+      "speech_transcription_result": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "pointer",
+            "target": {
+              "kind": "qualified",
+              "qualifiers": [
+                "const"
+              ],
+              "target": {
+                "name": "speech_result",
+                "kind": "record"
+              }
+            }
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "name": "speech_transcription",
+                  "kind": "record"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "speech_transcription_start": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "speech_status",
+            "kind": "enum"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "name": "speech_request",
+                  "kind": "record"
+                }
+              }
+            },
+            {
+              "name": "int",
+              "kind": "builtin"
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "pointer",
+                "target": {
+                  "name": "speech_transcription",
+                  "kind": "record"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "speech_transcription_text": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "pointer",
+            "target": {
+              "kind": "qualified",
+              "qualifiers": [
+                "const"
+              ],
+              "target": {
+                "name": "char",
+                "kind": "builtin"
+              }
+            }
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "name": "speech_transcription",
+                  "kind": "record"
+                }
+              }
+            }
+          ]
+        }
+      },
       "speech_version": {
         "declaration": {
           "kind": "function",
@@ -9961,6 +10429,14 @@
         "name": "speech_request",
         "kind": "record"
       },
+      "speech_result": {
+        "name": "speech_result",
+        "kind": "record"
+      },
+      "speech_transcription": {
+        "name": "speech_transcription",
+        "kind": "record"
+      },
       "speech_detection": {
         "name": "speech_detection",
         "kind": "record"
@@ -9980,10 +10456,6 @@
       "speech_stop": {
         "name": "speech_stop",
         "kind": "enum"
-      },
-      "speech_result": {
-        "name": "speech_result",
-        "kind": "record"
       }
     },
     "enumConstants": {
@@ -10359,6 +10831,50 @@
         "name": "speech_option",
         "kind": "enum"
       },
+      "SPEECH_OPT_CHUNK_SIZE_MS": {
+        "name": "speech_option",
+        "kind": "enum"
+      },
+      "SPEECH_OPT_TRANSCRIPT_MODE": {
+        "name": "speech_option",
+        "kind": "enum"
+      },
+      "SPEECH_OPT_VOICE_CAPTION": {
+        "name": "speech_option",
+        "kind": "enum"
+      },
+      "SPEECH_OPT_CFG_SCALE_VOICE_CAPTION": {
+        "name": "speech_option",
+        "kind": "enum"
+      },
+      "SPEECH_OPT_CFG_MIN_T_VOICE_CAPTION": {
+        "name": "speech_option",
+        "kind": "enum"
+      },
+      "SPEECH_OPT_CFG_MIN_T_INSTRUCTIONS": {
+        "name": "speech_option",
+        "kind": "enum"
+      },
+      "SPEECH_OPT_CFG_SCALE_TAG": {
+        "name": "speech_option",
+        "kind": "enum"
+      },
+      "SPEECH_OPT_CFG_MIN_T_TAG": {
+        "name": "speech_option",
+        "kind": "enum"
+      },
+      "SPEECH_OPT_ORIGINAL_TEXT": {
+        "name": "speech_option",
+        "kind": "enum"
+      },
+      "SPEECH_OPT_CODEC_DECODER": {
+        "name": "speech_option",
+        "kind": "enum"
+      },
+      "SPEECH_OPT_RIGHT_CONTEXT_MS": {
+        "name": "speech_option",
+        "kind": "enum"
+      },
       "SPEECH_TYPE_STRING": {
         "name": "speech_type",
         "kind": "enum"
@@ -10418,12 +10934,12 @@
     }
   },
   "targets": {
-    "b9e45e2fc072cedaf255540c8892c94778b371cabbf85c09d24fa9af23d68afa": {
+    "737955554b049c80f3b958095d3596daa6e24cb814db8559750c166944f3faf5": {
       "abiVersion": 3,
       "runtime": "speech-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 4,
-      "schemaSha256": "b9e45e2fc072cedaf255540c8892c94778b371cabbf85c09d24fa9af23d68afa",
+      "schemaSha256": "737955554b049c80f3b958095d3596daa6e24cb814db8559750c166944f3faf5",
       "functions": [
         {
           "name": "speech_api_version_major",
@@ -10488,6 +11004,38 @@
             {
               "name": "detection",
               "cType": "speech_detection *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "speech_detection_ending",
+          "export": "_speech_detection_ending",
+          "returnType": "int",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "detection",
+              "cType": "const speech_detection *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "end",
+              "cType": "double *",
               "kind": "pointer",
               "abiType": {
                 "kind": "pointer",
@@ -14276,6 +14824,179 @@
           "bridge": false
         },
         {
+          "name": "speech_transcription_end",
+          "export": "_speech_transcription_end",
+          "returnType": "speech_status",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "transcription",
+              "cType": "speech_transcription *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "speech_transcription_free",
+          "export": "_speech_transcription_free",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "transcription",
+              "cType": "speech_transcription *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "speech_transcription_push",
+          "export": "_speech_transcription_push",
+          "returnType": "speech_status",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "transcription",
+              "cType": "speech_transcription *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "samples",
+              "cType": "const float *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "n_samples",
+              "cType": "size_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": false,
+                "pointerSized": true
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "speech_transcription_result",
+          "export": "_speech_transcription_result",
+          "returnType": "const speech_result *",
+          "returnKind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          },
+          "parameters": [
+            {
+              "name": "transcription",
+              "cType": "const speech_transcription *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "speech_transcription_start",
+          "export": "_speech_transcription_start",
+          "returnType": "speech_status",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "request",
+              "cType": "const speech_request *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "sample_rate",
+              "cType": "int",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "transcription",
+              "cType": "speech_transcription **",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "speech_transcription_text",
+          "export": "_speech_transcription_text",
+          "returnType": "const char *",
+          "returnKind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          },
+          "parameters": [
+            {
+              "name": "transcription",
+              "cType": "const speech_transcription *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
           "name": "speech_version",
           "export": "_speech_version",
           "returnType": "const char *",
@@ -14910,16 +15631,23 @@
         "SPEECH_OPT_CFG_GUIDANCE_MODE",
         "SPEECH_OPT_CFG_MAX_T",
         "SPEECH_OPT_CFG_MIN_T",
+        "SPEECH_OPT_CFG_MIN_T_INSTRUCTIONS",
+        "SPEECH_OPT_CFG_MIN_T_TAG",
+        "SPEECH_OPT_CFG_MIN_T_VOICE_CAPTION",
         "SPEECH_OPT_CFG_SCALE_INSTRUCTIONS",
         "SPEECH_OPT_CFG_SCALE_SPEAKER",
+        "SPEECH_OPT_CFG_SCALE_TAG",
         "SPEECH_OPT_CFG_SCALE_TEXT",
+        "SPEECH_OPT_CFG_SCALE_VOICE_CAPTION",
         "SPEECH_OPT_CHUNK_LEN",
         "SPEECH_OPT_CHUNK_RIGHT_CONTEXT",
         "SPEECH_OPT_CHUNK_SIZE_IN_SECONDS",
+        "SPEECH_OPT_CHUNK_SIZE_MS",
         "SPEECH_OPT_CODE_PREDICTOR_DO_SAMPLE",
         "SPEECH_OPT_CODE_PREDICTOR_TEMPERATURE",
         "SPEECH_OPT_CODE_PREDICTOR_TOP_K",
         "SPEECH_OPT_CODE_PREDICTOR_TOP_P",
+        "SPEECH_OPT_CODEC_DECODER",
         "SPEECH_OPT_DECODE_ON_CPU",
         "SPEECH_OPT_DECODING",
         "SPEECH_OPT_DO_SAMPLE",
@@ -14946,6 +15674,7 @@
         "SPEECH_OPT_NAME",
         "SPEECH_OPT_OFFSET",
         "SPEECH_OPT_ONSET",
+        "SPEECH_OPT_ORIGINAL_TEXT",
         "SPEECH_OPT_OTHER_NAME",
         "SPEECH_OPT_PAD_OFFSET",
         "SPEECH_OPT_PAD_ONSET",
@@ -14955,6 +15684,7 @@
         "SPEECH_OPT_REPETITION_PENALTY",
         "SPEECH_OPT_RESCALE_K",
         "SPEECH_OPT_RESCALE_SIGMA",
+        "SPEECH_OPT_RIGHT_CONTEXT_MS",
         "SPEECH_OPT_SECONDS",
         "SPEECH_OPT_SEED",
         "SPEECH_OPT_SITUATION",
@@ -14979,8 +15709,10 @@
         "SPEECH_OPT_TIMESTAMPS",
         "SPEECH_OPT_TOP_K",
         "SPEECH_OPT_TOP_P",
+        "SPEECH_OPT_TRANSCRIPT_MODE",
         "SPEECH_OPT_TRUNCATION_FACTOR",
         "SPEECH_OPT_VOICE",
+        "SPEECH_OPT_VOICE_CAPTION",
         "SPEECH_STOP_CANCELLED",
         "SPEECH_STOP_COMPLETE",
         "SPEECH_STOP_MAX_SECONDS",
@@ -15006,7 +15738,7 @@
         "SEEK_END": "2",
         "SEEK_SET": "0",
         "SPEECH_API_VERSION_MAJOR": "4",
-        "SPEECH_API_VERSION_MINOR": "2",
+        "SPEECH_API_VERSION_MINOR": "8",
         "SPEECH_CANCELLED": "1",
         "SPEECH_DEVICE_CPU": "0",
         "SPEECH_DEVICE_GPU": "1",
@@ -15029,16 +15761,23 @@
         "SPEECH_OPT_CFG_GUIDANCE_MODE": "23",
         "SPEECH_OPT_CFG_MAX_T": "25",
         "SPEECH_OPT_CFG_MIN_T": "24",
+        "SPEECH_OPT_CFG_MIN_T_INSTRUCTIONS": "81",
+        "SPEECH_OPT_CFG_MIN_T_TAG": "83",
+        "SPEECH_OPT_CFG_MIN_T_VOICE_CAPTION": "80",
         "SPEECH_OPT_CFG_SCALE_INSTRUCTIONS": "38",
         "SPEECH_OPT_CFG_SCALE_SPEAKER": "22",
+        "SPEECH_OPT_CFG_SCALE_TAG": "82",
         "SPEECH_OPT_CFG_SCALE_TEXT": "21",
+        "SPEECH_OPT_CFG_SCALE_VOICE_CAPTION": "79",
         "SPEECH_OPT_CHUNK_LEN": "50",
         "SPEECH_OPT_CHUNK_RIGHT_CONTEXT": "51",
         "SPEECH_OPT_CHUNK_SIZE_IN_SECONDS": "63",
+        "SPEECH_OPT_CHUNK_SIZE_MS": "76",
         "SPEECH_OPT_CODE_PREDICTOR_DO_SAMPLE": "16",
         "SPEECH_OPT_CODE_PREDICTOR_TEMPERATURE": "19",
         "SPEECH_OPT_CODE_PREDICTOR_TOP_K": "17",
         "SPEECH_OPT_CODE_PREDICTOR_TOP_P": "18",
+        "SPEECH_OPT_CODEC_DECODER": "85",
         "SPEECH_OPT_DECODE_ON_CPU": "44",
         "SPEECH_OPT_DECODING": "10",
         "SPEECH_OPT_DO_SAMPLE": "11",
@@ -15065,6 +15804,7 @@
         "SPEECH_OPT_NAME": "67",
         "SPEECH_OPT_OFFSET": "54",
         "SPEECH_OPT_ONSET": "53",
+        "SPEECH_OPT_ORIGINAL_TEXT": "84",
         "SPEECH_OPT_OTHER_NAME": "70",
         "SPEECH_OPT_PAD_OFFSET": "56",
         "SPEECH_OPT_PAD_ONSET": "55",
@@ -15074,6 +15814,7 @@
         "SPEECH_OPT_REPETITION_PENALTY": "15",
         "SPEECH_OPT_RESCALE_K": "27",
         "SPEECH_OPT_RESCALE_SIGMA": "28",
+        "SPEECH_OPT_RIGHT_CONTEXT_MS": "86",
         "SPEECH_OPT_SECONDS": "4",
         "SPEECH_OPT_SEED": "2",
         "SPEECH_OPT_SITUATION": "72",
@@ -15098,8 +15839,10 @@
         "SPEECH_OPT_TIMESTAMPS": "8",
         "SPEECH_OPT_TOP_K": "12",
         "SPEECH_OPT_TOP_P": "13",
+        "SPEECH_OPT_TRANSCRIPT_MODE": "77",
         "SPEECH_OPT_TRUNCATION_FACTOR": "26",
         "SPEECH_OPT_VOICE": "0",
+        "SPEECH_OPT_VOICE_CAPTION": "78",
         "SPEECH_STOP_CANCELLED": "3",
         "SPEECH_STOP_COMPLETE": "0",
         "SPEECH_STOP_MAX_SECONDS": "1",
@@ -15127,6 +15870,7 @@
         "_speech_api_version_minor",
         "_speech_detect",
         "_speech_detection_end",
+        "_speech_detection_ending",
         "_speech_detection_free",
         "_speech_detection_push",
         "_speech_detection_region",
@@ -15250,6 +15994,12 @@
         "_speech_stop_name",
         "_speech_synthesize",
         "_speech_transcribe",
+        "_speech_transcription_end",
+        "_speech_transcription_free",
+        "_speech_transcription_push",
+        "_speech_transcription_result",
+        "_speech_transcription_start",
+        "_speech_transcription_text",
         "_speech_version",
         "_speech_voice_add",
         "_speech_voice_make",
@@ -15269,6 +16019,7 @@
         "speech_api_version_minor",
         "speech_detect",
         "speech_detection_end",
+        "speech_detection_ending",
         "speech_detection_free",
         "speech_detection_push",
         "speech_detection_region",
@@ -15389,6 +16140,12 @@
         "speech_stop_name",
         "speech_synthesize",
         "speech_transcribe",
+        "speech_transcription_end",
+        "speech_transcription_free",
+        "speech_transcription_push",
+        "speech_transcription_result",
+        "speech_transcription_start",
+        "speech_transcription_text",
         "speech_version",
         "speech_voice_add",
         "speech_voice_make",
@@ -15493,6 +16250,40 @@
                   "target": {
                     "name": "speech_detection",
                     "kind": "record"
+                  }
+                }
+              ]
+            }
+          },
+          "speech_detection_ending": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "speech_detection",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "double",
+                    "kind": "builtin"
                   }
                 }
               ]
@@ -19705,6 +20496,199 @@
               ]
             }
           },
+          "speech_transcription_end": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "speech_status",
+                "kind": "enum"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "speech_transcription",
+                    "kind": "record"
+                  }
+                }
+              ]
+            }
+          },
+          "speech_transcription_free": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "speech_transcription",
+                    "kind": "record"
+                  }
+                }
+              ]
+            }
+          },
+          "speech_transcription_push": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "speech_status",
+                "kind": "enum"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "speech_transcription",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "float",
+                      "kind": "builtin"
+                    }
+                  }
+                },
+                {
+                  "name": "unsigned long",
+                  "kind": "builtin"
+                }
+              ]
+            }
+          },
+          "speech_transcription_result": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "kind": "pointer",
+                "target": {
+                  "kind": "qualified",
+                  "qualifiers": [
+                    "const"
+                  ],
+                  "target": {
+                    "name": "speech_result",
+                    "kind": "record"
+                  }
+                }
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "speech_transcription",
+                      "kind": "record"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "speech_transcription_start": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "speech_status",
+                "kind": "enum"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "speech_request",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "pointer",
+                    "target": {
+                      "name": "speech_transcription",
+                      "kind": "record"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "speech_transcription_text": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "kind": "pointer",
+                "target": {
+                  "kind": "qualified",
+                  "qualifiers": [
+                    "const"
+                  ],
+                  "target": {
+                    "name": "char",
+                    "kind": "builtin"
+                  }
+                }
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "speech_transcription",
+                      "kind": "record"
+                    }
+                  }
+                }
+              ]
+            }
+          },
           "speech_version": {
             "declaration": {
               "kind": "function",
@@ -20381,6 +21365,14 @@
             "name": "speech_request",
             "kind": "record"
           },
+          "speech_result": {
+            "name": "speech_result",
+            "kind": "record"
+          },
+          "speech_transcription": {
+            "name": "speech_transcription",
+            "kind": "record"
+          },
           "speech_detection": {
             "name": "speech_detection",
             "kind": "record"
@@ -20400,10 +21392,6 @@
           "speech_stop": {
             "name": "speech_stop",
             "kind": "enum"
-          },
-          "speech_result": {
-            "name": "speech_result",
-            "kind": "record"
           }
         },
         "enumConstants": {
@@ -20779,6 +21767,50 @@
             "name": "speech_option",
             "kind": "enum"
           },
+          "SPEECH_OPT_CHUNK_SIZE_MS": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_TRANSCRIPT_MODE": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_VOICE_CAPTION": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_CFG_SCALE_VOICE_CAPTION": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_CFG_MIN_T_VOICE_CAPTION": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_CFG_MIN_T_INSTRUCTIONS": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_CFG_SCALE_TAG": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_CFG_MIN_T_TAG": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_ORIGINAL_TEXT": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_CODEC_DECODER": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_RIGHT_CONTEXT_MS": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
           "SPEECH_TYPE_STRING": {
             "name": "speech_type",
             "kind": "enum"
@@ -20838,12 +21870,12 @@
         }
       }
     },
-    "d9996e86307428cdbf3c26d29ec38b88b506f5f84b3b8c19b381183132ba02a1": {
+    "502b48f4c1163eaf5f3eb5dc53517032e312bf45b9e53227d1d69e33ead0e5f2": {
       "abiVersion": 3,
       "runtime": "speech-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 4,
-      "schemaSha256": "d9996e86307428cdbf3c26d29ec38b88b506f5f84b3b8c19b381183132ba02a1",
+      "schemaSha256": "502b48f4c1163eaf5f3eb5dc53517032e312bf45b9e53227d1d69e33ead0e5f2",
       "functions": [
         {
           "name": "speech_api_version_major",
@@ -20908,6 +21940,38 @@
             {
               "name": "detection",
               "cType": "speech_detection *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "speech_detection_ending",
+          "export": "_speech_detection_ending",
+          "returnType": "int",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "detection",
+              "cType": "const speech_detection *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "end",
+              "cType": "double *",
               "kind": "pointer",
               "abiType": {
                 "kind": "pointer",
@@ -24686,6 +25750,179 @@
             {
               "name": "request",
               "cType": "speech_request *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "speech_transcription_end",
+          "export": "_speech_transcription_end",
+          "returnType": "speech_status",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "transcription",
+              "cType": "speech_transcription *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "speech_transcription_free",
+          "export": "_speech_transcription_free",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "transcription",
+              "cType": "speech_transcription *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "speech_transcription_push",
+          "export": "_speech_transcription_push",
+          "returnType": "speech_status",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "transcription",
+              "cType": "speech_transcription *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "samples",
+              "cType": "const float *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "n_samples",
+              "cType": "size_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": false,
+                "pointerSized": true
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "speech_transcription_result",
+          "export": "_speech_transcription_result",
+          "returnType": "const speech_result *",
+          "returnKind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          },
+          "parameters": [
+            {
+              "name": "transcription",
+              "cType": "const speech_transcription *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "speech_transcription_start",
+          "export": "_speech_transcription_start",
+          "returnType": "speech_status",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "request",
+              "cType": "const speech_request *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "sample_rate",
+              "cType": "int",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "transcription",
+              "cType": "speech_transcription **",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "speech_transcription_text",
+          "export": "_speech_transcription_text",
+          "returnType": "const char *",
+          "returnKind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          },
+          "parameters": [
+            {
+              "name": "transcription",
+              "cType": "const speech_transcription *",
               "kind": "pointer",
               "abiType": {
                 "kind": "pointer",
@@ -25356,16 +26593,23 @@
         "SPEECH_OPT_CFG_GUIDANCE_MODE",
         "SPEECH_OPT_CFG_MAX_T",
         "SPEECH_OPT_CFG_MIN_T",
+        "SPEECH_OPT_CFG_MIN_T_INSTRUCTIONS",
+        "SPEECH_OPT_CFG_MIN_T_TAG",
+        "SPEECH_OPT_CFG_MIN_T_VOICE_CAPTION",
         "SPEECH_OPT_CFG_SCALE_INSTRUCTIONS",
         "SPEECH_OPT_CFG_SCALE_SPEAKER",
+        "SPEECH_OPT_CFG_SCALE_TAG",
         "SPEECH_OPT_CFG_SCALE_TEXT",
+        "SPEECH_OPT_CFG_SCALE_VOICE_CAPTION",
         "SPEECH_OPT_CHUNK_LEN",
         "SPEECH_OPT_CHUNK_RIGHT_CONTEXT",
         "SPEECH_OPT_CHUNK_SIZE_IN_SECONDS",
+        "SPEECH_OPT_CHUNK_SIZE_MS",
         "SPEECH_OPT_CODE_PREDICTOR_DO_SAMPLE",
         "SPEECH_OPT_CODE_PREDICTOR_TEMPERATURE",
         "SPEECH_OPT_CODE_PREDICTOR_TOP_K",
         "SPEECH_OPT_CODE_PREDICTOR_TOP_P",
+        "SPEECH_OPT_CODEC_DECODER",
         "SPEECH_OPT_DECODE_ON_CPU",
         "SPEECH_OPT_DECODING",
         "SPEECH_OPT_DO_SAMPLE",
@@ -25392,6 +26636,7 @@
         "SPEECH_OPT_NAME",
         "SPEECH_OPT_OFFSET",
         "SPEECH_OPT_ONSET",
+        "SPEECH_OPT_ORIGINAL_TEXT",
         "SPEECH_OPT_OTHER_NAME",
         "SPEECH_OPT_PAD_OFFSET",
         "SPEECH_OPT_PAD_ONSET",
@@ -25401,6 +26646,7 @@
         "SPEECH_OPT_REPETITION_PENALTY",
         "SPEECH_OPT_RESCALE_K",
         "SPEECH_OPT_RESCALE_SIGMA",
+        "SPEECH_OPT_RIGHT_CONTEXT_MS",
         "SPEECH_OPT_SECONDS",
         "SPEECH_OPT_SEED",
         "SPEECH_OPT_SITUATION",
@@ -25425,8 +26671,10 @@
         "SPEECH_OPT_TIMESTAMPS",
         "SPEECH_OPT_TOP_K",
         "SPEECH_OPT_TOP_P",
+        "SPEECH_OPT_TRANSCRIPT_MODE",
         "SPEECH_OPT_TRUNCATION_FACTOR",
         "SPEECH_OPT_VOICE",
+        "SPEECH_OPT_VOICE_CAPTION",
         "SPEECH_STOP_CANCELLED",
         "SPEECH_STOP_COMPLETE",
         "SPEECH_STOP_MAX_SECONDS",
@@ -25452,7 +26700,7 @@
         "SEEK_END": "2",
         "SEEK_SET": "0",
         "SPEECH_API_VERSION_MAJOR": "4",
-        "SPEECH_API_VERSION_MINOR": "2",
+        "SPEECH_API_VERSION_MINOR": "8",
         "SPEECH_CANCELLED": "1",
         "SPEECH_DEVICE_CPU": "0",
         "SPEECH_DEVICE_GPU": "1",
@@ -25475,16 +26723,23 @@
         "SPEECH_OPT_CFG_GUIDANCE_MODE": "23",
         "SPEECH_OPT_CFG_MAX_T": "25",
         "SPEECH_OPT_CFG_MIN_T": "24",
+        "SPEECH_OPT_CFG_MIN_T_INSTRUCTIONS": "81",
+        "SPEECH_OPT_CFG_MIN_T_TAG": "83",
+        "SPEECH_OPT_CFG_MIN_T_VOICE_CAPTION": "80",
         "SPEECH_OPT_CFG_SCALE_INSTRUCTIONS": "38",
         "SPEECH_OPT_CFG_SCALE_SPEAKER": "22",
+        "SPEECH_OPT_CFG_SCALE_TAG": "82",
         "SPEECH_OPT_CFG_SCALE_TEXT": "21",
+        "SPEECH_OPT_CFG_SCALE_VOICE_CAPTION": "79",
         "SPEECH_OPT_CHUNK_LEN": "50",
         "SPEECH_OPT_CHUNK_RIGHT_CONTEXT": "51",
         "SPEECH_OPT_CHUNK_SIZE_IN_SECONDS": "63",
+        "SPEECH_OPT_CHUNK_SIZE_MS": "76",
         "SPEECH_OPT_CODE_PREDICTOR_DO_SAMPLE": "16",
         "SPEECH_OPT_CODE_PREDICTOR_TEMPERATURE": "19",
         "SPEECH_OPT_CODE_PREDICTOR_TOP_K": "17",
         "SPEECH_OPT_CODE_PREDICTOR_TOP_P": "18",
+        "SPEECH_OPT_CODEC_DECODER": "85",
         "SPEECH_OPT_DECODE_ON_CPU": "44",
         "SPEECH_OPT_DECODING": "10",
         "SPEECH_OPT_DO_SAMPLE": "11",
@@ -25511,6 +26766,7 @@
         "SPEECH_OPT_NAME": "67",
         "SPEECH_OPT_OFFSET": "54",
         "SPEECH_OPT_ONSET": "53",
+        "SPEECH_OPT_ORIGINAL_TEXT": "84",
         "SPEECH_OPT_OTHER_NAME": "70",
         "SPEECH_OPT_PAD_OFFSET": "56",
         "SPEECH_OPT_PAD_ONSET": "55",
@@ -25520,6 +26776,7 @@
         "SPEECH_OPT_REPETITION_PENALTY": "15",
         "SPEECH_OPT_RESCALE_K": "27",
         "SPEECH_OPT_RESCALE_SIGMA": "28",
+        "SPEECH_OPT_RIGHT_CONTEXT_MS": "86",
         "SPEECH_OPT_SECONDS": "4",
         "SPEECH_OPT_SEED": "2",
         "SPEECH_OPT_SITUATION": "72",
@@ -25544,8 +26801,10 @@
         "SPEECH_OPT_TIMESTAMPS": "8",
         "SPEECH_OPT_TOP_K": "12",
         "SPEECH_OPT_TOP_P": "13",
+        "SPEECH_OPT_TRANSCRIPT_MODE": "77",
         "SPEECH_OPT_TRUNCATION_FACTOR": "26",
         "SPEECH_OPT_VOICE": "0",
+        "SPEECH_OPT_VOICE_CAPTION": "78",
         "SPEECH_STOP_CANCELLED": "3",
         "SPEECH_STOP_COMPLETE": "0",
         "SPEECH_STOP_MAX_SECONDS": "1",
@@ -25575,6 +26834,7 @@
         "_speech_api_version_minor",
         "_speech_detect",
         "_speech_detection_end",
+        "_speech_detection_ending",
         "_speech_detection_free",
         "_speech_detection_push",
         "_speech_detection_region",
@@ -25698,6 +26958,12 @@
         "_speech_stop_name",
         "_speech_synthesize",
         "_speech_transcribe",
+        "_speech_transcription_end",
+        "_speech_transcription_free",
+        "_speech_transcription_push",
+        "_speech_transcription_result",
+        "_speech_transcription_start",
+        "_speech_transcription_text",
         "_speech_version",
         "_speech_voice_add",
         "_speech_voice_make",
@@ -25717,6 +26983,7 @@
         "speech_api_version_minor",
         "speech_detect",
         "speech_detection_end",
+        "speech_detection_ending",
         "speech_detection_free",
         "speech_detection_push",
         "speech_detection_region",
@@ -25837,6 +27104,12 @@
         "speech_stop_name",
         "speech_synthesize",
         "speech_transcribe",
+        "speech_transcription_end",
+        "speech_transcription_free",
+        "speech_transcription_push",
+        "speech_transcription_result",
+        "speech_transcription_start",
+        "speech_transcription_text",
         "speech_version",
         "speech_voice_add",
         "speech_voice_make",
@@ -25941,6 +27214,40 @@
                   "target": {
                     "name": "speech_detection",
                     "kind": "record"
+                  }
+                }
+              ]
+            }
+          },
+          "speech_detection_ending": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "speech_detection",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "double",
+                    "kind": "builtin"
                   }
                 }
               ]
@@ -30153,6 +31460,199 @@
               ]
             }
           },
+          "speech_transcription_end": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "speech_status",
+                "kind": "enum"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "speech_transcription",
+                    "kind": "record"
+                  }
+                }
+              ]
+            }
+          },
+          "speech_transcription_free": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "speech_transcription",
+                    "kind": "record"
+                  }
+                }
+              ]
+            }
+          },
+          "speech_transcription_push": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "speech_status",
+                "kind": "enum"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "speech_transcription",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "float",
+                      "kind": "builtin"
+                    }
+                  }
+                },
+                {
+                  "name": "unsigned long",
+                  "kind": "builtin"
+                }
+              ]
+            }
+          },
+          "speech_transcription_result": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "kind": "pointer",
+                "target": {
+                  "kind": "qualified",
+                  "qualifiers": [
+                    "const"
+                  ],
+                  "target": {
+                    "name": "speech_result",
+                    "kind": "record"
+                  }
+                }
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "speech_transcription",
+                      "kind": "record"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "speech_transcription_start": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "speech_status",
+                "kind": "enum"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "speech_request",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "pointer",
+                    "target": {
+                      "name": "speech_transcription",
+                      "kind": "record"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "speech_transcription_text": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "kind": "pointer",
+                "target": {
+                  "kind": "qualified",
+                  "qualifiers": [
+                    "const"
+                  ],
+                  "target": {
+                    "name": "char",
+                    "kind": "builtin"
+                  }
+                }
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "speech_transcription",
+                      "kind": "record"
+                    }
+                  }
+                }
+              ]
+            }
+          },
           "speech_version": {
             "declaration": {
               "kind": "function",
@@ -30829,6 +32329,14 @@
             "name": "speech_request",
             "kind": "record"
           },
+          "speech_result": {
+            "name": "speech_result",
+            "kind": "record"
+          },
+          "speech_transcription": {
+            "name": "speech_transcription",
+            "kind": "record"
+          },
           "speech_detection": {
             "name": "speech_detection",
             "kind": "record"
@@ -30848,10 +32356,6 @@
           "speech_stop": {
             "name": "speech_stop",
             "kind": "enum"
-          },
-          "speech_result": {
-            "name": "speech_result",
-            "kind": "record"
           }
         },
         "enumConstants": {
@@ -31224,6 +32728,50 @@
             "kind": "enum"
           },
           "SPEECH_OPT_SPEAK_FIRST": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_CHUNK_SIZE_MS": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_TRANSCRIPT_MODE": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_VOICE_CAPTION": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_CFG_SCALE_VOICE_CAPTION": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_CFG_MIN_T_VOICE_CAPTION": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_CFG_MIN_T_INSTRUCTIONS": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_CFG_SCALE_TAG": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_CFG_MIN_T_TAG": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_ORIGINAL_TEXT": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_CODEC_DECODER": {
+            "name": "speech_option",
+            "kind": "enum"
+          },
+          "SPEECH_OPT_RIGHT_CONTEXT_MS": {
             "name": "speech_option",
             "kind": "enum"
           },

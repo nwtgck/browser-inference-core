@@ -19,6 +19,7 @@ export interface SpeechModule {
   _speech_api_version_minor(): number | Promise<number>;
   _speech_detect(arg0: number): number | Promise<number>;
   _speech_detection_end(arg0: number): number | Promise<number>;
+  _speech_detection_ending(arg0: number, arg1: number): number | Promise<number>;
   _speech_detection_free(arg0: number): void | Promise<void>;
   _speech_detection_push(arg0: number, arg1: number, arg2: number): number | Promise<number>;
   _speech_detection_region(arg0: number, arg1: number, arg2: number, arg3: number): number | Promise<number>;
@@ -142,6 +143,12 @@ export interface SpeechModule {
   _speech_stop_name(arg0: number): number | Promise<number>;
   _speech_synthesize(arg0: number, arg1: number, arg2: number): number | Promise<number>;
   _speech_transcribe(arg0: number): number | Promise<number>;
+  _speech_transcription_end(arg0: number): number | Promise<number>;
+  _speech_transcription_free(arg0: number): void | Promise<void>;
+  _speech_transcription_push(arg0: number, arg1: number, arg2: number): number | Promise<number>;
+  _speech_transcription_result(arg0: number): number | Promise<number>;
+  _speech_transcription_start(arg0: number, arg1: number, arg2: number): number | Promise<number>;
+  _speech_transcription_text(arg0: number): number | Promise<number>;
   _speech_version(): number | Promise<number>;
   _speech_voice_add(arg0: number, arg1: number, arg2: number): number | Promise<number>;
   _speech_voice_make(arg0: number, arg1: number, arg2: number, arg3: number): number | Promise<number>;
