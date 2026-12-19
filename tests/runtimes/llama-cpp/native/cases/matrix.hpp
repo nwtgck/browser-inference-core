@@ -1016,7 +1016,81 @@ static void q4_zero_single_batch_axes() {
     BICORE_CHECK(select().name.ends_with("_half_pairs_m8_k4"));
 }
 
+// Exercise real template expansion, including the expert loader derived before
+// dense-only overlays. A value select alone would still evaluate an invalid load.
+static void unpaired_tile_bounds(const std::filesystem::path & output) {
+    auto ctx = recording_context();
+    enum class Path { regular, shared, subgroup, indexed, interleaved };
+    const auto select = [&](ggml_type type, int64_t k, int64_t m, int64_t n, Path path = Path::regular) {
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> graph(
+            ggml_init({ggml_tensor_overhead() * 5, nullptr, true}), &ggml_free);
+        auto * a = ggml_new_tensor_3d(graph.get(), type, k, m, path == Path::indexed ? 4 : 1);
+        auto * b = ggml_new_tensor_3d(graph.get(), GGML_TYPE_F32, k, path == Path::indexed ? 1 : n,
+                                      path == Path::indexed ? n : 1);
+        auto * ids = path == Path::indexed ? ggml_new_tensor_2d(graph.get(), GGML_TYPE_I32, 2, n) : nullptr;
+        ggml_webgpu_shader_lib_context c{};
+        c.src0 = a;
+        c.src1 = b;
+        c.src2 = ids;
+        c.dst = ids ? ggml_mul_mat_id(graph.get(), a, b, ids) : ggml_mul_mat(graph.get(), a, b);
+        c.max_wg_size = c.mat_max_workgroup_x = 256;
+        c.wg_mem_limit_bytes = 16384;
+        c.supports_subgroup_matrix = path == Path::subgroup;
+        c.min_subgroup_size = c.max_subgroup_size = 16;
+        c.sg_mat_m = c.sg_mat_n = c.sg_mat_k = 8;
+        c.qwen4_hc_interleaved = path == Path::interleaved;
+        const auto pipeline = ids ? ctx->shader_lib->get_mul_mat_id_pipeline(c, true)
+                                  : ctx->shader_lib->get_mul_mat_fast_pipeline(c, path == Path::shared, true);
+        const auto & code = pipeline.pipeline.Get()->code;
+        if (ids) {
+            BICORE_CHECK(
+                code.find("gathered_src1_offset[tile_n] + select(0u, global_src10, global_src10 < params.k)") !=
+                std::string::npos);
+        } else {
+            BICORE_CHECK(code.find("let src1_idx = select(batch_offset, batch_offset + global_n * params.stride_11") !=
+                         std::string::npos);
+            BICORE_CHECK(code.find("(global_n < params.n) & (global_k < params.k)") != std::string::npos);
+        }
+        BICORE_CHECK(code.find("let src1_val = select(") < code.find("[src1_idx/"));
+        BICORE_CHECK(code.find("[src1_idx/") != std::string::npos);
+        if (path == Path::interleaved) {
+            BICORE_CHECK(code.find("let hc_row = select(0u, global_m, global_m < params.m)") != std::string::npos);
+            BICORE_CHECK(code.find("(hc_row / 4u) * 4096u") != std::string::npos);
+        } else if (!ggml_is_quantized(type)) {
+            BICORE_CHECK(code.find("let src0_idx = select(batch_offset, batch_offset + global_m * params.stride_01") !=
+                         std::string::npos);
+            BICORE_CHECK(code.find("(global_m < params.m) & (global_k < params.k)") != std::string::npos);
+            BICORE_CHECK(code.find("let src0_val = select(") != std::string::npos);
+        }
+        if (path != Path::subgroup) {
+            std::ofstream(output / ("bounds-" + pipeline.name + ".wgsl")) << code;
+        }
+        return pipeline.pipeline.Get();
+    };
+    // Complete and partial columns share a single pipeline in either order.
+    for (const auto type : {GGML_TYPE_Q8_0, GGML_TYPE_Q5_K, GGML_TYPE_Q6_K, GGML_TYPE_IQ4_XS, GGML_TYPE_Q2_0}) {
+        const auto full = select(type, 256, 64, 32);
+        BICORE_CHECK(select(type, 256, 64, 33) == full);
+        BICORE_CHECK(select(type, 256, 64, 31) == full);
+        BICORE_CHECK(select(type, 256, 64, 32) == full);
+    }
+    for (const auto type : {GGML_TYPE_F32, GGML_TYPE_BF16, GGML_TYPE_F16}) {
+        select(type, 13, 35, 33);
+        select(type, 13, 35, 33, Path::indexed);
+        select(type, 12, 36, 31);
+        select(type, 12, 36, 31, Path::indexed);
+        if (type != GGML_TYPE_F16) {
+            select(type, 2560, 48, 17);
+        }
+    }
+    select(GGML_TYPE_F32, 13, 35, 33, Path::shared);
+    select(GGML_TYPE_F32, 36, 36, 33, Path::subgroup);
+    select(GGML_TYPE_BF16, 8192, 260, 7, Path::interleaved);
+    select(GGML_TYPE_BF16, 8192, 260, 64, Path::interleaved);
+}
+
 static void all(const std::filesystem::path & output) {
+    unpaired_tile_bounds(output);
     q4_zero_single_batch_axes();
     compact_bf16_matvec(output);
     quant_paired_prefill(output);

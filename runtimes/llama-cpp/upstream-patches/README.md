@@ -63,6 +63,29 @@ exactly 98 columns even though four groups span 128.
 - Retire this selector change when every supported paired loader safely
   handles exact-size activation bindings without it.
 
+## Non-paired prefill tile bounds
+
+`ggml-webgpu-matmul-tile-bounds.patch` covers the shared-memory loaders
+at `79513e8fbb9d1d668b5d5f085789576aa077b061`. A value masked to zero by
+WGSL `select` still evaluates its storage read. For example, a Q8_0
+projection with N=33 stages 64 columns from a 33-column activation.
+
+- Resolve inactive indices to the start of the current batch before
+  loading. Keep the existing zero mask, type conversion and dot order.
+  The floating-point expert path uses its own copy of the weight loader
+  and the start of the gathered token row for a short K tile. The
+  interleaved BF16 fallback redirects inactive rows within the same
+  packet layout. No selector, dispatch, binding size or cache key changes.
+- The public API cannot choose a different address calculation. Padding
+  all tensors would change allocation, view and binding requirements.
+  Recheck derivation of the grouped template, expansion order, four-value
+  alignment and the packed shapes with complete tiles or earlier guards
+  when updating the pin. The interleaved layout assumes K=8192.
+- Native provider tests inspect the instantiated loaders and cache reuse
+  across complete and partial tiles. They do not execute GPU instructions
+  or measure throughput. Remove this patch when upstream protects these
+  loads before dereferencing exact-size bindings.
+
 ## Model memory placement policy
 
 - **Scope.** `llama-bicore-memory-placement.patch` accepts a memory placement
