@@ -3281,6 +3281,17 @@ const webgpuRecipe: readonly RecipePatch[] = [
     files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
     modes: ['normal', 'profile'],
   },
+  {
+    file: 'ggml-webgpu-q4-shared-ordered.patch',
+    target: 'llama-webgpu',
+    reason: 'Split matched 128-column shared Q4_K SwiGLU on Apple SG32 with the observed fused pair order.',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl',
+      'ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp',
+    ],
+    modes: ['normal', 'profile'],
+  },
 ];
 
 export function webgpuPatches({ mode }: { mode: SourceMode }): Patch[] {

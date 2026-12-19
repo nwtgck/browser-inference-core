@@ -155,6 +155,33 @@ llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061`.
   the row mapping, partial subgroup handling and cache separation after
   updates. Remove when the default selector matches this throughput.
 
+## Ordered Q4_K projections for the shared SwiGLU expert
+
+`ggml-webgpu-q4-shared-ordered.patch` applies to both WebGPU modes at
+llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061`. It depends on the
+shared SwiGLU matcher, four-value staging and optional pipeline cache.
+
+- Replace the matched K=2048, M=512, N=128 fused operation on fixed Apple
+  SG32 with two projections and a separate SwiGLU. Require 1024 invocations,
+  a 1024-wide workgroup, three available uniform slots and disjoint bindings
+  for both existing intermediate tensors. Writing and reading the two
+  256 KiB results adds traffic. There is no additional tensor allocation.
+  Recheck the graph and bindings after pipeline creation. Keep the fused
+  path for unsuitable resources or rejected optional pipelines. Standalone
+  projections, shorter inputs and single-token decoding are unchanged.
+- Public settings cannot select a projection's summation order. On the
+  tested Apple GPU, cancellation probes and isolated inner products showed
+  that the fused M32 tile sums adjacent K terms in reverse order in rows
+  one through three modulo four. Reorder both operands accordingly in the
+  split projection. Paired tests on three layers matched every output bit
+  and reduced time for these operations. Compiler reassociation can vary
+  across drivers. This comparison does not establish model throughput.
+- Native transfer tests check reentrant mutation, shader rejection,
+  overlap, adapter limits, cache reuse, bindings, grids and uniform data.
+  Recheck the fused tile's numerical behavior and scratch lifetime on
+  updates. Remove this path once the fused implementation matches its
+  performance or the observed order no longer applies.
+
 ## Model memory placement policy
 
 - **Scope.** `llama-bicore-memory-placement.patch` accepts a memory placement
