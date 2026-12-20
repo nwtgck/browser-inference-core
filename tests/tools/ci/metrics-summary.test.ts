@@ -65,6 +65,26 @@ test('Ninja outputs use covered intervals rather than duplicated command time', 
   }
 });
 
+test('a paired Ninja build counts only rows appended after the first invocation', async () => {
+  await using temporary = await temporaryDirectory();
+  const path = join(temporary.root, '.ninja_log');
+  const previousPath = join(temporary.root, 'browser.log');
+  const first = '# ninja log v5\n0\t40\t0\ta.o\taa\n40\t50\t0\truntime/core.wasm\tbb\n';
+  await writeFile(previousPath, first);
+  await writeFile(path, first + '0\t15\t0\truntime/core.wasm\tcc\n');
+  const second = await ninjaSummary({ path, previousPath });
+  assert.equal(second.status, 'observed');
+  assert.equal(second.coveredMs, 15);
+  assert.equal(second.outputRows, 1);
+  assert.equal(second.categories['object-outputs'], undefined);
+  await writeFile(path, '# ninja log v5\n40\t50\t0\truntime/core.wasm\tbb\n0\t40\t0\ta.o\taa\n0\t15\t0\truntime/core.wasm\tcc\n');
+  assert.deepEqual(await ninjaSummary({ path, previousPath }), second);
+  await writeFile(path, '# ninja log v5\n0\t40\t0\ta.o\taa\n0\t40\t0\ta.o\taa\n0\t15\t0\truntime/core.wasm\tcc\n');
+  assert.equal((await ninjaSummary({ path, previousPath })).status, 'unavailable');
+  await writeFile(path, '# ninja log v5\n0\t15\t0\truntime/core.wasm\tcc\n');
+  assert.equal((await ninjaSummary({ path, previousPath })).status, 'unavailable');
+});
+
 test('invalid and linked diagnostic records are counted, never treated as successful spans', async () => {
   const root = await mkdtemp(join(tmpdir(), 'bicore-bad-metrics-'));
   try {

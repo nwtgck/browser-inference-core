@@ -31,6 +31,7 @@ await import(${JSON.stringify(fixtureUrl)});
   const stageRoot = path.join(context.outputRoot, 'stage', selection.profile, selection.variant);
   using environment = stubEnvironment({ values: { PATH: `${binaries}${path.delimiter}${READ_ENV_PATH() ?? ''}`, BIC_TEST_CHECKOUT: checkoutRoot } });
   const built = await buildRuntime(options);
+  assert.ok('provenance' in built);
   assert.equal(built.stagedRoot, undefined);
   const provenance = decodeStableDiffusionProvenance({ input: JSON.parse(await readFile(built.provenance, 'utf8')) });
   assert.equal(provenance.sourceDirty, true);

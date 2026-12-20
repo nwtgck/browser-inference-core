@@ -15,12 +15,15 @@ export const requiredString = {
   },
 } as const satisfies Options;
 
+export const buildVariantDescription = 'Select browser, test, or both. Building both requires --fresh and --kind wasm.';
+
 /** Identical cache options for the aggregate and independently selected runtime CLIs. */
 export const cachePlanOptions = {
+  'wasm-result': { type: 'boolean', default: false, description: 'Include the committed inputs for the CI Wasm result cache' },
   'checkout-root': requiredString,
   'work-root': requiredString,
   profile: requiredString,
-  variant: requiredString,
+  variant: { ...requiredString, description: 'Select browser, test, or both for a shared build of the pair' },
   'source-commit': requiredString,
   'ccache-version': { ...requiredString, description: 'Version or executable identity of the ccache wrapper' },
   environment: { ...requiredString, description: 'Fingerprint of the host environment used to compile Wasm and its sysroot' },
@@ -29,8 +32,24 @@ export const cachePlanOptions = {
   output: requiredString,
 } as const;
 
+/** A paired build has its own partition and depends on both validated variants. */
+export function selectCacheConfiguration<Configuration, Profile extends object, Variant extends object>({ configuration, select, profile, variant }: {
+  configuration: Configuration;
+  select: ({ configuration, profile, variant }: { configuration: Configuration; profile: string; variant: string }) => { profile: Profile; variant: Variant };
+  profile: string;
+  variant: string;
+}) {
+  if (variant !== 'both') {
+    return select({ configuration, profile, variant });
+  }
+  const browser = select({ configuration, profile, variant: 'browser' });
+  const test = select({ configuration, profile, variant: 'test' });
+  return { profile: browser.profile, variant: { browser: browser.variant, test: test.variant } };
+}
+
 /** The caller selects and validates its own runtime configuration first. */
-export async function runCachePlan({ runtime, checkoutRoot, workRoot, profile, variant, profileConfiguration, variantConfiguration, sourceCommit, ccacheVersion, environment, os, arch }: {
+export async function runCachePlan({ runtime, checkoutRoot, workRoot, profile, variant, profileConfiguration, variantConfiguration, sourceCommit, ccacheVersion, environment, os, arch, wasmResult }: {
+  wasmResult?: boolean;
   runtime: RuntimeName; checkoutRoot: string; workRoot: string; profile: string; variant: string;
   profileConfiguration: object; variantConfiguration: object; sourceCommit: string; ccacheVersion: string;
   environment: string; os: string; arch: string;
@@ -53,7 +72,17 @@ export async function runCachePlan({ runtime, checkoutRoot, workRoot, profile, v
     platform: { os, arch, environment },
     workspace,
   });
-  return { ...plan, environment: await configureCache({ workRoot: workspace, plan }) };
+  const wasmKey = wasmResult ? await (await import('#tools/source/wasm-key')).wasmSourceKey({
+    checkoutRoot: selectedCheckout,
+    sourceCommit,
+    runtime,
+    profile,
+    variant,
+    profileConfiguration,
+    variantConfiguration,
+    environment: plan.identity,
+  }) : undefined;
+  return { ...plan, ...(wasmKey === undefined ? {} : { wasmKey }), environment: await configureCache({ workRoot: workspace, plan }) };
 }
 
 export async function writeCachePlan({ value, output }: { value: Awaited<ReturnType<typeof runCachePlan>>; output: string }): Promise<void> {

@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { directory, isContained } from '#tools/shared/files';
 import { READ_ENV_BIC_CACHE_ID, READ_ENV_BIC_CACHE_MODE, READ_ENV_BIC_METRICS_DIR, READ_ENV_BIC_METRICS_MODE, READ_ENV_BIC_METRICS_PROFILE, READ_ENV_BIC_METRICS_RUNTIME, READ_ENV_BIC_METRICS_VARIANT, READ_ENV_CCACHE_CONFIGPATH, READ_ENV_CCACHE_DIR, READ_ENV_EM_CACHE, READ_ENV_EM_COMPILER_WRAPPER, READ_ENV_GITHUB_JOB, READ_ENV_GITHUB_RUN_ATTEMPT, READ_ENV_GITHUB_RUN_ID, READ_ENV_LCB_SOURCE_COMMIT, READ_ENV_RUNNER_TEMP } from '#tools/shared/node-env';
 import type { NinjaSummary } from '#tools/ci/summary';
+import { cacheRestoreDecision } from '#tools/toolchain/cache';
 
 export type MetricContext = {
   runId: string | undefined; runAttempt: string | undefined; job: string | undefined;
@@ -215,12 +216,13 @@ export class Metrics {
     printObservation({ event: 'cache_save_observation', values });
   }
 
-  async observeNinja({ observation }: { observation: NinjaSummary }): Promise<void> {
+  async observeNinja({ observation, variant }: { observation: NinjaSummary; variant?: 'browser' | 'test' }): Promise<void> {
     if (!this.#enabled) {
       return;
     }
-    await this.#write({ record: { schemaVersion: 1, event: 'ninja_observation', ...this.#context, ...observation } });
-    printObservation({ event: 'ninja_observation', values: observation });
+    const values = { variant: variant ?? this.#context.variant, ...observation };
+    await this.#write({ record: { schemaVersion: 1, event: 'ninja_observation', ...this.#context, ...values } });
+    printObservation({ event: 'ninja_observation', values });
   }
 
   async observeEnvironment(): Promise<void> {
@@ -244,8 +246,9 @@ export function createMetrics({ checkoutRoot }: { checkoutRoot: string }): Metri
 }
 
 /** Cache observations do not authorize adopting or saving a cache. */
-export function cacheObservation({ kind, requested, matched, hit, outcome, saveEligible }: {
+export function cacheObservation({ kind, requested, matched, hit, outcome, saveEligible, sharedPrefix }: {
   kind: CacheKind; requested: string; matched: string; hit: string; outcome: string; saveEligible: boolean;
+  sharedPrefix?: string;
 }): CacheObservation {
   let state: string;
   if (outcome !== 'success') {
@@ -257,6 +260,9 @@ export function cacheObservation({ kind, requested, matched, hit, outcome, saveE
   } else if ((kind === 'cc' || kind === 'em') && hit === 'false' && requested.length > 40 && /^[a-f0-9]{40}$/u.test(requested.slice(-40)) &&
            matched.startsWith(requested.slice(0, -40)) && /^[a-f0-9]{40}$/u.test(matched.slice(requested.length - 40))) {
     state = 'prefix';
+  } else if (kind === 'cc' && sharedPrefix && hit === 'false' && matched !== requested &&
+             cacheRestoreDecision({ requestedKey: requested, matchedKey: matched, outcome: 'success', sharedPrefix }) === 'accept') {
+    state = 'shared';
   } else {
     state = 'unexpected-key-or-status';
   }

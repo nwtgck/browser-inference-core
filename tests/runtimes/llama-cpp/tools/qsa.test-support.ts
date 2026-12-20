@@ -207,7 +207,7 @@ export async function runQsaRegression({ context, mode, jobs }: { context: Build
       const build = join(context.outputRoot, 'build/native', name, 'browser');
       const prepared = await prepareSources({ inputs: captured.inputs, output: join(build, 'prepared'), python: selection.python, options: { target: 'native', webgpu: false, gpuProfile: false, fileRows: true, qsa, mtmdMode: 'cpu' } });
       try {
-        const built = await buildPrepared({ context, source: captured, prepared, selection, configuration, chosen: { profile, variant } });
+        const built = await buildPrepared({ context, buildRoot: build, source: captured, prepared, selection, configuration, chosen: { profile, variant } });
         assert.equal(built.kind, 'built');
       } finally {
         for (const phase of ['configure', 'compile']) {

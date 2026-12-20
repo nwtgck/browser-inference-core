@@ -1,3 +1,4 @@
+import { buildVariants, buildWorkspace, firstBuildVariant, type PairedBuild } from '#tools/shared/build-variants';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +22,7 @@ export type BuildSelection = {
   kind: 'native' | 'wasm';
   jobs: number;
   fresh: boolean;
+  ciWorkspace?: boolean;
   includeToolchainNotices: boolean;
 };
 export type BuildResult = { buildRoot: string; provenance: string; stagedRoot?: string };
@@ -47,17 +49,18 @@ export async function prepareBuildInputs({ checkoutRoot, snapshotRoot, preparedR
   return { snapshot, prepared };
 }
 
-export async function buildRuntime({ context, selection, mode }: { context: BuildContext; selection: BuildSelection; mode: SourceMode }): Promise<BuildResult> {
+export async function buildRuntime({ context, selection, mode }: { context: BuildContext; selection: BuildSelection; mode: SourceMode }): Promise<BuildResult | PairedBuild> {
   const configuration = await loadConfiguration({ checkoutRoot: context.checkoutRoot });
   const bindingsEntry = fileURLToPath(import.meta.resolve('#runtimes/stable-diffusion-cpp/tools/bindings'));
   if (path.resolve(bindingsEntry) !== path.resolve(context.toolingRoot, runtimeDirectory, 'tools/bindings.js')) {
     throw new Error('Image tooling root does not belong to the running checkout');
   }
-  const selected = selectConfiguration({ configuration, profile: selection.profile, variant: selection.variant });
+  const first = firstBuildVariant({ selection });
+  const selected = selectConfiguration({ configuration, profile: selection.profile, variant: first });
   if (!Number.isSafeInteger(selection.jobs) || selection.jobs < 1) {
     throw new Error('Jobs must be a positive integer');
   }
-  const buildRoot = path.join(context.outputRoot, 'build', selection.kind, selection.profile, selection.variant);
+  const { buildRoot, snapshotRoot } = buildWorkspace({ outputRoot: context.outputRoot, selection });
   if (selection.fresh) {
     await rm(buildRoot, { recursive: true, force: true });
   }
@@ -65,33 +68,42 @@ export async function buildRuntime({ context, selection, mode }: { context: Buil
   await rm(path.join(buildRoot, 'provenance.json'), { force: true });
   const { snapshot, prepared } = await prepareBuildInputs({
     checkoutRoot: context.checkoutRoot,
-    snapshotRoot: path.join(context.outputRoot, 'source-inputs', selection.kind, selection.profile, selection.variant),
+    snapshotRoot,
     preparedRoot: path.join(buildRoot, 'prepared'),
     mode,
     declarations: configuration.upstreams,
   });
-  const built = await buildPrepared({ context, selection, selected, snapshot, prepared, buildRoot });
-  const after = await observeSource({ checkoutRoot: context.checkoutRoot, mode });
-  if (after.head !== snapshot.source.head) {
-    throw new Error('Checkout HEAD changed during image-runtime build');
-  }
-  const provenance = path.join(buildRoot, 'provenance.json');
-  await writeFile(provenance, `${JSON.stringify(built.provenance, undefined, 2)}\n`);
-  if (!snapshot.source.publishable || selection.kind === 'native') {
-    return { buildRoot, provenance };
-  }
-  const stagedRoot = path.join(context.outputRoot, 'stage', selection.profile, selection.variant);
-  const dawnRoot = path.join(context.toolchainRoot, 'emdawnwebgpu_pkg');
-  const emscriptenRoot = path.join(context.toolchainRoot, 'emsdk/upstream/emscripten');
-  await stageProfile({
-    buildDirectory: stagedRoot,
-    generatedDirectory: built.generatedRoot,
-    runtimeFiles: ['core.mjs', 'core.wasm', 'core.d.ts', 'module-options.d.ts'].map((name) => ({ source: path.join(built.runtimeRoot, name), name })),
-    provenance: built.provenance,
-    noticeRoots: selection.includeToolchainNotices ? [emscriptenRoot, dawnRoot] : [],
-    noticeDestination: selection.includeToolchainNotices ? path.join(context.outputRoot, 'toolchain-licenses') : undefined,
+  return buildVariants({
+    buildRoot,
+    variant: selection.variant,
+    build: async ({ variant }): Promise<BuildResult> => {
+      const current = { ...selection, variant };
+      const chosen = variant === first ? selected : selectConfiguration({ configuration, profile: selection.profile, variant });
+      const built = await buildPrepared({ context, selection: current, selected: chosen, snapshot, prepared, buildRoot });
+      const after = await observeSource({ checkoutRoot: context.checkoutRoot, mode });
+      if (after.head !== snapshot.source.head) {
+        throw new Error('Checkout HEAD changed during image-runtime build');
+      }
+      const provenance = path.join(buildRoot, 'provenance.json');
+      await writeFile(provenance, `${JSON.stringify(built.provenance, undefined, 2)}\n`);
+      if (!snapshot.source.publishable || selection.kind === 'native') {
+        return { buildRoot, provenance };
+      }
+      const stagedRoot = path.join(context.outputRoot, 'stage', selection.profile, variant);
+      const dawnRoot = path.join(context.toolchainRoot, 'emdawnwebgpu_pkg');
+      const emscriptenRoot = path.join(context.toolchainRoot, 'emsdk/upstream/emscripten');
+      const includeNotices = selection.includeToolchainNotices && variant === first;
+      await stageProfile({
+        buildDirectory: stagedRoot,
+        generatedDirectory: built.generatedRoot,
+        runtimeFiles: ['core.mjs', 'core.wasm', 'core.d.ts', 'module-options.d.ts'].map((name) => ({ source: path.join(built.runtimeRoot, name), name })),
+        provenance: built.provenance,
+        noticeRoots: includeNotices ? [emscriptenRoot, dawnRoot] : [],
+        noticeDestination: includeNotices ? path.join(context.outputRoot, 'toolchain-licenses') : undefined,
+      });
+      return { buildRoot, provenance, stagedRoot };
+    },
   });
-  return { buildRoot, provenance, stagedRoot };
 }
 
 export function cmakeArguments({ context, inputs, buildRoot, preparedRoot, profile, variant, nativeCheck, dawnRoot }: { context: BuildContext; inputs: CompileInputs; buildRoot: string; preparedRoot: string; profile: Profile; variant: string; nativeCheck: boolean; dawnRoot: string }): string[] {

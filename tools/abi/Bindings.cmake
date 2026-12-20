@@ -70,6 +70,7 @@ function(bicore_add_abi)
     add_custom_target("${ABI_TARGET}-abi" DEPENDS ${outputs} "${ABI_OUTPUT}/fingerprint.h" ${runtime_outputs})
     add_dependencies("${ABI_TARGET}" "${ABI_TARGET}-abi")
     target_include_directories("${ABI_TARGET}" PRIVATE "${ABI_OUTPUT}")
+    # Metadata consumes the fingerprint. Each Wasm target tracks the export
+    # lists it passes to the linker alongside its Emscripten options.
     set_property(SOURCE "${metadata}" APPEND PROPERTY OBJECT_DEPENDS "${ABI_OUTPUT}/fingerprint.h")
-    set_property(TARGET "${ABI_TARGET}" APPEND PROPERTY LINK_DEPENDS ${outputs})
 endfunction()

@@ -21,6 +21,28 @@ Other unexpected files, symlinks, missing payloads and modified bytes still fail
 Ordinary assembly and local builds can omit the envelope; publication freeze
 always creates it and later publication revalidation requires it.
 
+## Reuse of compiled Wasm
+
+The optional `wasmResults` list in the root manifest binds each build input key
+to the SHA-256 inventory of its original staging tree, including generated files,
+build records and any toolchain notices. A `both` entry covers the browser and
+test variants together. Each covered variant records the same entry under
+`buildCache.wasmResult`. Its `builtFrom` identifies the commit that compiled
+the files. The package's `sourceCommit` identifies the checkout validated for
+this publication. Reuse preserves the original `builtFrom` across publications.
+
+CI looks up a candidate by committed source inputs, profile, variant and build
+environment. It checks the attestation for the integrity YAML at the tip of
+the `artifacts` branch. The offline build step checks that document's digest,
+repository, embedded manifest and inventory against the candidate. On reuse,
+`buildCache.verifiedAgainst` records the SHA-256 of that previous signed YAML.
+Missing or unverifiable evidence triggers a build from the selected checkout.
+The `cold` workflow option disables cache reads and writes.
+
+The current run still checks every profile, prepares sources for comparison,
+validates the compiled inputs and assembles the package. Consumers can verify
+the installed files directly against the current signed package inventories.
+
 ## Publication sequence
 
 1. All three runtime builds finish their existing validation gates.

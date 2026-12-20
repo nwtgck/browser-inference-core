@@ -250,6 +250,7 @@ else()
     # Declaration generation is part of this link. Re-run it when preparing a
     # warm SDK changes the generator or its native signature conversions.
     set_property(TARGET core APPEND PROPERTY LINK_DEPENDS
+        "${LCB_LINK_EXPORTS}"
         "${EMSCRIPTEN_ROOT_PATH}/tools/emscripten.py"
         "${EMSCRIPTEN_ROOT_PATH}/tools/native_sigs.py"
         "${EMSCRIPTEN_ROOT_PATH}/src/lib/libasync.js")
@@ -301,6 +302,7 @@ else()
         set_property(TARGET core APPEND PROPERTY LINK_DEPENDS "${LCB_HOST_NAVIGATOR_PRE_JS}")
     endif()
     if(LCB_JSPI)
+        set_property(TARGET core APPEND PROPERTY LINK_DEPENDS "${LCB_LINK_JSPI_EXPORTS}")
         target_link_options(core PRIVATE -sJSPI=1 "-sJSPI_EXPORTS=@${LCB_LINK_JSPI_EXPORTS}")
     elseif(LCB_ASYNCIFY)
         # Keep indirect-call instrumentation: backend dispatch can suspend through

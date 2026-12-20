@@ -4,7 +4,7 @@ import yargs from 'yargs';
 import { createMetrics } from '#tools/ci/metrics';
 import { checkNoticeSource } from '#tools/package/licenses';
 import type { SourceMode } from '#tools/source/capture';
-import { cachePlanOptions, runCachePlan, writeCachePlan } from '#tools/toolchain/cli-options';
+import { buildVariantDescription, cachePlanOptions, runCachePlan, selectCacheConfiguration, writeCachePlan } from '#tools/toolchain/cli-options';
 import { loadConfiguration, selectConfiguration, upstreamPath } from '#runtimes/llama-cpp/tools/config';
 import { buildRuntime } from '#runtimes/llama-cpp/tools/build';
 import { prepareSources } from '#runtimes/llama-cpp/tools/prepare';
@@ -39,8 +39,8 @@ export async function main({ argv }: { argv: readonly string[] }): Promise<void>
     .command('cache-plan', 'Plan caches for this runtime', parser => parser.options(cachePlanOptions), async args => {
       const checkoutRoot = resolve(args['checkout-root']);
       const configuration = await loadConfiguration({ checkoutRoot });
-      const selected = selectConfiguration({ configuration, profile: args.profile, variant: args.variant });
-      const plan = await runCachePlan({ runtime: 'llama-cpp', checkoutRoot, workRoot: resolve(args['work-root']), profile: args.profile, variant: args.variant, profileConfiguration: selected.profile, variantConfiguration: selected.variant, sourceCommit: args['source-commit'], ccacheVersion: args['ccache-version'], environment: args.environment, os: args.os, arch: args.arch });
+      const selected = selectCacheConfiguration({ configuration, select: selectConfiguration, profile: args.profile, variant: args.variant });
+      const plan = await runCachePlan({ wasmResult: args['wasm-result'], runtime: 'llama-cpp', checkoutRoot, workRoot: resolve(args['work-root']), profile: args.profile, variant: args.variant, profileConfiguration: selected.profile, variantConfiguration: selected.variant, sourceCommit: args['source-commit'], ccacheVersion: args['ccache-version'], environment: args.environment, os: args.os, arch: args.arch });
       await writeCachePlan({ value: plan, output: args.output });
     })
     .command('prepare', 'Prepare coherent compiler sources for CMake or native fixtures', parser => parser
@@ -71,10 +71,11 @@ export async function main({ argv }: { argv: readonly string[] }): Promise<void>
       .option('expected-commit', { type: 'string' })
       .option('local', { type: 'boolean', default: false })
       .option('profile', { type: 'string', demandOption: true })
-      .option('variant', { type: 'string', default: 'browser' })
+      .option('variant', { type: 'string', default: 'browser', description: buildVariantDescription })
       .option('kind', { choices: ['wasm', 'native'] as const, default: 'wasm' as const })
       .option('jobs', { type: 'number', default: 4 })
       .option('fresh', { type: 'boolean', default: false })
+      .option('ci-workspace', { type: 'boolean', default: false, description: 'Use fixed paths in an isolated CI job. Requires --fresh and --kind wasm.' })
       .option('configure-only', { type: 'boolean', default: false })
       .option('include-toolchain-notices', { type: 'boolean', default: false })
       .option('python', { type: 'string', default: 'python3' }), async args => {
@@ -87,13 +88,15 @@ export async function main({ argv }: { argv: readonly string[] }): Promise<void>
         operation: async () => buildRuntime({
           context,
           mode: sourceMode({ local: args.local, expectedCommit: args['expected-commit'] }),
-          selection: { profile: args.profile, variant: args.variant, kind: args.kind, jobs: args.jobs, fresh: args.fresh, includeToolchainNotices: args['include-toolchain-notices'], configureOnly: args['configure-only'], python: args.python },
+          selection: { profile: args.profile, variant: args.variant, kind: args.kind, jobs: args.jobs, fresh: args.fresh, ciWorkspace: args['ci-workspace'], includeToolchainNotices: args['include-toolchain-notices'], configureOnly: args['configure-only'], python: args.python },
         }),
       });
       switch (result.kind) {
       case 'configured': process.stdout.write(`${result.compilationDatabase}\n`);
         break;
       case 'built': process.stdout.write(`${result.runtimeDirectory}\n`);
+        break;
+      case 'paired': process.stdout.write(`${result.browser}\n${result.test}\n`);
         break;
       default: {
         const _ex: never = result;

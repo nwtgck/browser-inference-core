@@ -74,6 +74,17 @@ test('cache observations distinguish exact, fallback, missing and unsuccessful a
   const observe = ({ kind, requested, matched, hit, outcome }: { kind: 'em' | 'cc'; requested: string; matched: string; hit: string; outcome: string }) =>
     cacheObservation({ kind, requested, matched, hit, outcome, saveEligible: false }).state;
   assert.equal(observe({ kind: 'cc', requested: prefix + 'a'.repeat(40), matched: prefix + 'b'.repeat(40), hit: 'false', outcome: 'success' }), 'prefix');
+  const shared = {
+    kind: 'cc',
+    requested: prefix + '1'.repeat(32) + '-' + 'a'.repeat(40),
+    matched: prefix + '2'.repeat(32) + '-' + 'b'.repeat(40),
+    sharedPrefix: prefix,
+    hit: 'false',
+    outcome: 'success',
+    saveEligible: true,
+  } as const;
+  assert.equal(cacheObservation(shared).state, 'shared');
+  assert.equal(cacheObservation({ ...shared, sharedPrefix: 'different' }).state, 'unexpected-key-or-status');
   assert.equal(observe({ kind: 'em', requested: 'bic-em-partition-' + 'a'.repeat(40), matched: 'bic-em-partition-' + 'b'.repeat(40), hit: 'false', outcome: 'success' }), 'prefix');
   assert.equal(observe({ kind: 'em', requested: 'bic-em-partition-' + 'a'.repeat(40), matched: 'bic-em-other-' + 'b'.repeat(40), hit: 'false', outcome: 'success' }), 'unexpected-key-or-status');
   assert.equal(observe({ kind: 'cc', requested: 'a'.repeat(40), matched: 'b'.repeat(40), hit: 'false', outcome: 'success' }), 'unexpected-key-or-status');

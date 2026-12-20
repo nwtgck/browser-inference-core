@@ -6,7 +6,7 @@ import { observeSource, snapshotCompileInputs, exportCommit } from '#tools/sourc
 import { treeIdentity } from '#tools/shared/files';
 import { assertSame } from '#tools/package/files';
 import type { RuntimeManifests } from '#tools/package/aggregate';
-import { collectSourceFacts } from '#runtimes/llama-cpp/tools/prepare';
+import { collectSourceFacts, prepareSources as prepareLlamaSources } from '#runtimes/llama-cpp/tools/prepare';
 import { loadConfiguration as loadLlamaConfiguration, sourceCaptureSelection as llamaSelection, upstreamPath, upstreamCommit } from '#runtimes/llama-cpp/tools/config';
 import { prepareRuntimeSources } from '#runtimes/stable-diffusion-cpp/tools/prepare';
 import { loadConfiguration as loadImageConfiguration, upstreamFacts } from '#runtimes/stable-diffusion-cpp/tools/config';
@@ -87,7 +87,7 @@ export async function verifyPublicationSources({ sourceRoot, workRoot, sourceCom
 async function verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manifests, python }: { sourceRoot: string; workRoot: string; sourceCommit: string; manifests: RuntimeManifests; python: string }): Promise<SourceFacts['runtimes']> {
   // These loaders verify that the supplied checkout owns the executing modules
   // and their static configuration. The snapshot is only compiler input.
-  await loadLlamaConfiguration({ checkoutRoot: sourceRoot });
+  const llamaConfiguration = await loadLlamaConfiguration({ checkoutRoot: sourceRoot });
   const imageConfiguration = await loadImageConfiguration({ checkoutRoot: sourceRoot });
   const speechConfiguration = await loadSpeechConfiguration({ checkoutRoot: sourceRoot });
   const source = await observeSource({ checkoutRoot: sourceRoot, mode: { kind: 'release', expectedCommit: sourceCommit } });
@@ -100,7 +100,11 @@ async function verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manife
   }
   const upstream = join(workRoot, 'llama-cpp/upstream');
   await exportCommit({ sourceRoot: join(sourceRoot, upstreamPath), revision: llamaCommit, destination: upstream });
-  const prepared = await collectSourceFacts({ checkoutRoot: sourceRoot, inputs: { compileRoot: llamaSnapshot.compileRoot, upstreamRoots: { llama: upstream } }, output: join(workRoot, 'llama-cpp/prepared'), python });
+  const prepared = await collectSourceFacts({
+    profiles: llamaConfiguration.profiles,
+    output: join(workRoot, 'llama-cpp/prepared'),
+    prepare: ({ output, options }) => prepareLlamaSources({ inputs: { compileRoot: llamaSnapshot.compileRoot, upstreamRoots: { llama: upstream } }, output, options, python }),
+  });
   const llamaVariants: string[] = [];
   for (const [profile, data] of Object.entries(manifests['llama-cpp'].profiles)) {
     for (const [variant, information] of Object.entries(data.variants)) {

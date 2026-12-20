@@ -9,7 +9,7 @@ import { READ_ENV_BIC_METRICS_MODE, READ_ENV_GITHUB_JOB, READ_ENV_GITHUB_RUN_ATT
 import type { PackageKind } from '#tools/ci/metrics';
 import type { ConfirmedPublication, VerifySource } from '#tools/publication/artifacts';
 import type { MeasurePublication } from '#tools/publication/metrics';
-import { cachePlanOptions, requiredString } from '#tools/toolchain/cli-options';
+import { cachePlanOptions, requiredString, selectCacheConfiguration } from '#tools/toolchain/cli-options';
 
 const executingCheckoutRoot = dirname(dirname(fileURLToPath(import.meta.resolve('#source/toolchain.json'))));
 
@@ -43,15 +43,15 @@ async function runtimeConfiguration({ runtime, checkoutRoot, profile, variant }:
   switch (runtime) {
   case 'llama-cpp': {
     const module = await import('#runtimes/llama-cpp/tools/config');
-    return module.selectConfiguration({ configuration: await module.loadConfiguration({ checkoutRoot }), profile, variant });
+    return selectCacheConfiguration({ configuration: await module.loadConfiguration({ checkoutRoot }), select: module.selectConfiguration, profile, variant });
   }
   case 'stable-diffusion-cpp': {
     const module = await import('#runtimes/stable-diffusion-cpp/tools/config');
-    return module.selectConfiguration({ configuration: await module.loadConfiguration({ checkoutRoot }), profile, variant });
+    return selectCacheConfiguration({ configuration: await module.loadConfiguration({ checkoutRoot }), select: module.selectConfiguration, profile, variant });
   }
   case 'speech-cpp': {
     const module = await import('#runtimes/speech-cpp/tools/config');
-    return module.selectConfiguration({ configuration: await module.loadConfiguration({ checkoutRoot }), profile, variant });
+    return selectCacheConfiguration({ configuration: await module.loadConfiguration({ checkoutRoot }), select: module.selectConfiguration, profile, variant });
   }
   default: {
     const exhaustive: never = runtime;
@@ -216,7 +216,7 @@ export function createCli({ modules, writeJson }: { modules: CliModules | undefi
           const workRoot = resolve(options['work-root']);
           const configuration = await tools.runtimeConfiguration({ runtime: options.runtime, checkoutRoot, profile: options.profile, variant: options.variant });
           const { runCachePlan } = await tools.cachePlanCli();
-          const plan = await runCachePlan({ runtime: options.runtime, checkoutRoot, workRoot, profile: options.profile, variant: options.variant, profileConfiguration: configuration.profile, variantConfiguration: configuration.variant, sourceCommit: options['source-commit'], ccacheVersion: options['ccache-version'], environment: options.environment, os: options.os, arch: options.arch });
+          const plan = await runCachePlan({ wasmResult: options['wasm-result'], runtime: options.runtime, checkoutRoot, workRoot, profile: options.profile, variant: options.variant, profileConfiguration: configuration.profile, variantConfiguration: configuration.variant, sourceCommit: options['source-commit'], ccacheVersion: options['ccache-version'], environment: options.environment, os: options.os, arch: options.arch });
           await emit({ value: plan, output: resolve(options.output) });
         },
       })), () => {})

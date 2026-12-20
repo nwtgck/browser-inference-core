@@ -15,7 +15,7 @@ await symlink(join(root, 'node_modules'), join(temporary, 'node_modules'), 'dir'
 await writeFile(join(temporary, 'package.json'), JSON.stringify({ type: 'module', imports: { '#source/toolchain.json': './toolchain/config.json', '#tools/*': './tools/*.js', '#runtimes/*': './runtimes/*.js' } }));
 // Emit only the CLI and its passive Node helpers. Every command module is
 // supplied by the test; no real preparation/build/publication module is loaded.
-for (const file of ['tools/cli.ts', 'tools/shared/process.ts', 'tools/shared/contracts.ts', 'tools/shared/files.ts', 'tools/shared/node-env.ts', 'tools/shared/temporary-directory.ts', 'tools/ci/metrics.ts', 'tools/toolchain/cli-options.ts', 'tests/tools/shared/node-env.test-support.ts']) {
+for (const file of ['tools/cli.ts', 'tools/shared/process.ts', 'tools/shared/contracts.ts', 'tools/shared/files.ts', 'tools/shared/node-env.ts', 'tools/shared/temporary-directory.ts', 'tools/ci/metrics.ts', 'tools/toolchain/cache.ts', 'tools/toolchain/cli-options.ts', 'tests/tools/shared/node-env.test-support.ts']) {
   const source = await readFile(join(root, file), 'utf8');
   const { outputText } = ts.transpileModule(source, { fileName: file, compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ESNext, verbatimModuleSyntax: true } });
   const target = join(temporary, file.replace(/\.ts$/u, '.js'));
@@ -154,7 +154,7 @@ test('prepare forwards the required boolean and preserves argv', async () => {
 });
 
 test('cache-plan selects only the requested runtime and passes typed configuration', async () => {
-  for (const runtime of ['llama-cpp', 'stable-diffusion-cpp']) {
+  for (const runtime of ['llama-cpp', 'stable-diffusion-cpp', 'speech-cpp']) {
     const selected = { profile: { suspension: 'native' }, variant: { browser: true } };
     const plan = { identity: 'planned' };
     const environment = { CCACHE_DIR: '/cache' };
@@ -175,10 +175,14 @@ test('cache-plan selects only the requested runtime and passes typed configurati
     });
     const argv = [...commands[1].argv];
     argv[argv.indexOf('--runtime') + 1] = runtime;
+    const wasmResult = runtime === 'speech-cpp';
+    if (wasmResult) {
+      argv.push('--wasm-result');
+    }
     await cli.parse(argv);
     assert.deepEqual(calls, [
       { runtime, checkoutRoot: resolve('checkout'), profile: 'cpu', variant: 'browser' },
-      { runtime, checkoutRoot: resolve('checkout'), workRoot: resolve('work'), profile: 'cpu', variant: 'browser', profileConfiguration: selected.profile, variantConfiguration: selected.variant, sourceCommit: 'revision', ccacheVersion: '4', os: 'linux', arch: 'x64', environment: 'ci' },
+      { runtime, wasmResult, checkoutRoot: resolve('checkout'), workRoot: resolve('work'), profile: 'cpu', variant: 'browser', profileConfiguration: selected.profile, variantConfiguration: selected.variant, sourceCommit: 'revision', ccacheVersion: '4', os: 'linux', arch: 'x64', environment: 'ci' },
     ]);
     assert.deepEqual(cli.emitted, [{ value: { ...plan, environment }, output: resolve('plan.json') }]);
   }

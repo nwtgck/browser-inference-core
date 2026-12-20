@@ -132,7 +132,7 @@ else()
         target_compile_definitions(core PRIVATE SDCB_VARIANT_TEST=1)
     endif()
     set_property(TARGET core APPEND PROPERTY LINK_DEPENDS
-        "${SDCB_GENERATED}/exports.json" "${SDCB_GENERATED}/jspi-exports.json"
+        "${SDCB_GENERATED}/exports.json"
         "${EMSCRIPTEN_ROOT_PATH}/src/lib/libasync.js")
     if(SDCB_WEBGPU)
         set(dawn_link_input "${CMAKE_CURRENT_BINARY_DIR}/emdawnwebgpu-library-link-input.js")
@@ -148,6 +148,7 @@ else()
         "-sEXPORTED_RUNTIME_METHODS=['FS','HEAPU8','ccall','addFunction','removeFunction','UTF8ToString']"
         "-sINCOMING_MODULE_JS_API=['wasmBinary','instantiateWasm','locateFile','print','printErr','onAbort']")
     if(SDCB_JSPI)
+        set_property(TARGET core APPEND PROPERTY LINK_DEPENDS "${SDCB_GENERATED}/jspi-exports.json")
         target_link_options(core PRIVATE -sJSPI=1 "-sJSPI_EXPORTS=@${SDCB_GENERATED}/jspi-exports.json")
     else()
         target_link_options(core PRIVATE -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=2097152)
