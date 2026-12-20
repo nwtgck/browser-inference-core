@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { JSON_SCHEMA, load } from 'js-yaml';
 import { decodeArtifactIntegrity, decodeRootManifest, type RuntimeName, type WasmResult } from '#dto/shared';
@@ -7,9 +7,11 @@ import { decodeStableDiffusionProvenance } from '#dto/stable-diffusion-cpp';
 import { decodeSpeechProvenance } from '#dto/speech-cpp';
 import { bytesIdentity, copyBoundTree, copyRegularTree, packageFiles, readMetadataBytes } from '#tools/package/files';
 import { checkTreeFingerprint } from '#tools/package/integrity';
+import { noticeProfiles } from '#tools/shared/contracts';
 import { optionalStat, treeIdentity } from '#tools/shared/files';
 import { parseJson } from '#tools/shared/json';
 import { withOutputDirectories } from '#tools/shared/output';
+import { temporaryDirectory } from '#tools/shared/temporary-directory';
 
 type Selection = { runtime: RuntimeName; profile: string; variant: string; key: string; sourceCommit: string; identity: string };
 
@@ -61,11 +63,11 @@ function decodeBuild({ input, runtime }: { input: unknown; runtime: RuntimeName 
 
 // Preserve the original build commit separately from the selected source.
 // Publication still verifies every snapshot, preparation and compilation input.
-async function bindSelection({ stage, selection, result, verifiedAgainst }: {
-  stage: string; selection: Selection; result: WasmResult; verifiedAgainst: string | undefined;
+async function bindSelection({ profileRoot, selection, result, verifiedAgainst }: {
+  profileRoot: string; selection: Selection; result: WasmResult; verifiedAgainst: string | undefined;
 }): Promise<void> {
   for (const variant of variants({ selection })) {
-    const path = join(stage, selection.profile, variant, 'provenance.json');
+    const path = join(profileRoot, variant, 'provenance.json');
     const provenance = parseJson({
       text: (await readMetadataBytes({ path })).toString('utf8'),
       decode: ({ input }) => decodeBuild({ input, runtime: selection.runtime }),
@@ -97,26 +99,44 @@ async function inventory({ root }: { root: string }) {
 export async function saveWasmResult({ output, cache, selection }: {
   output: string; cache: string; selection: Selection;
 }): Promise<WasmResult> {
-  variants({ selection });
+  const names = variants({ selection });
+  const profileRoot = join(output, 'stage', selection.profile);
+  const first = names[0];
+  if (!first) {
+    throw new Error('Missing Wasm variant');
+  }
+  const { buildCache } = parseJson({
+    text: (await readMetadataBytes({ path: join(profileRoot, first, 'provenance.json') })).toString('utf8'),
+    decode: ({ input }) => decodeBuild({ input, runtime: selection.runtime }),
+  });
+  // A partial hit already has a bound receipt. Never overwrite its original
+  // cache bytes with the rebound provenance of the new publication.
+  if (buildCache.verifiedAgainst && buildCache.wasmResult?.key === selection.key) {
+    if ((await inventory({ root: cache })).sha256 !== buildCache.wasmResult.sha256) {
+      throw new Error('Restored Wasm cache changed before saving');
+    }
+    return buildCache.wasmResult;
+  }
   // Install the receipt and the raw cache together. If recording fails, an
   // ordinary upload must still see both original, unmodified variants.
   return withOutputDirectories({
-    destinations: [cache, join(output, 'stage')],
+    destinations: [cache, profileRoot],
     replace: true,
     prepare: async ({ paths: [target, stage] }) => {
       if (!target || !stage) {
         throw new Error('Missing Wasm result cache path');
       }
-      await copyRegularTree({ source: join(output, 'stage'), destination: join(target, 'stage') });
+      const raw = join(target, 'stage', selection.profile);
+      await copyRegularTree({ source: profileRoot, destination: raw });
       const notices = join(output, 'toolchain-licenses');
-      if (await optionalStat({ path: notices })) {
+      if (selection.profile === noticeProfiles[selection.runtime] && names.includes('browser') && await optionalStat({ path: notices })) {
         await copyRegularTree({ source: notices, destination: join(target, 'toolchain-licenses') });
       }
       const { sha256 } = await inventory({ root: target });
       const { runtime, profile, variant, key, sourceCommit } = selection;
       const result: WasmResult = { runtime, profile, variant, key, sha256, builtFrom: sourceCommit };
-      await copyRegularTree({ source: join(target, 'stage'), destination: stage });
-      await bindSelection({ stage, selection, result, verifiedAgainst: undefined });
+      await copyRegularTree({ source: raw, destination: stage });
+      await bindSelection({ profileRoot: stage, selection, result, verifiedAgainst: undefined });
       return result;
     },
   });
@@ -132,15 +152,22 @@ export async function restoreWasmResult({ output, cache, selection, repository, 
   if (sha256 !== result.sha256) {
     throw new Error('Wasm result does not match attested file identities');
   }
+  const notices = [...files.keys()].some(path => path.startsWith('toolchain-licenses/'));
   await withOutputDirectories({
-    destinations: [output],
+    destinations: [join(output, 'stage', selection.profile), ...(notices ? [join(output, 'toolchain-licenses')] : [])],
     replace: false,
-    prepare: async ({ paths: [target] }) => {
+    prepare: async ({ paths: [target, licenses] }) => {
       if (!target) {
         throw new Error('Missing Wasm build output');
       }
-      await copyBoundTree({ source: cache, destination: target, files });
-      await bindSelection({ stage: join(target, 'stage'), selection, result, verifiedAgainst: verifiedDigest });
+      await using scratch = await temporaryDirectory({ prefix: join(output, 'verified-') });
+      await copyBoundTree({ source: cache, destination: scratch.root, files });
+      const profileRoot = join(scratch.root, 'stage', selection.profile);
+      await bindSelection({ profileRoot, selection, result, verifiedAgainst: verifiedDigest });
+      await rename(profileRoot, target);
+      if (licenses) {
+        await rename(join(scratch.root, 'toolchain-licenses'), licenses);
+      }
     },
   });
 }

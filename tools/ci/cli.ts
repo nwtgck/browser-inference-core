@@ -100,7 +100,7 @@ export async function main({ args, checkoutRoot }: { args: readonly string[]; ch
       .option('repository', { type: 'string' }).option('document', { type: 'string' }).option('verified-digest', { type: 'string' }), async options => {
       const { runtime, profile, variant, key, identity, repository, document } = options;
       const selection = { runtime, profile, variant, key, identity, sourceCommit: options['source-commit'] };
-      const cache = join(checkoutRoot, '.cache/wasm-result');
+      const cache = join(checkoutRoot, '.cache/wasm-result', profile);
       const output = join(checkoutRoot, 'build/runtimes', runtime);
       await observeSource({ checkoutRoot, mode: { kind: 'release', expectedCommit: selection.sourceCommit } });
       switch (options.operation) {

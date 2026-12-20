@@ -75,6 +75,8 @@ jobs:
   assert.equal(await key(), first);
   await put({ root, path: profiles, text: JSON.stringify({ gpu: { memory64: true }, cpu: selection.profileConfiguration }) });
   assert.equal(await key(), first);
+  await put({ root, path: workflow, text: initial.replace('profile: cpu', 'profile: cpu+gpu') });
+  assert.equal(await key(), first);
   for (const text of [extra.replace('run: build', 'run: rebuild'), extra.replace('FLAGS: fast', 'FLAGS: small'), extra.replace('profile: cpu', 'profile: cpu, flags: small')]) {
     await put({ root, path: workflow, text });
     assert.notEqual(await key(), first);

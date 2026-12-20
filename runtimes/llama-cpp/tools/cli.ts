@@ -4,7 +4,7 @@ import yargs from 'yargs';
 import { createMetrics } from '#tools/ci/metrics';
 import { checkNoticeSource } from '#tools/package/licenses';
 import type { SourceMode } from '#tools/source/capture';
-import { buildVariantDescription, cachePlanOptions, runCachePlan, selectCacheConfiguration, writeCachePlan } from '#tools/toolchain/cli-options';
+import { buildVariantDescription, cachePlanOptions, planRuntimeProfiles, writeCachePlan } from '#tools/toolchain/cli-options';
 import { loadConfiguration, selectConfiguration, upstreamPath } from '#runtimes/llama-cpp/tools/config';
 import { buildRuntime } from '#runtimes/llama-cpp/tools/build';
 import { prepareSources } from '#runtimes/llama-cpp/tools/prepare';
@@ -39,9 +39,8 @@ export async function main({ argv }: { argv: readonly string[] }): Promise<void>
     .command('cache-plan', 'Plan caches for this runtime', parser => parser.options(cachePlanOptions), async args => {
       const checkoutRoot = resolve(args['checkout-root']);
       const configuration = await loadConfiguration({ checkoutRoot });
-      const selected = selectCacheConfiguration({ configuration, select: selectConfiguration, profile: args.profile, variant: args.variant });
-      const plan = await runCachePlan({ wasmResult: args['wasm-result'], runtime: 'llama-cpp', checkoutRoot, workRoot: resolve(args['work-root']), profile: args.profile, variant: args.variant, profileConfiguration: selected.profile, variantConfiguration: selected.variant, sourceCommit: args['source-commit'], ccacheVersion: args['ccache-version'], environment: args.environment, os: args.os, arch: args.arch });
-      await writeCachePlan({ value: plan, output: args.output });
+      const value = await planRuntimeProfiles({ runtime: 'llama-cpp', configuration, select: selectConfiguration, options: args });
+      await writeCachePlan({ value, output: args.output });
     })
     .command('prepare', 'Prepare coherent compiler sources for CMake or native fixtures', parser => parser
       .option('compile-root', { type: 'string', demandOption: true })

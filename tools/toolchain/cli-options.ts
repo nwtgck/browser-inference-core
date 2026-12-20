@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { Options } from 'yargs';
 import type { RuntimeName } from '#dto/shared';
+import { noticeProfiles } from '#tools/shared/contracts';
 
 export const requiredString = {
   type: 'string',
@@ -83,6 +85,60 @@ export async function runCachePlan({ runtime, checkoutRoot, workRoot, profile, v
     environment: plan.identity,
   }) : undefined;
   return { ...plan, ...(wasmKey === undefined ? {} : { wasmKey }), environment: await configureCache({ workRoot: workspace, plan }) };
+}
+
+/** A matrix row can use one compiler cache for several independently attested results. */
+export async function planRuntimeProfiles<Configuration>({ runtime, configuration, select, options }: {
+  runtime: RuntimeName;
+  configuration: Configuration;
+  select: ({ configuration, profile, variant }: { configuration: Configuration; profile: string; variant: string }) => { profile: object; variant: object };
+  options: {
+    profile: string; variant: string; 'checkout-root': string; 'work-root': string; 'source-commit': string;
+    'ccache-version': string; environment: string; os: string; arch: string; 'wasm-result': boolean;
+  };
+}) {
+  const profiles = options.profile.split('+');
+  if (new Set(profiles).size !== profiles.length || (profiles.length > 1 && !options['wasm-result'])) {
+    throw new Error('Expected distinct profiles in a Wasm CI build');
+  }
+  const plans = [];
+  for (const profile of profiles) {
+    const selected = selectCacheConfiguration({ configuration, select, profile, variant: options.variant });
+    const plan = await runCachePlan({
+      runtime,
+      checkoutRoot: options['checkout-root'],
+      workRoot: options['work-root'],
+      profile,
+      variant: options.variant,
+      profileConfiguration: selected.profile,
+      variantConfiguration: selected.variant,
+      sourceCommit: options['source-commit'],
+      ccacheVersion: options['ccache-version'],
+      environment: options.environment,
+      os: options.os,
+      arch: options.arch,
+      wasmResult: options['wasm-result'],
+    });
+    plans.push({ profile, plan });
+  }
+  const first = plans[0];
+  if (!first || plans.some(({ plan }) => plan.ccNamespace !== first.plan.ccNamespace)) {
+    throw new Error('Group only profiles with compatible compiler settings');
+  }
+  if (!options['wasm-result']) {
+    return first.plan;
+  }
+  const members = plans.map(({ profile, plan }) => ({
+    profile,
+    key: plan.wasmKey,
+    identity: plan.identity,
+    notices: profile === noticeProfiles[runtime] && options.variant !== 'test',
+  }));
+  // Keep the prefix stable when appending a profile. Each restored member still
+  // needs its own exact, signed input key before it can be installed.
+  const prefix = `bicore-result-v2-${runtime}-${first.profile}-${options.variant}-`;
+  const wasmKey = createHash('sha256').update(JSON.stringify(members)).digest('hex');
+  return { ...first.plan, members, wasmKey, resultPrefix: prefix, groupFallback: profiles.length > 1 ? prefix : '' };
 }
 
 export async function writeCachePlan({ value, output }: { value: Awaited<ReturnType<typeof runCachePlan>>; output: string }): Promise<void> {

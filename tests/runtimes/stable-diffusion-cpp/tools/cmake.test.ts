@@ -92,6 +92,38 @@ test('evaluated CMake targets preserve browser/test and suspension boundaries', 
   }
 });
 
+test('only the final JSPI test link defaults to -O1 in Release', async () => {
+  const { fixture: workspace, output, runtime } = await configure({ variant: 'browser', jspi: true, memory64: false, identities });
+  await using fixture = workspace;
+  // Reconfigure the same tree as in a paired build. Inspect the effective
+  // optimization level after CMake combines language flags and target options.
+  for (const [buildType, variant, jspi, fast, expectedLink] of [
+    ['Release', 'browser', 'ON', undefined, '-O3'],
+    ['Release', 'test', 'ON', undefined, '-O1'],
+    ['Release', 'test', 'OFF', undefined, '-O3'],
+    ['Debug', 'test', 'ON', undefined, '-O0'],
+    ['Release', 'test', 'ON', 'OFF', '-O3'],
+  ] as const) {
+    await runProcess({
+      command: 'cmake',
+      args: ['-S', runtime, '-B', output, '-DCMAKE_CXX_FLAGS_RELEASE=-O3', '-DCMAKE_CXX_FLAGS_DEBUG=-O0',
+        `-DCMAKE_BUILD_TYPE=${buildType}`, `-DSDCB_VARIANT=${variant}`, `-DSDCB_JSPI=${jspi}`,
+        ...(fast ? [`-DBICORE_FAST_TEST_LINK=${fast}`] : [])],
+      cwd: fixture.root,
+    });
+    const { stdout } = await runProcess({ command: 'ninja', args: ['-t', 'commands', 'core'], cwd: output });
+    const commands = stdout.toString().trim().split('\n').map((line) => line.split(/\s+/u));
+    const compileCommands = commands.filter((args) => args.includes('-c'));
+    assert.ok(compileCommands.length > 0);
+    for (const args of compileCommands) {
+      assert.equal(args.filter((flag) => flag.startsWith('-O')).at(-1), buildType === 'Release' ? '-O3' : '-O0');
+    }
+    const link = commands.find((args) => args.includes('runtime/core.mjs'));
+    assert.ok(link);
+    assert.equal(link.filter((flag) => flag.startsWith('-O')).at(-1), expectedLink);
+  }
+});
+
 test('Ninja relinks for consumed export lists and compiled fingerprints, independently of type declarations', async () => {
   for (const jspi of [false, true]) {
     const { fixture: workspace, sourceRoot, output, runtime } = await configure({ variant: 'browser', jspi, memory64: false, identities });

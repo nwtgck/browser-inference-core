@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lstat, readdir, readFile, writeFile, rm, cp } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, writeFile, rm, cp } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { decodeFrozenPublication, type SourceFacts } from '#dto/shared';
 import { decodeConsumerReportEnvelope } from '#dto/llama-cpp';
 import { bytesIdentity } from '#tools/package/files';
 import { packageFixture, fixtureSource, fixtureTreeFingerprint, sourceRoot } from '#tests/tools/package/fixtures.test-support';
+import { commitFiles, initializeRepository } from '#tests/tools/shared/fixtures.test-support';
 import { assembleAndFreezePackage, freezePackage, confirmPublication, checkFrozen, revalidatePublication } from '#tools/publication/artifacts';
+import { verifyPublicationSources } from '#tools/publication/source';
 import type { MeasurePublication } from '#tools/publication/metrics';
 import { artifactIntegrityPath, readArtifactIntegrity } from '#tools/package/integrity';
 import { validatePackage } from '#tools/package/aggregate';
@@ -24,6 +27,7 @@ function fixtureSourceFacts({ sourceCommit }: { sourceCommit: string }): SourceF
 test('freeze validates source once and reuses the same report after immutable Git confirmation', async () => {
   await using fixture = await packageFixture();
   let checks = 0;
+  let packs = 0;
   const work = join(fixture.root, 'publication');
   const receipt = join(fixture.root, 'frozen.json');
   const frozen = await freezePackage({
@@ -34,12 +38,22 @@ test('freeze validates source once and reuses the same report after immutable Gi
     branch: 'artifacts',
     expectedSource: fixtureSource,
     repository: 'fixture/browser-inference-core',
-    verifySource: async ({ sourceCommit }) => {
+    measure: async ({ phase, operation }) => {
+      if (phase === 'publication.freeze.npm-pack') {
+        packs++;
+      }
+      return operation();
+    },
+    verifySource: async ({ sourceCommit, onFingerprint }) => {
       checks++;
+      assert.ok(onFingerprint);
+      await onFingerprint({ treeFingerprint: fixtureTreeFingerprint });
+      assert.equal(packs, 1);
       return fixtureSourceFacts({ sourceCommit });
     },
   });
   assert.equal(checks, 1);
+  assert.equal(packs, 1);
   const commit = (await localGit({ cwd: work, args: ['commit-tree', frozen.tree], input: 'Synthetic packaging test\n' })).toString('utf8').trim();
   const publication = await confirmPublication({ work, receipt, commit });
   const integrity = await readArtifactIntegrity({ directory: work, manifest: await readFile(join(work, 'manifest.json')), sourceCommit: fixtureSource });
@@ -219,6 +233,14 @@ test('source failures and mutations during freeze never produce a publication re
   let checks = 0;
   const failedWork = join(fixture.root, 'source-failure');
   const failedReceipt = join(fixture.root, 'source-failure.json');
+  const checkout = join(fixture.root, 'source');
+  await initializeRepository({ root: checkout });
+  await mkdir(join(checkout, '.github/scripts'), { recursive: true });
+  await writeFile(join(checkout, '.github/scripts/treefingerprint.sh'), '# fixture\n');
+  const revision = await commitFiles({ root: checkout });
+  const started = new Set<string>();
+  const finished = new Set<string>();
+  let packed = false;
   await assert.rejects(freezePackage({
     sourceRoot,
     packageDirectory: fixture.directory,
@@ -227,11 +249,41 @@ test('source failures and mutations during freeze never produce a publication re
     branch: 'artifacts',
     expectedSource: fixtureSource,
     repository: 'fixture/browser-inference-core',
-    verifySource: async () => {
+    verifySource: async ({ manifests, onFingerprint }) => {
       checks++;
-      throw new Error('Selected source receipt mismatch');
+      assert.ok(onFingerprint);
+      return verifyPublicationSources({
+        sourceRoot: checkout,
+        workRoot: join(fixture.root, 'verify'),
+        sourceCommit: revision,
+        manifests,
+        python: 'python3',
+        onFingerprint: async ({ treeFingerprint }) => {
+          await onFingerprint({ treeFingerprint });
+          packed = true;
+        },
+        measure: async ({ phase, operation }) => {
+          const prefix = 'publication.freeze.source-preparation.';
+          if (!phase.startsWith(prefix)) {
+            return operation();
+          }
+          // Fail one runtime without running the heavyweight source composers.
+          // The others and the real fingerprint/pack path must finish before cleanup.
+          const runtime = phase.slice(prefix.length);
+          started.add(runtime);
+          if (runtime === 'llama') {
+            throw new Error('Selected source receipt mismatch');
+          }
+          await setImmediate();
+          finished.add(runtime);
+          throw new Error('Other source mismatch');
+        },
+      });
     },
   }), /source receipt mismatch/u);
+  assert.deepEqual(started, new Set(['llama', 'image', 'speech']));
+  assert.deepEqual(finished, new Set(['image', 'speech']));
+  assert.equal(packed, true);
   await assert.rejects(readFile(failedReceipt), { code: 'ENOENT' });
   await assert.rejects(lstat(failedWork), { code: 'ENOENT' });
   assert.equal(checks, 1);

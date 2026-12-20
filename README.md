@@ -56,24 +56,28 @@ upstream versions.
 
 ## Parallel builds and bounded caches
 
-The llama matrix builds five profiles in two variants; the image matrix builds
-three profiles in two variants. Speech builds one WebGPU wasm32 JSPI profile
-in two variants. The eighteen profile and variant builds run separately from
-host and native checks. Each runtime packages its complete matrix and runs its
-required startup checks before aggregate publication. Host, native, and detailed
+The build workflow produces browser and test variants for each profile.
+It runs ten Wasm jobs for nine profiles across llama.cpp, stable-diffusion.cpp
+and speech.cpp. Each runtime packages its complete matrix and runs its required
+startup checks before aggregate publication. Host, native, and detailed
 regression checks report their results independently.
+
+Use `variant: both` to share compilation between a profile's two links.
+Join compatible names in one matrix row, for example
+`profile: cpu-wasm32+webgpu-wasm32-jspi`, to share a runner and compiler
+cache. Append new profiles after the first name so the job can find an
+earlier group's archive. Keep expensive independent links such as Asyncify
+in separate jobs. The workflow tests check that every configured profile
+has each variant exactly once.
 
 Only final aggregation waits for all runtimes. Each runtime transfers its own
 compiler/Dawn license notices and never borrows another runtime's build artifact.
 Runner availability can still limit actual parallelism.
 
-CI caches the SHA-256-verified Dawn download, Emscripten's system-library cache,
-and strictly partitioned ccache objects. It always verifies the pinned toolchain,
-configures a fresh build tree and links the current runtime. It never restores
-finished runtime artifacts as a shortcut to a successful build. Successful push,
-pull request and manual runs can save caches on every branch when cache use is
-enabled and the key was not an exact hit. GitHub's ref-based cache scope governs
-access between branches and pull requests. See
+CI can reuse a staged profile after verifying its input key and files against
+an attested publication. Each remaining profile gets a fresh build tree and
+can reuse the pinned Dawn download, Emscripten libraries and ccache objects.
+GitHub's ref-based cache scope governs access between branches and pull requests. See
 [the cache and toolchain contract](toolchain/README.md) for trust limits,
 invalidation, and the cold-cache path.
 

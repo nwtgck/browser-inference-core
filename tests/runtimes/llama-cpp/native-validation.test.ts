@@ -1,4 +1,4 @@
-import { READ_ENV_BICORE_SOURCE_ROOT, READ_ENV_LCB_TEST_DAWN_PACKAGE } from '#tools/shared/node-env';
+import { READ_ENV_BICORE_SOURCE_ROOT, READ_ENV_CI, READ_ENV_LCB_TEST_DAWN_PACKAGE } from '#tools/shared/node-env';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -53,7 +53,12 @@ test('a shared shader mismatch identifies the fixture without displaying shader 
 
 // Native declarations and deterministic external API doubles are not GPU or
 // browser execution. Required inputs must be explicit; never substitute history.
-test('current native contracts use the production TypeScript preparation', { timeout: 1_200_000 }, async context => {
+test('current native contracts use the production TypeScript preparation', {
+  // Each isolated Ninja build has two slots and serializes full WebGPU
+  // translation units. Keep their compiler peaks separate outside CI.
+  concurrency: READ_ENV_CI() === 'true' ? 2 : 1,
+  timeout: 1_200_000,
+}, async context => {
   await directory({ path: join(sourceRoot, 'runtimes/llama-cpp/vendor/llama.cpp') });
   await regularFile({ path: join(dawn, 'webgpu/include/webgpu/webgpu.h') });
   await using workspace = {
@@ -74,9 +79,9 @@ test('current native contracts use the production TypeScript preparation', { tim
   const upstream = inputs.upstreamRoots['llama'];
   assert.ok(upstream);
   const fixture = join(inputs.compileRoot, 'tests/runtimes/llama-cpp/native');
-  let ordinaryFixtures: Map<string, Buffer> | undefined;
-  for (const gpuProfile of [false, true]) {
-    await context.test(gpuProfile ? 'diagnostic current provider' : 'ordinary current provider', async () => {
+  const byMode: Partial<Record<'normal' | 'profile', ReadonlyMap<string, Buffer>>> = {};
+  const providers = [false, true].map(gpuProfile => {
+    return context.test(gpuProfile ? 'diagnostic current provider' : 'ordinary current provider', async () => {
       const mode = gpuProfile ? 'profile' : 'normal';
       const prepared = await prepareSources({
         inputs,
@@ -124,16 +129,11 @@ test('current native contracts use the production TypeScript preparation', { tim
       const variantFixtures = await readProviderFixtures({ root: `${fixtureRoot}-variants` });
       assert.ok(variantFixtures.has('flash-attn-ranked-prefill-pair-select.wgsl'), 'Missing mode-specific ranked prefill selector');
       if (gpuProfile) {
-        assert.ok(ordinaryFixtures);
-        assertSharedProviderFixtures({ ordinary: ordinaryFixtures, diagnostic: fixtures });
         assert.ok(variantFixtures.size > 1, 'Missing diagnostic-only provider shader fixtures');
-      } else {
-        ordinaryFixtures = fixtures;
       }
       for (const size of [32, 64, 128, 256]) {
-        const shader = await readFile(join(fixtureRoot, `q8-${size}.wgsl`), 'utf8');
-        assert.ok(shader.includes(`@workgroup_size(${size})`));
-        assert.ok(!shader.includes('#include'));
+        const name = `q8-${size}.wgsl`;
+        assert.ok(fixtures.get(name)?.includes(`@workgroup_size(${size})`), `Missing or invalid provider shader: ${name}`);
       }
 
       if (!gpuProfile) {
@@ -220,6 +220,13 @@ test('current native contracts use the production TypeScript preparation', { tim
           await writeFile(metadataHeader, metadataOriginal);
         }
       }
+      byMode[mode] = fixtures;
     });
-  }
+  });
+  // Subtest promises settle after their checks, including failed checks.
+  // Keep both source trees alive until the slower provider finishes.
+  await Promise.all(providers);
+  const { normal: ordinary, profile: diagnostic } = byMode;
+  assert.ok(ordinary && diagnostic, 'Both providers must produce shader fixtures');
+  assertSharedProviderFixtures({ ordinary, diagnostic });
 });

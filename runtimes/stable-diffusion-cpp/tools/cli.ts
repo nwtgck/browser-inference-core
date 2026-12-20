@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yargs from 'yargs';
 import type { SourceMode } from '#tools/source/capture';
-import { buildVariantDescription, cachePlanOptions, runCachePlan, selectCacheConfiguration, writeCachePlan } from '#tools/toolchain/cli-options';
+import { buildVariantDescription, cachePlanOptions, planRuntimeProfiles, writeCachePlan } from '#tools/toolchain/cli-options';
 import { createMetrics } from '#tools/ci/metrics';
 import { buildRuntime, prepareBuildInputs } from './build.js';
 import { loadConfiguration, selectConfiguration } from './config.js';
@@ -46,8 +46,7 @@ export async function main({ args }: { args: readonly string[] }): Promise<void>
     .command('cache-plan', 'Plan isolated runtime compiler caches', (command) => command.options(cachePlanOptions), async (argv) => {
       const checkoutRoot = path.resolve(argv['checkout-root']);
       const configuration = await loadConfiguration({ checkoutRoot });
-      const selected = selectCacheConfiguration({ configuration, select: selectConfiguration, profile: argv.profile, variant: argv.variant });
-      const value = await runCachePlan({ wasmResult: argv['wasm-result'], runtime: 'stable-diffusion-cpp', checkoutRoot, workRoot: argv['work-root'], profile: argv.profile, variant: argv.variant, profileConfiguration: selected.profile, variantConfiguration: selected.variant, sourceCommit: argv['source-commit'], ccacheVersion: argv['ccache-version'], environment: argv.environment, os: argv.os, arch: argv.arch });
+      const value = await planRuntimeProfiles({ runtime: 'stable-diffusion-cpp', configuration, select: selectConfiguration, options: argv });
       await writeCachePlan({ value, output: argv.output });
     })
     .command('build', 'Build and stage one profile from this checkout', (command) => command.options({

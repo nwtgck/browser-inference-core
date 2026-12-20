@@ -155,7 +155,7 @@ export function createCli({ modules, writeJson }: { modules: CliModules | undefi
     const workRoot = resolve(options['source-work-root']);
     const { freezePackage, assembleAndFreezePackage } = await tools.publication();
     const { verifyPublicationSources } = await tools.publicationSources();
-    const verifySource: VerifySource = ({ sourceCommit, manifests }) => verifyPublicationSources({ sourceRoot, workRoot, sourceCommit, manifests, python: options.python, measure: measurePublication });
+    const verifySource: VerifySource = ({ sourceCommit, manifests, onFingerprint }) => verifyPublicationSources({ sourceRoot, workRoot, sourceCommit, manifests, ...(onFingerprint && { onFingerprint }), python: options.python, measure: measurePublication });
     const common = {
       sourceRoot,
       work: resolve(options['work-root']),

@@ -126,6 +126,48 @@ test('local and mismatched provenance cannot authorize new cache entries', async
   await assert.rejects(readFile(cache), { code: 'ENOENT' });
 });
 
+test('a grouped cache preserves a verified sibling when a profile is built or replaced', async () => {
+  await using fixture = await packageFixture();
+  const { root } = fixture;
+  const { output, cache, variants } = await prepare({ root });
+  const other = { ...selection, profile: 'cpu-wasm32', key: 'b'.repeat(64), identity: '1'.repeat(32) };
+  const neighbor = join(root, 'another-cache');
+  const stage = join(output, 'stage', other.profile);
+  await cp(join(output, 'stage', selection.profile), stage, { recursive: true });
+  for (const [name, provenance] of Object.entries(variants)) {
+    await writeFile(join(stage, name, 'provenance.json'), JSON.stringify({
+      ...provenance,
+      profile: other.profile,
+      buildCache: { ...provenance.buildCache, identity: other.identity },
+    }));
+  }
+  const first = await saveWasmResult({ output, cache, selection });
+  const second = await saveWasmResult({ output, cache: neighbor, selection: other });
+  await assert.rejects(readFile(join(cache, 'stage', other.profile, 'test/provenance.json')), { code: 'ENOENT' });
+  await assert.rejects(readFile(join(neighbor, 'toolchain-licenses/LICENSE')), { code: 'ENOENT' });
+  const document = encodeArtifactIntegrity({
+    repository,
+    sourceCommit: fixtureSource,
+    fingerprint: fixtureTreeFingerprint,
+    manifest: Buffer.from(JSON.stringify({ ...fixture.validated.manifest, wasmResults: [first, second] })),
+  });
+  const restored = join(root, 'group');
+  const options = { output: restored, document, repository, verifiedDigest: bytesIdentity({ data: document }).sha256 };
+  await restoreWasmResult({ ...options, cache, selection });
+  await assert.rejects(restoreWasmResult({ ...options, cache: neighbor, selection: { ...other, identity: '0'.repeat(32) } }), /compiler/u);
+  await restoreWasmResult({ ...options, cache: neighbor, selection: other });
+  assert.deepEqual(await saveWasmResult({ output: restored, cache, selection }), first);
+  assert.equal(await readFile(join(restored, 'toolchain-licenses/LICENSE'), 'utf8'), 'notice');
+  for (const member of [selection, other]) {
+    const path = join(restored, 'stage', member.profile, 'browser/provenance.json');
+    const { buildCache } = await readMetadata({ path, decode: decodeSpeechProvenance });
+    assert.equal(buildCache.verifiedAgainst, options.verifiedDigest);
+    assert.equal(buildCache.wasmResult?.key, member.key);
+  }
+  await writeFile(join(cache, 'toolchain-licenses/LICENSE'), 'changed');
+  await assert.rejects(saveWasmResult({ output: restored, cache, selection }), /changed before saving/u);
+});
+
 test('the offline CLI verifies the selected checkout and restores a split variant with metrics disabled', async () => {
   await using fixture = await packageFixture();
   const { variants } = await prepare({ root: fixture.root });
