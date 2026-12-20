@@ -1,3 +1,5 @@
+import { createMetrics } from '#tools/ci/metrics';
+import { ninjaSummary } from '#tools/ci/summary';
 import { READ_ENV_BICORE_CHECKOUT_ROOT, READ_ENV_BICORE_TOOLING_ROOT, READ_ENV_BICORE_TOOLCHAIN_ROOT, READ_ENV_SDCB_TEST_DAWN_PACKAGE } from '#tools/shared/node-env';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -22,13 +24,18 @@ test('current image native contracts compile the production prepared sources', {
   await regularFile({ path: path.join(toolingRoot, 'runtimes/stable-diffusion-cpp/tools/bindings.js') });
   await using temporary = await temporaryDirectory();
   const work = temporary.root;
+  const metrics = createMetrics({ checkoutRoot });
   const configuration = await loadConfiguration({ checkoutRoot });
-  const { prepared } = await prepareBuildInputs({
-    checkoutRoot,
-    snapshotRoot: path.join(work, 'inputs'),
-    preparedRoot: path.join(work, 'prepared'),
-    mode: { kind: 'local' },
-    declarations: configuration.upstreams,
+  const { prepared } = await metrics.measure({
+    phase: 'native.image.prepare',
+    packageKind: undefined,
+    operation: () => prepareBuildInputs({
+      checkoutRoot,
+      snapshotRoot: path.join(work, 'inputs'),
+      preparedRoot: path.join(work, 'prepared'),
+      mode: { kind: 'local' },
+      declarations: configuration.upstreams,
+    }),
   });
   const selected = selectConfiguration({ configuration, profile: 'webgpu-wasm32-jspi', variant: 'browser' });
   const buildRoot = path.join(work, 'native');
@@ -42,22 +49,23 @@ test('current image native contracts compile the production prepared sources', {
     nativeCheck: true,
     dawnRoot,
   });
-  await runProcess({ command: 'cmake', args: command.slice(1), cwd: checkoutRoot, timeoutMs: 120_000 });
-  await runProcess({ command: 'cmake', args: ['--build', buildRoot, '--parallel', '2'], cwd: checkoutRoot, timeoutMs: 600_000 });
-  const result = await runProcess({ command: 'ctest', args: ['--test-dir', buildRoot, '--output-on-failure'], cwd: checkoutRoot, timeoutMs: 180_000 });
+  await metrics.measure({ phase: 'native.image.configure', packageKind: undefined, operation: () => runProcess({ command: 'cmake', args: command.slice(1), cwd: checkoutRoot, timeoutMs: 120_000 }) });
+  await metrics.measure({ phase: 'native.image.build', packageKind: undefined, operation: () => runProcess({ command: 'cmake', args: ['--build', buildRoot, '--parallel', '2'], cwd: checkoutRoot, timeoutMs: 600_000 }) });
+  await metrics.observeNinja({ phase: 'native.image.build', observation: await ninjaSummary({ path: path.join(buildRoot, '.ninja_log') }) });
+  const result = await metrics.measure({ phase: 'native.image.ctest', packageKind: undefined, operation: () => runProcess({ command: 'ctest', args: ['--test-dir', buildRoot, '--output-on-failure'], cwd: checkoutRoot, timeoutMs: 180_000 }) });
   assert.match(result.stdout.toString('utf8'), /100% tests passed/u);
-  await verifyPreparedSources({ preparedRoot: prepared.root, facts: prepared.facts });
+  await metrics.measure({ phase: 'native.image.verify', packageKind: undefined, operation: () => verifyPreparedSources({ preparedRoot: prepared.root, facts: prepared.facts }) });
 
   const backend = path.join(prepared.inputs.upstreamRoots.ggml, 'src/ggml-webgpu/ggml-webgpu.cpp');
   const original = await readFile(backend);
   try {
     await writeFile(backend, Buffer.concat([original, Buffer.from('\n// } unrelated backend documentation\n')]));
-    await runProcess({ command: 'cmake', args: ['--build', buildRoot, '--target', 'webgpu-policy-contract'], cwd: checkoutRoot, timeoutMs: 90_000 });
-    await runProcess({ command: 'ctest', args: ['--test-dir', buildRoot, '-R', '^webgpu-policy-contract$', '--output-on-failure'], cwd: checkoutRoot, timeoutMs: 60_000 });
+    await metrics.measure({ phase: 'native.image.comment-rebuild', packageKind: undefined, operation: () => runProcess({ command: 'cmake', args: ['--build', buildRoot, '--target', 'webgpu-policy-contract'], cwd: checkoutRoot, timeoutMs: 90_000 }) });
+    await metrics.measure({ phase: 'native.image.comment-ctest', packageKind: undefined, operation: () => runProcess({ command: 'ctest', args: ['--test-dir', buildRoot, '-R', '^webgpu-policy-contract$', '--output-on-failure'], cwd: checkoutRoot, timeoutMs: 60_000 }) });
     await writeFile(backend, Buffer.concat([original, Buffer.from('\nstruct unused_contract_type { missing_contract_type member; };\n')]));
-    await assert.rejects(runProcess({ command: 'cmake', args: ['--build', buildRoot, '--target', 'webgpu-policy-contract'], cwd: checkoutRoot, timeoutMs: 90_000 }), /missing_contract_type/u);
+    await metrics.measure({ phase: 'native.image.reject-invalid-type', packageKind: undefined, operation: () => assert.rejects(runProcess({ command: 'cmake', args: ['--build', buildRoot, '--target', 'webgpu-policy-contract'], cwd: checkoutRoot, timeoutMs: 90_000 }), /missing_contract_type/u) });
   } finally {
     await writeFile(backend, original);
   }
-  await verifyPreparedSources({ preparedRoot: prepared.root, facts: prepared.facts });
+  await metrics.measure({ phase: 'native.image.verify-restored', packageKind: undefined, operation: () => verifyPreparedSources({ preparedRoot: prepared.root, facts: prepared.facts }) });
 });

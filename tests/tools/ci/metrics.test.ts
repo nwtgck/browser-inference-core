@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { cacheObservation, createMetrics, environmentObservation, metricContext, Metrics } from '#tools/ci/metrics';
+import { cacheObservation, createMetrics, environmentObservation, measurePhase, metricContext, Metrics } from '#tools/ci/metrics';
 import { stubEnvironment } from '#tests/tools/shared/node-env.test-support';
 import { readRecords, summarize } from '#tools/ci/summary';
 
@@ -25,9 +25,12 @@ test('nested typed work retains parent relationships and the original failure', 
         metrics.measure({
           phase: 'inner',
           packageKind: 'llama',
-          operation: async () => {
-            throw original;
-          },
+          operation: () => measurePhase({
+            phase: 'child',
+            operation: async () => {
+              throw original;
+            },
+          }),
         }),
     }), error => error === original);
     const start = metrics.records.find(record => record.event === 'span_start' && record.phase === 'outer');
@@ -35,6 +38,12 @@ test('nested typed work retains parent relationships and the original failure', 
     assert.ok(start && end && end.event === 'span_end');
     assert.equal(end.parentSpanId, start.spanId);
     assert.equal(end.result, 'failure');
+    const child = metrics.records.find(record => record.event === 'span_end' && record.phase === 'child');
+    assert.ok(child && child.event === 'span_end');
+    assert.equal(child.parentSpanId, end.spanId);
+    assert.equal(child.result, 'failure');
+    assert.equal(await measurePhase({ phase: 'outside', operation: async () => 7 }), 7);
+    assert.ok(!metrics.records.some(record => record.phase === 'outside'));
     const { records, errors } = await readRecords({ directory });
     assert.equal(errors, 0);
     const report = summarize({ records, errors });

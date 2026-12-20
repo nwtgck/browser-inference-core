@@ -1,4 +1,4 @@
-name: Build and publish runtime
+name: Measure Wasm profile scaling
 
 on:
   push:
@@ -60,7 +60,8 @@ jobs:
           ref: ${{ env.LCB_SOURCE_COMMIT }}
           submodules: false
           persist-credentials: false
-      - name: Acquire offline execution image (online)
+      - &host-image
+        name: Acquire offline execution image (online)
         # Public base images and apt packages are acquired without repository source.
         # The final build image ID includes timestamps; cache identity uses actual
         # base identities, recipe bytes and installed package versions instead.
@@ -110,7 +111,8 @@ jobs:
         shell: bash
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-      - name: Acquire pinned Dawn headers for native contracts (online)
+      - &native-dawn
+        name: Acquire pinned Dawn headers for native contracts (online)
         shell: bash
         run: |
           tag="$(jq -er '.dawnTag | select(test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))' toolchain/config.json)"
@@ -130,7 +132,8 @@ jobs:
             test "$(git rev-parse HEAD)" = "$LCB_SOURCE_COMMIT"
             npm run tooling:build
           OFFLINE
-      - name: Prepare pinned Dawn for the host and SDK checks
+      - &prepare-dawn
+        name: Prepare pinned Dawn for the host and SDK checks
         id: host-dawn
         shell: bash
         run: |
@@ -139,42 +142,29 @@ jobs:
             node build/tooling/tools/cli.js toolchain prepare \
               --checkout-root "$GITHUB_WORKSPACE" --tools-root "$GITHUB_WORKSPACE/.tools" --dawn-only
           OFFLINE
-      - name: Test host, tooling and current native contracts
+      - name: Test host and tooling
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "host" "$$" &
+            fi
+            source .github/scripts/measure-suites.sh
             mkdir -p "$HOME"
             node build/tooling/runtimes/llama-cpp/tools/cli.js check-notices --checkout-root "$GITHUB_WORKSPACE"
             export LCB_TEST_DAWN_PACKAGE="$GITHUB_WORKSPACE/.tools/emdawnwebgpu_pkg"
-            npm run lint -- 00-dto tools runtimes/llama-cpp/tools runtimes/stable-diffusion-cpp/tools tests/tools tests/runtimes/llama-cpp tests/runtimes/stable-diffusion-cpp .github/tests
-            npm run test:lint
+            bic_measure_command lint npm run lint -- 00-dto tools runtimes/llama-cpp/tools runtimes/stable-diffusion-cpp/tools tests/tools tests/runtimes/llama-cpp tests/runtimes/stable-diffusion-cpp .github/tests
+            bic_measure_command lint-tests npm run test:lint
             shopt -s globstar
-            BIC_METRICS_MODE=off node --test build/tooling/tests/tools/**/*.test.js \
+            BIC_METRICS_MODE=off bic_measure_node_tests tools build/tooling/tests/tools/**/*.test.js \
               build/tooling/tests/runtimes/llama-cpp/tools/**/*.test.js \
               build/tooling/.github/tests/*.test.js
-            BIC_METRICS_MODE=off node --test tests/tools/cli/*.test.mjs tests/runtimes/llama_cpp/*.test.mjs
-            BIC_METRICS_MODE=off python3 -m unittest \
+            BIC_METRICS_MODE=off bic_measure_node_tests llama-mjs tests/tools/cli/*.test.mjs tests/runtimes/llama_cpp/*.test.mjs
+            BIC_METRICS_MODE=off bic_measure_command python python3 -m unittest \
               tests.runtimes.llama_cpp.source.test_native_quantization \
               tests.runtimes.llama_cpp.source.test_q4_reference \
               tests.runtimes.llama_cpp.source.test_iq3_fixtures \
               tests.runtimes.llama_cpp.test_cmake_property_snapshot
-            report_native_memory() {
-              local name
-              for name in memory.max memory.peak memory.events; do
-                if [[ -r "/sys/fs/cgroup/$name" ]]; then
-                  printf '%s\n' "$name"
-                  cat "/sys/fs/cgroup/$name" || true
-                fi
-              done
-            }
-            date -u '+Native validation started at %FT%TZ'
-            report_native_memory
-            node --test build/tooling/tests/runtimes/llama-cpp/native-validation.test.js || {
-              status=$?
-              date -u '+Native validation exited at %FT%TZ'
-              report_native_memory
-              exit "$status"
-            }
           OFFLINE
       - name: Read the pinned compiler settings
         id: plan
@@ -211,15 +201,20 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "sdk" "$$" &
+            fi
+            source .github/scripts/measure-suites.sh
             mkdir -p "$HOME"
             node build/tooling/tools/cli.js toolchain prepare --checkout-root "$GITHUB_WORKSPACE" --tools-root "$GITHUB_WORKSPACE/.tools"
             source .tools/emsdk/emsdk_env.sh
             BICORE_EMSDK_ROOT="$GITHUB_WORKSPACE/.tools/emsdk" BICORE_EMSDK_NODE="$EMSDK_NODE" \
               EM_CONFIG="$GITHUB_WORKSPACE/.tools/emsdk/.emscripten" \
-              node --test build/tooling/tests/tools/abi/wasm.test.js \
+              bic_measure_node_tests sdk build/tooling/tests/tools/abi/wasm.test.js \
                 build/tooling/tests/tools/toolchain/tsd-sdk.test.js
           OFFLINE
-      - name: Summarize optional pipeline timings
+      - &host-summary
+        name: Summarize optional pipeline timings
         if: always() && env.BIC_METRICS_MODE == 'basic'
         continue-on-error: true
         shell: bash
@@ -238,8 +233,67 @@ jobs:
           if-no-files-found: ignore
           compression-level: 1
           retention-days: 14
+  llama-cpp-native-checks:
+    name: Check llama.cpp native contracts
+    if: >-
+      (github.event_name == 'pull_request' && github.head_ref != 'artifacts' && !startsWith(github.head_ref, 'artifacts/')) ||
+      (github.event_name != 'pull_request' && github.ref_type == 'branch' && github.ref_name != 'artifacts' && !startsWith(github.ref_name, 'artifacts/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BIC_METRICS_RUNTIME: llama-cpp
+    steps:
+      - *checkout-source
+      - *host-image
+      - *llama-cpp-upstream
+      - *setup-node-22
+      - *install-tooling
+      - *native-dawn
+      - *emit-check-tools
+      - *prepare-dawn
+      - name: Test current native contracts
+        shell: bash
+        run: |
+          .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "native" "$$" &
+            fi
+            source .github/scripts/measure-suites.sh
+            mkdir -p "$HOME"
+            export LCB_TEST_DAWN_PACKAGE="$GITHUB_WORKSPACE/.tools/emdawnwebgpu_pkg"
+            report_native_memory() {
+              local name
+              for name in memory.max memory.peak memory.events; do
+                if [[ -r "/sys/fs/cgroup/$name" ]]; then
+                  printf '%s\n' "$name"
+                  cat "/sys/fs/cgroup/$name" || true
+                fi
+              done
+            }
+            date -u '+Native validation started at %FT%TZ'
+            report_native_memory
+            bic_measure_node_tests llama-native build/tooling/tests/runtimes/llama-cpp/native-validation.test.js || {
+              status=$?
+              date -u '+Native validation exited at %FT%TZ'
+              report_native_memory
+              exit "$status"
+            }
+          OFFLINE
+      - *host-summary
+      - name: Upload optional pipeline timings
+        if: always() && env.BIC_METRICS_MODE == 'basic'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pipeline-metrics-${{ github.run_attempt }}-llama-cpp-native-checks
+          path: ${{ runner.temp }}/bic-pipeline-metrics/
+          if-no-files-found: ignore
+          compression-level: 1
+          retention-days: 14
+  # One row runs both variants. Keep separate runners for the long Asyncify
+  # links and the two llama.cpp wasm64 builds that dominate on cache misses.
   llama-cpp-compile:
-    name: Compile llama.cpp / ${{ matrix.profile }} / ${{ matrix.variant }}
+    name: Compile llama.cpp / ${{ matrix.profile }} / ${{ matrix.variant || 'browser + test' }}
     if: >-
       (github.event_name == 'pull_request' && github.head_ref != 'artifacts' && !startsWith(github.head_ref, 'artifacts/')) ||
       (github.event_name != 'pull_request' && github.ref_type == 'branch' && github.ref_name != 'artifacts' && !startsWith(github.ref_name, 'artifacts/'))
@@ -247,29 +301,30 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      # Intentionally omit max-parallel: use all available runners to reduce build wait time.
-      # Do not add a workflow-level parallelism cap; runner/account limits still apply.
       matrix:
-        profile:
-          - cpu-wasm32
-          - webgpu-wasm64-jspi-gpu-profile
-          - webgpu-wasm32-asyncify
-          - webgpu-wasm32-jspi
-          - webgpu-wasm64-jspi
-        variant:
-          - browser
-          - test
+        include:
+          - profile: cpu-wasm32
+          - profile: webgpu-wasm64-jspi-gpu-profile
+            variant: browser
+          - profile: webgpu-wasm64-jspi-gpu-profile
+            variant: test
+          - profile: webgpu-wasm32-asyncify
+            variant: browser
+          - profile: webgpu-wasm32-asyncify
+            variant: test
+          - profile: webgpu-wasm32-jspi
+          - profile: webgpu-wasm64-jspi
+            variant: browser
+          - profile: webgpu-wasm64-jspi
+            variant: test
     env:
       BIC_METRICS_RUNTIME: llama-cpp
       BIC_METRICS_PROFILE: ${{ matrix.profile }}
-      BIC_METRICS_VARIANT: ${{ matrix.variant }}
+      BIC_METRICS_VARIANT: ${{ matrix.variant || 'browser' }}
     steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ env.LCB_SOURCE_COMMIT }}
-          submodules: false
-          persist-credentials: false
-      - name: Acquire offline execution image (online)
+      - *checkout-source
+      - &compile-image
+        name: Acquire offline execution image (online)
         # Public base images and apt packages are acquired without repository source.
         # The final build image ID includes timestamps; cache identity uses actual
         # base identities, recipe bytes and installed package versions instead.
@@ -302,33 +357,21 @@ jobs:
           OFFLINE
           fingerprint="$(sha256sum "$image_context/environment" | cut -d ' ' -f 1)"
           printf 'BIC_OFFLINE_ENVIRONMENT=%s\n' "$fingerprint" >> "$GITHUB_ENV"
-      - name: Check out only this runtime's pinned upstreams
-        working-directory: .
-        run: git submodule update --init --recursive --depth=1 -- runtimes/llama-cpp/vendor/llama.cpp
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: '22.16.0'
-      - name: Acquire locked development dependencies (online)
-        shell: bash
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-      - name: Emit tools and plan cache partitions
-        id: plan
+      - *llama-cpp-upstream
+      - *setup-node-22
+      - *install-tooling
+      - &emit-wasm
+        name: Emit tools and read compiler settings
+        id: settings
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
             mkdir -p "$HOME"
             test "$(git rev-parse HEAD)" = "$LCB_SOURCE_COMMIT"
-            node node_modules/typescript/bin/tsc --project tsconfig.llama-cpp.json
-            node build/tooling/runtimes/llama-cpp/tools/cli.js check-notices --checkout-root "$GITHUB_WORKSPACE"
-            node build/tooling/runtimes/llama-cpp/tools/cli.js cache-plan \
-              --profile "$BIC_METRICS_PROFILE" --variant "$BIC_METRICS_VARIANT" \
-              --checkout-root "$GITHUB_WORKSPACE" --work-root "$GITHUB_WORKSPACE" \
-              --source-commit "$LCB_SOURCE_COMMIT" --ccache-version "$(ccache --version | head -n 1) $(sha256sum "$(command -v ccache)" | cut -d ' ' -f 1)" \
-              --environment "$BIC_OFFLINE_ENVIRONMENT" --os "$RUNNER_OS" --arch "$RUNNER_ARCH" \
-              --output "$GITHUB_WORKSPACE/build/cache-plan.json"
-            jq -r '"dawn-key=\(.dawnKey)\nem-key=\(.emKey)\nem-prefix=\(.emRestorePrefix)\ncc-key=\(.ccKey)\ncc-prefix=\(.ccRestorePrefix)\nem-staging=\(.emStagingPath)\ncc-staging=\(.ccStagingPath)"' build/cache-plan.json >> "$GITHUB_OUTPUT"
-            jq -r '.environment | to_entries[] | "\(.key)=\(.value)"' build/cache-plan.json >> "$GITHUB_ENV"
+            node node_modules/typescript/bin/tsc --project "tsconfig.$BIC_METRICS_RUNTIME.json"
+            if [[ "$BIC_METRICS_RUNTIME" == llama-cpp ]]; then
+              node build/tooling/runtimes/llama-cpp/tools/cli.js check-notices --checkout-root "$GITHUB_WORKSPACE"
+            fi
             jq -er '
               if (.emsdkVersion | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and
                  (.emscriptenRelease | test("^[0-9a-f]{40}$")) and
@@ -338,14 +381,32 @@ jobs:
               else error("Invalid pinned acquisition settings") end
             ' toolchain/config.json >> "$GITHUB_OUTPUT"
           OFFLINE
-      - uses: actions/cache/restore@v6.1.0
+      - &plan-wasm
+        name: Plan compiler caches
+        id: plan
+        shell: bash
+        run: &plan-variant |
+          .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            mkdir -p "$HOME"
+            node build/tooling/runtimes/"$BIC_METRICS_RUNTIME"/tools/cli.js cache-plan \
+              --profile "$BIC_METRICS_PROFILE" --variant "$BIC_METRICS_VARIANT" \
+              --checkout-root "$GITHUB_WORKSPACE" --work-root "$GITHUB_WORKSPACE" \
+              --source-commit "$LCB_SOURCE_COMMIT" --ccache-version "$(ccache --version | head -n 1) $(sha256sum "$(command -v ccache)" | cut -d ' ' -f 1)" \
+              --environment "$BIC_OFFLINE_ENVIRONMENT" --os "$RUNNER_OS" --arch "$RUNNER_ARCH" \
+              --output "$GITHUB_WORKSPACE/build/cache-plan.json"
+            jq -r '"dawn-key=\(.dawnKey)\nem-key=\(.emKey)\nem-prefix=\(.emRestorePrefix)\ncc-key=\(.ccKey)\ncc-prefix=\(.ccRestorePrefix)\nem-staging=\(.emStagingPath)\ncc-staging=\(.ccStagingPath)"' build/cache-plan.json >> "$GITHUB_OUTPUT"
+            jq -r '.environment | to_entries[] | "\(.key)=\(.value)"' build/cache-plan.json >> "$GITHUB_ENV"
+          OFFLINE
+      - &restore-dawn
+        uses: actions/cache/restore@v6.1.0
         id: dawn
         if: env.BIC_CACHE_MODE != 'cold'
         continue-on-error: true
         with:
           key: ${{ steps.plan.outputs.dawn-key }}
           path: .cache/restored/dawn
-      - uses: actions/cache/restore@v6.1.0
+      - &restore-em
+        uses: actions/cache/restore@v6.1.0
         id: em
         if: env.BIC_CACHE_MODE != 'cold'
         continue-on-error: true
@@ -353,7 +414,8 @@ jobs:
           key: ${{ steps.plan.outputs.em-key }}
           path: ${{ steps.plan.outputs.em-staging }}
           restore-keys: ${{ steps.plan.outputs.em-prefix }}
-      - uses: actions/cache/restore@v6.1.0
+      - &restore-cc
+        uses: actions/cache/restore@v6.1.0
         id: cc
         if: env.BIC_CACHE_MODE != 'cold'
         continue-on-error: true
@@ -365,13 +427,14 @@ jobs:
         shell: bash
         working-directory: .
         env:
-          EMSDK_VERSION: ${{ steps.plan.outputs.emsdk-version }}
-          EMSCRIPTEN_RELEASE: ${{ steps.plan.outputs.emscripten-release }}
+          EMSDK_VERSION: ${{ steps.settings.outputs.emsdk-version }}
+          EMSCRIPTEN_RELEASE: ${{ steps.settings.outputs.emscripten-release }}
         run: *acquire-llama-sdk
-      - name: Acquire pinned Dawn archive (online on cache miss)
+      - &acquire-dawn
+        name: Acquire pinned Dawn archive (online on cache miss)
         env:
-          DAWN_TAG: ${{ steps.plan.outputs.dawn-tag }}
-          DAWN_SHA256: ${{ steps.plan.outputs.dawn-sha256 }}
+          DAWN_TAG: ${{ steps.settings.outputs.dawn-tag }}
+          DAWN_SHA256: ${{ steps.settings.outputs.dawn-sha256 }}
           REQUESTED: ${{ steps.plan.outputs.dawn-key }}
           MATCHED: ${{ steps.dawn.outputs.cache-matched-key }}
           RESTORE_OUTCOME: ${{ steps.dawn.outcome }}
@@ -395,9 +458,12 @@ jobs:
             mv "$temporary" "$archive"
             trap - EXIT
           fi
-      - name: Prepare, build and stage the selected runtime
+      - &build-wasm
+        name: Prepare, build and stage the selected runtime
+        id: build
         if: success()
         env:
+          PAIRED: ${{ matrix.variant == null }}
           DAWN_MATCHED: ${{ steps.dawn.outputs.cache-matched-key }}
           DAWN_HIT: ${{ steps.dawn.outputs.cache-hit }}
           DAWN_OUTCOME: ${{ steps.dawn.outcome }}
@@ -409,30 +475,49 @@ jobs:
           CC_OUTCOME: ${{ steps.cc.outcome }}
           SAVE_CACHES: ${{ env.BIC_CACHE_MODE != 'cold' }}
         shell: bash
-        run: |
+        run: &build-variant |
           offline_docker_args=(
             -e DAWN_MATCHED -e DAWN_HIT -e DAWN_OUTCOME
             -e EM_MATCHED -e EM_HIT -e EM_OUTCOME
             -e CC_MATCHED -e CC_HIT -e CC_OUTCOME
-            -e SAVE_CACHES
+            -e SAVE_CACHES -e PAIRED
           )
           .github/scripts/run-offline.sh "${offline_docker_args[@]}" "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "wasm-$BIC_METRICS_VARIANT" "$$" &
+            fi
             mkdir -p "$HOME"
             if [[ "$BIC_METRICS_MODE" == basic ]]; then
-              node build/tooling/tools/ci/cli.js cache --kind dawn --requested "$(jq -r .dawnKey build/cache-plan.json)" \
-                --matched "$DAWN_MATCHED" --hit "$DAWN_HIT" --outcome "$DAWN_OUTCOME" --save-eligible "$SAVE_CACHES" || printf '%s\n' '[pipeline-metrics] Optional cache observation unavailable.' >&2
+              if [[ "$PAIRED" != true || "$BIC_METRICS_VARIANT" == browser ]]; then
+                node build/tooling/tools/ci/cli.js cache --kind dawn --requested "$(jq -r .dawnKey build/cache-plan.json)" \
+                  --matched "$DAWN_MATCHED" --hit "$DAWN_HIT" --outcome "$DAWN_OUTCOME" --save-eligible "$SAVE_CACHES" || printf '%s\n' '[pipeline-metrics] Optional cache observation unavailable.' >&2
+              fi
               node build/tooling/tools/ci/cli.js cache --kind em --requested "$(jq -r .emKey build/cache-plan.json)" \
                 --matched "$EM_MATCHED" --hit "$EM_HIT" --outcome "$EM_OUTCOME" --save-eligible "$SAVE_CACHES" || printf '%s\n' '[pipeline-metrics] Optional cache observation unavailable.' >&2
               node build/tooling/tools/ci/cli.js cache --kind cc --requested "$(jq -r .ccKey build/cache-plan.json)" \
                 --matched "$CC_MATCHED" --hit "$CC_HIT" --outcome "$CC_OUTCOME" --save-eligible "$SAVE_CACHES" || printf '%s\n' '[pipeline-metrics] Optional cache observation unavailable.' >&2
             fi
-            node build/tooling/tools/toolchain/cli.js prepare \
-              --checkout-root "$GITHUB_WORKSPACE" --tools-root "$GITHUB_WORKSPACE/.tools"
+            if [[ "$PAIRED" != true || "$BIC_METRICS_VARIANT" == browser ]]; then
+              node build/tooling/tools/toolchain/cli.js prepare \
+                --checkout-root "$GITHUB_WORKSPACE" --tools-root "$GITHUB_WORKSPACE/.tools"
+            fi
             node --input-type=module <<'ADOPT_CACHES'
-          import { lstat, mkdir, readFile, rename, rm } from 'node:fs/promises';
+          import { appendFile, cp, lstat, mkdir, readFile, rename, rm } from 'node:fs/promises';
           import { dirname } from 'node:path';
           import { cacheRestoreDecision } from './build/tooling/tools/toolchain/cache.js';
           const plan = JSON.parse(await readFile('build/cache-plan.json', 'utf8'));
+          // Both variants use the SDK's canonical cache path. Give the second
+          // build the pristine SDK seed even on a cold run or failed restore.
+          if (process.env.PAIRED === 'true') {
+            const seed = '.cache/test-sdk-seed';
+            if (process.env.BIC_METRICS_VARIANT === 'browser') {
+              await mkdir(plan.emCachePath, { recursive: true });
+              await cp(plan.emCachePath, seed, { recursive: true });
+            } else {
+              await rm(plan.emCachePath, { recursive: true, force: true });
+              await rename(seed, plan.emCachePath);
+            }
+          }
           for (const [kind, requestedKey, staging, destination, restorePrefix] of [
             ['EM', plan.emKey, plan.emStagingPath, plan.emCachePath, plan.emRestorePrefix],
             ['CC', plan.ccKey, plan.ccStagingPath, plan.ccCachePath, plan.ccRestorePrefix],
@@ -447,6 +532,7 @@ jobs:
               await rm(destination, { recursive: true, force: true });
               await mkdir(dirname(destination), { recursive: true });
               await rename(staging, destination);
+              if (kind === 'EM') await appendFile(process.env.GITHUB_OUTPUT, 'restoredEm=true\n');
             } else {
               await rm(staging, { recursive: true, force: true });
             }
@@ -456,17 +542,48 @@ jobs:
             source .tools/emsdk/emsdk_env.sh
             # SDK activation can unset EM_CACHE; restore the typed plan afterwards.
             export EM_CACHE="$planned_em_cache"
+            if [[ "$BIC_METRICS_MODE" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py sdk-before "$BIC_METRICS_VARIANT" || echo 'SDK inputs unavailable' >&2
+            fi
             ccache --zero-stats
             extra=()
-            if [[ "$BIC_METRICS_PROFILE" == "webgpu-wasm64-jspi" && "$BIC_METRICS_VARIANT" == browser ]]; then
+            notice_profile=webgpu-wasm32-jspi
+            if [[ "$BIC_METRICS_RUNTIME" == llama-cpp ]]; then notice_profile=webgpu-wasm64-jspi; fi
+            if [[ "$BIC_METRICS_PROFILE" == "$notice_profile" && "$BIC_METRICS_VARIANT" == browser ]]; then
               extra+=(--include-toolchain-notices)
             fi
-            node build/tooling/runtimes/llama-cpp/tools/cli.js build \
+            node build/tooling/runtimes/"$BIC_METRICS_RUNTIME"/tools/cli.js build \
               --checkout-root "$GITHUB_WORKSPACE" --tooling-root "$GITHUB_WORKSPACE/build/tooling" \
-              --output-root "$GITHUB_WORKSPACE/build/runtimes/llama-cpp" --toolchain-root "$GITHUB_WORKSPACE/.tools" \
+              --output-root "$GITHUB_WORKSPACE/build/runtimes/$BIC_METRICS_RUNTIME" --toolchain-root "$GITHUB_WORKSPACE/.tools" \
               --expected-commit "$LCB_SOURCE_COMMIT" --kind wasm --fresh \
               --profile "$BIC_METRICS_PROFILE" --variant "$BIC_METRICS_VARIANT" --jobs 4 "${extra[@]}"
             ccache --show-stats
+            if [[ "$BIC_METRICS_MODE" == basic ]]; then
+              metrics="$RUNNER_TEMP/bic-pipeline-metrics"
+              mkdir -p "$metrics"
+              ccache --print-stats > "$metrics/ccache-$BIC_METRICS_VARIANT.tsv" || true
+              runtime="build/runtimes/$BIC_METRICS_RUNTIME"
+              build="$runtime/build/wasm/$BIC_METRICS_PROFILE/$BIC_METRICS_VARIANT"
+              ninja -C "$build" -t deps | python3 -B .github/scripts/profile-metrics.py objects "$build" || echo 'Object timings incomplete' >&2
+              python3 -B .github/scripts/profile-metrics.py sdk-after "$BIC_METRICS_VARIANT" || echo 'SDK outputs unavailable' >&2
+              {
+                for kind in em cc stage; do
+                  case "$kind" in
+                    em) path="$EM_CACHE" ;;
+                    cc) path="$CCACHE_DIR" ;;
+                    stage) path="$runtime/stage/$BIC_METRICS_PROFILE/$BIC_METRICS_VARIANT" ;;
+                  esac
+                  du -sb -- "$path" | awk -v kind="$kind" '{ print kind "\t" $1 }'
+                done
+              } > "$metrics/bytes-$BIC_METRICS_VARIANT.tsv" || true
+              {
+                for file in prepared/source-preparation.json prepared/patch-provenance.json CMakeCache.txt build.ninja .ninja_log provenance.json; do
+                  if [[ -f "$build/$file" ]]; then
+                    printf '%s\t%s\n' "$file" "$(stat -c %y "$build/$file")"
+                  fi
+                done
+              } > "$metrics/milestones-$BIC_METRICS_VARIANT.tsv" || true
+            fi
             if [[ "$SAVE_CACHES" == true ]]; then
               node --input-type=module <<'STAGE_CACHES'
           import { cp, mkdir, readFile, rename, rm } from 'node:fs/promises';
@@ -482,9 +599,54 @@ jobs:
           STAGE_CACHES
             fi
           OFFLINE
+      - &plan-test
+        name: Plan paired test caches
+        if: matrix.variant == null
+        id: testPlan
+        env:
+          BIC_METRICS_VARIANT: test
+        shell: bash
+        run: *plan-variant
+      - &restore-test-em
+        uses: actions/cache/restore@v6.1.0
+        id: testEm
+        if: matrix.variant == null && env.BIC_CACHE_MODE != 'cold'
+        continue-on-error: true
+        with:
+          key: ${{ steps.testPlan.outputs.em-key }}
+          path: ${{ steps.testPlan.outputs.em-staging }}
+          restore-keys: ${{ steps.testPlan.outputs.em-prefix }}
+      - &restore-test-cc
+        uses: actions/cache/restore@v6.1.0
+        id: testCc
+        if: matrix.variant == null && env.BIC_CACHE_MODE != 'cold'
+        continue-on-error: true
+        with:
+          key: ${{ steps.testPlan.outputs.cc-key }}
+          path: ${{ steps.testPlan.outputs.cc-staging }}
+          restore-keys: ${{ steps.testPlan.outputs.cc-prefix }}
+      - &build-test
+        name: Build and stage the paired test variant
+        id: testBuild
+        if: success() && matrix.variant == null
+        env:
+          BIC_METRICS_VARIANT: test
+          PAIRED: ${{ matrix.variant == null }}
+          DAWN_MATCHED: ${{ steps.dawn.outputs.cache-matched-key }}
+          DAWN_HIT: ${{ steps.dawn.outputs.cache-hit }}
+          DAWN_OUTCOME: ${{ steps.dawn.outcome }}
+          EM_MATCHED: ${{ steps.testEm.outputs.cache-matched-key }}
+          EM_HIT: ${{ steps.testEm.outputs.cache-hit }}
+          EM_OUTCOME: ${{ steps.testEm.outcome }}
+          CC_MATCHED: ${{ steps.testCc.outputs.cache-matched-key }}
+          CC_HIT: ${{ steps.testCc.outputs.cache-hit }}
+          CC_OUTCOME: ${{ steps.testCc.outcome }}
+          SAVE_CACHES: ${{ env.BIC_CACHE_MODE != 'cold' }}
+        shell: bash
+        run: *build-variant
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: llama-cpp-compile-${{ matrix.profile }}-${{ matrix.variant }}
+          name: llama-cpp-compile-${{ matrix.profile }}-${{ matrix.variant || 'both' }}
           path: |
             build/runtimes/llama-cpp/stage/
             build/runtimes/llama-cpp/toolchain-licenses/
@@ -492,28 +654,48 @@ jobs:
           include-hidden-files: true
           compression-level: 1
           retention-days: 14
-      - uses: actions/cache/save@v6.1.0
+      - &save-dawn
+        uses: actions/cache/save@v6.1.0
         id: save-dawn
         if: success() && env.BIC_CACHE_MODE != 'cold' && steps.dawn.outputs.cache-hit != 'true'
         continue-on-error: true
         with:
           key: ${{ steps.plan.outputs.dawn-key }}
           path: .cache/restored/dawn
-      - uses: actions/cache/save@v6.1.0
+      - &save-em
+        uses: actions/cache/save@v6.1.0
         id: save-em
-        if: success() && env.BIC_CACHE_MODE != 'cold' && steps.em.outputs.cache-hit != 'true'
+        if: success() && env.BIC_CACHE_MODE != 'cold' && steps.em.outputs.cache-hit != 'true' && steps.build.outputs.restoredEm != 'true'
         continue-on-error: true
         with:
           key: ${{ steps.plan.outputs.em-key }}
           path: ${{ steps.plan.outputs.em-staging }}
-      - uses: actions/cache/save@v6.1.0
+      - &save-cc
+        uses: actions/cache/save@v6.1.0
         id: save-cc
         if: success() && env.BIC_CACHE_MODE != 'cold' && steps.cc.outputs.cache-hit != 'true'
         continue-on-error: true
         with:
           key: ${{ steps.plan.outputs.cc-key }}
           path: ${{ steps.plan.outputs.cc-staging }}
-      - name: Summarize optional pipeline timings
+      - &save-test-em
+        uses: actions/cache/save@v6.1.0
+        id: save-testEm
+        if: matrix.variant == null && success() && env.BIC_CACHE_MODE != 'cold' && steps.testEm.outputs.cache-hit != 'true' && steps.testBuild.outputs.restoredEm != 'true'
+        continue-on-error: true
+        with:
+          key: ${{ steps.testPlan.outputs.em-key }}
+          path: ${{ steps.testPlan.outputs.em-staging }}
+      - &save-test-cc
+        uses: actions/cache/save@v6.1.0
+        id: save-testCc
+        if: matrix.variant == null && success() && env.BIC_CACHE_MODE != 'cold' && steps.testCc.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          key: ${{ steps.testPlan.outputs.cc-key }}
+          path: ${{ steps.testPlan.outputs.cc-staging }}
+      - &summarize-wasm
+        name: Summarize optional pipeline timings
         if: always() && env.BIC_METRICS_MODE == 'basic'
         continue-on-error: true
         shell: bash
@@ -523,18 +705,26 @@ jobs:
             node build/tooling/tools/ci/cli.js cache-save --kind dawn --outcome "${{ steps.save-dawn.outcome }}"
             node build/tooling/tools/ci/cli.js cache-save --kind em --outcome "${{ steps.save-em.outcome }}"
             node build/tooling/tools/ci/cli.js cache-save --kind cc --outcome "${{ steps.save-cc.outcome }}"
-            node build/tooling/tools/ci/cli.js summary --directory "$RUNNER_TEMP/bic-pipeline-metrics" --ninja "build/runtimes/llama-cpp/build/wasm/$BIC_METRICS_PROFILE/$BIC_METRICS_VARIANT/.ninja_log"
+            node build/tooling/tools/ci/cli.js summary --ninja "build/runtimes/$BIC_METRICS_RUNTIME/build/wasm/$BIC_METRICS_PROFILE/$BIC_METRICS_VARIANT/.ninja_log"
+            if [[ "${{ matrix.variant == null }}" == true ]]; then
+              export BIC_METRICS_VARIANT=test
+              node build/tooling/tools/ci/cli.js cache-save --kind em --outcome "${{ steps.save-testEm.outcome }}"
+              node build/tooling/tools/ci/cli.js cache-save --kind cc --outcome "${{ steps.save-testCc.outcome }}"
+              node build/tooling/tools/ci/cli.js summary --ninja "build/runtimes/$BIC_METRICS_RUNTIME/build/wasm/$BIC_METRICS_PROFILE/test/.ninja_log"
+            fi
+            node build/tooling/tools/ci/cli.js summary --directory "$RUNNER_TEMP/bic-pipeline-metrics"
           OFFLINE
       - name: Upload optional pipeline timings
         if: always() && env.BIC_METRICS_MODE == 'basic'
         continue-on-error: true
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: pipeline-metrics-${{ github.run_attempt }}-llama-cpp-compile-${{ matrix.profile }}-${{ matrix.variant }}
+          name: pipeline-metrics-${{ github.run_attempt }}-llama-cpp-compile-${{ matrix.profile }}-${{ matrix.variant || 'both' }}
           path: ${{ runner.temp }}/bic-pipeline-metrics/
           if-no-files-found: ignore
           compression-level: 1
           retention-days: 14
+
   llama-cpp-package:
     name: Package and verify llama.cpp
     needs: [llama-cpp-compile]
@@ -613,6 +803,9 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "package" "$$" &
+            fi
             mkdir -p "$HOME"
             node build/tooling/tools/cli.js package runtime --runtime llama-cpp \
               --checkout-root "$GITHUB_WORKSPACE" --build-root "$GITHUB_WORKSPACE/build/runtimes/llama-cpp/stage" \
@@ -635,6 +828,9 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "startup" "$$" &
+            fi
             mkdir -p "$HOME"
             node build/tooling/tools/cli.js validation runtime --phase startup --runtime llama-cpp \
               --checkout-root "$GITHUB_WORKSPACE" --package "$GITHUB_WORKSPACE/build/runtime-packages/llama-cpp" \
@@ -751,13 +947,17 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "sd-native" "$$" &
+            fi
+            source .github/scripts/measure-suites.sh
             mkdir -p "$HOME"
             node build/tooling/tools/cli.js toolchain prepare \
               --checkout-root "$GITHUB_WORKSPACE" --tools-root "$GITHUB_WORKSPACE/.tools" --dawn-only
-                shopt -s globstar
-            BIC_METRICS_MODE=off node --test build/tooling/tests/runtimes/stable-diffusion-cpp/tools/**/*.test.js
-            node --test tests/runtimes/stable_diffusion_cpp/*.test.mjs
-            node --test build/tooling/tests/runtimes/stable-diffusion-cpp/native-validation.test.js
+            shopt -s globstar
+            BIC_METRICS_MODE=off bic_measure_node_tests image-tools build/tooling/tests/runtimes/stable-diffusion-cpp/tools/**/*.test.js
+            bic_measure_node_tests image-mjs tests/runtimes/stable_diffusion_cpp/*.test.mjs
+            bic_measure_node_tests image-native build/tooling/tests/runtimes/stable-diffusion-cpp/native-validation.test.js
           OFFLINE
       - name: Summarize optional pipeline timings
         if: always() && env.BIC_METRICS_MODE == 'basic'
@@ -782,126 +982,43 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' && github.head_ref != 'artifacts' && !startsWith(github.head_ref, 'artifacts/')) ||
       (github.event_name != 'pull_request' && github.ref_type == 'branch' && github.ref_name != 'artifacts' && !startsWith(github.ref_name, 'artifacts/'))
-    name: Compile stable-diffusion.cpp / ${{ matrix.profile }} / ${{ matrix.variant }}
+    name: Compile stable-diffusion.cpp / ${{ matrix.profile }} / ${{ matrix.variant || 'browser + test' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        profile:
-          - webgpu-wasm32-asyncify
-          - webgpu-wasm32-jspi
-          - webgpu-wasm64-jspi
-        variant:
-          - browser
-          - test
+        include:
+          - profile: webgpu-wasm32-asyncify
+            variant: browser
+          - profile: webgpu-wasm32-asyncify
+            variant: test
+          - profile: webgpu-wasm32-jspi
+          - profile: webgpu-wasm64-jspi
     env:
       BIC_METRICS_RUNTIME: stable-diffusion-cpp
       BIC_METRICS_PROFILE: ${{ matrix.profile }}
-      BIC_METRICS_VARIANT: ${{ matrix.variant }}
+      BIC_METRICS_VARIANT: ${{ matrix.variant || 'browser' }}
     steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ env.LCB_SOURCE_COMMIT }}
-          submodules: false
-          persist-credentials: false
-      - name: Acquire offline execution image (online)
-        # Public base images and apt packages are acquired without repository source.
-        # The final build image ID includes timestamps; cache identity uses actual
-        # base identities, recipe bytes and installed package versions instead.
-        working-directory: .
-        shell: bash
-        run: |
-          image_context="$(mktemp -d "$RUNNER_TEMP/bicore-image.XXXXXX")"
-          cat > "$image_context/Dockerfile" <<'BICORE_DOCKERFILE'
-          FROM node:22.16.0-bookworm AS node
-          FROM ubuntu:24.04
-          RUN apt-get update && apt-get install -y --no-install-recommends \
-              ca-certificates git python3 build-essential cmake ninja-build clang ccache jq unzip && rm -rf /var/lib/apt/lists/*
-          COPY --from=node /usr/local/ /usr/local/
-          BICORE_DOCKERFILE
-          docker pull node:22.16.0-bookworm
-          docker pull ubuntu:24.04
-          docker build --tag "bicore-offline:$GITHUB_JOB" "$image_context"
-          export BIC_OFFLINE_IMAGE="bicore-offline:$GITHUB_JOB"
-          printf 'BIC_OFFLINE_IMAGE=bicore-offline:%s\n' "$GITHUB_JOB" >> "$GITHUB_ENV"
-          docker image inspect --format '{{.Id}}' node:22.16.0-bookworm ubuntu:24.04 > "$image_context/environment"
-          cat "$image_context/Dockerfile" >> "$image_context/environment"
-          offline_docker_args=(
-            -e HOME=/tmp
-          )
-          .github/scripts/run-offline.sh "${offline_docker_args[@]}" "$BIC_OFFLINE_IMAGE" <<'OFFLINE' >> "$image_context/environment"
-            dpkg-query -W | awk '$1 !~ /^ccache(:[^[:space:]]+)?$/'
-            node --version
-            npm --version
-            python3 --version
-          OFFLINE
-          fingerprint="$(sha256sum "$image_context/environment" | cut -d ' ' -f 1)"
-          printf 'BIC_OFFLINE_ENVIRONMENT=%s\n' "$fingerprint" >> "$GITHUB_ENV"
+      - *checkout-source
+      - *compile-image
       - name: Check out only this runtime's pinned upstreams
         working-directory: .
         run: git submodule update --init --recursive --depth=1 -- runtimes/stable-diffusion-cpp/vendor/stable-diffusion.cpp runtimes/stable-diffusion-cpp/vendor/ggml-webgpu-source
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: '22.16.0'
-      - name: Acquire locked development dependencies (online)
-        shell: bash
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-      - name: Emit tools and plan cache partitions
-        id: plan
-        shell: bash
-        run: |
-          .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
-            mkdir -p "$HOME"
-            test "$(git rev-parse HEAD)" = "$LCB_SOURCE_COMMIT"
-            node node_modules/typescript/bin/tsc --project tsconfig.stable-diffusion-cpp.json
-            node build/tooling/runtimes/stable-diffusion-cpp/tools/cli.js cache-plan \
-              --profile "$BIC_METRICS_PROFILE" --variant "$BIC_METRICS_VARIANT" \
-              --checkout-root "$GITHUB_WORKSPACE" --work-root "$GITHUB_WORKSPACE" \
-              --source-commit "$LCB_SOURCE_COMMIT" --ccache-version "$(ccache --version | head -n 1) $(sha256sum "$(command -v ccache)" | cut -d ' ' -f 1)" \
-              --environment "$BIC_OFFLINE_ENVIRONMENT" --os "$RUNNER_OS" --arch "$RUNNER_ARCH" \
-              --output "$GITHUB_WORKSPACE/build/cache-plan.json"
-            jq -r '"dawn-key=\(.dawnKey)\nem-key=\(.emKey)\nem-prefix=\(.emRestorePrefix)\ncc-key=\(.ccKey)\ncc-prefix=\(.ccRestorePrefix)\nem-staging=\(.emStagingPath)\ncc-staging=\(.ccStagingPath)"' build/cache-plan.json >> "$GITHUB_OUTPUT"
-            jq -r '.environment | to_entries[] | "\(.key)=\(.value)"' build/cache-plan.json >> "$GITHUB_ENV"
-            jq -er '
-              if (.emsdkVersion | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and
-                 (.emscriptenRelease | test("^[0-9a-f]{40}$")) and
-                 (.dawnTag | test("^[A-Za-z0-9][A-Za-z0-9._-]*$")) and
-                 (.dawnSha256 | test("^[0-9a-f]{64}$"))
-              then "emsdk-version=\(.emsdkVersion)\nemscripten-release=\(.emscriptenRelease)\ndawn-tag=\(.dawnTag)\ndawn-sha256=\(.dawnSha256)"
-              else error("Invalid pinned acquisition settings") end
-            ' toolchain/config.json >> "$GITHUB_OUTPUT"
-          OFFLINE
-      - uses: actions/cache/restore@v6.1.0
-        id: dawn
-        if: env.BIC_CACHE_MODE != 'cold'
-        continue-on-error: true
-        with:
-          key: ${{ steps.plan.outputs.dawn-key }}
-          path: .cache/restored/dawn
-      - uses: actions/cache/restore@v6.1.0
-        id: em
-        if: env.BIC_CACHE_MODE != 'cold'
-        continue-on-error: true
-        with:
-          key: ${{ steps.plan.outputs.em-key }}
-          path: ${{ steps.plan.outputs.em-staging }}
-          restore-keys: ${{ steps.plan.outputs.em-prefix }}
-      - uses: actions/cache/restore@v6.1.0
-        id: cc
-        if: env.BIC_CACHE_MODE != 'cold'
-        continue-on-error: true
-        with:
-          key: ${{ steps.plan.outputs.cc-key }}
-          path: ${{ steps.plan.outputs.cc-staging }}
-          restore-keys: ${{ steps.plan.outputs.cc-prefix }}
-      - name: Acquire pinned compiler (online)
+      - *setup-node-22
+      - *install-tooling
+      - *emit-wasm
+      - *plan-wasm
+      - *restore-dawn
+      - *restore-em
+      - *restore-cc
+      - &acquire-wasm-sdk
+        name: Acquire pinned compiler (online)
         shell: bash
         working-directory: .
         env:
-          EMSDK_VERSION: ${{ steps.plan.outputs.emsdk-version }}
-          EMSCRIPTEN_RELEASE: ${{ steps.plan.outputs.emscripten-release }}
+          EMSDK_VERSION: ${{ steps.settings.outputs.emsdk-version }}
+          EMSCRIPTEN_RELEASE: ${{ steps.settings.outputs.emscripten-release }}
         run: |
           if [[ ! -d .tools/emsdk ]]; then
             git clone --depth 1 --branch "$EMSDK_VERSION" \
@@ -912,123 +1029,15 @@ jobs:
           cd .tools/emsdk
           ./emsdk install "$EMSDK_VERSION"
           ./emsdk activate "$EMSDK_VERSION"
-      - name: Acquire pinned Dawn archive (online on cache miss)
-        env:
-          DAWN_TAG: ${{ steps.plan.outputs.dawn-tag }}
-          DAWN_SHA256: ${{ steps.plan.outputs.dawn-sha256 }}
-          REQUESTED: ${{ steps.plan.outputs.dawn-key }}
-          MATCHED: ${{ steps.dawn.outputs.cache-matched-key }}
-          RESTORE_OUTCOME: ${{ steps.dawn.outcome }}
-        shell: bash
-        run: |
-          mkdir -p .tools/downloads
-          archive=".tools/downloads/emdawnwebgpu_pkg-${DAWN_TAG}.zip"
-          restored=".cache/restored/dawn/emdawnwebgpu_pkg-${DAWN_TAG}.zip"
-          if [[ "$RESTORE_OUTCOME" == success && "$MATCHED" == "$REQUESTED" && -f "$restored" && ! -L "$restored" ]]; then
-            if printf '%s  %s\n' "$DAWN_SHA256" "$restored" | sha256sum --check -; then
-              cp "$restored" "$archive"
-            fi
-          fi
-          if [[ ! -f "$archive" ]]; then
-            temporary="$(mktemp .tools/downloads/dawn-download.XXXXXX)"
-            trap 'rm -f "$temporary"' EXIT
-            curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' \
-              "https://github.com/google/dawn/releases/download/${DAWN_TAG}/emdawnwebgpu_pkg-${DAWN_TAG}.zip" \
-              --output "$temporary"
-            printf '%s  %s\n' "$DAWN_SHA256" "$temporary" | sha256sum --check -
-            mv "$temporary" "$archive"
-            trap - EXIT
-          fi
-      - name: Prepare, build and stage the selected runtime
-        if: success()
-        env:
-          DAWN_MATCHED: ${{ steps.dawn.outputs.cache-matched-key }}
-          DAWN_HIT: ${{ steps.dawn.outputs.cache-hit }}
-          DAWN_OUTCOME: ${{ steps.dawn.outcome }}
-          EM_MATCHED: ${{ steps.em.outputs.cache-matched-key }}
-          EM_HIT: ${{ steps.em.outputs.cache-hit }}
-          EM_OUTCOME: ${{ steps.em.outcome }}
-          CC_MATCHED: ${{ steps.cc.outputs.cache-matched-key }}
-          CC_HIT: ${{ steps.cc.outputs.cache-hit }}
-          CC_OUTCOME: ${{ steps.cc.outcome }}
-          SAVE_CACHES: ${{ env.BIC_CACHE_MODE != 'cold' }}
-        shell: bash
-        run: |
-          offline_docker_args=(
-            -e DAWN_MATCHED -e DAWN_HIT -e DAWN_OUTCOME
-            -e EM_MATCHED -e EM_HIT -e EM_OUTCOME
-            -e CC_MATCHED -e CC_HIT -e CC_OUTCOME
-            -e SAVE_CACHES
-          )
-          .github/scripts/run-offline.sh "${offline_docker_args[@]}" "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
-            mkdir -p "$HOME"
-            if [[ "$BIC_METRICS_MODE" == basic ]]; then
-              node build/tooling/tools/ci/cli.js cache --kind dawn --requested "$(jq -r .dawnKey build/cache-plan.json)" \
-                --matched "$DAWN_MATCHED" --hit "$DAWN_HIT" --outcome "$DAWN_OUTCOME" --save-eligible "$SAVE_CACHES" || printf '%s\n' '[pipeline-metrics] Optional cache observation unavailable.' >&2
-              node build/tooling/tools/ci/cli.js cache --kind em --requested "$(jq -r .emKey build/cache-plan.json)" \
-                --matched "$EM_MATCHED" --hit "$EM_HIT" --outcome "$EM_OUTCOME" --save-eligible "$SAVE_CACHES" || printf '%s\n' '[pipeline-metrics] Optional cache observation unavailable.' >&2
-              node build/tooling/tools/ci/cli.js cache --kind cc --requested "$(jq -r .ccKey build/cache-plan.json)" \
-                --matched "$CC_MATCHED" --hit "$CC_HIT" --outcome "$CC_OUTCOME" --save-eligible "$SAVE_CACHES" || printf '%s\n' '[pipeline-metrics] Optional cache observation unavailable.' >&2
-            fi
-            node build/tooling/tools/toolchain/cli.js prepare \
-              --checkout-root "$GITHUB_WORKSPACE" --tools-root "$GITHUB_WORKSPACE/.tools"
-            node --input-type=module <<'ADOPT_CACHES'
-          import { lstat, mkdir, readFile, rename, rm } from 'node:fs/promises';
-          import { dirname } from 'node:path';
-          import { cacheRestoreDecision } from './build/tooling/tools/toolchain/cache.js';
-          const plan = JSON.parse(await readFile('build/cache-plan.json', 'utf8'));
-          for (const [kind, requestedKey, staging, destination, restorePrefix] of [
-            ['EM', plan.emKey, plan.emStagingPath, plan.emCachePath, plan.emRestorePrefix],
-            ['CC', plan.ccKey, plan.ccStagingPath, plan.ccCachePath, plan.ccRestorePrefix],
-          ]) {
-            const matchedKey = process.env[`${kind}_MATCHED`] || undefined;
-            const outcome = process.env[`${kind}_OUTCOME`] === 'success' ? 'success' : 'failure';
-            const directory = await lstat(staging).catch(error => {
-              if (error.code === 'ENOENT') return undefined;
-              throw error;
-            });
-            if (directory?.isDirectory() && cacheRestoreDecision({ requestedKey, matchedKey, outcome, restorePrefix }) === 'accept') {
-              await rm(destination, { recursive: true, force: true });
-              await mkdir(dirname(destination), { recursive: true });
-              await rename(staging, destination);
-            } else {
-              await rm(staging, { recursive: true, force: true });
-            }
-          }
-          ADOPT_CACHES
-            planned_em_cache="$EM_CACHE"
-            source .tools/emsdk/emsdk_env.sh
-            # SDK activation can unset EM_CACHE; restore the typed plan afterwards.
-            export EM_CACHE="$planned_em_cache"
-            ccache --zero-stats
-            extra=()
-            if [[ "$BIC_METRICS_PROFILE" == "webgpu-wasm32-jspi" && "$BIC_METRICS_VARIANT" == browser ]]; then
-              extra+=(--include-toolchain-notices)
-            fi
-            node build/tooling/runtimes/stable-diffusion-cpp/tools/cli.js build \
-              --checkout-root "$GITHUB_WORKSPACE" --tooling-root "$GITHUB_WORKSPACE/build/tooling" \
-              --output-root "$GITHUB_WORKSPACE/build/runtimes/stable-diffusion-cpp" --toolchain-root "$GITHUB_WORKSPACE/.tools" \
-              --expected-commit "$LCB_SOURCE_COMMIT" --kind wasm --fresh \
-              --profile "$BIC_METRICS_PROFILE" --variant "$BIC_METRICS_VARIANT" --jobs 4 "${extra[@]}"
-            ccache --show-stats
-            if [[ "$SAVE_CACHES" == true ]]; then
-              node --input-type=module <<'STAGE_CACHES'
-          import { cp, mkdir, readFile, rename, rm } from 'node:fs/promises';
-          import { dirname } from 'node:path';
-          const plan = JSON.parse(await readFile('build/cache-plan.json', 'utf8'));
-          for (const [source, destination] of [[plan.emCachePath, plan.emStagingPath], [plan.ccCachePath, plan.ccStagingPath]]) {
-            await rm(destination, { recursive: true, force: true });
-            await mkdir(dirname(destination), { recursive: true });
-            await rename(source, destination);
-          }
-          await rm('.cache/restored/dawn', { recursive: true, force: true });
-          await cp('.tools/downloads', '.cache/restored/dawn', { recursive: true });
-          STAGE_CACHES
-            fi
-          OFFLINE
+      - *acquire-dawn
+      - *build-wasm
+      - *plan-test
+      - *restore-test-em
+      - *restore-test-cc
+      - *build-test
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: stable-diffusion-cpp-compile-${{ matrix.profile }}-${{ matrix.variant }}
+          name: stable-diffusion-cpp-compile-${{ matrix.profile }}-${{ matrix.variant || 'both' }}
           path: |
             build/runtimes/stable-diffusion-cpp/stage/
             build/runtimes/stable-diffusion-cpp/toolchain-licenses/
@@ -1036,49 +1045,23 @@ jobs:
           include-hidden-files: true
           compression-level: 1
           retention-days: 14
-      - uses: actions/cache/save@v6.1.0
-        id: save-dawn
-        if: success() && env.BIC_CACHE_MODE != 'cold' && steps.dawn.outputs.cache-hit != 'true'
-        continue-on-error: true
-        with:
-          key: ${{ steps.plan.outputs.dawn-key }}
-          path: .cache/restored/dawn
-      - uses: actions/cache/save@v6.1.0
-        id: save-em
-        if: success() && env.BIC_CACHE_MODE != 'cold' && steps.em.outputs.cache-hit != 'true'
-        continue-on-error: true
-        with:
-          key: ${{ steps.plan.outputs.em-key }}
-          path: ${{ steps.plan.outputs.em-staging }}
-      - uses: actions/cache/save@v6.1.0
-        id: save-cc
-        if: success() && env.BIC_CACHE_MODE != 'cold' && steps.cc.outputs.cache-hit != 'true'
-        continue-on-error: true
-        with:
-          key: ${{ steps.plan.outputs.cc-key }}
-          path: ${{ steps.plan.outputs.cc-staging }}
-      - name: Summarize optional pipeline timings
-        if: always() && env.BIC_METRICS_MODE == 'basic'
-        continue-on-error: true
-        shell: bash
-        run: |
-          .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
-            mkdir -p "$HOME"
-            node build/tooling/tools/ci/cli.js cache-save --kind dawn --outcome "${{ steps.save-dawn.outcome }}"
-            node build/tooling/tools/ci/cli.js cache-save --kind em --outcome "${{ steps.save-em.outcome }}"
-            node build/tooling/tools/ci/cli.js cache-save --kind cc --outcome "${{ steps.save-cc.outcome }}"
-            node build/tooling/tools/ci/cli.js summary --directory "$RUNNER_TEMP/bic-pipeline-metrics" --ninja "build/runtimes/stable-diffusion-cpp/build/wasm/$BIC_METRICS_PROFILE/$BIC_METRICS_VARIANT/.ninja_log"
-          OFFLINE
+      - *save-dawn
+      - *save-em
+      - *save-cc
+      - *save-test-em
+      - *save-test-cc
+      - *summarize-wasm
       - name: Upload optional pipeline timings
         if: always() && env.BIC_METRICS_MODE == 'basic'
         continue-on-error: true
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: pipeline-metrics-${{ github.run_attempt }}-stable-diffusion-cpp-compile-${{ matrix.profile }}-${{ matrix.variant }}
+          name: pipeline-metrics-${{ github.run_attempt }}-stable-diffusion-cpp-compile-${{ matrix.profile }}-${{ matrix.variant || 'both' }}
           path: ${{ runner.temp }}/bic-pipeline-metrics/
           if-no-files-found: ignore
           compression-level: 1
           retention-days: 14
+
   stable-diffusion-cpp-package:
     name: Package and verify stable-diffusion.cpp
     needs: [stable-diffusion-cpp-compile]
@@ -1121,6 +1104,9 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "package" "$$" &
+            fi
             mkdir -p "$HOME"
             node build/tooling/tools/cli.js package runtime --runtime stable-diffusion-cpp \
               --checkout-root "$GITHUB_WORKSPACE" --build-root "$GITHUB_WORKSPACE/build/runtimes/stable-diffusion-cpp/stage" \
@@ -1134,6 +1120,9 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "startup" "$$" &
+            fi
             mkdir -p "$HOME"
             node build/tooling/tools/cli.js validation runtime --phase startup --runtime stable-diffusion-cpp \
               --checkout-root "$GITHUB_WORKSPACE" --package "$GITHUB_WORKSPACE/build/runtime-packages/stable-diffusion-cpp" \
@@ -1242,18 +1231,25 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "speech-native" "$$" &
+            fi
+            source .github/scripts/measure-suites.sh
             mkdir -p "$HOME"
-            npm run lint -- runtimes/speech-cpp/tools tests/runtimes/speech-cpp
+            bic_measure_command speech-lint npm run lint -- runtimes/speech-cpp/tools tests/runtimes/speech-cpp
             node build/tooling/runtimes/speech-cpp/tools/cli.js build \
               --checkout-root "$GITHUB_WORKSPACE" --tooling-root "$GITHUB_WORKSPACE/build/tooling" \
               --output-root "$GITHUB_WORKSPACE/build/runtimes/speech-cpp" --toolchain-root "$GITHUB_WORKSPACE/.tools" \
               --expected-commit "$LCB_SOURCE_COMMIT" --kind native --fresh \
               --profile webgpu-wasm32-jspi --variant test --jobs 4
-            ctest --test-dir build/runtimes/speech-cpp/build/native/webgpu-wasm32-jspi/test --output-on-failure
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              node build/tooling/tools/ci/cli.js summary --ninja build/runtimes/speech-cpp/build/native/webgpu-wasm32-jspi/test/.ninja_log || true
+            fi
+            bic_measure_command speech-ctest ctest --test-dir build/runtimes/speech-cpp/build/native/webgpu-wasm32-jspi/test --output-on-failure
             shopt -s globstar
             BICORE_SPEECH_ABI_SCHEMA="$GITHUB_WORKSPACE/build/runtimes/speech-cpp/build/native/webgpu-wasm32-jspi/test/generated/schema.json" \
-              BIC_METRICS_MODE=off node --test build/tooling/tests/runtimes/speech-cpp/tools/**/*.test.js
-            node --test tests/runtimes/speech-cpp/*.test.mjs
+              BIC_METRICS_MODE=off bic_measure_node_tests speech-tools build/tooling/tests/runtimes/speech-cpp/tools/**/*.test.js
+            bic_measure_node_tests speech-mjs tests/runtimes/speech-cpp/*.test.mjs
           OFFLINE
       - uses: actions/download-artifact@v8.0.2
         id: speech-api-input
@@ -1293,251 +1289,41 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' && github.head_ref != 'artifacts' && !startsWith(github.head_ref, 'artifacts/')) ||
       (github.event_name != 'pull_request' && github.ref_type == 'branch' && github.ref_name != 'artifacts' && !startsWith(github.ref_name, 'artifacts/'))
-    name: Compile speech.cpp / ${{ matrix.profile }} / ${{ matrix.variant }}
+    name: Compile speech.cpp / ${{ matrix.profile }} / ${{ matrix.variant || 'browser + test' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        profile:
-          - webgpu-wasm32-jspi
-        variant:
-          - browser
-          - test
+        include:
+          - profile: webgpu-wasm32-jspi
     env:
       BIC_METRICS_RUNTIME: speech-cpp
       BIC_METRICS_PROFILE: ${{ matrix.profile }}
-      BIC_METRICS_VARIANT: ${{ matrix.variant }}
+      BIC_METRICS_VARIANT: ${{ matrix.variant || 'browser' }}
     steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ env.LCB_SOURCE_COMMIT }}
-          submodules: false
-          persist-credentials: false
-      - name: Acquire offline execution image (online)
-        # Public base images and apt packages are acquired without repository source.
-        # The final build image ID includes timestamps; cache identity uses actual
-        # base identities, recipe bytes and installed package versions instead.
-        working-directory: .
-        shell: bash
-        run: |
-          image_context="$(mktemp -d "$RUNNER_TEMP/bicore-image.XXXXXX")"
-          cat > "$image_context/Dockerfile" <<'BICORE_DOCKERFILE'
-          FROM node:22.16.0-bookworm AS node
-          FROM ubuntu:24.04
-          RUN apt-get update && apt-get install -y --no-install-recommends \
-              ca-certificates git python3 build-essential cmake ninja-build clang ccache jq unzip && rm -rf /var/lib/apt/lists/*
-          COPY --from=node /usr/local/ /usr/local/
-          BICORE_DOCKERFILE
-          docker pull node:22.16.0-bookworm
-          docker pull ubuntu:24.04
-          docker build --tag "bicore-offline:$GITHUB_JOB" "$image_context"
-          export BIC_OFFLINE_IMAGE="bicore-offline:$GITHUB_JOB"
-          printf 'BIC_OFFLINE_IMAGE=bicore-offline:%s\n' "$GITHUB_JOB" >> "$GITHUB_ENV"
-          docker image inspect --format '{{.Id}}' node:22.16.0-bookworm ubuntu:24.04 > "$image_context/environment"
-          cat "$image_context/Dockerfile" >> "$image_context/environment"
-          offline_docker_args=(
-            -e HOME=/tmp
-          )
-          .github/scripts/run-offline.sh "${offline_docker_args[@]}" "$BIC_OFFLINE_IMAGE" <<'OFFLINE' >> "$image_context/environment"
-            dpkg-query -W | awk '$1 !~ /^ccache(:[^[:space:]]+)?$/'
-            node --version
-            npm --version
-            python3 --version
-          OFFLINE
-          fingerprint="$(sha256sum "$image_context/environment" | cut -d ' ' -f 1)"
-          printf 'BIC_OFFLINE_ENVIRONMENT=%s\n' "$fingerprint" >> "$GITHUB_ENV"
+      - *checkout-source
+      - *compile-image
       - name: Check out only this runtime's pinned upstreams
         working-directory: .
         run: git submodule update --init --checkout --depth=1 -- runtimes/speech-cpp/vendor/speech.cpp runtimes/speech-cpp/vendor/ggml
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: '22.16.0'
-      - name: Acquire locked development dependencies (online)
-        shell: bash
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-      - name: Emit tools and plan cache partitions
-        id: plan
-        shell: bash
-        run: |
-          .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
-            mkdir -p "$HOME"
-            test "$(git rev-parse HEAD)" = "$LCB_SOURCE_COMMIT"
-            node node_modules/typescript/bin/tsc --project tsconfig.speech-cpp.json
-            node build/tooling/runtimes/speech-cpp/tools/cli.js cache-plan \
-              --profile "$BIC_METRICS_PROFILE" --variant "$BIC_METRICS_VARIANT" \
-              --checkout-root "$GITHUB_WORKSPACE" --work-root "$GITHUB_WORKSPACE" \
-              --source-commit "$LCB_SOURCE_COMMIT" --ccache-version "$(ccache --version | head -n 1) $(sha256sum "$(command -v ccache)" | cut -d ' ' -f 1)" \
-              --environment "$BIC_OFFLINE_ENVIRONMENT" --os "$RUNNER_OS" --arch "$RUNNER_ARCH" \
-              --output "$GITHUB_WORKSPACE/build/cache-plan.json"
-            jq -r '"dawn-key=\(.dawnKey)\nem-key=\(.emKey)\nem-prefix=\(.emRestorePrefix)\ncc-key=\(.ccKey)\ncc-prefix=\(.ccRestorePrefix)\nem-staging=\(.emStagingPath)\ncc-staging=\(.ccStagingPath)"' build/cache-plan.json >> "$GITHUB_OUTPUT"
-            jq -r '.environment | to_entries[] | "\(.key)=\(.value)"' build/cache-plan.json >> "$GITHUB_ENV"
-            jq -er '
-              if (.emsdkVersion | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and
-                 (.emscriptenRelease | test("^[0-9a-f]{40}$")) and
-                 (.dawnTag | test("^[A-Za-z0-9][A-Za-z0-9._-]*$")) and
-                 (.dawnSha256 | test("^[0-9a-f]{64}$"))
-              then "emsdk-version=\(.emsdkVersion)\nemscripten-release=\(.emscriptenRelease)\ndawn-tag=\(.dawnTag)\ndawn-sha256=\(.dawnSha256)"
-              else error("Invalid pinned acquisition settings") end
-            ' toolchain/config.json >> "$GITHUB_OUTPUT"
-          OFFLINE
-      - uses: actions/cache/restore@v6.1.0
-        id: dawn
-        if: env.BIC_CACHE_MODE != 'cold'
-        continue-on-error: true
-        with:
-          key: ${{ steps.plan.outputs.dawn-key }}
-          path: .cache/restored/dawn
-      - uses: actions/cache/restore@v6.1.0
-        id: em
-        if: env.BIC_CACHE_MODE != 'cold'
-        continue-on-error: true
-        with:
-          key: ${{ steps.plan.outputs.em-key }}
-          path: ${{ steps.plan.outputs.em-staging }}
-          restore-keys: ${{ steps.plan.outputs.em-prefix }}
-      - uses: actions/cache/restore@v6.1.0
-        id: cc
-        if: env.BIC_CACHE_MODE != 'cold'
-        continue-on-error: true
-        with:
-          key: ${{ steps.plan.outputs.cc-key }}
-          path: ${{ steps.plan.outputs.cc-staging }}
-          restore-keys: ${{ steps.plan.outputs.cc-prefix }}
-      - name: Acquire pinned compiler (online)
-        shell: bash
-        working-directory: .
-        env:
-          EMSDK_VERSION: ${{ steps.plan.outputs.emsdk-version }}
-          EMSCRIPTEN_RELEASE: ${{ steps.plan.outputs.emscripten-release }}
-        run: |
-          if [[ ! -d .tools/emsdk ]]; then
-            git clone --depth 1 --branch "$EMSDK_VERSION" \
-              https://github.com/emscripten-core/emsdk.git .tools/emsdk
-          fi
-          actual_release="$(jq -er --arg version "$EMSDK_VERSION" '.releases[$version]' .tools/emsdk/emscripten-releases-tags.json)"
-          test "$actual_release" = "$EMSCRIPTEN_RELEASE"
-          cd .tools/emsdk
-          ./emsdk install "$EMSDK_VERSION"
-          ./emsdk activate "$EMSDK_VERSION"
-      - name: Acquire pinned Dawn archive (online on cache miss)
-        env:
-          DAWN_TAG: ${{ steps.plan.outputs.dawn-tag }}
-          DAWN_SHA256: ${{ steps.plan.outputs.dawn-sha256 }}
-          REQUESTED: ${{ steps.plan.outputs.dawn-key }}
-          MATCHED: ${{ steps.dawn.outputs.cache-matched-key }}
-          RESTORE_OUTCOME: ${{ steps.dawn.outcome }}
-        shell: bash
-        run: |
-          mkdir -p .tools/downloads
-          archive=".tools/downloads/emdawnwebgpu_pkg-${DAWN_TAG}.zip"
-          restored=".cache/restored/dawn/emdawnwebgpu_pkg-${DAWN_TAG}.zip"
-          if [[ "$RESTORE_OUTCOME" == success && "$MATCHED" == "$REQUESTED" && -f "$restored" && ! -L "$restored" ]]; then
-            if printf '%s  %s\n' "$DAWN_SHA256" "$restored" | sha256sum --check -; then
-              cp "$restored" "$archive"
-            fi
-          fi
-          if [[ ! -f "$archive" ]]; then
-            temporary="$(mktemp .tools/downloads/dawn-download.XXXXXX)"
-            trap 'rm -f "$temporary"' EXIT
-            curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' \
-              "https://github.com/google/dawn/releases/download/${DAWN_TAG}/emdawnwebgpu_pkg-${DAWN_TAG}.zip" \
-              --output "$temporary"
-            printf '%s  %s\n' "$DAWN_SHA256" "$temporary" | sha256sum --check -
-            mv "$temporary" "$archive"
-            trap - EXIT
-          fi
-      - name: Prepare, build and stage the selected runtime
-        if: success()
-        env:
-          DAWN_MATCHED: ${{ steps.dawn.outputs.cache-matched-key }}
-          DAWN_HIT: ${{ steps.dawn.outputs.cache-hit }}
-          DAWN_OUTCOME: ${{ steps.dawn.outcome }}
-          EM_MATCHED: ${{ steps.em.outputs.cache-matched-key }}
-          EM_HIT: ${{ steps.em.outputs.cache-hit }}
-          EM_OUTCOME: ${{ steps.em.outcome }}
-          CC_MATCHED: ${{ steps.cc.outputs.cache-matched-key }}
-          CC_HIT: ${{ steps.cc.outputs.cache-hit }}
-          CC_OUTCOME: ${{ steps.cc.outcome }}
-          SAVE_CACHES: ${{ env.BIC_CACHE_MODE != 'cold' }}
-        shell: bash
-        run: |
-          offline_docker_args=(
-            -e DAWN_MATCHED -e DAWN_HIT -e DAWN_OUTCOME
-            -e EM_MATCHED -e EM_HIT -e EM_OUTCOME
-            -e CC_MATCHED -e CC_HIT -e CC_OUTCOME
-            -e SAVE_CACHES
-          )
-          .github/scripts/run-offline.sh "${offline_docker_args[@]}" "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
-            mkdir -p "$HOME"
-            if [[ "$BIC_METRICS_MODE" == basic ]]; then
-              node build/tooling/tools/ci/cli.js cache --kind dawn --requested "$(jq -r .dawnKey build/cache-plan.json)" \
-                --matched "$DAWN_MATCHED" --hit "$DAWN_HIT" --outcome "$DAWN_OUTCOME" --save-eligible "$SAVE_CACHES" || printf '%s\n' '[pipeline-metrics] Optional cache observation unavailable.' >&2
-              node build/tooling/tools/ci/cli.js cache --kind em --requested "$(jq -r .emKey build/cache-plan.json)" \
-                --matched "$EM_MATCHED" --hit "$EM_HIT" --outcome "$EM_OUTCOME" --save-eligible "$SAVE_CACHES" || printf '%s\n' '[pipeline-metrics] Optional cache observation unavailable.' >&2
-              node build/tooling/tools/ci/cli.js cache --kind cc --requested "$(jq -r .ccKey build/cache-plan.json)" \
-                --matched "$CC_MATCHED" --hit "$CC_HIT" --outcome "$CC_OUTCOME" --save-eligible "$SAVE_CACHES" || printf '%s\n' '[pipeline-metrics] Optional cache observation unavailable.' >&2
-            fi
-            node build/tooling/tools/toolchain/cli.js prepare \
-              --checkout-root "$GITHUB_WORKSPACE" --tools-root "$GITHUB_WORKSPACE/.tools"
-            node --input-type=module <<'ADOPT_CACHES'
-          import { lstat, mkdir, readFile, rename, rm } from 'node:fs/promises';
-          import { dirname } from 'node:path';
-          import { cacheRestoreDecision } from './build/tooling/tools/toolchain/cache.js';
-          const plan = JSON.parse(await readFile('build/cache-plan.json', 'utf8'));
-          for (const [kind, requestedKey, staging, destination, restorePrefix] of [
-            ['EM', plan.emKey, plan.emStagingPath, plan.emCachePath, plan.emRestorePrefix],
-            ['CC', plan.ccKey, plan.ccStagingPath, plan.ccCachePath, plan.ccRestorePrefix],
-          ]) {
-            const matchedKey = process.env[`${kind}_MATCHED`] || undefined;
-            const outcome = process.env[`${kind}_OUTCOME`] === 'success' ? 'success' : 'failure';
-            const directory = await lstat(staging).catch(error => {
-              if (error.code === 'ENOENT') return undefined;
-              throw error;
-            });
-            if (directory?.isDirectory() && cacheRestoreDecision({ requestedKey, matchedKey, outcome, restorePrefix }) === 'accept') {
-              await rm(destination, { recursive: true, force: true });
-              await mkdir(dirname(destination), { recursive: true });
-              await rename(staging, destination);
-            } else {
-              await rm(staging, { recursive: true, force: true });
-            }
-          }
-          ADOPT_CACHES
-            planned_em_cache="$EM_CACHE"
-            source .tools/emsdk/emsdk_env.sh
-            # SDK activation can unset EM_CACHE; restore the typed plan afterwards.
-            export EM_CACHE="$planned_em_cache"
-            ccache --zero-stats
-            extra=()
-            if [[ "$BIC_METRICS_PROFILE" == "webgpu-wasm32-jspi" && "$BIC_METRICS_VARIANT" == browser ]]; then
-              extra+=(--include-toolchain-notices)
-            fi
-            node build/tooling/runtimes/speech-cpp/tools/cli.js build \
-              --checkout-root "$GITHUB_WORKSPACE" --tooling-root "$GITHUB_WORKSPACE/build/tooling" \
-              --output-root "$GITHUB_WORKSPACE/build/runtimes/speech-cpp" --toolchain-root "$GITHUB_WORKSPACE/.tools" \
-              --expected-commit "$LCB_SOURCE_COMMIT" --kind wasm --fresh \
-              --profile "$BIC_METRICS_PROFILE" --variant "$BIC_METRICS_VARIANT" --jobs 4 "${extra[@]}"
-            ccache --show-stats
-            if [[ "$SAVE_CACHES" == true ]]; then
-              node --input-type=module <<'STAGE_CACHES'
-          import { cp, mkdir, readFile, rename, rm } from 'node:fs/promises';
-          import { dirname } from 'node:path';
-          const plan = JSON.parse(await readFile('build/cache-plan.json', 'utf8'));
-          for (const [source, destination] of [[plan.emCachePath, plan.emStagingPath], [plan.ccCachePath, plan.ccStagingPath]]) {
-            await rm(destination, { recursive: true, force: true });
-            await mkdir(dirname(destination), { recursive: true });
-            await rename(source, destination);
-          }
-          await rm('.cache/restored/dawn', { recursive: true, force: true });
-          await cp('.tools/downloads', '.cache/restored/dawn', { recursive: true });
-          STAGE_CACHES
-            fi
-          OFFLINE
+      - *setup-node-22
+      - *install-tooling
+      - *emit-wasm
+      - *plan-wasm
+      - *restore-dawn
+      - *restore-em
+      - *restore-cc
+      - *acquire-wasm-sdk
+      - *acquire-dawn
+      - *build-wasm
+      - *plan-test
+      - *restore-test-em
+      - *restore-test-cc
+      - *build-test
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: speech-cpp-compile-${{ matrix.profile }}-${{ matrix.variant }}
+          name: speech-cpp-compile-${{ matrix.profile }}-${{ matrix.variant || 'both' }}
           path: |
             build/runtimes/speech-cpp/stage/
             build/runtimes/speech-cpp/toolchain-licenses/
@@ -1545,49 +1331,23 @@ jobs:
           include-hidden-files: true
           compression-level: 1
           retention-days: 14
-      - uses: actions/cache/save@v6.1.0
-        id: save-dawn
-        if: success() && env.BIC_CACHE_MODE != 'cold' && steps.dawn.outputs.cache-hit != 'true'
-        continue-on-error: true
-        with:
-          key: ${{ steps.plan.outputs.dawn-key }}
-          path: .cache/restored/dawn
-      - uses: actions/cache/save@v6.1.0
-        id: save-em
-        if: success() && env.BIC_CACHE_MODE != 'cold' && steps.em.outputs.cache-hit != 'true'
-        continue-on-error: true
-        with:
-          key: ${{ steps.plan.outputs.em-key }}
-          path: ${{ steps.plan.outputs.em-staging }}
-      - uses: actions/cache/save@v6.1.0
-        id: save-cc
-        if: success() && env.BIC_CACHE_MODE != 'cold' && steps.cc.outputs.cache-hit != 'true'
-        continue-on-error: true
-        with:
-          key: ${{ steps.plan.outputs.cc-key }}
-          path: ${{ steps.plan.outputs.cc-staging }}
-      - name: Summarize optional pipeline timings
-        if: always() && env.BIC_METRICS_MODE == 'basic'
-        continue-on-error: true
-        shell: bash
-        run: |
-          .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
-            mkdir -p "$HOME"
-            node build/tooling/tools/ci/cli.js cache-save --kind dawn --outcome "${{ steps.save-dawn.outcome }}"
-            node build/tooling/tools/ci/cli.js cache-save --kind em --outcome "${{ steps.save-em.outcome }}"
-            node build/tooling/tools/ci/cli.js cache-save --kind cc --outcome "${{ steps.save-cc.outcome }}"
-            node build/tooling/tools/ci/cli.js summary --directory "$RUNNER_TEMP/bic-pipeline-metrics" --ninja "build/runtimes/speech-cpp/build/wasm/$BIC_METRICS_PROFILE/$BIC_METRICS_VARIANT/.ninja_log"
-          OFFLINE
+      - *save-dawn
+      - *save-em
+      - *save-cc
+      - *save-test-em
+      - *save-test-cc
+      - *summarize-wasm
       - name: Upload optional pipeline timings
         if: always() && env.BIC_METRICS_MODE == 'basic'
         continue-on-error: true
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: pipeline-metrics-${{ github.run_attempt }}-speech-cpp-compile-${{ matrix.profile }}-${{ matrix.variant }}
+          name: pipeline-metrics-${{ github.run_attempt }}-speech-cpp-compile-${{ matrix.profile }}-${{ matrix.variant || 'both' }}
           path: ${{ runner.temp }}/bic-pipeline-metrics/
           if-no-files-found: ignore
           compression-level: 1
           retention-days: 14
+
   speech-cpp-package:
     name: Package and verify speech.cpp
     needs: [speech-cpp-compile]
@@ -1666,6 +1426,9 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "package" "$$" &
+            fi
             mkdir -p "$HOME"
             node build/tooling/tools/cli.js package runtime --runtime speech-cpp \
               --checkout-root "$GITHUB_WORKSPACE" --build-root "$GITHUB_WORKSPACE/build/runtimes/speech-cpp/stage" \
@@ -1679,6 +1442,9 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "startup" "$$" &
+            fi
             mkdir -p "$HOME"
             node build/tooling/tools/cli.js validation runtime --phase startup --runtime speech-cpp \
               --checkout-root "$GITHUB_WORKSPACE" --package "$GITHUB_WORKSPACE/build/runtime-packages/speech-cpp" \
@@ -1688,6 +1454,9 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "node" "$$" &
+            fi
             mkdir -p "$HOME"
             node --experimental-wasm-jspi tests/runtimes/speech-cpp/node-core-contract.mjs \
               "$GITHUB_WORKSPACE/build/runtime-packages/speech-cpp"
@@ -1742,6 +1511,9 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "regression" "$$" &
+            fi
             mkdir -p "$HOME"
             package="$GITHUB_WORKSPACE/build/runtime-packages/llama-cpp"
             failed=0
@@ -1802,6 +1574,9 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "regression" "$$" &
+            fi
             mkdir -p "$HOME"
             package="$GITHUB_WORKSPACE/build/runtime-packages/stable-diffusion-cpp"
             failed=0
@@ -1840,17 +1615,14 @@ jobs:
           retention-days: 14
   publish:
     needs: [llama-cpp-package, stable-diffusion-cpp-package, speech-cpp-package]
-    # Ordinary same-repository PR heads have the same publication trust as
-    # source pushes. Fork PRs and Dependabot runs never receive write credentials.
+    # Measurement ends at the verified tarball. No signing or remote writes.
     if: >-
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write
-      attestations: write
-      id-token: write
+      contents: read
     outputs:
       artifact-commit: ${{ steps.publish.outputs.commit }}
       published-attempt: ${{ steps.publication-guide.outputs.attempt }}
@@ -1931,6 +1703,9 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run-offline.sh "$BIC_OFFLINE_IMAGE" <<'OFFLINE'
+            if [[ "${BIC_METRICS_MODE:-off}" == basic ]]; then
+              python3 -B .github/scripts/profile-metrics.py "freeze" "$$" &
+            fi
             mkdir -p "$HOME"
             node build/tooling/tools/cli.js publication assemble-freeze --checkout-root "$GITHUB_WORKSPACE" \
               --inputs "$GITHUB_WORKSPACE/build/package-inputs" --work-root "$GITHUB_WORKSPACE/build/publication/package" \
@@ -1943,6 +1718,7 @@ jobs:
             jq -r '"tree=\(.tree)\nsource-commit=\(.sourceCommit)\nintegrity-sha256=\(.integrity.sha256)"' build/publication/frozen.json >> "$GITHUB_OUTPUT"
           OFFLINE
       - name: Attest the frozen artifact integrity envelope
+        if: ${{ false }}
         uses: actions/attest@v4.2.2
         with:
           # Freeze verified this SHA-256 against the Git blob in the fixed tree.
@@ -1953,6 +1729,7 @@ jobs:
           subject-digest: sha256:${{ steps.freeze.outputs.integrity-sha256 }}
           create-storage-record: false
       - name: Publish append-only artifact commit
+        if: ${{ false }}
         id: publish
         shell: bash
         env:
@@ -2024,6 +1801,7 @@ jobs:
           echo 'Publication conflicted repeatedly; rerun this job. No history was overwritten.' >&2
           exit 1
       - name: Record the published installation guide
+        if: ${{ false }}
         id: publication-guide
         env:
           ARTIFACT_COMMIT: ${{ steps.publish.outputs.commit }}
@@ -2038,6 +1816,7 @@ jobs:
             printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           OFFLINE
       - name: Prepare the verified npm release
+        if: ${{ false }}
         id: prepare-release
         shell: bash
         env:
@@ -2060,6 +1839,7 @@ jobs:
             printf 'tag=%s\ntitle=Source %s · Artifact %s\n' "$tag" "${LCB_SOURCE_COMMIT:0:12}" "${ARTIFACT_COMMIT:0:12}" >> "$GITHUB_OUTPUT"
           OFFLINE
       - name: Publish the verified npm tarball (online)
+        if: ${{ false }}
         id: release
         shell: bash
         env:
@@ -2139,6 +1919,7 @@ jobs:
           retention-days: 14
 
   consumer-report:
+    if: ${{ false }}
     name: Generate optional consumer report
     needs: [publish]
     runs-on: ubuntu-24.04
@@ -2225,4 +2006,33 @@ jobs:
           path: ${{ runner.temp }}/bic-pipeline-metrics/
           if-no-files-found: ignore
           compression-level: 1
+          retention-days: 14
+
+  timings:
+    name: Collect profile measurements
+    if: always() && !cancelled() && inputs.metrics_mode != 'off'
+    needs: [host-and-publication-checks, llama-cpp-native-checks, stable-diffusion-cpp-checks, speech-cpp-checks, llama-cpp-validate, stable-diffusion-cpp-validate, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: pipeline-metrics-${{ github.run_attempt }}-*
+          path: measurements/jobs/
+      - name: Read job and step timings (online)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir -p measurements
+          gh api --hostname github.com --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | {id, name, head_sha, created_at, started_at, completed_at, conclusion, steps}' > measurements/timeline.jsonl
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: ci-profile-scaling-${{ github.run_attempt }}
+          path: measurements/
+          if-no-files-found: error
           retention-days: 14

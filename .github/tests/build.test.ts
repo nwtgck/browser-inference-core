@@ -14,13 +14,133 @@ import llamaProfiles from '#runtimes/llama-cpp/config/profiles.json' with { type
 import imageProfiles from '#runtimes/stable-diffusion-cpp/config/profiles.json' with { type: 'json' };
 import speechProfiles from '#runtimes/speech-cpp/config/profiles.json' with { type: 'json' };
 import { temporaryDirectory, git } from '#tests/tools/shared/fixtures.test-support';
-import { actionSteps, checkoutRoot, executable, executeShell, jobs, jobSteps, list, namedStep, object, offlineScript, readCalls, text, workflow } from './workflow.test-support.js';
+import { actionSteps, checkoutRoot, executable, executeShell, jobs as allJobs, jobSteps, list, namedStep, object, offlineScript, readCalls, text, workflow } from './workflow.test-support.js';
+
+const { timings, ...jobs } = allJobs;
+
+test('suite timings retain failures and skips without recording test text or diagnostics', async () => {
+  await using temporary = await temporaryDirectory();
+  const root = temporary.root;
+  const reporter = 'build/tooling/.github/tests/duration-reporter.test-support.js';
+  await mkdir(join(root, 'build/tooling/.github/tests'), { recursive: true });
+  await cp(join(checkoutRoot, reporter), join(root, reporter));
+  await mkdir(join(root, 'tests'));
+  await writeFile(join(root, 'package.json'), '{"type":"module"}');
+  await writeFile(join(root, 'tests/fixture.test.mjs'), `import test from 'node:test';
+    test('private label', () => {});
+    test.skip('private skipped', () => {});
+    test('private failure', () => { throw new Error('private details'); });`);
+  await assert.rejects(executeShell({
+    root,
+    script: 'unset NODE_TEST_CONTEXT\nsource .github/scripts/measure-suites.sh\nBIC_METRICS_MODE=off bic_measure_node_tests fixture tests/fixture.test.mjs',
+    environment: { RUNNER_TEMP: root, BIC_METRICS_MODE: 'basic' },
+  }), { exitCode: 1 });
+  const directory = join(root, 'bic-pipeline-metrics');
+  assert.match(await readFile(join(directory, 'suites.tsv'), 'utf8'), /^fixture\t[\d.]+\t[\d.]+\t1\n$/u);
+  const raw = await readFile(join(directory, 'tests-fixture.jsonl'), 'utf8');
+  assert.ok(!raw.includes(root) && !raw.includes('private'));
+  const events = raw.trim().split('\n').map(line => object({ value: JSON.parse(line) }));
+  assert.deepEqual(events.map(event => [event.failed, event.skipped]), [[false, false], [false, true], [true, false]]);
+  assert.ok(events.every(event => event.file === 'tests/fixture.test.mjs' && typeof event.durationMs === 'number'));
+});
+
+test('SDK measurements identify changed and new libraries without exporting paths', async () => {
+  await using temporary = await temporaryDirectory();
+  const root = temporary.root;
+  const directory = join(root, 'sysroot/lib/wasm32');
+  await mkdir(directory, { recursive: true });
+  const reports = [];
+  for (const step of ['sdk-before', 'sdk-after']) {
+    await writeFile(join(directory, 'libc.a'), step);
+    await writeFile(join(directory, 'metadata.json'), 'ignored');
+    if (step === 'sdk-after') {
+      await writeFile(join(directory, 'libthread.bc'), 'new');
+    }
+    await runProcess({
+      command: 'python3',
+      args: ['-B', '.github/scripts/profile-metrics.py', step, 'browser'],
+      cwd: checkoutRoot,
+      env: { kind: 'inherit', removePrefixes: [], overrides: { RUNNER_TEMP: root, EM_CACHE: root } },
+    });
+    const raw = await readFile(join(root, 'bic-pipeline-metrics', step + '-browser.json'), 'utf8');
+    assert.ok(!raw.includes(root) && !raw.includes('libc.a'));
+    const report = object({ value: JSON.parse(raw) });
+    assert.equal(typeof report.probe_ms, 'number');
+    reports.push(object({ value: report.archives }));
+  }
+  assert.deepEqual(reports.map(report => Object.keys(report).length), [1, 2]);
+  const key = createHash('sha256').update('wasm32/libc.a').digest('hex');
+  assert.ok(reports[0]?.[key] && reports[1]?.[key]);
+  assert.notDeepEqual(reports[0][key], reports[1][key]);
+});
+
+test('object timings compare variants without exposing commands or equating different flags', async () => {
+  await using temporary = await temporaryDirectory();
+  const root = temporary.root;
+  const observations = [];
+  for (const variant of ['browser', 'test']) {
+    const build = join(root, 'build/wasm/profile', variant);
+    const source = join(root, 'source-inputs/wasm/profile', variant, 'bridge.cpp');
+    await mkdir(build, { recursive: true });
+    await mkdir(join(root, 'source-inputs/wasm/profile', variant), { recursive: true });
+    await writeFile(source, 'common source');
+    await writeFile(join(build, 'generated.h'), variant);
+    await writeFile(join(build, 'bridge.o'), 'common object');
+    await writeFile(join(build, 'other.o'), variant);
+    await writeFile(join(build, 'compile_commands.json'), JSON.stringify([
+      { file: source, output: 'bridge.o', command: `emcc -I${build}/prepared -c ${source}` },
+      { file: source, output: 'other.o', command: `emcc -DVARIANT=${variant} -c ${source}` },
+    ]));
+    await writeFile(join(build, '.ninja_log'), '# ninja log v5\n0\t40\t0\tbridge.o\t123\n10\t20\t1\tother.o\t456\n40\t100\t2\tcore.wasm\t789\n');
+    await runProcess({
+      command: 'python3',
+      args: ['-B', '.github/scripts/profile-metrics.py', 'objects', build],
+      input: `bridge.o: #deps 1, deps mtime 10 (VALID)\n    ${source}\n\nother.o: #deps 2, deps mtime 10 (VALID)\n    ${source}\n    generated.h\n\n`,
+      cwd: checkoutRoot,
+      env: { kind: 'inherit', removePrefixes: [], overrides: { RUNNER_TEMP: root } },
+    });
+    const raw = await readFile(join(root, 'bic-pipeline-metrics', `objects-${variant}.json`), 'utf8');
+    assert.ok(!raw.includes(root) && !raw.includes('emcc') && !raw.includes('generated.h'));
+    const report = object({ value: JSON.parse(raw) });
+    assert.equal(report.ninja_objects, 2);
+    const entries = list({ value: report.matched_objects }).map(value => object({ value }));
+    assert.deepEqual(entries.map(entry => entry.interval_ms), [[0, 40], [10, 20]]);
+    assert.deepEqual(report.link_intervals_ms, [['runtime', 40, 100]]);
+    observations.push(entries.map(entry => ({
+      command: text({ value: entry.command }),
+      source: text({ value: object({ value: entry.source }).sha256 }),
+      output: text({ value: object({ value: entry.object }).sha256 }),
+      dependencies: text({ value: object({ value: entry.dependencies }).sha256 }),
+    })));
+  }
+  assert.deepEqual(observations[0]?.[0], observations[1]?.[0]);
+  assert.equal(observations[0]?.[1]?.source, observations[1]?.[1]?.source);
+  assert.notEqual(observations[0]?.[1]?.command, observations[1]?.[1]?.command);
+  assert.notEqual(observations[0]?.[1]?.dependencies, observations[1]?.[1]?.dependencies);
+  assert.notEqual(observations[0]?.[1]?.output, observations[1]?.[1]?.output);
+});
+
+test('the measurement job only reads this run and bundles its timing files', () => {
+  assert.deepEqual(object({ value: timings }).permissions, { actions: 'read' });
+  assert.deepEqual(actionSteps({ job: 'timings', action: 'actions/download-artifact' }).map(step => step.with), [{
+    pattern: 'pipeline-metrics-${{ github.run_attempt }}-*',
+    path: 'measurements/jobs/',
+  }]);
+  assert.deepEqual(actionSteps({ job: 'timings', action: 'actions/upload-artifact' }).map(step => step.with), [{
+    name: 'ci-profile-scaling-${{ github.run_attempt }}',
+    path: 'measurements/',
+    'if-no-files-found': 'error',
+    'retention-days': 14,
+  }]);
+  assert.equal(object({ value: jobs['consumer-report'] }).if, '${{ false }}');
+});
 
 // These assertions exercise orchestration, isolation and actual acquisition and
 // publication shell. Native/model behavior belongs to the runtime tests.
 test('the runtime matrices stay independent until their package gates join', () => {
   const dependencies = {
     'host-and-publication-checks': [],
+    'llama-cpp-native-checks': [],
     'llama-cpp-compile': [],
     'llama-cpp-package': ['llama-cpp-compile'],
     'stable-diffusion-cpp-checks': [],
@@ -39,18 +159,33 @@ test('the runtime matrices stay independent until their package gates join', () 
     const job = object({ value: jobs[name] });
     assert.deepEqual(job.needs ?? [], needs);
     assert.equal(job.concurrency, undefined);
-    assert.equal(object({ value: job.strategy ?? {} })['max-parallel'], undefined);
+    if (!name.endsWith('-compile')) {
+      assert.equal(job.strategy, undefined);
+    }
   }
-  for (const [name, profiles, count] of [['llama-cpp-compile', llamaProfiles, 5], ['stable-diffusion-cpp-compile', imageProfiles, 3], ['speech-cpp-compile', speechProfiles, 1]] as const) {
-    const strategy = object({ value: object({ value: jobs[name] }).strategy });
+  for (const [name, profiles] of [['llama-cpp-compile', llamaProfiles], ['stable-diffusion-cpp-compile', imageProfiles], ['speech-cpp-compile', speechProfiles]] as const) {
+    const job = object({ value: jobs[name] });
+    const strategy = object({ value: job.strategy });
     const matrix = object({ value: strategy.matrix });
+    assert.equal(strategy['max-parallel'], undefined);
     assert.equal(strategy['fail-fast'], false);
-    assert.deepEqual(list({ value: matrix.profile }).sort(), Object.keys(profiles).sort());
-    assert.equal(list({ value: matrix.profile }).length, count);
-    assert.deepEqual(matrix.variant, ['browser', 'test']);
+    assert.deepEqual(Object.keys(matrix), ['include']);
+    const second = namedStep({ job: name, name: 'Build and stage the paired test variant' });
+    const variant = text({ value: object({ value: job.env }).BIC_METRICS_VARIANT });
+    const selected: string[] = [];
+    for (const value of list({ value: matrix.include })) {
+      const row = object({ value });
+      const profile = text({ value: row.profile });
+      const context = { matrix: row, success: () => true };
+      selected.push(profile + '/' + text({ value: runInNewContext(variant.slice(3, -2), context, { timeout: 100 }) }));
+      if (runInNewContext(text({ value: second.if }), context, { timeout: 100 }) === true) {
+        selected.push(profile + '/' + text({ value: object({ value: second.env }).BIC_METRICS_VARIANT }));
+      }
+    }
+    assert.deepEqual(selected.sort(), Object.keys(profiles).flatMap(profile => [profile + '/browser', profile + '/test']).sort());
   }
   for (const runtime of ['llama', 'stable-diffusion', 'speech']) {
-    assert.equal(object({ value: jobs[`${runtime}-cpp-compile`] }).name, `Compile ${runtime}.cpp / ` + '${{ matrix.profile }} / ${{ matrix.variant }}');
+    assert.equal(object({ value: jobs[`${runtime}-cpp-compile`] }).name, `Compile ${runtime}.cpp / ` + "${{ matrix.profile }} / ${{ matrix.variant || 'browser + test' }}");
     assert.equal(object({ value: jobs[`${runtime}-cpp-package`] }).name, `Package and verify ${runtime}.cpp`);
   }
   assert.equal(workflow.concurrency, undefined);
@@ -72,10 +207,10 @@ test('jobs use the immutable source head, locked dependencies and one strict emi
   }
   assert.equal(object({ value: workflow.env }).LCB_SOURCE_COMMIT, '${{ github.event.pull_request.head.sha || github.sha }}');
   assert.deepEqual(workflow.permissions, { contents: 'read' });
-  assert.deepEqual(object({ value: jobs.publish }).permissions, { contents: 'write', attestations: 'write', 'id-token': 'write' });
+  assert.deepEqual(object({ value: jobs.publish }).permissions, { contents: 'read' });
 });
 
-test('publication signs only the verified frozen envelope digest before any append-only push', () => {
+test('the probe freezes the envelope but cannot sign it or publish it', () => {
   const steps = jobSteps({ name: 'publish' });
   const freeze = steps.findIndex(step => step.id === 'freeze');
   const attest = steps.findIndex(step => typeof step.uses === 'string' && step.uses.startsWith('actions/attest@'));
@@ -84,9 +219,9 @@ test('publication signs only the verified frozen envelope digest before any appe
   assert.equal(actionSteps({ job: 'publish', action: 'actions/attest' }).length, 1);
   const step = object({ value: steps[attest] });
   assert.deepEqual(step.with, { 'subject-name': 'browser-inference-core-artifact-integrity.yaml', 'subject-digest': 'sha256:${{ steps.freeze.outputs.integrity-sha256 }}', 'create-storage-record': false });
-  assert.equal(step.if, undefined);
+  assert.equal(step.if, '${{ false }}');
   assert.equal(step['continue-on-error'], undefined);
-  assert.equal(object({ value: steps[publish] }).if, undefined);
+  assert.equal(object({ value: steps[publish] }).if, '${{ false }}');
   for (const name of Object.keys(jobs).filter(name => name !== 'publish')) {
     assert.equal(actionSteps({ job: name, action: 'actions/attest' }).length, 0);
   }
@@ -148,8 +283,11 @@ if(command==='node'&&args[1]==='cache-plan'){
     const environment = { HOME: join(root, 'home'), GITHUB_WORKSPACE: root, GITHUB_OUTPUT: join(root, 'output'), GITHUB_ENV: join(root, 'env'), LCB_SOURCE_COMMIT: 'a'.repeat(40), BIC_METRICS_RUNTIME: runtime, BIC_METRICS_PROFILE: runtime === 'speech-cpp' ? 'webgpu-wasm32-jspi' : runtime === 'stable-diffusion-cpp' ? 'webgpu-wasm32-jspi' : 'cpu-wasm32', BIC_METRICS_VARIANT: 'browser', BIC_OFFLINE_ENVIRONMENT: 'fixture', RUNNER_OS: 'Linux', RUNNER_ARCH: 'X64', CALLS: join(root, 'calls.jsonl') };
     const acquisition = namedStep({ job: name, name: 'Acquire locked development dependencies (online)' });
     await executeShell({ root, script: text({ value: acquisition.run }), environment });
-    const emit = namedStep({ job: name, name: compile ? 'Emit tools and plan cache partitions' : 'Emit the checked-out tools and verify source identity' });
+    const emit = namedStep({ job: name, name: compile ? 'Emit tools and read compiler settings' : 'Emit the checked-out tools and verify source identity' });
     await executeShell({ root, script: offlineScript({ step: emit }), environment });
+    if (compile) {
+      await executeShell({ root, script: offlineScript({ step: namedStep({ job: name, name: 'Plan compiler caches' }) }), environment });
+    }
     const calls = await readCalls({ root });
     const npm = calls.filter(call => call.command === 'npm');
     assert.ok(npm.every(call => call.environment?.cwd === root));
@@ -214,19 +352,22 @@ test('cache policy and publication trust are evaluated independently', () => {
     const saves = actionSteps({ job: name, action: 'actions/cache/save' });
     const restores = actionSteps({ job: name, action: 'actions/cache/restore' });
     const build = namedStep({ job: name, name: 'Prepare, build and stage the selected runtime' });
-    assert.equal(saves.length, 3);
-    assert.equal(restores.length, 3);
+    assert.equal(saves.length, 5);
+    assert.deepEqual(restores.map(step => step.id), ['dawn', 'em', 'cc', 'testEm', 'testCc']);
     for (const restore of restores) {
       const options = object({ value: restore.with });
       const save = saves.find(step => step.id === `save-${text({ value: restore.id })}`);
       assert.ok(save);
       assert.deepEqual(save.with, { key: options.key, path: options.path });
-      assert.equal(options['restore-keys'], restore.id === 'cc' ? '${{ steps.plan.outputs.cc-prefix }}' : restore.id === 'em' ? '${{ steps.plan.outputs.em-prefix }}' : undefined);
+      assert.equal(options['restore-keys'], new Map([
+        ['cc', '${{ steps.plan.outputs.cc-prefix }}'], ['em', '${{ steps.plan.outputs.em-prefix }}'],
+        ['testCc', '${{ steps.testPlan.outputs.cc-prefix }}'], ['testEm', '${{ steps.testPlan.outputs.em-prefix }}'],
+      ]).get(text({ value: restore.id })));
     }
     for (const step of restores) {
       assert.equal(step['continue-on-error'], true);
-      assert.equal(condition({ expression: step.if, context: { env: { BIC_CACHE_MODE: 'cold' } } }), false);
-      assert.equal(condition({ expression: step.if, context: { env: { BIC_CACHE_MODE: 'enabled' } } }), true);
+      assert.equal(condition({ expression: step.if, context: { matrix: {}, env: { BIC_CACHE_MODE: 'cold' } } }), false);
+      assert.equal(condition({ expression: step.if, context: { matrix: {}, env: { BIC_CACHE_MODE: 'enabled' } } }), true);
     }
     for (const save of saves) {
       assert.equal(save['continue-on-error'], true);
@@ -243,9 +384,14 @@ test('cache policy and publication trust are evaluated independently', () => {
       ];
       for (const scenario of contexts) {
         const github = { event_name: scenario.event, ref_name: scenario.ref, actor: scenario.actor, repository: 'owner/repo', event: { repository: { default_branch: 'develop' }, pull_request: { head: { repo: { full_name: 'someone/fork' } } } } };
-        const steps = Object.fromEntries(['dawn', 'em', 'cc'].map(name => [name, { outputs: { 'cache-hit': scenario.hit } }]));
+        const steps = Object.fromEntries(['dawn', 'em', 'cc', 'testEm', 'testCc', 'build', 'testBuild'].map(name => [name, { outputs: { 'cache-hit': scenario.hit } }]));
         const expression = text({ value: save.if }).replaceAll('.cache-hit', "['cache-hit']");
-        assert.equal(condition({ expression, context: { github, steps, env: { BIC_CACHE_MODE: scenario.mode }, success: () => scenario.succeeded } }), scenario.allowed);
+        assert.equal(condition({ expression, context: { github, steps, matrix: {}, env: { BIC_CACHE_MODE: scenario.mode }, success: () => scenario.succeeded } }), scenario.allowed);
+        if (scenario.allowed) {
+          const warm = { outputs: { restoredEm: 'true' } };
+          assert.equal(condition({ expression, context: { steps: { ...steps, build: warm, testBuild: warm }, matrix: {}, env: { BIC_CACHE_MODE: scenario.mode }, success: () => true } }), save.id !== 'save-em' && save.id !== 'save-testEm');
+          assert.equal(condition({ expression, context: { steps, matrix: { variant: 'browser' }, env: { BIC_CACHE_MODE: scenario.mode }, success: () => true } }), !text({ value: save.id }).startsWith('save-test'));
+        }
         // Step env permits data contexts; status functions belong to step if.
         const eligible = condition({ expression: object({ value: build.env }).SAVE_CACHES, context: { env: { BIC_CACHE_MODE: scenario.mode } } });
         assert.equal(eligible, scenario.mode === 'enabled');
@@ -266,7 +412,7 @@ test('profile artifacts transfer staged runtimes and notices to the matching pac
     const upload = actionSteps({ job: compile, action: 'actions/upload-artifact' }).filter(step => object({ value: step.with })['if-no-files-found'] === 'error');
     assert.equal(upload.length, 1);
     const options = object({ value: object({ value: upload[0] }).with });
-    assert.equal(options.name, compile + '-${{ matrix.profile }}-${{ matrix.variant }}');
+    assert.equal(options.name, compile + "-${{ matrix.profile }}-${{ matrix.variant || 'both' }}");
     const paths = text({ value: options.path }).trim().split('\n');
     assert.deepEqual(paths, [`build/runtimes/${runtime}/stage/`, `build/runtimes/${runtime}/toolchain-licenses/`]);
     const download = actionSteps({ job: build, action: 'actions/download-artifact' });
@@ -370,7 +516,10 @@ if (process.env.FAIL_NATIVE_TEST === 'true' && process.argv.includes('build/tool
     await executable({ root, name: command, source: recorder });
   }
   const job = 'host-and-publication-checks';
-  const step = namedStep({ job, name: 'Test host, tooling and current native contracts' });
+  const step = namedStep({ job, name: 'Test host and tooling' });
+  const native = namedStep({ job: 'llama-cpp-native-checks', name: 'Test current native contracts' });
+  assert.equal(native.if, undefined);
+  assert.equal(native['continue-on-error'], undefined);
   const prepare = namedStep({ job, name: 'Prepare pinned Dawn for the host and SDK checks' });
   const readSdk = namedStep({ job, name: 'Read the pinned compiler settings' });
   const acquireSdk = namedStep({ job, name: 'Acquire pinned compiler (online)' });
@@ -406,7 +555,7 @@ if (process.env.FAIL_NATIVE_TEST === 'true' && process.argv.includes('build/tool
   ]]);
   const sdkTests = calls.filter(call => call.args.includes('build/tooling/tests/tools/toolchain/tsd-sdk.test.js'));
   assert.deepEqual(sdkTests, [{ command: 'node', args: ['--test', 'build/tooling/tests/tools/abi/wasm.test.js', 'build/tooling/tests/tools/toolchain/tsd-sdk.test.js'], environment: { sdk, node: process.execPath, config: join(sdk, '.emscripten') } }]);
-  await assert.rejects(executeShell({ root, script: offlineScript({ step }), environment: { ...environment, FAIL_NATIVE_TEST: 'true' } }), {
+  await assert.rejects(executeShell({ root, script: offlineScript({ step: native }), environment: { ...environment, FAIL_NATIVE_TEST: 'true' } }), {
     exitCode: 137,
     message: /Native validation exited at/u,
   });
@@ -454,7 +603,7 @@ test('workflow telemetry is best effort and has a report for each job', () => {
     assert.equal(upload['continue-on-error'], true);
     const options = object({ value: upload.with });
     assert.equal(options.path, '${{ runner.temp }}/bic-pipeline-metrics/');
-    const suffix = name.endsWith('-compile') ? '-${{ matrix.profile }}-${{ matrix.variant }}' : '';
+    const suffix = name.endsWith('-compile') ? "-${{ matrix.profile }}-${{ matrix.variant || 'both' }}" : '';
     assert.equal(options.name, `pipeline-metrics-\${{ github.run_attempt }}-${name}${suffix}`);
     assert.equal(options['include-hidden-files'], undefined);
     assert.equal(options['retention-days'], 14);
@@ -754,8 +903,29 @@ require('node:fs').appendFileSync(process.env.CALLS,JSON.stringify({command:'cca
 `,
     });
     const planned = join(root, emCachePath);
-    await executeShell({ root, script, environment: { HOME: join(root, 'home'), GITHUB_WORKSPACE: root, LCB_SOURCE_COMMIT: 'a'.repeat(40), BIC_METRICS_MODE: scenario.mode, BIC_METRICS_RUNTIME: scenario.runtime, BIC_METRICS_PROFILE: scenario.profile, BIC_METRICS_VARIANT: scenario.variant, DAWN_MATCHED: '', DAWN_HIT: '', DAWN_OUTCOME: 'skipped', EM_CACHE: planned, EM_MATCHED: emMatched, EM_HIT: scenario.emMatch === 'exact' ? 'true' : 'false', CC_MATCHED: prefix + 'b'.repeat(40), CC_HIT: 'false', EM_OUTCOME: scenario.outcome, CC_OUTCOME: scenario.outcome, SAVE_CACHES: String(scenario.save), EMSDK_NODE: process.execPath, REAL_NODE: process.execPath, CALLS: join(root, 'calls.jsonl') } });
+    if (scenario.mode === 'basic') {
+      await mkdir(join(root, '.github/scripts'), { recursive: true });
+      await cp(join(checkoutRoot, '.github/scripts/profile-metrics.py'), join(root, '.github/scripts/profile-metrics.py'));
+    }
+    const pair = scenario.variant === 'browser' && scenario.mode === 'off';
+    const environment = { HOME: join(root, 'home'), GITHUB_WORKSPACE: root, GITHUB_OUTPUT: join(root, 'outputs'), RUNNER_TEMP: root, PAIRED: String(pair), CCACHE_DIR: join(root, ccCachePath), LCB_SOURCE_COMMIT: 'a'.repeat(40), BIC_METRICS_MODE: scenario.mode, BIC_METRICS_RUNTIME: scenario.runtime, BIC_METRICS_PROFILE: scenario.profile, BIC_METRICS_VARIANT: scenario.variant, DAWN_MATCHED: '', DAWN_HIT: '', DAWN_OUTCOME: 'skipped', EM_CACHE: planned, EM_MATCHED: emMatched, EM_HIT: scenario.emMatch === 'exact' ? 'true' : 'false', CC_MATCHED: prefix + 'b'.repeat(40), CC_HIT: 'false', EM_OUTCOME: scenario.outcome, CC_OUTCOME: scenario.outcome, SAVE_CACHES: String(scenario.save), EMSDK_NODE: process.execPath, REAL_NODE: process.execPath, CALLS: join(root, 'calls.jsonl') };
+    await executeShell({ root, script, environment });
     const expectedEm = scenario.emMatch === 'other' || scenario.emMatch === 'malformed' ? 'fresh' : scenario.expected;
+    if (scenario.mode === 'basic') {
+      const samples = await readFile(join(root, 'bic-pipeline-metrics', `resources-wasm-${scenario.variant}.jsonl`), 'utf8');
+      assert.equal(typeof object({ value: JSON.parse(samples.split('\n')[0] ?? '') }).unix_ms, 'number');
+      for (const stage of ['before', 'after']) {
+        const sdk = await readFile(join(root, 'bic-pipeline-metrics', `sdk-${stage}-${scenario.variant}.json`), 'utf8');
+        assert.deepEqual(object({ value: JSON.parse(sdk) }).archives, {});
+      }
+      const sizes = await readFile(join(root, 'bic-pipeline-metrics', `bytes-${scenario.variant}.tsv`), 'utf8');
+      assert.ok(!sizes.includes(root) && sizes.includes('em\t') && sizes.includes('cc\t'));
+    }
+    if (expectedEm === 'restored') {
+      assert.equal(await readFile(join(root, 'outputs'), 'utf8'), 'restoredEm=true\n');
+    } else {
+      await assert.rejects(readFile(join(root, 'outputs')), { code: 'ENOENT' });
+    }
     assert.equal(await readFile(join(root, scenario.save ? emStagingPath : emCachePath, 'marker'), 'utf8'), expectedEm);
     assert.equal(await readFile(join(root, scenario.save ? ccStagingPath : ccCachePath, 'marker'), 'utf8'), scenario.expected);
     const calls = await readCalls({ root });
@@ -769,6 +939,38 @@ require('node:fs').appendFileSync(process.env.CALLS,JSON.stringify({command:'cca
     assert.equal(build.args[build.args.indexOf('--expected-commit') + 1], 'a'.repeat(40));
     assert.ok(build.args.includes('--fresh'));
     assert.ok(calls.every(call => call.args[0] !== '--test'));
+    if (pair) {
+      // Leave a browser-only marker behind, as on a cold build without a cache save.
+      if (!scenario.save) {
+        await writeFile(join(planned, 'marker'), 'browser-only');
+      }
+      const testDir = `.cache/restored/${scenario.runtime}/${scenario.profile}/test`;
+      const testCache = `.cache/ccache/${scenario.runtime}/${scenario.profile}/test`;
+      await mkdir(join(root, testCache), { recursive: true });
+      await writeFile(join(root, 'build/cache-plan.json'), JSON.stringify({
+        dawnKey: 'dawn',
+        emKey,
+        emRestorePrefix,
+        ccKey,
+        ccRestorePrefix: prefix,
+        emCachePath,
+        ccCachePath: testCache,
+        emStagingPath: testDir + '/em',
+        ccStagingPath: testDir + '/cc',
+      }));
+      const paired = namedStep({ job: `${scenario.runtime}-compile`, name: 'Build and stage the paired test variant' });
+      await executeShell({
+        root,
+        script: offlineScript({ step: paired }),
+        environment: { ...environment, CCACHE_DIR: join(root, testCache), BIC_METRICS_VARIANT: text({ value: object({ value: paired.env }).BIC_METRICS_VARIANT }), EM_OUTCOME: 'failure', CC_OUTCOME: 'failure' },
+      });
+      assert.equal(await readFile(join(root, scenario.save ? testDir + '/em' : emCachePath, 'marker'), 'utf8'), 'fresh');
+      const both = await readCalls({ root });
+      assert.equal(both.filter(call => call.args[1] === 'prepare').length, 1);
+      const variants = both.filter(call => call.args[1] === 'build');
+      assert.deepEqual(variants.map(call => call.args[call.args.indexOf('--variant') + 1]), ['browser', 'test']);
+      assert.equal(variants[1]?.args.includes('--include-toolchain-notices'), false);
+    }
   }
 });
 
@@ -825,9 +1027,9 @@ test('release creation binds the verified tarball to the confirmed artifact comm
   assert.ok(guide > steps.findIndex(entry => entry.id === 'publish') && steps.indexOf(prepare) > guide);
   assert.equal(steps.indexOf(step), steps.indexOf(prepare) + 1);
   assert.equal(prepare.id, 'prepare-release');
-  assert.equal(prepare.if, undefined);
+  assert.equal(prepare.if, '${{ false }}');
   assert.equal(prepare['continue-on-error'], undefined);
-  assert.equal(step.if, undefined);
+  assert.equal(step.if, '${{ false }}');
   assert.deepEqual(prepare.env, { ARTIFACT_COMMIT: '${{ steps.publish.outputs.commit }}', TARBALL_INTEGRITY: '${{ steps.freeze.outputs.tarball-integrity }}' });
   assert.deepEqual(step.env, { GH_TOKEN: '${{ github.token }}', ARTIFACT_COMMIT: '${{ steps.publish.outputs.commit }}', RELEASE_TAG: '${{ steps.prepare-release.outputs.tag }}', RELEASE_TITLE: '${{ steps.prepare-release.outputs.title }}' });
   assert.equal(step['continue-on-error'], undefined);

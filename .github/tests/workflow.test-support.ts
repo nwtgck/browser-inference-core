@@ -63,7 +63,9 @@ export async function executable({ root, name, source }: { root: string; name: s
 
 export async function executeShell({ root, script, environment }: { root: string; script: string; environment: NodeJS.ProcessEnv }) {
   await mkdir(join(root, '.github/scripts'), { recursive: true });
-  await copyFile(join(checkoutRoot, '.github/scripts/run-offline.sh'), join(root, '.github/scripts/run-offline.sh'));
+  for (const script of ['run-offline.sh', 'measure-suites.sh']) {
+    await copyFile(join(checkoutRoot, '.github/scripts', script), join(root, '.github/scripts', script));
+  }
   return runProcess({ command: 'bash', args: ['-euo', 'pipefail', '-c', script], cwd: root, env: { kind: 'inherit', removePrefixes: [], overrides: { ...environment, PATH: join(root, 'bin') + ':' + READ_ENV_PATH() } }, timeoutMs: 20_000 });
 }
 

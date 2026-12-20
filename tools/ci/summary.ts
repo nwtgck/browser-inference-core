@@ -10,9 +10,31 @@ const maxDurationNs = 7 * 24 * 3600 * 1e9;
 type Interval = { start: number; end: number };
 type Category = 'object-outputs' | 'archive-outputs' | 'runtime-outputs' | 'other-outputs';
 type NinjaCategory = { outputRows: number; coveredMs: number; longestOutputMs: number };
+const observedTargets = new Set([
+  'webgpu-provider', 'webgpu-transfer', 'webgpu-readback', 'webgpu-policy-implementation',
+  'webgpu-backend-per-kernel-contract', 'webgpu-backend-batched-contract', 'webgpu-backend-native-contract',
+  'webgpu-transfer-contract', 'webgpu-policy-contract', 'webgpu-qwen-work-contract',
+  'llama', 'llama-common', 'llama-common-base', 'mtmd', 'inkling-output', 'sampler-grammar-greedy', 'sequence-removal',
+  'ggml', 'ggml-base', 'ggml-cpu', 'ggml-webgpu', 'vendor-hash', 'cpp-httplib',
+  'stable-diffusion', 'native-abi-contract', 'checkpoint-writer', 'speech', 'core',
+]);
+
+// Never export arbitrary target names or build paths.
+function targetGroup({ output }: { output: string }): string {
+  const name = /(?:^|\/)CMakeFiles\/([^/]+)\.dir\//u.exec(output)?.[1];
+  if (!name) {
+    return 'other';
+  }
+  if (name.startsWith('native-mtmd') || name.startsWith('mtmd-')) {
+    return 'mtmd';
+  }
+  return observedTargets.has(name) ? name : 'other';
+}
+
 export type NinjaSummary = { status: 'unavailable' | 'unknown-format' | 'oversized' | 'malformed' } | {
   status: 'observed'; singleFreshInvocationRequired: true; outputRows: number; coveredMs: number;
   categories: Partial<Record<Category, NinjaCategory>>;
+  objectTargets: Record<string, NinjaCategory & { firstMs: number; lastMs: number; summedMs: number }>;
 };
 
 export function unionLength({ intervals }: { intervals: readonly Interval[] }): number {
@@ -48,6 +70,7 @@ export async function ninjaSummary({ path }: { path: string }): Promise<NinjaSum
       return { status: 'oversized' };
     }
     const groups = new Map<Category, Interval[]>();
+    const targets = new Map<string, Interval[]>();
     for (const line of lines) {
       const fields = line.split('\t');
       if (fields.length !== 5 || !/^\d+$/u.test(fields[0] ?? '') || !/^\d+$/u.test(fields[1] ?? '')) {
@@ -62,6 +85,10 @@ export async function ninjaSummary({ path }: { path: string }): Promise<NinjaSum
       let kind: Category;
       if (output.endsWith('.o') || output.endsWith('.obj')) {
         kind = 'object-outputs';
+        const target = targetGroup({ output });
+        const objects = targets.get(target) ?? [];
+        objects.push({ start, end });
+        targets.set(target, objects);
       } else if (output.endsWith('.a') || output.endsWith('.lib')) {
         kind = 'archive-outputs';
       } else if (`/${output}`.includes('/runtime/core.')) {
@@ -87,7 +114,20 @@ export async function ninjaSummary({ path }: { path: string }): Promise<NinjaSum
         longestOutputMs,
       };
     }
-    return { status: 'observed', singleFreshInvocationRequired: true, outputRows: all.length, coveredMs: unionLength({ intervals: all }), categories };
+    const objectTargets = Object.fromEntries([...targets].map(([target, intervals]) => {
+      let firstMs = Infinity;
+      let lastMs = 0;
+      let summedMs = 0;
+      let longestOutputMs = 0;
+      for (const { start, end } of intervals) {
+        firstMs = Math.min(firstMs, start);
+        lastMs = Math.max(lastMs, end);
+        summedMs += end - start;
+        longestOutputMs = Math.max(longestOutputMs, end - start);
+      }
+      return [target, { outputRows: intervals.length, firstMs, lastMs, summedMs, longestOutputMs, coveredMs: unionLength({ intervals }) }];
+    }));
+    return { status: 'observed', singleFreshInvocationRequired: true, outputRows: all.length, coveredMs: unionLength({ intervals: all }), categories, objectTargets };
   } catch {
     return { status: 'unavailable' };
   }

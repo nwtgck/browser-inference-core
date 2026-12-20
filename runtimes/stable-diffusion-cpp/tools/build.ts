@@ -1,3 +1,4 @@
+import { measurePhase } from '#tools/ci/metrics';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +44,7 @@ export function sourceCaptureSelection(): { include: readonly string[]; exclude:
 export async function prepareBuildInputs({ checkoutRoot, snapshotRoot, preparedRoot, mode, declarations }: { checkoutRoot: string; snapshotRoot: string; preparedRoot: string; mode: SourceMode; declarations: UpstreamDeclarations }): Promise<{ snapshot: SourceSnapshot; prepared: PreparedRuntime }> {
   const source = await observeSource({ checkoutRoot, mode });
   const snapshot = await snapshotCompileInputs({ source, destination: snapshotRoot, ...sourceCaptureSelection(), replace: true });
-  const prepared = await prepareRuntimeSources({ snapshot, declarations, output: preparedRoot, replace: true });
+  const prepared = await measurePhase({ phase: 'build.prepare', operation: () => prepareRuntimeSources({ snapshot, declarations, output: preparedRoot, replace: true }) });
   return { snapshot, prepared };
 }
 
@@ -63,12 +64,15 @@ export async function buildRuntime({ context, selection, mode }: { context: Buil
   }
   await directory({ path: buildRoot, create: true });
   await rm(path.join(buildRoot, 'provenance.json'), { force: true });
-  const { snapshot, prepared } = await prepareBuildInputs({
-    checkoutRoot: context.checkoutRoot,
-    snapshotRoot: path.join(context.outputRoot, 'source-inputs', selection.kind, selection.profile, selection.variant),
-    preparedRoot: path.join(buildRoot, 'prepared'),
-    mode,
-    declarations: configuration.upstreams,
+  const { snapshot, prepared } = await measurePhase({
+    phase: 'build.capture',
+    operation: () => prepareBuildInputs({
+      checkoutRoot: context.checkoutRoot,
+      snapshotRoot: path.join(context.outputRoot, 'source-inputs', selection.kind, selection.profile, selection.variant),
+      preparedRoot: path.join(buildRoot, 'prepared'),
+      mode,
+      declarations: configuration.upstreams,
+    }),
   });
   const built = await buildPrepared({ context, selection, selected, snapshot, prepared, buildRoot });
   const after = await observeSource({ checkoutRoot: context.checkoutRoot, mode });
@@ -83,13 +87,16 @@ export async function buildRuntime({ context, selection, mode }: { context: Buil
   const stagedRoot = path.join(context.outputRoot, 'stage', selection.profile, selection.variant);
   const dawnRoot = path.join(context.toolchainRoot, 'emdawnwebgpu_pkg');
   const emscriptenRoot = path.join(context.toolchainRoot, 'emsdk/upstream/emscripten');
-  await stageProfile({
-    buildDirectory: stagedRoot,
-    generatedDirectory: built.generatedRoot,
-    runtimeFiles: ['core.mjs', 'core.wasm', 'core.d.ts', 'module-options.d.ts'].map((name) => ({ source: path.join(built.runtimeRoot, name), name })),
-    provenance: built.provenance,
-    noticeRoots: selection.includeToolchainNotices ? [emscriptenRoot, dawnRoot] : [],
-    noticeDestination: selection.includeToolchainNotices ? path.join(context.outputRoot, 'toolchain-licenses') : undefined,
+  await measurePhase({
+    phase: 'build.stage',
+    operation: () => stageProfile({
+      buildDirectory: stagedRoot,
+      generatedDirectory: built.generatedRoot,
+      runtimeFiles: ['core.mjs', 'core.wasm', 'core.d.ts', 'module-options.d.ts'].map((name) => ({ source: path.join(built.runtimeRoot, name), name })),
+      provenance: built.provenance,
+      noticeRoots: selection.includeToolchainNotices ? [emscriptenRoot, dawnRoot] : [],
+      noticeDestination: selection.includeToolchainNotices ? path.join(context.outputRoot, 'toolchain-licenses') : undefined,
+    }),
   });
   return { buildRoot, provenance, stagedRoot };
 }
@@ -147,16 +154,16 @@ export async function buildPrepared({ context, selection, selected, snapshot, pr
   }
   const command = cmakeArguments({ context, inputs: prepared.inputs, buildRoot, preparedRoot: prepared.root, profile: selected.profile, variant: selection.variant, nativeCheck, dawnRoot });
   await resetCmakeSource({ buildRoot, compileRoot: snapshot.compileRoot });
-  await runProcess({ command: nativeCheck ? 'cmake' : path.join(emscriptenRoot, 'emcmake'), args: nativeCheck ? command.slice(1) : command, cwd: buildRoot, capture: 'tee' });
-  await runProcess({ command: 'cmake', args: ['--build', buildRoot, '--parallel', String(selection.jobs), ...(nativeCheck ? [] : ['--target', 'core'])], cwd: buildRoot, capture: 'tee' });
+  await measurePhase({ phase: 'build.configure', operation: () => runProcess({ command: nativeCheck ? 'cmake' : path.join(emscriptenRoot, 'emcmake'), args: nativeCheck ? command.slice(1) : command, cwd: buildRoot, capture: 'tee' }) });
+  await measurePhase({ phase: 'build.compile-and-link', operation: () => runProcess({ command: 'cmake', args: ['--build', buildRoot, '--parallel', String(selection.jobs), ...(nativeCheck ? [] : ['--target', 'core'])], cwd: buildRoot, capture: 'tee' }) });
   if (dawnLibrary !== undefined) {
     await verifyDawnLinkInput({ buildRoot, dawnRoot, expected: dawnLibrary });
   }
-  await verifyPreparedSources({ preparedRoot: prepared.root, facts: prepared.facts });
+  await measurePhase({ phase: 'build.verify-prepared', operation: () => verifyPreparedSources({ preparedRoot: prepared.root, facts: prepared.facts }) });
   if (!isDeepStrictEqual(snapshot.files, await fileIdentities({ root: snapshot.compileRoot }))) {
     throw new Error('Image-runtime compiler inputs changed during build');
   }
-  const compiledInputs = await recordCompilerInputs({ buildRoot, roots: { compile: snapshot.compileRoot, prepared: prepared.root, build: buildRoot, tooling: context.toolingRoot, emscripten: emscriptenRoot } });
+  const compiledInputs = await measurePhase({ phase: 'build.record-compiler-inputs', operation: () => recordCompilerInputs({ buildRoot, roots: { compile: snapshot.compileRoot, prepared: prepared.root, build: buildRoot, tooling: context.toolingRoot, emscripten: emscriptenRoot } }) });
   const cacheIdentity = READ_ENV_BIC_CACHE_ID();
   const compilerWrapper = READ_ENV_EM_COMPILER_WRAPPER();
   const provenance: StableDiffusionProvenance = {

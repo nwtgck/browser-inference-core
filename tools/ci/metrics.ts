@@ -70,6 +70,15 @@ export function metricContext({ context }: { context: Partial<MetricContext> }):
   };
 }
 
+// Build, native and publication probes share the enclosing command's clock and
+// output. Direct library calls outside a measured command produce no telemetry.
+const currentMetrics = new AsyncLocalStorage<Metrics>();
+
+export function measurePhase<T>({ phase, operation }: { phase: string; operation: () => Promise<T> }): Promise<T> {
+  const metrics = currentMetrics.getStore();
+  return metrics ? metrics.measure({ phase, packageKind: undefined, operation }) : operation();
+}
+
 /** A process owns one optional log; logging errors never change the operation. */
 export class Metrics {
   readonly #enabled: boolean;
@@ -189,7 +198,7 @@ export class Metrics {
     const start = await this.begin({ phase, packageKind });
     let result: MetricResult = 'success';
     try {
-      return start ? await this.#parent.run(start.spanId, operation) : await operation();
+      return start ? await this.#parent.run(start.spanId, () => currentMetrics.run(this, operation)) : await operation();
     } catch (error) {
       result = error instanceof Error && error.name === 'AbortError' ? 'cancelled' : 'failure';
       throw error;
@@ -215,12 +224,13 @@ export class Metrics {
     printObservation({ event: 'cache_save_observation', values });
   }
 
-  async observeNinja({ observation }: { observation: NinjaSummary }): Promise<void> {
+  async observeNinja({ observation, phase }: { observation: NinjaSummary; phase?: string }): Promise<void> {
     if (!this.#enabled) {
       return;
     }
-    await this.#write({ record: { schemaVersion: 1, event: 'ninja_observation', ...this.#context, ...observation } });
-    printObservation({ event: 'ninja_observation', values: observation });
+    const values = { phase: label({ value: phase }), ...observation };
+    await this.#write({ record: { schemaVersion: 1, event: 'ninja_observation', ...this.#context, ...values } });
+    printObservation({ event: 'ninja_observation', values });
   }
 
   async observeEnvironment(): Promise<void> {

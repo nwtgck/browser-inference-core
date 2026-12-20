@@ -1,3 +1,4 @@
+import { measurePhase } from '#tools/ci/metrics';
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -278,7 +279,7 @@ export async function buildPrepared({ context, source, prepared, selection, conf
   }
   const git = gitEnvironment({ ceiling: source.inputs.compileRoot });
   const env: ChildEnvironment = { ...git, overrides: { ...git.overrides, PYTHONDONTWRITEBYTECODE: '1', PATH: `${emscriptenRoot}:${READ_ENV_PATH() ?? ''}` } };
-  await runBuildCommand({ command, args, cwd: buildRoot, env, log: join(buildRoot, 'configure.log'), capture: 'tee' });
+  await measurePhase({ phase: 'build.configure', operation: () => runBuildCommand({ command, args, cwd: buildRoot, env, log: join(buildRoot, 'configure.log'), capture: 'tee' }) });
   const compilationDatabase = join(buildRoot, 'compile_commands.json');
   const entries = parseJson({ text: await readFile(compilationDatabase, 'utf8'), decode: decodeCompilationDatabase });
   verifyCompileConfiguration({ entries, profile: chosen.profile });
@@ -295,7 +296,7 @@ export async function buildPrepared({ context, source, prepared, selection, conf
     throw new Error(`Unknown build kind: ${String(_ex)}`);
   }
   }
-  await runBuildCommand({ command: 'cmake', args: ['--build', buildRoot, '--target', 'core', '-j', String(selection.jobs)], cwd: buildRoot, env, log: join(buildRoot, 'compile.log'), capture: 'tee' });
+  await measurePhase({ phase: 'build.compile-and-link', operation: () => runBuildCommand({ command: 'cmake', args: ['--build', buildRoot, '--target', 'core', '-j', String(selection.jobs)], cwd: buildRoot, env, log: join(buildRoot, 'compile.log'), capture: 'tee' }) });
   if (dawnLibrary !== undefined) {
     await verifyDawnLinkInput({ buildRoot, dawnRoot: dawnPackage, expected: dawnLibrary });
   }
@@ -311,16 +312,16 @@ export async function buildPrepared({ context, source, prepared, selection, conf
     }
     browserModulePreparation = { input, output: await fileIdentity({ path: module }), alreadyAnnotated: sourceText === result };
   }
-  await verifyPreparedSources({ prepared });
+  await measurePhase({ phase: 'build.verify-prepared', operation: () => verifyPreparedSources({ prepared }) });
   const upstream = source.inputs.upstreamRoots['llama'];
   if (upstream === undefined) {
     throw new Error('Missing captured upstream');
   }
-  const upstreamIdentity = treeIdentity({ files: await fileIdentities({ root: upstream }) });
+  const upstreamIdentity = treeIdentity({ files: await measurePhase({ phase: 'build.verify-upstream', operation: () => fileIdentities({ root: upstream }) }) });
   if (upstreamIdentity.files !== prepared.receipt.upstream.files || upstreamIdentity.sha256 !== prepared.receipt.upstream.sha256) {
     throw new Error('Captured upstream inputs changed during build');
   }
-  if (JSON.stringify(await fileIdentities({ root: source.inputs.compileRoot })) !== JSON.stringify(source.snapshot.files)) {
+  if (JSON.stringify(await measurePhase({ phase: 'build.verify-inputs', operation: () => fileIdentities({ root: source.inputs.compileRoot }) })) !== JSON.stringify(source.snapshot.files)) {
     throw new Error('Captured compiler inputs changed during build');
   }
   const state = source.snapshot.source;
@@ -333,7 +334,7 @@ export async function buildPrepared({ context, source, prepared, selection, conf
     throw new Error(`Unknown source mode: ${String(_ex)}`);
   }
   }
-  const compiledInputs = await recordCompilerInputs({ buildRoot, roots: { prepared: prepared.root, compile: source.inputs.compileRoot, build: buildRoot, emscripten: emscriptenRoot } });
+  const compiledInputs = await measurePhase({ phase: 'build.record-compiler-inputs', operation: () => recordCompilerInputs({ buildRoot, roots: { prepared: prepared.root, compile: source.inputs.compileRoot, build: buildRoot, emscripten: emscriptenRoot } }) });
   const publishable = state.publishable && selection.kind === 'wasm';
   const cacheIdentity = READ_ENV_BIC_CACHE_ID();
   const compilerWrapper = READ_ENV_EM_COMPILER_WRAPPER();
@@ -389,16 +390,19 @@ export async function buildRuntime({ context, selection, mode }: { context: Buil
   const configuration = await loadConfiguration({ checkoutRoot: context.checkoutRoot });
   const chosen = selectConfiguration({ configuration, profile: selection.profile, variant: selection.variant });
   const state = await observeSource({ checkoutRoot: context.checkoutRoot, mode });
-  const source = await prepareBuildInputs({ context, source: state, selection, additionalInputs: [] });
+  const source = await measurePhase({ phase: 'build.capture', operation: () => prepareBuildInputs({ context, source: state, selection, additionalInputs: [] }) });
   const buildRoot = buildDirectory({ context, selection });
   if (selection.fresh) {
     await rm(buildRoot, { recursive: true, force: true });
   }
-  const prepared = await prepareSources({
-    inputs: source.inputs,
-    output: join(buildRoot, 'prepared'),
-    python: selection.python,
-    options: { target: selection.kind, webgpu: chosen.profile.webgpu, gpuProfile: chosen.profile.gpuProfile === true, fileRows: chosen.profile.memory64, qsa: true, mtmdMode: chosen.profile.webgpu ? 'webgpu' : 'cpu' },
+  const prepared = await measurePhase({
+    phase: 'build.prepare',
+    operation: () => prepareSources({
+      inputs: source.inputs,
+      output: join(buildRoot, 'prepared'),
+      python: selection.python,
+      options: { target: selection.kind, webgpu: chosen.profile.webgpu, gpuProfile: chosen.profile.gpuProfile === true, fileRows: chosen.profile.memory64, qsa: true, mtmdMode: chosen.profile.webgpu ? 'webgpu' : 'cpu' },
+    }),
   });
   const result = await buildPrepared({ context, source, prepared, selection, configuration, chosen });
   switch (result.kind) {
@@ -407,7 +411,7 @@ export async function buildRuntime({ context, selection, mode }: { context: Buil
     switch (selection.kind) {
     case 'native': break;
     case 'wasm': {
-      await stageBuiltProfile({ context, selection, built: result });
+      await measurePhase({ phase: 'build.stage', operation: () => stageBuiltProfile({ context, selection, built: result }) });
       break;
     }
     default: {

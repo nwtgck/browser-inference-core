@@ -1,3 +1,4 @@
+import { measurePhase } from '#tools/ci/metrics';
 import { cp, copyFile, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { PreparationOptions, PreparationReceipt } from '#dto/llama-cpp';
@@ -649,8 +650,8 @@ export async function collectSourceFacts({ checkoutRoot, inputs, output, python 
     const key = JSON.stringify(preparation);
     let receipt = preparedByOptions.get(key);
     if (receipt === undefined) {
-      const prepared = await prepareSources({ inputs, output: join(output, profile), python, options: preparation });
-      await verifyPreparedSources({ prepared });
+      const prepared = await measurePhase({ phase: `publication.llama.${profile}.prepare`, operation: () => prepareSources({ inputs, output: join(output, profile), python, options: preparation }) });
+      await measurePhase({ phase: `publication.llama.${profile}.verify`, operation: () => verifyPreparedSources({ prepared }) });
       receipt = prepared.receipt;
       preparedByOptions.set(key, receipt);
     }

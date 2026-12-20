@@ -55,6 +55,13 @@ test('Ninja outputs use covered intervals rather than duplicated command time', 
     assert.equal(result.outputRows, 4);
     assert.equal(result.coveredMs, 18);
     assert.equal(result.categories['runtime-outputs']?.coveredMs, 10);
+    await writeFile(file, '# ninja log v5\n0\t9\t0\tCMakeFiles/webgpu-provider.dir/a.cpp.o\taa\n5\t12\t0\tCMakeFiles/webgpu-provider.dir/b.cpp.o\tbb\n10\t13\t0\tcpp/CMakeFiles/unknown-private.dir/z.o\tcc\n11\t16\t0\tCMakeFiles/sequence-removal.dir/sequence-removal.cpp.o\tdd\n');
+    const targets = await ninjaSummary({ path: file });
+    assert.ok(targets.status === 'observed');
+    assert.deepEqual(targets.objectTargets['webgpu-provider'], { outputRows: 2, firstMs: 0, lastMs: 12, summedMs: 16, longestOutputMs: 9, coveredMs: 12 });
+    assert.equal(targets.objectTargets['sequence-removal']?.coveredMs, 5);
+    assert.equal(targets.objectTargets['other']?.summedMs, 3);
+    assert.ok(!JSON.stringify(targets).includes('unknown-private'));
     await writeFile(file, '# ninja log v99\n');
     assert.equal((await ninjaSummary({ path: file })).status, 'unknown-format');
     await writeFile(file, '# ninja log v5\n100\t1\t0\tx\tcc\n');

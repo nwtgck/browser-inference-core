@@ -79,28 +79,28 @@ function verifySourceInputs({ recorded, expected, sourceCommit }: { recorded: So
 /** One release-source verification at freeze. It never creates a second Node environment. */
 export async function verifyPublicationSources({ sourceRoot, workRoot, sourceCommit, manifests, python, measure }: { sourceRoot: string; workRoot: string; sourceCommit: string; manifests: RuntimeManifests; python: string; measure?: MeasurePublication }): Promise<SourceFacts> {
   const observe = measure ?? unmeasuredPublication;
-  const runtimes = await observe({ phase: 'publication.freeze.source-preparation', operation: () => verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manifests, python }) });
+  const runtimes = await observe({ phase: 'publication.freeze.source-preparation', operation: () => verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manifests, python, observe }) });
   const treeFingerprint = await observe({ phase: 'publication.freeze.source-fingerprint', operation: () => captureTreeFingerprint({ sourceRoot, sourceCommit }) });
   return { sourceCommit, treeFingerprint, runtimes };
 }
 
-async function verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manifests, python }: { sourceRoot: string; workRoot: string; sourceCommit: string; manifests: RuntimeManifests; python: string }): Promise<SourceFacts['runtimes']> {
+async function verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manifests, python, observe }: { sourceRoot: string; workRoot: string; sourceCommit: string; manifests: RuntimeManifests; python: string; observe: MeasurePublication }): Promise<SourceFacts['runtimes']> {
   // These loaders verify that the supplied checkout owns the executing modules
   // and their static configuration. The snapshot is only compiler input.
   await loadLlamaConfiguration({ checkoutRoot: sourceRoot });
   const imageConfiguration = await loadImageConfiguration({ checkoutRoot: sourceRoot });
   const speechConfiguration = await loadSpeechConfiguration({ checkoutRoot: sourceRoot });
   const source = await observeSource({ checkoutRoot: sourceRoot, mode: { kind: 'release', expectedCommit: sourceCommit } });
-  const llamaSnapshot = await snapshotCompileInputs({ source, destination: join(workRoot, 'llama-cpp/compile-inputs'), ...llamaSelection({ kind: 'wasm' }), replace: false });
-  const imageSnapshot = await snapshotCompileInputs({ source, destination: join(workRoot, 'stable-diffusion-cpp/compile-inputs'), ...imageSelection(), replace: false });
-  const speechSnapshot = await snapshotCompileInputs({ source, destination: join(workRoot, 'speech-cpp/compile-inputs'), ...speechSelection(), replace: false });
+  const llamaSnapshot = await observe({ phase: 'publication.freeze.llama.snapshot', operation: () => snapshotCompileInputs({ source, destination: join(workRoot, 'llama-cpp/compile-inputs'), ...llamaSelection({ kind: 'wasm' }), replace: false }) });
+  const imageSnapshot = await observe({ phase: 'publication.freeze.image.snapshot', operation: () => snapshotCompileInputs({ source, destination: join(workRoot, 'stable-diffusion-cpp/compile-inputs'), ...imageSelection(), replace: false }) });
+  const speechSnapshot = await observe({ phase: 'publication.freeze.speech.snapshot', operation: () => snapshotCompileInputs({ source, destination: join(workRoot, 'speech-cpp/compile-inputs'), ...speechSelection(), replace: false }) });
   const llamaCommit = await upstreamCommit({ checkoutRoot: sourceRoot, revision: sourceCommit });
   if (manifests['llama-cpp'].llamaCommit !== llamaCommit) {
     throw new Error('Llama package upstream differs from selected gitlink');
   }
   const upstream = join(workRoot, 'llama-cpp/upstream');
-  await exportCommit({ sourceRoot: join(sourceRoot, upstreamPath), revision: llamaCommit, destination: upstream });
-  const prepared = await collectSourceFacts({ checkoutRoot: sourceRoot, inputs: { compileRoot: llamaSnapshot.compileRoot, upstreamRoots: { llama: upstream } }, output: join(workRoot, 'llama-cpp/prepared'), python });
+  await observe({ phase: 'publication.freeze.llama.export', operation: () => exportCommit({ sourceRoot: join(sourceRoot, upstreamPath), revision: llamaCommit, destination: upstream }) });
+  const prepared = await observe({ phase: 'publication.freeze.llama.prepare', operation: () => collectSourceFacts({ checkoutRoot: sourceRoot, inputs: { compileRoot: llamaSnapshot.compileRoot, upstreamRoots: { llama: upstream } }, output: join(workRoot, 'llama-cpp/prepared'), python }) });
   const llamaVariants: string[] = [];
   for (const [profile, data] of Object.entries(manifests['llama-cpp'].profiles)) {
     for (const [variant, information] of Object.entries(data.variants)) {
@@ -114,7 +114,7 @@ async function verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manife
       llamaVariants.push(`${profile}/${variant}`);
     }
   }
-  const image = (await prepareRuntimeSources({ snapshot: imageSnapshot, declarations: imageConfiguration.upstreams, output: join(workRoot, 'stable-diffusion-cpp/prepared'), replace: false })).facts;
+  const image = (await observe({ phase: 'publication.freeze.image.prepare', operation: () => prepareRuntimeSources({ snapshot: imageSnapshot, declarations: imageConfiguration.upstreams, output: join(workRoot, 'stable-diffusion-cpp/prepared'), replace: false }) })).facts;
   const imageVariants: string[] = [];
   for (const [profile, data] of Object.entries(manifests['stable-diffusion-cpp'].profiles)) {
     for (const [variant, information] of Object.entries(data.variants)) {
@@ -126,7 +126,7 @@ async function verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manife
       imageVariants.push(`${profile}/${variant}`);
     }
   }
-  const speech = (await prepareSpeechRuntimeSources({ snapshot: speechSnapshot, declarations: speechConfiguration.upstreams, output: join(workRoot, 'speech-cpp/prepared'), replace: false })).facts;
+  const speech = (await observe({ phase: 'publication.freeze.speech.prepare', operation: () => prepareSpeechRuntimeSources({ snapshot: speechSnapshot, declarations: speechConfiguration.upstreams, output: join(workRoot, 'speech-cpp/prepared'), replace: false }) })).facts;
   const speechVariants: string[] = [];
   for (const [profile, data] of Object.entries(manifests['speech-cpp'].profiles)) {
     for (const [variant, information] of Object.entries(data.variants)) {

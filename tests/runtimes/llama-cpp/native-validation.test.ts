@@ -1,3 +1,5 @@
+import { createMetrics } from '#tools/ci/metrics';
+import { ninjaSummary } from '#tools/ci/summary';
 import { READ_ENV_BICORE_SOURCE_ROOT, READ_ENV_LCB_TEST_DAWN_PACKAGE } from '#tools/shared/node-env';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -63,12 +65,17 @@ test('current native contracts use the production TypeScript preparation', { tim
     },
   };
   const work = workspace.path;
+  const metrics = createMetrics({ checkoutRoot: sourceRoot });
   const source = await observeSource({ checkoutRoot: sourceRoot, mode: { kind: 'local' } });
-  const captured = await prepareBuildInputs({
-    context: { checkoutRoot: sourceRoot, toolingRoot: join(sourceRoot, 'build/tooling'), outputRoot: work, toolchainRoot: join(sourceRoot, '.tools') },
-    source,
-    selection: { profile: 'webgpu-wasm32-jspi', variant: 'test', kind: 'native' },
-    additionalInputs: ['tests/runtimes/llama-cpp/native', 'tests/runtimes/llama_cpp/inkling-output', 'tests/runtimes/llama_cpp/mtmd-overlay'],
+  const captured = await metrics.measure({
+    phase: 'native.capture',
+    packageKind: undefined,
+    operation: () => prepareBuildInputs({
+      context: { checkoutRoot: sourceRoot, toolingRoot: join(sourceRoot, 'build/tooling'), outputRoot: work, toolchainRoot: join(sourceRoot, '.tools') },
+      source,
+      selection: { profile: 'webgpu-wasm32-jspi', variant: 'test', kind: 'native' },
+      additionalInputs: ['tests/runtimes/llama-cpp/native', 'tests/runtimes/llama_cpp/inkling-output', 'tests/runtimes/llama_cpp/mtmd-overlay'],
+    }),
   });
   const { inputs } = captured;
   const upstream = inputs.upstreamRoots['llama'];
@@ -78,11 +85,15 @@ test('current native contracts use the production TypeScript preparation', { tim
   for (const gpuProfile of [false, true]) {
     await context.test(gpuProfile ? 'diagnostic current provider' : 'ordinary current provider', async () => {
       const mode = gpuProfile ? 'profile' : 'normal';
-      const prepared = await prepareSources({
-        inputs,
-        output: join(work, mode, 'source'),
-        options: { target: 'native', webgpu: true, gpuProfile, fileRows: false, qsa: false, mtmdMode: 'cpu' },
-        python: 'python3',
+      const prepared = await metrics.measure({
+        phase: `native.${mode}.prepare`,
+        packageKind: undefined,
+        operation: () => prepareSources({
+          inputs,
+          output: join(work, mode, 'source'),
+          options: { target: 'native', webgpu: true, gpuProfile, fileRows: false, qsa: false, mtmdMode: 'cpu' },
+          python: 'python3',
+        }),
       });
       assert.equal(prepared.receipt.options.target, 'native');
       // Check the native rollback of the browser-only context change at its
@@ -97,26 +108,35 @@ test('current native contracts use the production TypeScript preparation', { tim
       assert.equal(selection.before.sha256, checkpointContext.afterSha256);
       assert.equal(selection.after.sha256, checkpointContext.beforeSha256);
       const build = join(work, mode, 'native');
-      await runProcess({
-        command: 'cmake',
-        args: [
-          '-S', fixture, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
-          `-DLCB_COMPILE_ROOT=${inputs.compileRoot}`, `-DLCB_PREPARED_SOURCE=${prepared.root}`,
-          `-DLCB_DAWN_PACKAGE=${dawn}`, `-DLCB_NATIVE_GPU_PROFILE=${gpuProfile ? 'ON' : 'OFF'}`,
-          `-DLCB_NATIVE_CPU_CONTRACTS=${gpuProfile ? 'OFF' : 'ON'}`,
-        ],
-        cwd: sourceRoot,
-        timeoutMs: 60_000,
+      await metrics.measure({
+        phase: `native.${mode}.configure`,
+        packageKind: undefined,
+        operation: () => runProcess({
+          command: 'cmake',
+          args: [
+            '-S', fixture, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+            `-DLCB_COMPILE_ROOT=${inputs.compileRoot}`, `-DLCB_PREPARED_SOURCE=${prepared.root}`,
+            `-DLCB_DAWN_PACKAGE=${dawn}`, `-DLCB_NATIVE_GPU_PROFILE=${gpuProfile ? 'ON' : 'OFF'}`,
+            `-DLCB_NATIVE_CPU_CONTRACTS=${gpuProfile ? 'OFF' : 'ON'}`,
+          ],
+          cwd: sourceRoot,
+          timeoutMs: 60_000,
+        }),
       });
       // The ordinary CPU contracts also build the full llama library for the Inkling model fixture.
-      await runProcess({
-        command: 'cmake',
-        args: ['--build', build, '--parallel', '2'],
-        cwd: sourceRoot,
-        capture: 'tee',
-        timeoutMs: gpuProfile ? 360_000 : 600_000,
+      await metrics.measure({
+        phase: `native.${mode}.build`,
+        packageKind: undefined,
+        operation: () => runProcess({
+          command: 'cmake',
+          args: ['--build', build, '--parallel', '2'],
+          cwd: sourceRoot,
+          capture: 'tee',
+          timeoutMs: gpuProfile ? 360_000 : 600_000,
+        }),
       });
-      const result = await runProcess({ command: 'ctest', args: ['--test-dir', build, '--output-on-failure'], cwd: sourceRoot, timeoutMs: 120_000 });
+      await metrics.observeNinja({ phase: `native.${mode}.build`, observation: await ninjaSummary({ path: join(build, '.ninja_log') }) });
+      const result = await metrics.measure({ phase: `native.${mode}.ctest`, packageKind: undefined, operation: () => runProcess({ command: 'ctest', args: ['--test-dir', build, '--output-on-failure'], cwd: sourceRoot, timeoutMs: 120_000 }) });
       assert.match(result.stdout.toString(), /100% tests passed/u);
       const fixtureRoot = join(build, 'webgpu-provider-shaders');
       const fixtures = await readProviderFixtures({ root: fixtureRoot });
@@ -138,23 +158,31 @@ test('current native contracts use the production TypeScript preparation', { tim
 
       if (!gpuProfile) {
         for (const mtmdMode of ['cpu', 'webgpu'] as const) {
-          const mtmdPrepared = mtmdMode === 'cpu' ? prepared : await prepareSources({
-            inputs,
-            output: join(work, 'mtmd-webgpu', 'source'),
-            options: { target: 'wasm', webgpu: true, gpuProfile: false, fileRows: false, qsa: false, mtmdMode },
-            python: 'python3',
+          const mtmdPrepared = mtmdMode === 'cpu' ? prepared : await metrics.measure({
+            phase: 'native.mtmd.webgpu.prepare',
+            packageKind: undefined,
+            operation: () => prepareSources({
+              inputs,
+              output: join(work, 'mtmd-webgpu', 'source'),
+              options: { target: 'wasm', webgpu: true, gpuProfile: false, fileRows: false, qsa: false, mtmdMode },
+              python: 'python3',
+            }),
           });
           const mtmdBuild = join(work, `mtmd-${mtmdMode}`, 'target');
           // The real upstream CMake target, with production include wiring.
-          await runProcess({
-            command: 'cmake',
-            args: [
-              '-S', join(inputs.compileRoot, 'tests/runtimes/llama_cpp/mtmd-overlay'), '-B', mtmdBuild, '-G', 'Ninja',
-              `-DLCB_COMPILE_ROOT=${inputs.compileRoot}`, `-DLCB_PREPARED_SOURCE=${mtmdPrepared.root}`,
-              `-DLCB_WEBGPU=${mtmdMode === 'webgpu' ? 'ON' : 'OFF'}`,
-            ],
-            cwd: sourceRoot,
-            timeoutMs: 60_000,
+          await metrics.measure({
+            phase: `native.mtmd.${mtmdMode}.configure`,
+            packageKind: undefined,
+            operation: () => runProcess({
+              command: 'cmake',
+              args: [
+                '-S', join(inputs.compileRoot, 'tests/runtimes/llama_cpp/mtmd-overlay'), '-B', mtmdBuild, '-G', 'Ninja',
+                `-DLCB_COMPILE_ROOT=${inputs.compileRoot}`, `-DLCB_PREPARED_SOURCE=${mtmdPrepared.root}`,
+                `-DLCB_WEBGPU=${mtmdMode === 'webgpu' ? 'ON' : 'OFF'}`,
+              ],
+              cwd: sourceRoot,
+              timeoutMs: 60_000,
+            }),
           });
           const files = (await readFile(join(mtmdBuild, 'mtmd-sources.txt'), 'utf8')).trim().split(';');
           assert.equal(new Set(files).size, files.length);
@@ -174,18 +202,23 @@ test('current native contracts use the production TypeScript preparation', { tim
           assert.ok(!compdb.includes('mtmd-tts-overlay'));
           if (mtmdMode === 'webgpu') {
             const contracts = join(work, 'mtmd-webgpu', 'contracts');
-            await runProcess({
-              command: 'cmake',
-              args: [
-                '-S', join(fixture, 'cpu'), '-B', contracts, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
-                `-DLCB_COMPILE_ROOT=${inputs.compileRoot}`, `-DLCB_PREPARED_SOURCE=${mtmdPrepared.root}`,
-                '-DLCB_NATIVE_MTMD_CAPABILITY=1', '-DLCB_NATIVE_CHECKPOINT_WRITER=ON',
-              ],
-              cwd: sourceRoot,
-              timeoutMs: 60_000,
+            await metrics.measure({
+              phase: 'native.mtmd.contracts.configure',
+              packageKind: undefined,
+              operation: () => runProcess({
+                command: 'cmake',
+                args: [
+                  '-S', join(fixture, 'cpu'), '-B', contracts, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+                  `-DLCB_COMPILE_ROOT=${inputs.compileRoot}`, `-DLCB_PREPARED_SOURCE=${mtmdPrepared.root}`,
+                  '-DLCB_NATIVE_MTMD_CAPABILITY=1', '-DLCB_NATIVE_CHECKPOINT_WRITER=ON',
+                ],
+                cwd: sourceRoot,
+                timeoutMs: 60_000,
+              }),
             });
-            await runProcess({ command: 'cmake', args: ['--build', contracts, '--target', 'mtmd-entry', 'mtmd-loader', 'mtmd-borrowed', 'checkpoint-writer', '--parallel', '2'], cwd: sourceRoot, timeoutMs: 300_000 });
-            await runProcess({ command: 'ctest', args: ['--test-dir', contracts, '-R', '^(mtmd-(entry|loader|borrowed)|checkpoint-writer)$', '--output-on-failure'], cwd: sourceRoot, timeoutMs: 60_000 });
+            await metrics.measure({ phase: 'native.mtmd.contracts.build', packageKind: undefined, operation: () => runProcess({ command: 'cmake', args: ['--build', contracts, '--target', 'mtmd-entry', 'mtmd-loader', 'mtmd-borrowed', 'checkpoint-writer', '--parallel', '2'], cwd: sourceRoot, timeoutMs: 300_000 }) });
+            await metrics.observeNinja({ phase: 'native.mtmd.contracts.build', observation: await ninjaSummary({ path: join(contracts, '.ninja_log') }) });
+            await metrics.measure({ phase: 'native.mtmd.contracts.ctest', packageKind: undefined, operation: () => runProcess({ command: 'ctest', args: ['--test-dir', contracts, '-R', '^(mtmd-(entry|loader|borrowed)|checkpoint-writer)$', '--output-on-failure'], cwd: sourceRoot, timeoutMs: 60_000 }) });
           }
         }
         const provider = join(prepared.root, 'ggml/src/ggml-webgpu/ggml-webgpu.cpp');
@@ -193,14 +226,18 @@ test('current native contracts use the production TypeScript preparation', { tim
         try {
           // Comments containing misleading braces are ordinary source input.
           await writeFile(provider, Buffer.concat([original, Buffer.from('\n// } unrelated provider documentation\n')]));
-          await runProcess({ command: 'cmake', args: ['--build', build, '--target', 'webgpu-provider'], cwd: sourceRoot, timeoutMs: 90_000 });
-          await runProcess({ command: 'ctest', args: ['--test-dir', build, '-R', '^webgpu-provider$', '--output-on-failure'], cwd: sourceRoot, timeoutMs: 60_000 });
+          await metrics.measure({ phase: 'native.provider.comment-rebuild', packageKind: undefined, operation: () => runProcess({ command: 'cmake', args: ['--build', build, '--target', 'webgpu-provider'], cwd: sourceRoot, timeoutMs: 90_000 }) });
+          await metrics.measure({ phase: 'native.provider.comment-ctest', packageKind: undefined, operation: () => runProcess({ command: 'ctest', args: ['--test-dir', build, '-R', '^webgpu-provider$', '--output-on-failure'], cwd: sourceRoot, timeoutMs: 60_000 }) });
           // Full-TU compilation must diagnose code outside the exercised helpers.
           await writeFile(provider, Buffer.concat([original, Buffer.from('\nstruct unreferenced_native_contract { missing_native_contract_type value; };\n')]));
-          await assert.rejects(
-            runProcess({ command: 'cmake', args: ['--build', build, '--target', 'webgpu-provider'], cwd: sourceRoot, timeoutMs: 90_000 }),
-            /missing_native_contract_type/u,
-          );
+          await metrics.measure({
+            phase: 'native.provider.reject-invalid-type',
+            packageKind: undefined,
+            operation: () => assert.rejects(
+              runProcess({ command: 'cmake', args: ['--build', build, '--target', 'webgpu-provider'], cwd: sourceRoot, timeoutMs: 90_000 }),
+              /missing_native_contract_type/u,
+            ),
+          });
         } finally {
           await writeFile(provider, original);
         }
@@ -212,10 +249,14 @@ test('current native contracts use the production TypeScript preparation', { tim
         assert.notEqual(addedProjector, metadataOriginal);
         try {
           await writeFile(metadataHeader, addedProjector);
-          await assert.rejects(
-            runProcess({ command: 'cmake', args: ['--build', build, '--target', 'native-mtmd-model'], cwd: sourceRoot, timeoutMs: 90_000 }),
-            /PROJECTOR_TYPE_UNCLASSIFIED_TEST_ONLY/u,
-          );
+          await metrics.measure({
+            phase: 'native.mtmd.reject-unknown-projector',
+            packageKind: undefined,
+            operation: () => assert.rejects(
+              runProcess({ command: 'cmake', args: ['--build', build, '--target', 'native-mtmd-model'], cwd: sourceRoot, timeoutMs: 90_000 }),
+              /PROJECTOR_TYPE_UNCLASSIFIED_TEST_ONLY/u,
+            ),
+          });
         } finally {
           await writeFile(metadataHeader, metadataOriginal);
         }
