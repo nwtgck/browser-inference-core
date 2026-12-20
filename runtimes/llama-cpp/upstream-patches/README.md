@@ -35,6 +35,181 @@ update keeps the existing scope and changes these integration points.
   Retire the corresponding hooks when upstream provides equivalent frozen
   execution or compatible compact state handling.
 
+## Paired prefill activation bounds
+
+`ggml-webgpu-paired-column-bounds.patch` targets the WebGPU selector at
+llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061` in both configurations.
+It supersedes earlier tail-selection descriptions below. The paired loader
+can encounter an incomplete final group of 32 activation columns. WGSL
+evaluates both arguments of `select` and an out-of-bounds read is a dynamic
+error. For example, the Q4_K projection with K=19968, M=6656 and N=98 binds
+exactly 98 columns even though four groups span 128.
+
+- Keep the public tensor extent, dispatch geometry and accumulation order.
+  Use the existing guarded pair variants for incomplete 32-column tiles,
+  including Q4_0, Q4_K, Q6_K and Q8_0. Keep Q4 four-value staging's existing
+  guard. Incomplete long-down Q6_K four-value tiles share the existing
+  guarded four-value variant. Complete tiles retain their previous keys.
+- No public setting selects a tail loader. Padding every activation would
+  require new allocation and binding contracts. Deferring the fix would
+  retain invalid reads. The exception relies on complete K tiles, the
+  existing paired-shader cache keys, and guarded loads for both staging
+  widths. Recheck these assumptions when updating the pin or changing tile
+  dimensions.
+- The provider matrix tests alternate full and partial dispatches in one
+  cache, check exact binding sizes and offsets, and inspect the emitted
+  activation loads. They cover host selection and encoding. Device execution,
+  numerical results and throughput require separate GPU testing.
+- Retire this selector change when every supported paired loader safely
+  handles exact-size activation bindings without it.
+
+## Non-paired prefill tile bounds
+
+`ggml-webgpu-matmul-tile-bounds.patch` covers the shared-memory loaders
+at `79513e8fbb9d1d668b5d5f085789576aa077b061`. A value masked to zero by
+WGSL `select` still evaluates its storage read. For example, a Q8_0
+projection with N=33 stages 64 columns from a 33-column activation.
+
+- Resolve inactive indices to the start of the current batch before
+  loading. Keep the existing zero mask, type conversion and dot order.
+  The floating-point expert path uses its own copy of the weight loader
+  and the start of the gathered token row for a short K tile. The
+  interleaved BF16 fallback redirects inactive rows within the same
+  packet layout. No selector, dispatch, binding size or cache key changes.
+- The public API cannot choose a different address calculation. Padding
+  all tensors would change allocation, view and binding requirements.
+  Recheck derivation of the grouped template, expansion order, four-value
+  alignment and the packed shapes with complete tiles or earlier guards
+  when updating the pin. The interleaved layout assumes K=8192.
+- Native provider tests inspect the instantiated loaders and cache reuse
+  across complete and partial tiles. They do not execute GPU instructions
+  or measure throughput. Remove this patch when upstream protects these
+  loads before dereferencing exact-size bindings.
+
+## Wide Q4_K prefill on Apple devices
+
+`ggml-webgpu-q4-wide-split.patch` adjusts existing provider decisions at
+llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061` in both WebGPU modes.
+It requires fixed 32-lane subgroups, no subgroup matrix path, a 1024-thread
+workgroup limit and a matching X dimension.
+
+- At K=6656, M=19968 and N=128 the matched Q4_K split SwiGLU uses the
+  ordinary gate and up projections followed by GLU. Each projection
+  keeps one 8 by 4 accumulator array per lane. The fused kernel keeps two.
+  The scheduler has already allocated both intermediates. Separating them
+  adds two dispatches and writes and reads two 9.75 MiB results per layer.
+- At K=19968, M=6656 and N=98, 127 or 128 the contiguous, default precision
+  Q4_K down projection may reuse the existing four-value staging shader
+  with the same output tile and guarded column loads. This applies to any
+  matching weights, independent of their scale codes. Other column counts, Q6_K
+  weights and other devices retain their existing choices.
+- Public settings cannot select staging or fusion per shape. Reusing these
+  kernels avoids adding a shader or changing model storage. On an Apple
+  GPU the separate projections were faster in paired tests on real weights
+  with identical output bits. The measured scope was the FFN operation.
+  Whole-model throughput and driver memory usage can differ by device.
+- Native matrix and prefill tests cover the device and shape guards,
+  pipeline reuse, bindings and grids. Recheck scratch lifetime, GLU width
+  and the four-value shader's accumulation order and bounds on updates.
+  Remove the exception when the upstream provider handles these shapes
+  as efficiently or the existing paired projection can replace the split.
+
+## Four-value staging for 1536-wide Q4_0 prefill
+
+`ggml-webgpu-q4-zero-1536-k4.patch` applies to both WebGPU modes at llama.cpp
+`79513e8fbb9d1d668b5d5f085789576aa077b061`. It depends on the existing Q4_0
+four-value tile and the Apple device check in `ggml-webgpu-q4-wide-split.patch`.
+
+- Select that tile for contiguous K=1536, M=6144 or 12288, N=128
+  projections with default precision and no source scales. The existing
+  single-matrix, type, layout and resource checks still apply. Keep the
+  existing fusion decision and intermediate storage.
+- Public settings cannot select the staging width for individual matrices.
+  Keeping the two-value tile remains the fallback. The four-value tile
+  reduced time in paired tests of these feed-forward layers on one Apple
+  GPU with bit-identical outputs. The larger shape requires a full block
+  of output columns, which some graphs prune before reaching that layer.
+  Model throughput and other adapters were outside the comparison.
+- Native matrix tests cover device limits, neighboring sizes, precision,
+  strides, cache reuse, bindings and dispatch. Recheck the tile's lane order
+  and resource requirements on update. Remove this choice when upstream
+  handles the two projections as efficiently.
+
+## Two-row subgroups for the long Q4_K down projection
+
+`ggml-webgpu-q4-long-down-wg64.patch` applies to both WebGPU modes at
+llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061`.
+
+- Only the aligned, unbatched Q4_K projection with K=19968, M=6656 and
+  one column on fixed Apple SG32 uses this variant. It keeps the packed
+  accumulator, reduces each subgroup's share from eight rows to two and
+  uses two subgroups per workgroup. Require room for a 64-thread X
+  dimension and 1664 workgroups. The previous packet stays available.
+- Public settings cannot select the rows per subgroup. Paired tests on
+  real weights from two models found lower GPU time for this projection
+  and identical output bits. Other drivers may trade the extra parallelism
+  for more activation reads. This comparison covers one operation.
+- This depends on the long-projection selector and the workgroup limit
+  exposed by `ggml-webgpu-q4-k-full-rows.patch`. Native subgroup tests
+  check the cached shape, neighboring layouts and the encoder grid. Recheck
+  the row mapping, partial subgroup handling and cache separation after
+  updates. Remove when the default selector matches this throughput.
+
+## Two-row subgroups for single-token Q4_K and paired Q6_K projections
+
+`ggml-webgpu-qwen4-projection-wg64.patch` applies to both WebGPU modes at
+llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061`. It builds on the
+complete-row Q4_K selector, the two-row long Q4_K down projection, paired
+Q6_K storage and the indexed Q4_K SwiGLU vector load.
+
+- On fixed Apple SG32, use two subgroups per workgroup and two rows per
+  subgroup. Limit dense projection changes to the existing complete Q4_K
+  rows (K4096/M2048 and K2048/M8192 or M12288) and unbatched paired Q6_K
+  (K2048/M12288 or M248320). Require the grid to fit in one dimension.
+  Retain the previous tiles for the temporary single-column views used to
+  construct four-column verification pipelines.
+- The fused K2048/M512 gate and up projections use the same tile for the
+  aligned, packed single-token path with eight routed experts. Check that
+  the two-dimensional grid can hold 1024 workgroups. Keep the previous
+  scalar-weight fallback on rejection. Preserve block storage, per-lane
+  calculation order, partial-subgroup handling and the existing buffers.
+- Public settings cannot tune these dispatches individually. Rebinding the
+  six shapes together in paired single-token sequences on one Apple GPU
+  reduced wall time and preserved all output logits. Smaller tiles increase
+  activation reads. Keep the previous selectors if other devices regress.
+  The measurement does not cover cold pipeline creation or longer prompts.
+- Native tests check both providers, pipeline reuse, encode grids, binding
+  changes, device limits, four-column selection and other adapters. Recheck
+  subgroup geometry, cache keys and replayed grids on updates. Remove when
+  upstream tiles provide equivalent throughput on these shapes.
+
+## Ordered Q4_K projections for the shared SwiGLU expert
+
+`ggml-webgpu-q4-shared-ordered.patch` applies to both WebGPU modes at
+llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061`. It depends on the
+shared SwiGLU matcher, four-value staging and optional pipeline cache.
+
+- Replace the matched K=2048, M=512, N=128 fused operation on fixed Apple
+  SG32 with two projections and a separate SwiGLU. Require 1024 invocations,
+  a 1024-wide workgroup, three available uniform slots and disjoint bindings
+  for both existing intermediate tensors. Writing and reading the two
+  256 KiB results adds traffic. There is no additional tensor allocation.
+  Recheck the graph and bindings after pipeline creation. Keep the fused
+  path for unsuitable resources or rejected optional pipelines. Standalone
+  projections, shorter inputs and single-token decoding are unchanged.
+- Public settings cannot select a projection's summation order. On the
+  tested Apple GPU, cancellation probes and isolated inner products showed
+  that the fused M32 tile sums adjacent K terms in reverse order in rows
+  one through three modulo four. Reorder both operands accordingly in the
+  split projection. Paired tests on three layers matched every output bit
+  and reduced time for these operations. Compiler reassociation can vary
+  across drivers. This comparison does not establish model throughput.
+- Native transfer tests check reentrant mutation, shader rejection,
+  overlap, adapter limits, cache reuse, bindings, grids and uniform data.
+  Recheck the fused tile's numerical behavior and scratch lifetime on
+  updates. Remove this path once the fused implementation matches its
+  performance or the observed order no longer applies.
+
 ## Model memory placement policy
 
 - **Scope.** `llama-bicore-memory-placement.patch` accepts a memory placement
@@ -140,6 +315,31 @@ update keeps the existing scope and changes these integration points.
   remain unverified.
 - **Removal.** Replace the private reads when a stable upstream API reports
   the owned allocation breakdown with checked widths.
+
+## Fresh decoder sequence removal
+
+- **Scope.** `native/abi/sequence-removal.cpp` exports the ordinary
+  `bicore_llama_sequence_removal_v1` query on all profiles. The caller owns
+  an unwritten context. The query predicts the result of removing the last
+  of two successfully decoded tokens, without allocating a batch or running
+  the model. A caller that cannot establish freshness must skip the query.
+  The public API alternative is to run the two-token probe and clear its data.
+- **Coupling.** At `79513e8fbb9d1d668b5d5f085789576aa077b061`, exact KV
+  and iSWA caches accept the edit. Exact hybrid and indexed hybrid caches
+  consult the recurrent module first. A retained state tensor and zero
+  rollback slots preclude this edit. Other types, rollback configurations
+  and ambiguous cases return unknown. The answer describes the memory
+  operation only. It cannot establish prior use, buffer contents or whether
+  inference will fit. Recheck type identities, layer filtering, rollback
+  semantics and zero initialization in `llama_memory_bufs::emplace` on updates.
+- **Validation.** The CPU `sequence-removal` test uses upstream synthetic
+  models to compare the two-token probe and a fresh metadata-only reset
+  followed by synchronization, including output logits, serialized state
+  and restored-prefix continuation. The generated ABI test checks the
+  normal export, constants and context pointer width. These checks do
+  not establish physical WebGPU performance.
+- **Removal.** Replace this private classification when a public upstream
+  capability query covers the same operation.
 
 ## Current preparation contract
 
@@ -270,6 +470,30 @@ comparisons, when retained by tests, own their reference inputs separately.
   greedy or compact-compatible sampler and the next input rows are available.
   All source profiles declare the same function. Unsupported profiles clear
   the output ticket and return `-3`.
+- **Deferred row setup.** At pin `79513e8f`, reserving the recurrent and
+  rollback storage when creating a context is necessary to enable a later
+  pair or window. Uploading an entire speed-priority PLE table and token
+  embedding at that point can waste work for callers that only decode
+  ordinary tokens. With pair reservation enabled, the optional trailing
+  `bicore_qwen4_defer_rows` flag postpones that upload and row configuration
+  on the speed-priority path. Leaving the flag false preserves eager setup.
+  The trailing field keeps existing offsets but increases the size of
+  `llama_context_params`. Always use matching headers, schema and runtime.
+  `llama-bicore-sampling-decode-api.patch` exposes the same interface on
+  every profile. Implementations without the guarded provider return
+  `UNAVAILABLE`.
+- **First use.** Query `llama_bicore_qwen4_prepare_rows_v1` with a null
+  sampler to distinguish a deferred directory from an unavailable or ready
+  one. On first use, pass a supported greedy or compact sampler before
+  querying window capacity or drawing a token. The call synchronizes the
+  context and may suspend. It borrows the sampler without advancing it.
+  Honor `BUSY` for outstanding selections and transactions. On cancellation
+  stop the request and query again before retrying. If a second context
+  is cancelled while binding already resident weights, keep its directory
+  deferred so it can retry without another upload. Discard the context on
+  failure. A ready directory can use the file-backed fallback after a
+  rejected allocation. Inspect model memory placement separately. The
+  provider reuses published weights only on a compatible device and epoch.
 - **Ownership.** `llama_sampler_sample` applies and accepts the real host
   sampler once. A native sample record binds the first output generation,
   sampler, row and ID to the ticket. The follow-on is committed only after
@@ -298,8 +522,10 @@ comparisons, when retained by tests, own their reference inputs separately.
 - **Validation.** Verify the fallback signatures in ordinary profiles and
   both transaction outcomes against sequential decode. Include wrong
   samples, cancellation, stale commands, raw logits, and the same seeded
-  sampler sequence. Timing and the proposal acceptance rate depend on the
-  device and input.
+  sampler sequence. For deferred rows check zero initial uploads, recovery
+  from cancellation, rejected allocations, shared model ownership and a
+  return to single-token decode after settling a window. Timing and the
+  proposal acceptance rate depend on the device and input.
 - **Graph input view.** `llama-qwen4-guarded-suffix-view.patch` supplies
   up to two later graph inputs over the clean single-sequence prefix. The
   views share live KV and the first reserved recurrent destination. The first
@@ -720,10 +946,16 @@ and [v0.7.0 review](../docs/llama-v0.7.0-review.md) remain historical context.
   failures. An exhaustive inventory of the real upstream projector enum is
   compiled into the loader; new identifiers require an explicit review decision.
   Existing family changes still require role and graph review, not just enum coverage.
-- **Muse Glimmer scope:** shared transformer matrices and the three direct
-  `mm_0_w`/`mm_1_w`/`mm_2_w` projection operands are reviewed. BF16 interpolated
-  positions, patch, normalization and bias weights remain excluded. Synthetic
-  tests use the real upstream builder; no builder or shader change is introduced.
+- **Muse Glimmer scope:** the original and 1.5 projectors share the reviewed
+  transformer matrices and direct `mm_0_w`/`mm_1_w`/`mm_2_w` projection operands.
+  At `79513e8fbb9d1d668b5d5f085789576aa077b061`, the 1.5 builder pools video
+  activations before pixel shuffle and applies the same three matrix products
+  to both images and video. BF16 interpolated positions, both temporal patch
+  kernels, normalization and bias weights remain excluded. Synthetic CPU
+  fixtures check direct left operands and retained placement in the pinned
+  image and video graphs. Recheck the private fields and both paths on updates.
+  Legacy expansion remains available. Drop the role checks when upstream
+  supports equivalent strict BF16 retention and placement checks.
 - **Gemma4UV scope:** `mtmd-retained-roles.h` accepts only the image `mm_input_proj_w` for this
   projector, not common layer weights, patch/position/norm weights or audio.
   The private-role contract and `models/gemma4uv.cpp` require review on
@@ -1506,6 +1738,9 @@ distribution samples become available from upstream or are no longer needed.
   and the same half-precision accumulation order. The Q4_K gate and up
   projections also use this tile at 17 and 35 tokens when the maximum workgroup
   dimension permits a single row of 1,088 or 2,048 workgroups, respectively.
+  All these transposed shaders read descriptor lengths before masking unused
+  tiles. Require the complete M64 dispatch to fit in one row. Smaller limits
+  select the original indexed kernel with guarded descriptor loads.
   The Q4_K split uses the same two disjoint ranges and packed data as the
   existing split path.
   Other batches and explicit precision modes retain their existing dispatch.
@@ -1990,6 +2225,7 @@ ordering.
 ## Fused WebGPU SSM convolution and SiLU
 
 - **Patch:** `ggml-webgpu-ssm-conv-silu.patch`.
+- **Span limit** On llama.cpp `79513e8f`, check each tensor and backing view root in both host `size_t` bytes and WGSL `u32` words. The transfer contract covers padded strides at both limits.
 - **Scope:** fuse only eligible adjacent F32 SSM_CONV/UNARY-SILU graphs with one use of the convolution result. Preserve canonical scalar/vec4 dot arithmetic, the SiLU expression and existing single-token workgroup specialization. No model graph or CPU behavior changes.
 - **Safety and integration:** compose after the other checked WebGPU overlays, for existing WebGPU profiles. Preserve intermediate observers, outputs and callback graph slices through shared fusion checks; validate shapes, u32/grid/device bounds, view roots, buffer ownership and disjoint payload/aligned bindings. The final SiLU may reuse the unused convolution allocation. A dedicated embedded shader keeps canonical sources unchanged; profiling uses only the existing optional profile.
 - **No-patch alternative:** retain the existing separate dispatches or wait for upstream fusion. There is no existing runtime setting for this epilogue.
@@ -2054,6 +2290,7 @@ ordering.
 ## Fused WebGPU gather normalization tail
 
 - **Patch:** `ggml-webgpu-router-tail.patch`.
+- **Span limit** On llama.cpp `79513e8f`, check each tensor and backing view root in both host `size_t` bytes and WGSL `u32` words. The transfer contract covers padded strides at both limits.
 - **Scope:** generic F32 GET_ROWS/RESHAPE/SUM_ROWS/CLAMP/DIV/RESHAPE fusion. Preserve the selected IDs, original maximum-workgroup reduction tree, clamp and direct division. No softmax, sorting, quantization or model-specific behavior changes.
 - **Aliasing:** disjoint bindings use three storage buffers. Only one-token, one-workgroup execution may merge overlapping probability/output ranges into one storage binding; all selected loads precede a uniform storage barrier and every store. IDs stay disjoint from the full union. Multi-token overlap retains the existing staged path, with no extra model scratch or weight copy.
 - **Integration:** compose near the end of the ordinary WebGPU source preparation, before host assembly and the optional profile-only Q8 diagnostic. Emit only dedicated helper/shader headers. CPU profiles and the base bindings/schema remain unchanged.
@@ -2085,6 +2322,7 @@ Apply the stage in ordinary and profiling builds after the shared encoder and fu
 - **Packed activations:** `ggml-webgpu-short-conv-activation-prefix.patch` admits a contiguous, zero-offset activation prefix of a wider F32 vector. The activation binding ends at the last convolution channel. Its actual buffer and address must match the view, and the same graph and overlap checks apply.
 - **Convolution, SiLU and state update:** `ggml-webgpu-short-conv-state-silu.patch` fuses a four-tap single-token convolution with its in-place state update and SiLU. It admits only metadata and empty operations between the state update and convolution, requires exclusive use of the eliminated intermediates, and verifies the persistent state alias and disjoint GPU bindings. The fusion avoids reading and writing a temporary convolution history within the existing graph allocation.
 - **Query and key normalization:** `ggml-webgpu-short-conv-qk-norm.patch` extends this fusion on b12986 in normal and GPU profile builds when both disjoint 16-by-128 F32 slices are immediately normalized and scaled. Each workgroup retains the convolution results for one head and applies the existing vec4 RMS reduction and scale without rereading the result. It also writes the full SiLU output for other readers. The encoder requires disjoint aligned input and output bindings and rechecks them after scoped pipeline creation. Other layouts and rejected pipelines keep the existing dispatches. Provider tests verify selection, aliases, and fallback. Software WebGPU replay verifies the raw output, both normalized slices, and recurrent state. Remove when upstream combines these operations with equivalent arithmetic and state handling.
+- **Guarded state updates** On llama.cpp `79513e8f` the short-convolution and Q/K patches also support a private recurrent row during Qwen4 guarded capture on fixed SG32 Apple devices. The ordinary in-place shader cannot write the candidate history without changing the parent. Require separate complete sibling rows of 8,192 channels with matching binding offsets and seven disjoint storage bindings. The extra optional pipeline writes all three historical taps into the candidate row and follows the ordinary fused normalization order. This removes three launches per eligible layer. Retain the previous separate launches for other graphs, unsupported bindings or rejected pipelines. Native transfer tests check both shader variants, cache isolation, alias rejection and fallback. Verify accepted and rejected windows, full logits, resumed state and the next token on an eligible adapter. Remove this specialization when the upstream path combines these operations with equivalent arithmetic and isolated history.
 - **Integration:** compose in normal and profiling builds, emitting the WGSL sources through the upstream generator. The state-aware SiLU shaders declare their storage bindings as `read_write` throughout because the scheduler can place disjoint input and output ranges in the same GPUBuffer. The shaders still read the activation and filter without changing their contents. The existing convolution/SiLU fusion remains available when the state-aware paths do not match.
 - **No-patch alternative:** retain the staged convolution, residual math and recurrent copy.
 - **Validation and maintenance:** complete-provider cases cover both widths and allocation layouts, independent selection of the two fusions, observed intermediates and overlapping bindings. All 28 llvmpipe fixture pairs matched bit-for-bit for outputs and recurrent state. The fused source retains the F32 operation order, and adapter compilers can reassociate expressions across the former dispatch boundaries. These checks do not establish physical-device model throughput. Recheck the GGML copy destination view, the four-tap expression and the storage access modes when updating upstream.
@@ -3444,7 +3682,7 @@ upstream provides equivalent exact register reuse and safe topology fallback.
 - **Patch** `ggml-webgpu-q2-qkv-shared-k4.patch` against llama.cpp
   `7dca4a8daa`. Apply after the dense Q2_0 selector and four-value
   paired-half staging for Q4. Apply `ggml-webgpu-q2-prefill-m128-shared-k4.patch`
-  after this stage. Apply `ggml-webgpu-q2-k4-ssm-gate.patch` after both.
+  after this stage for the 128-row tiles and the K5120/M6144 gate projection.
 - **Scope** The 64-row paired-half paths for Q2_0 K5120/M10240/N128 and
   K5120/M6144/N128,
   and the 128-row path for K5120/M17408/N128 and K17408/M5120/N128.
@@ -3945,9 +4183,9 @@ transpose with equivalent precision and dispatch behavior.
   the overlay when upstream provides an equivalent single-dispatch path.
 
 - **Patches:** `ggml-webgpu-depth-mix.patch` and
-  `ggml-webgpu-depth-mix-view-sources.patch`, with the normal and profiling
-  `ggml-webgpu-fusion-view-sources-*-encode.patch` adapters, against llama.cpp
-  `c212d25`.
+  `ggml-webgpu-depth-mix-view-sources.patch` against llama.cpp `c212d25`.
+  Both builds share the view index through the graph encoder installed by
+  `ggml-webgpu-relative-bias-host-normal.patch` on `79513e8f`.
 - **Scope:** contiguous F32 states of width 2304 and depth 2 to 5, with 1, 3 or
   4 learned queries. Match the complete sequence from depth concatenation to
   RMS normalization, query scores, unmasked softmax and weighted output.
@@ -4385,10 +4623,9 @@ transpose with equivalent precision and dispatch behavior.
 
 - **Patches** `ggml-webgpu-dense-q4-swiglu.patch` against llama.cpp `c212d25ad`
   and `ggml-webgpu-dense-q4-swiglu-lfm.patch` against `07ba74babd`.
-  The `ggml-webgpu-dense-q4-swiglu-7680.patch` extension targets `7dca4a8daa`
-  and applies after the dense Q2_0 fusion overlay. Apply
-  `ggml-webgpu-dense-q4-swiglu-requested.patch` after the shape extension and
-  paired IQ3_S graph encoder overlay.
+  The latter admits both K2048 widths, including M7680 from `7dca4a8daa`.
+  Apply `ggml-webgpu-dense-q4-swiglu-requested.patch` after the shape extension
+  and the paired IQ3_S graph encoder overlay.
 - **Scope** Fuse two dense Q4_K × F32 matvecs with the same F32 input and
   their split SwiGLU into one dispatch. Admission covers K6656/M19968,
   K2048/M10752 and K2048/M7680, with one token, one batch, and ordinary
@@ -4496,39 +4733,49 @@ transpose with equivalent precision and dispatch behavior.
 - **Removal:** use the separate indexed matrix operations and SwiGLU for short
   batches when equivalent upstream fusion is available.
 
-### Indexed Q4_K SwiGLU for 32- and 36-token prefill
+### Indexed Q4_K SwiGLU for short and medium prefill
 
-- **Patch:** `ggml-webgpu-indexed-q4-prefill-swiglu.patch` against llama.cpp
-  `78ab1ed`, after the existing indexed projection and fusion overlays.
-- **Scope:** fixed-SG32 Apple devices without subgroup matrices, K2048/M512,
-  256 experts, eight routes and exactly 32 or 36 tokens. Both Q4_K banks must each
-  fit one binding; the F32 activation must support aligned vec4 loads. Require
-  256-invocation workgroups and 20,752 bytes of workgroup storage. Other token
-  counts, split banks, precision requests, external readers and overlapping
-  live bindings retain their existing projection and SwiGLU implementations.
-- **Contract:** use the ordinary indexed matrix path's ascending-K F16
+- **Patch** `ggml-webgpu-indexed-q4-prefill-swiglu.patch` against llama.cpp
+  `79513e8f`, after the existing indexed projection and fusion overlays.
+- **Scope** Fixed SG32 Apple devices without subgroup matrices, K2048/M512,
+  256 experts, eight routes and 20,752 bytes of workgroup storage. At 32 and
+  36 tokens, the original gather needs a workgroup of 256. The 48 other
+  widths from 9 through 60 excluding 17 and 35 use the ordinary indexed
+  gather shader with a workgroup of 1024. Require a device limit of 1024
+  invocations and support for 1024 threads along X for those widths.
+  Keep the transposed indexed projections at 17 and 35 tokens.
+  Each Q4_K bank must fit one binding and F32 activations must support aligned
+  vec4 loads. Split banks, nondefault precision, external readers, overlapping
+  bindings and unsupported devices or widths retain their existing paths.
+- **Contract** Use the ordinary indexed matrix path's ascending-K F16
   accumulation and split SwiGLU expression. Gather routes once and share the
   two decoded weight panels and activation staging in a second dispatch. Tiles
   with one to four columns use the same scalar K order with one row per lane.
   Keep the original weight bytes and graph allocator's intermediate storage.
-- **Resources:** the two pipelines and one bounded route-scratch buffer form
-  one optional, device-generation cache entry per admitted width. With 256-byte
-  alignment the buffer is 4,100 bytes for 32 tokens or 4,368 bytes for 36 tokens.
-  Use the ordinary indexed gather's tile capacity for each width. Recheck live
-  graph, width, readers, placement and capabilities
-  after cold validation. Validation or allocation rejection is memoized and
-  selects the original path. Consecutive gather/consumer pairs reuse scratch
-  on the same ordered queue; ordinary warm execution adds no readback or wait.
-- **Validation:** native transfer checks both projection orders, exact binding
-  and parameter ranges, warm resource reuse, 2D grids, cold mutations and
-  rejection. Normal and diagnostic providers must emit the same measured
-  shaders. Physical Apple comparisons include gathering and SwiGLU on real
-  Q4_K weights with synthetic activations/routes; model prefill and time to
-  first token are separate, unmeasured contracts.
-- **Alternative and removal:** the upstream path already handles this graph
-  with two gathers, two projections and split SwiGLU. Use it unchanged when
-  the shape or device does not qualify, or remove the overlay when upstream
-  supplies equivalent exact fusion. No input rebatching is introduced.
+- **Resources** Keep the original per-width optional cache entries for 32
+  and 36 tokens. With 256-byte alignment their scratch buffers use 4,100 and
+  4,368 bytes. All 48 additional widths share a single optional cache entry
+  with two pipelines and one scratch buffer per device generation. The
+  maximum of 480 slots and 263 tiles needs 5,208 bytes at that alignment.
+  Compute the live bindings and grids for each invocation. Admit only grids
+  with exactly eight workgroups per allocated descriptor. This keeps the
+  length load in bounds even for inactive tiles on a second grid row.
+  Recheck graph,
+  width, readers, placement and capabilities after cold validation.
+  Memoize validation and allocation rejection and fall back to the original
+  path. Consecutive gather/consumer pairs reuse scratch on the same ordered
+  queue. Warm execution adds no readback or wait.
+- **Validation** Native transfer tests cover both projection orders, each
+  admitted width, reuse across alternating widths, exact binding and
+  parameter ranges, 2D grids, cold mutations and rejection. Normal and
+  diagnostic providers must emit the same measured shaders. Physical Apple
+  comparisons used real Q4_K weights, synthetic activations and reconstructed
+  or synthetic routes. They cover gathering through SwiGLU. Model prefill
+  and time to first token require separate measurements.
+- **Alternative and removal** The upstream path supports this graph using
+  two gathers, two projections and split SwiGLU. Retain that path when the
+  graph or device does not qualify. Remove the overlay when upstream supplies
+  equivalent exact fusion. The overlay does not change the input batches.
 
 ### Packed single-token indexed Q4_K SwiGLU
 
@@ -4554,10 +4801,11 @@ transpose with equivalent precision and dispatch behavior.
 - **Patch:** `ggml-webgpu-indexed-q4-swiglu-raw-vec2.patch` against llama.cpp
   `78ab1ed`, layered on the packed eight-row gate/up fusion.
 - **Scope:** read adjacent 32-bit words with `vec2<u32>` in the two original
-  Q4_K banks on the existing single-token SG32/WG128 path on Apple adapters,
+  Q4_K banks on the single-token SG32 path on Apple adapters,
   where the load width was measured. Require 8-byte-aligned binding offsets
   and lengths. Keep each 144-byte block in its original location, with the
-  same offsets, accumulation order and dispatch.
+  same offsets and accumulation order. The two-row projection patch above
+  changes the workgroup size and dispatch for this path.
 - **Fallback:** use the packed scalar-weight shader on other adapters, when
   either binding is unsuitable, or when the vector shader is rejected.
   Recompute the graph plan and binding checks after a cold pipeline creation.
@@ -5488,6 +5736,28 @@ when the upstream kernel provides an equivalent column layout.
   unhandled cases, and check real Q4_K weights against independent F64
   reference. Remove when upstream provides equivalent matvec selection.
 
+## Complete Q4_K rows in the single-column packet matvec
+
+- **Patch** `ggml-webgpu-q4-k-full-rows.patch` against llama.cpp
+  `79513e8fbb`, following the packed input and output projections.
+- **Scope** On Apple GPUs with fixed 32-lane subgroups, the original
+  128-thread workgroup owns 32 full rows. The two-row projection patch
+  above uses four full rows where its grid fits. Skip the row check for
+  K2048/M8192, K2048/M12288 and K4096/M2048 when the dispatch fits one
+  grid row. For the latter two, read the existing 144-byte block as a
+  structure and specialize the four or eight steps of each 16-lane group.
+- **Contract** Keep the existing aligned F32 input, unbatched layout,
+  subgroup, epilogue, overlap and MMVQ guards. Preserve the input, output
+  and weight offsets, per-lane F32 operation order, subgroup reduction
+  and partial-subgroup handling. Each layout is a separate pipeline key.
+  The ordinary packet matvec remains the fallback. The upstream API
+  provides no per-shape control for this data access pattern.
+- **Validation and removal** Check the production dispatch, cache reuse,
+  shape and grid limits, and other vendors and widths in the native
+  provider. Compare emitted shaders on real Q4_K tensors. Isolated
+  shader results do not establish model throughput. Remove the extension
+  when the standard packet path is competitive on these projections.
+
 ## Fused BF16 HC gates and stream mixing for short batches
 
 - **Patch** `ggml-webgpu-hc-pre-mix-short-batch.patch` against llama.cpp
@@ -5666,8 +5936,9 @@ when the upstream kernel provides an equivalent column layout.
 
 ## Large Q5_K vocabulary projection
 
-- **Patch** `ggml-webgpu-q5-output-subgroup-matvec.patch` against llama.cpp
-  `07ba74babd`.
+- **Patch** `ggml-webgpu-q5-iq4-xs-projection-subgroups.patch` against
+  llama.cpp `79513e8f` combines the Q5_K and IQ4_XS shape checks introduced
+  on `07ba74babd`. The vocabulary condition applies only to Q5_K.
 - **Scope** Contiguous Q5_K × F32 → F32 single-token projection with
   K6656/M202048 or K2304/M201024 and a fixed 16- or 32-lane subgroup. Reuse the existing
   independent subgroup shader family and exclude source overlap, integer
@@ -5709,8 +5980,8 @@ when the upstream kernel provides an equivalent column layout.
 
 ## Ordinary Q5_K single-token projections
 
-- **Patch** `ggml-webgpu-q5-ordinary-decode.patch` against llama.cpp
-  `07ba74babd`, after the Q5_K vocabulary projection patch.
+- **Patch** `ggml-webgpu-q5-iq4-xs-projection-subgroups.patch` against
+  llama.cpp `79513e8f`, shared with the Q5_K vocabulary selector.
 - **Scope** Apply the same independent fixed 16-/32-lane subgroup kernel
   to K2304/M1024, K2304/M3072 and K3072/M2304.
 - **Contract** Keep the Q5_K decoder, tensor layout, bindings and buffer
@@ -5723,8 +5994,8 @@ when the upstream kernel provides an equivalent column layout.
 
 ## Ordinary IQ4_XS single-token projections
 
-- **Patch** `ggml-webgpu-iq4-xs-ordinary-decode.patch` against llama.cpp
-  `07ba74babd`, after the ordinary Q5_K decode patch.
+- **Patch** `ggml-webgpu-q5-iq4-xs-projection-subgroups.patch` against
+  llama.cpp `79513e8f`, shared with the ordinary Q5_K selector.
 - **Scope** Share fixed 16-/32-lane subgroup selection for the same three
   ordinary shapes with IQ4_XS. Keep large vocabulary selection specific to Q5_K.
 - **Contract** Use the same IQ4_XS decoder and bindings with no extra GPU

@@ -125,8 +125,138 @@ static void cold_reader() {
     BICORE_CHECK(run_prefill(gpu, fixture.slice, 2).pipeline.Get()->name == full_name);
 }
 
+static void ordered(const std::filesystem::path & output, bool reject) {
+    transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
+    configure(gpu);
+    auto & global = *gpu.context->global_ctx;
+    auto & caps = global.capabilities;
+    global.vendor = "apple";
+    caps.supports_subgroups = true;
+    caps.min_subgroup_size = caps.max_subgroup_size = 32;
+    caps.limits.maxComputeInvocationsPerWorkgroup = caps.limits.maxComputeWorkgroupSizeX = 1024;
+    PrefillGraph fixture(gpu, GGML_TYPE_Q4_K, 128, k, m, true);
+    auto & slice = fixture.slice;
+    auto * gate = slice.nodes[0];
+    auto * up = slice.nodes[1];
+    auto * result = slice.nodes[2];
+    auto * reader = slice.nodes[3];
+    if (reject) {
+        inject = WGPUErrorType_Validation;
+        BICORE_CHECK(run_prefill(gpu, slice, 2).pipeline.Get()->name == full_name);
+        const auto warm = pushes;
+        BICORE_CHECK(run_prefill(gpu, slice, 2).pipeline.Get()->name == full_name && pushes == warm);
+        return;
+    }
+    // A reader appearing while the optional pipeline is built needs the
+    // original standalone operation, even on the same matrix geometry.
+    on_wait_once = [&] { reader->src[0] = gate; };
+    const auto & standalone = run_prefill(gpu, slice, 4);
+    BICORE_CHECK(!on_wait_once && standalone.pipeline.Get()->name == "mul_mat_reg_tile_q4_K_f32_half_pairs_m8");
+    reader->src[0] = result;
+    constexpr auto ordered_name = "q4_k_shared_prefill_ordered_m64_n32_k32";
+    BICORE_CHECK(run_prefill(gpu, slice, 4).pipeline.Get()->name == ordered_name);
+    const auto warm = pushes;
+    BICORE_CHECK(run_prefill(gpu, slice, 4).pipeline.Get()->name == ordered_name && pushes == warm);
+    const auto & slots = gpu.context->bind_group_cache.slots;
+    for (int i = 0; i < 3; ++i) {
+        const auto & call = commands.dispatches[i];
+        const auto entry = std::find_if(slots.begin(), slots.end(), [&](const auto & slot) {
+            return slot.group && slot.group.Get()->id == call.group;
+        });
+        BICORE_CHECK(entry != slots.end() && entry->bindings.size() == 4);
+        const auto * pipeline = entry->pipeline.Get();
+        const bool last = i == 2;
+        BICORE_CHECK(pipeline->name == (last ? "q4_k_shared_prefill_glu_split" : ordered_name));
+        BICORE_CHECK(call.x == (last ? 64 : 32) && call.y == 1 && call.z == 1);
+        const auto * node = slice.nodes[i];
+        const ggml_tensor * operands[] = {node->src[0], node->src[1], node};
+        std::array<uint32_t, 3> offsets{};
+        for (int j = 0; j < 3; ++j) {
+            const auto & binding = entry->bindings[j];
+            const auto * t = operands[j];
+            BICORE_CHECK(binding.binding_index == uint32_t(j) &&
+                         binding.buffer.Get() == ggml_webgpu_tensor_buf(t).Get() &&
+                         binding.offset == ggml_webgpu_tensor_align_offset(gpu.context, t) &&
+                         binding.size == ggml_webgpu_tensor_binding_size(gpu.context, t));
+            offsets[j] = ggml_webgpu_tensor_misalignment(gpu.context, t) / ggml_type_size(t->type);
+        }
+        const auto & u = entry->bindings.back();
+        std::array<uint32_t, 19> words{};
+        BICORE_CHECK(u.binding_index == 3 && u.size == WEBGPU_PARAMS_BUF_SIZE_BYTES);
+        std::memcpy(words.data(), u.buffer.Get()->bytes.data() + u.offset, (last ? 19 : 16) * sizeof(uint32_t));
+        constexpr uint32_t n = 128, mn = m * n, stride = k / 256;
+        const auto expected =
+            last ? std::array<uint32_t, 19>{offsets[0], offsets[1], offsets[2], m, mn, mn, m, mn, mn, m,
+                                            mn,         mn,         mn,         m, n,  1,  0, 0,  0}
+                 : std::array<uint32_t, 19>{offsets[0], offsets[1], offsets[2], m,     n, k, stride, k,
+                                            stride * m, k * n,      stride * m, k * n, 1, 1, 1,      1};
+        BICORE_CHECK(words == expected);
+        if (!output.empty() && i != 1) {
+            std::ofstream shader(output / (pipeline->name + ".wgsl"));
+            BICORE_CHECK(bool(shader << pipeline->code));
+        }
+    }
+    // Neither aliasing intermediates nor ordinary non-matching layouts can
+    // opt into the extra dispatches.
+    auto * data = gate->data;
+    auto * buffer = gate->buffer;
+    gate->data = up->data;
+    gate->buffer = up->buffer;
+    BICORE_CHECK(run_prefill(gpu, slice, 2).pipeline.Get()->name == full_name);
+    gate->data = data;
+    gate->buffer = buffer;
+    caps.min_subgroup_size = 16;
+    BICORE_CHECK(run_prefill(gpu, slice, 2).pipeline.Get()->name == full_name);
+    caps.min_subgroup_size = 32;
+    caps.limits.maxComputeWorkgroupSizeX = 256;
+    BICORE_CHECK(run_prefill(gpu, slice, 2).pipeline.Get()->name == full_name);
+    caps.limits.maxComputeWorkgroupSizeX = 1024;
+    global.vendor = "other";
+    BICORE_CHECK(run_prefill(gpu, slice, 2).pipeline.Get()->name == full_name);
+    global.vendor = "apple";
+    BICORE_CHECK(run_prefill(gpu, slice, 4).pipeline.Get()->name == ordered_name);
+
+    // The scheduler budgets two timestamps per arena slot. Exercise the
+    // tightest such budget, including the one-pass fallback just below it.
+    auto & ctx = gpu.context;
+    ctx->batch_compute_passes = false;
+    auto & arena = ctx->param_arena;
+    for (uint32_t available : {3u, 2u}) {
+        commands = {};
+        arena.next_slot = arena.slot_count - available;
+        const uint32_t expected = available == 3 ? 3 : 1;
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        const uint32_t start = WEBGPU_MAX_PROFILE_QUERY_COUNT - 2 * available;
+        ctx->profile_timestamp_query_count = start;
+#endif
+        ctx->active_command_encoder = global.device.CreateCommandEncoder();
+        ctx->bind_group_cache.begin_graph(global.buffer_generation.load());
+        webgpu_fusion_view_sources views(slice);
+        int consumed = 1;
+        const auto encoded = ggml_webgpu_encode(ctx, &slice, 0, views, consumed);
+        BICORE_CHECK(encoded && consumed == 3 && encoded->num_kernels == expected);
+        BICORE_CHECK(arena.next_slot == arena.slot_count - available + expected);
+        ctx->bind_group_cache.end_graph();
+        const auto buffer = ctx->active_command_encoder.Finish();
+        arena.flush(global.queue);
+        global.queue.Submit(1, &buffer);
+        drain_queue(global.queue.Get());
+        BICORE_CHECK(commands.dispatches.size() == expected && commands.executed == expected);
+#ifdef GGML_WEBGPU_GPU_PROFILE
+        BICORE_CHECK(ctx->profile_timestamp_query_count == start + 2 * expected);
+        BICORE_CHECK(commands.timestamp_pairs.size() == expected);
+        for (uint32_t i = 0; i < expected; ++i) {
+            BICORE_CHECK(commands.timestamp_pairs[i] == std::make_pair(start + 2 * i, start + 2 * i + 1));
+        }
+#endif
+        arena.reset();
+    }
+}
+
 static void all(const std::filesystem::path & output) {
     selected(output);
+    ordered(output, false);
+    ordered(output, true);
     fallback();
     cold_fallback();
     cold_reader();

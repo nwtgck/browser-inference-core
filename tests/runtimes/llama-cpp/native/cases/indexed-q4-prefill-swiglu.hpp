@@ -28,9 +28,22 @@ enum class Guard {
     precision,
     disjoint_weights,
     cold_width,
+    variable_width,
+    limited_x,
+    cold_invocations,
+    padded_grid,
 };
 
-static void run(Guard guard, const std::filesystem::path & output, uint32_t requested_tokens = 32) {
+static uint32_t expected_scratch_bytes(uint32_t tokens) {
+    if (tokens == 32)
+        return 4100;
+    if (tokens == 36)
+        return 4368;
+    return 5208;
+}
+
+static void run(Guard guard, const std::filesystem::path & output, uint32_t requested_tokens,
+                uint32_t workgroup = 256) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     auto & global = *gpu.context->global_ctx;
     auto & caps = global.capabilities;
@@ -40,7 +53,8 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t requ
     caps.supports_subgroup_matrix = false;
     caps.min_subgroup_size = caps.max_subgroup_size = 32;
     limits.maxStorageBufferBindingSize = limits.maxBufferSize = 512u * 1024 * 1024;
-    limits.maxComputeWorkgroupSizeX = limits.maxComputeInvocationsPerWorkgroup = 256;
+    limits.maxComputeWorkgroupSizeX = guard == Guard::limited_x ? 512 : workgroup;
+    limits.maxComputeInvocationsPerWorkgroup = workgroup;
     limits.maxComputeWorkgroupStorageSize = guard == Guard::shared_limit ? 20736 : 32768;
     limits.maxStorageBuffersPerShaderStage = 8;
     limits.maxBindingsPerBindGroup = 16;
@@ -147,16 +161,21 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t requ
     if (guard == Guard::cold_rebase) {
         on_wait_once = [&] { up_weight->data = address(432); };
     }
+    const auto resize = [&](uint32_t tokens) {
+        BICORE_CHECK(tokens <= count);
+        live_tokens = tokens;
+        for (auto * tensor : {input, gate, up, dst}) {
+            tensor->ne[2] = live_tokens;
+            tensor->nb[3] = tensor->nb[2] * live_tokens;
+        }
+        ids->ne[1] = live_tokens;
+    };
     if (guard == Guard::cold_width) {
         BICORE_CHECK(count == 36);
-        on_wait_once = [&] {
-            live_tokens = 32;
-            for (auto * tensor : {input, gate, up, dst}) {
-                tensor->ne[2] = live_tokens;
-                tensor->nb[3] = tensor->nb[2] * live_tokens;
-            }
-            ids->ne[1] = live_tokens;
-        };
+        on_wait_once = [&] { resize(32); };
+    }
+    if (guard == Guard::cold_invocations) {
+        on_wait_once = [&] { limits.maxComputeInvocationsPerWorkgroup = 512; };
     }
     if (guard == Guard::late_reader) {
         on_wait_once = [&] { observer->src[0] = up; };
@@ -166,18 +185,31 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t requ
     }
     if (guard == Guard::buffer_reject) {
         resources.buffer_error = [count](uint64_t bytes) {
-            return bytes == (count == 36 ? 4368 : 4100) ? WGPUErrorType_OutOfMemory : WGPUErrorType_NoError;
+            return bytes == expected_scratch_bytes(count) ? WGPUErrorType_OutOfMemory : WGPUErrorType_NoError;
         };
     }
-    const bool eligible = (count == 32 || count == 36) &&
-                          (guard == Guard::ordinary || guard == Guard::reverse || guard == Guard::cold_rebase ||
-                           guard == Guard::disjoint_weights || guard == Guard::cold_width);
+    const bool supported =
+        count == 32 || count == 36 || (workgroup == 1024 && count >= 9 && count <= 60 && count != 17 && count != 35);
+    const bool eligible =
+        supported && (guard == Guard::ordinary || guard == Guard::reverse || guard == Guard::cold_rebase ||
+                      guard == Guard::disjoint_weights || guard == Guard::cold_width || guard == Guard::variable_width);
     WGPUBuffer scratch = nullptr;
-    unsigned main_pipeline = 0;
-    for (unsigned iteration = 0; iteration < (guard == Guard::cold_width ? 3u : 2u); ++iteration) {
+    unsigned main_pipeline = 0, gather_pipeline = 0;
+    // Prime with a short width, then reuse both pipelines and scratch at the largest width.
+    constexpr uint32_t widths[] = {9, 60, 10, 18, 31, 33, 42, 43, 23, 24, 57, 12, 11, 9};
+    const size_t attempts = guard == Guard::variable_width ? std::size(widths) : guard == Guard::cold_width ? 3 : 2;
+    for (size_t iteration = 0; iteration < attempts; ++iteration) {
+        if (guard == Guard::variable_width) {
+            resize(widths[iteration]);
+        }
         commands = {};
-        if (iteration) {
+        if (guard == Guard::padded_grid) {
+            // These widths would touch an extra descriptor on the final workgroup row.
             limits.maxComputeWorkgroupsPerDimension = 97;
+        } else if (iteration) {
+            // At eight workgroups per descriptor this makes a tight 2D rectangle.
+            const uint32_t slots = live_tokens * 8;
+            limits.maxComputeWorkgroupsPerDimension = slots <= 256 ? slots : 256 + (slots - 256) / 32;
         }
         const unsigned before_pushes = pushes;
         BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, &slice) == GGML_STATUS_SUCCESS);
@@ -225,21 +257,27 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t requ
                 continue;
             }
             const bool gather = i == 0;
-            const auto suffix = "e256_t" + std::to_string(live_tokens);
+            const bool variable = live_tokens != 32 && live_tokens != 36;
+            const std::string suffix = variable ? "e256_variable" : "e256_t" + std::to_string(live_tokens);
             BICORE_CHECK(slot->pipeline.Get()->name == (gather ? "indexed_q4_prefill_swiglu_gather_" + suffix
                                                                : "indexed_q4_prefill_swiglu_" + suffix + "_m64_wg128"));
             const auto & bindings = slot->bindings;
             BICORE_CHECK(bindings.size() == (gather ? 5 : 7));
             const auto & positions = bindings[gather ? 1 : 3];
             const auto & tiles = bindings[gather ? 2 : 4];
-            const bool t36 = live_tokens == 36;
+            const uint32_t slots = live_tokens * 8;
+            const uint32_t max_tiles = slots <= 256 ? slots : 256 + (slots - 256) / 32;
             BICORE_CHECK(positions.buffer.Get() == tiles.buffer.Get() && positions.offset == 0 &&
-                         positions.size == (t36 ? 1152 : 1024) && tiles.offset == (t36 ? 1280 : 1024) &&
-                         tiles.size == (t36 ? 3088 : 3076) &&
-                         positions.buffer.Get()->bytes.size() == (t36 ? 4368 : 4100));
+                         positions.size == 4 * slots && tiles.offset == ((4 * slots + 255) / 256) * 256 &&
+                         tiles.size == 4 + 12 * max_tiles &&
+                         positions.buffer.Get()->bytes.size() == expected_scratch_bytes(live_tokens));
             BICORE_CHECK(!scratch || positions.buffer.Get() == scratch);
             scratch = positions.buffer.Get();
             if (gather) {
+                BICORE_CHECK(!gather_pipeline || gather_pipeline == slot->pipeline.Get()->id);
+                gather_pipeline = slot->pipeline.Get()->id;
+                const auto header = variable ? "@workgroup_size(1024u)" : "@workgroup_size(256u)";
+                BICORE_CHECK(slot->pipeline.Get()->code.find(header) != std::string::npos);
                 BICORE_CHECK(command.x == 1 && command.y == 1 && command.z == 1);
                 const std::array<uint32_t, 7> params{3, 21, 256, 8, live_tokens, 256, 512};
                 const auto & uniform = bindings.back();
@@ -249,8 +287,12 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t requ
                 BICORE_CHECK(!main_pipeline || main_pipeline == slot->pipeline.Get()->id);
                 main_pipeline = slot->pipeline.Get()->id;
                 uint32_t x, y;
-                compute_2d_workgroups(t36 ? 2056 : 2048, limits.maxComputeWorkgroupsPerDimension, x, y);
+                compute_2d_workgroups(8 * max_tiles, limits.maxComputeWorkgroupsPerDimension, x, y);
                 BICORE_CHECK(command.x == x && command.y == y && command.z == 1);
+                BICORE_CHECK(command.x * command.y == 8 * max_tiles);
+                if (iteration) {
+                    BICORE_CHECK(command.y == 8);
+                }
                 const std::array bound{gate_weight, input, dst, up_weight};
                 constexpr std::array<size_t, 4> indices{0, 1, 2, 5};
                 for (size_t j = 0; j < bound.size(); ++j) {
@@ -285,11 +327,26 @@ static void all(const std::filesystem::path & output) {
         run(guard, output, 32);
         run(guard, output, 36);
     }
-    for (const uint32_t tokens : {17u, 35u, 37u, 61u}) {
+    for (const uint32_t tokens : {9u, 10u, 11u, 17u, 35u, 37u, 61u}) {
         run(Guard::ordinary, output, tokens);
     }
     run(Guard::cold_width, output, 36);
-    std::cout << "indexed Q4 T32/T36 prefill SwiGLU selection, reentry, resource and dispatch contracts passed\n";
+    BICORE_CHECK(!webgpu_indexed_q4_prefill_swiglu::supported_tokens(8));
+    for (uint32_t tokens = 9; tokens <= 61; ++tokens) {
+        run(Guard::ordinary, output, tokens, 1024);
+    }
+    run(Guard::variable_width, output, 60, 1024);
+    run(Guard::padded_grid, output, 32);
+    run(Guard::padded_grid, output, 36);
+    run(Guard::padded_grid, output, 60, 1024);
+    run(Guard::ordinary, output, 18, 512);
+    for (const auto guard :
+         {Guard::limited_x, Guard::cold_invocations, Guard::reverse, Guard::cold_rebase, Guard::non_apple,
+          Guard::shared_limit, Guard::input_alignment, Guard::weight_alias, Guard::observed_gate, Guard::late_reader,
+          Guard::cold_subgroup, Guard::precision, Guard::pipeline_reject, Guard::buffer_reject, Guard::split}) {
+        run(guard, output, 18, 1024);
+    }
+    std::cout << "indexed Q4 prefill SwiGLU selection, reentry, resource and dispatch contracts passed\n";
 }
 
 } // namespace indexed_q4_prefill_swiglu_cases

@@ -9,6 +9,7 @@
 #include "cases/scheduler.hpp"
 #include "cases/split-batch-readback.hpp"
 #include "cases/fusion.hpp"
+#include "cases/fusion-span.hpp"
 #include "cases/raw-view-fusions.hpp"
 #include "cases/indexed-decode.hpp"
 #include "cases/indexed-iq3s-coacc.hpp"
@@ -55,6 +56,7 @@ int main(int argc, char ** argv) {
     transfer_cases::all();
     split_batch_cases::all();
     fusion_cases::all();
+    fusion_span_cases::all();
     raw_view_fusion_cases::all();
     indexed_decode_cases::all();
     indexed_iq3s_coacc_cases::all();
@@ -68,7 +70,7 @@ int main(int argc, char ** argv) {
     indexed_q2_cases::all();
     indexed_weight_window_cases::all();
     expert_storage_cases::all();
-    short_conv_cases::all();
+    short_conv_cases::all(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{});
     short_conv_dynamic_cases::all();
     ssm_conv_gate_cases::all();
     depth_mix_cases::all();

@@ -181,12 +181,12 @@ new file mode 100644
 +    uint32_t experts = 0, used = 0, tokens = 0, ids_stride = 0;
 +};
 +
-+// Validate logical spans before ggml_nbytes or WGSL narrowing. Higher axes can
++// Bound the span in size_t bytes and in u32 words for WGSL. Higher axes can
 +// have padding, but may not overlap; dense tensors have the canonical strides.
 +inline bool router_tail_span(const ggml_tensor * tensor, ggml_type type, bool dense, uint64_t & bytes) {
 +    bytes = 0;
 +    if (!tensor || tensor->type != type || (type != GGML_TYPE_F32 && type != GGML_TYPE_I32) || tensor->nb[0] != 4) { return false; }
-+    constexpr uint64_t max_bytes = uint64_t(UINT32_MAX) * 4;
++    constexpr uint64_t max_bytes = 4ull * (SIZE_MAX / 4 < UINT32_MAX ? SIZE_MAX / 4 : UINT32_MAX);
 +    uint64_t count = 1, span = 4;
 +    for (int axis = 0; axis < GGML_MAX_DIMS; ++axis) {
 +        if (tensor->ne[axis] <= 0 || uint64_t(tensor->ne[axis]) > UINT32_MAX ||

@@ -305,7 +305,7 @@ static void tracked_attention_and_raw_restore(const std::filesystem::path & outp
     BICORE_CHECK(commands.dispatches.size() == 10 && commands.maps == 0 && commands.queue_waits == 0);
     BICORE_CHECK((std::tuple{created, pushes, waits} == private_misses));
     unsigned choices = 0;
-    commands.on_direct_dispatch = [&](const WGPUBindGroupImpl & group) {
+    const auto choose_private = [&](const WGPUBindGroupImpl & group) {
         if (group.bindings.size() != 5 || group.bindings[1].buffer != private_args.Get()) {
             return;
         }
@@ -316,6 +316,7 @@ static void tracked_attention_and_raw_restore(const std::filesystem::path & outp
         std::memcpy(private_args.Get()->bytes.data(), launch.data(), sizeof(launch));
         std::memcpy(replay_args.Get()->bytes.data(), replay.data(), sizeof(replay));
     };
+    commands.on_direct_dispatch = choose_private;
     end();
     commands.on_direct_dispatch = {};
     const std::vector<std::array<uint32_t, 3>> private_grids{{64, 1, 1}, {0, 1, 1}, {64, 1, 1}, {64, 1, 1}};
@@ -323,23 +324,39 @@ static void tracked_attention_and_raw_restore(const std::filesystem::path & outp
 
 #ifdef GGML_WEBGPU_QWEN4_T1_PLAN
     const webgpu_qwen4_t1::epoch capture_epoch{};
-    ctx->qwen4_t1.emplace(capture_epoch);
     begin();
+    select_t1_recording(*ctx, &ctx->qwen4_t1.emplace(capture_epoch));
     BICORE_CHECK(ggml_webgpu_flash_attn(ctx, query, key, value, mask, nullptr, dst).num_kernels == 5);
     BICORE_CHECK(ctx->qwen4_t1->is_recording());
     const auto & parameter_arena = ctx->param_arena;
     ctx->qwen4_t1->close_batch(parameter_arena.upload_data.data(),
                                parameter_arena.slot_stride * parameter_arena.next_slot, parameter_arena.next_slot);
     ctx->qwen4_t1->finish(capture_epoch, false);
+    select_t1_recording(*ctx, nullptr);
     BICORE_CHECK(ctx->qwen4_t1->is_ready());
+    // Record with stock suppressed, then let the GPU request stock on replay.
+    choices = 0;
+    commands.on_direct_dispatch = choose_private;
     end();
+    BICORE_CHECK((choices == 1 && commands.indirect_grids == std::vector{private_grids[0], private_grids[1]}));
+    const auto recorded = commands.dispatches;
     commands = {};
     commands.validate_storage_usage = true;
+    commands.on_direct_dispatch = choose_private;
     BICORE_CHECK(ctx->qwen4_t1->execute(
         ctx.get(), global.device, global.queue, ctx->param_arena.buffer, [] {},
         [&](const auto & command) { global.queue.Submit(1, &command); }));
     drain_queue(global.queue.Get());
-    BICORE_CHECK(commands.dispatches.size() == 5);
+    commands.on_direct_dispatch = {};
+    BICORE_CHECK((choices == 2 && commands.indirect_grids == std::vector{private_grids[2], private_grids[3]}));
+    BICORE_CHECK(commands.dispatches.size() == 5 && commands.dispatches.size() == recorded.size());
+    for (size_t i = 0; i < recorded.size(); ++i) {
+        const auto & before = recorded[i];
+        const auto & after = commands.dispatches[i];
+        BICORE_CHECK(before.pipeline == after.pipeline && before.group == after.group);
+        BICORE_CHECK(before.x == after.x && before.y == after.y && before.z == after.z);
+        BICORE_CHECK(before.arguments == after.arguments && before.argument_offset == after.argument_offset);
+    }
     BICORE_CHECK(commands.dispatches[2].arguments == private_args.Get() &&
                  commands.dispatches[2].argument_offset == 12);
     BICORE_CHECK(commands.dispatches[3].arguments == replay_args.Get() && commands.dispatches[3].argument_offset == 0);

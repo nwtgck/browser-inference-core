@@ -12,6 +12,18 @@ extern "C" {
 uint32_t bicore_file_backed_rows_version(void);
 int32_t bicore_model_file_backed_shard(const struct llama_model * model);
 
+enum llama_bicore_sequence_removal_v1 {
+    LLAMA_BICORE_REMOVAL_UNKNOWN_V1 = 0,
+    LLAMA_BICORE_REMOVAL_PARTIAL_V1 = 1,
+    LLAMA_BICORE_REMOVAL_FULL_ONLY_V1 = 2,
+};
+
+// Query an exclusively owned, newly initialized decoder context before any writes.
+// Predicts whether removing the last of two successfully decoded tokens on sequence
+// zero would succeed. UNKNOWN requires the caller's usual probe. This checks neither
+// buffer contents nor prior use and makes no guarantee that decoding will succeed.
+int32_t bicore_llama_sequence_removal_v1(const struct llama_context * context);
+
 enum llama_webgpu_memory_fields_v1 {
     LLAMA_WEBGPU_MEMORY_WEIGHTS_V1 = 1,
     LLAMA_WEBGPU_MEMORY_STATE_V1 = 2,

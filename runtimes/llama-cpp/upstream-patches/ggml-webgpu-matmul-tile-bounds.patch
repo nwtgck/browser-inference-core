@@ -1,0 +1,76 @@
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_decls.tmpl
+@@ -106,5 +106,19 @@
+ #endif
+         let global_k = k_outer + tile_k;
++#if defined(QWEN4_HC_INTERLEAVED) && !defined(PACKED_F32_GUARD_INPUT_ROWS)
++        // K is fixed at 8192. The last packet can include inactive rows.
++        let hc_row = select(0u, global_m, global_m < params.m);
++#define HC_LOAD_ROW hc_row
++#elif defined(QWEN4_HC_INTERLEAVED)
++#define HC_LOAD_ROW global_m
+         let src0_idx = batch_offset + global_m * params.stride_01 + global_k;
++#elif defined(PACKED_F32_TWO_COLUMNS) || defined(PACKED_F32_GUARD_INPUT_ROWS) || defined(PACKED_F32_ONE_COLUMN) || defined(BICORE_HC_PREFILL_MIX) || defined(BICORE_RELATIVE_BIAS)
++        let src0_idx = batch_offset + global_m * params.stride_01 + global_k;
++#else
++        // select evaluates both values. Use a valid element of this batch
++        // for the inactive lanes, then retain the original exact zero fill.
++        let src0_idx = select(batch_offset, batch_offset + global_m * params.stride_01 + global_k,
++                              (global_m < params.m) & (global_k < params.k));
++#endif
+ #ifdef BICORE_RELATIVE_BIAS
+         // The last output row still performs the dot with an all-zero row.
+@@ -116,5 +130,5 @@
+ #elif defined(TYPE_BF16) && defined(PACKED_F32_REG_TILE)
+ #ifdef QWEN4_HC_INTERLEAVED
+-        let word = batch_offset / 8u + (global_m / 4u) * 4096u + global_k / 2u;
++        let word = batch_offset / 8u + (HC_LOAD_ROW / 4u) * 4096u + global_k / 2u;
+         let lane = global_m % 4u;
+         let packed = vec2<u32>(SRC0[word][lane], SRC0[word + 1u][lane]);
+@@ -138,5 +152,5 @@
+             f32(0.0),
+ #ifdef QWEN4_HC_INTERLEAVED
+-            bf16_word_to_f32(SRC0[batch_offset / 8u + (global_m / 4u) * 4096u + global_k / 2u][global_m % 4u], global_k & 1u),
++            bf16_word_to_f32(SRC0[batch_offset / 8u + (HC_LOAD_ROW / 4u) * 4096u + global_k / 2u][global_m % 4u], global_k & 1u),
+ #else
+             bf16_word_to_f32(SRC0[src0_idx / 2u], src0_idx & 1u),
+@@ -165,5 +179,12 @@
+ #endif
+         let global_k = k_outer + tile_k;
++#if defined(PACKED_F32_GUARD_INPUT_COLUMNS) || defined(PACKED_F32_FULL_K_TILES)
+         let src1_idx = batch_offset + global_n * params.stride_11 + global_k;
++#else
++        // Map inactive columns and the last K fragment to the batch origin
++        // before dividing by VEC_SIZE or evaluating the storage load.
++        let src1_idx = select(batch_offset, batch_offset + global_n * params.stride_11 + global_k,
++                              (global_n < params.n) & (global_k < params.k));
++#endif
+         let src1_val = select(
+             SRC1_TYPE(0.0),
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group_decls.tmpl
+@@ -54,5 +54,7 @@
+         let global_m = offset_m + tile_m;
+         let global_k = k_outer + tile_k;
+-        let src0_idx = batch_offset + global_m * params.stride_01 + global_k;
++        // Stay inside this expert's binding even for an inactive row or K.
++        let src0_idx = select(batch_offset, batch_offset + global_m * params.stride_01 + global_k,
++                              (global_m < params.m) & (global_k < params.k));
+         let src0_val = select( // taking a slight performance hit to avoid oob
+ #if defined(TYPE_F16) || defined(TYPE_F32)
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_id_group.wgsl
+@@ -170,5 +170,10 @@
+         if (tile_n < rest_token_n) {
+             let global_src10 = k_outer + tile_k;
++#ifdef INIT_SRC0_SHMEM_FLOAT
++            // The gather guards N. Floating-point rows can end mid K tile.
++            let src1_idx = gathered_src1_offset[tile_n] + select(0u, global_src10, global_src10 < params.k);
++#else
+             let src1_idx = gathered_src1_offset[tile_n] + global_src10;
++#endif
+             let src1_val = select(
+                 SRC1_TYPE(0.0),

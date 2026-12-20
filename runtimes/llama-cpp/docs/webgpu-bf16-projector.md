@@ -58,7 +58,8 @@ selection is rejected rather than published as a runtime-selected comparison.
 
 A WebGPU vision load first checks the actual weight roles against the pinned
 private `mtmd_model` fields. Reviewed projector enums are MLP/MLP-norm,
-Qwen2/2.5/3VL, Gemma 3, Gemma4V, Gemma4UV, LFM2/3VL and Muse Glimmer. This is a conservative role
+Qwen2/2.5/3VL, Gemma 3, Gemma4V, Gemma4UV, LFM2/3VL, Muse Glimmer and
+Muse Glimmer 1.5. This is a conservative role
 allowlist, not a complete real-model compatibility list. If BF16 weights exist,
 unreviewed projectors, BF16 norms/patch kernels/interpolated position tables and
 Gemma 3's custom BF16 transposed projection are rejected. Standard F16 Gemma 3
@@ -74,10 +75,13 @@ this vision allowlist. The official Gemma 4 12B QAT q4_0 projector inspected for
 this change has one BF16 image projection and nine F32 image tensors. This is
 not permission to retain every 2D tensor or a guarantee for arbitrary repacks.
 
-Muse Glimmer retains the shared transformer matrices and three direct projector
-operands, `mm_0_w`, `mm_1_w` and `mm_2_w`. Its position table is interpolated and
-permuted, so BF16 position tables remain excluded, as do patch, normalization
-and bias weights. The upstream graph builder is unchanged.
+Muse Glimmer and Muse Glimmer 1.5 share the same transformer and three direct
+projector operands, `mm_0_w`, `mm_1_w` and `mm_2_w`. The 1.5 video path pools
+the activations before pixel shuffle. Both paths use the same three matrices
+after the shuffle. BF16 position tables, temporal patch kernels, normalization
+and bias weights remain excluded. In a 1.5 INT4 projector with Q4_1 and Q8_0
+transformer weights and BF16 projections of 6144 × 4096, 4096 × 4096 and
+4096 × 6656, retention saves 132 MiB of weight payload compared with expansion.
 
 Every reservation and encoding checks retained weights and their views:
 

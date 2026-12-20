@@ -163,6 +163,178 @@ static void requests(const std::filesystem::path & output) {
     }
 }
 
+// Keep both packet shapes in one cache. Long Q4_K rows use the same
+// subgroup reduction but cover four rows per workgroup on Apple SG32.
+static void q4_long_down(const std::filesystem::path & output) {
+    auto ctx = recording_context();
+    auto & library = *ctx->shader_lib;
+    Fixture f(GGML_TYPE_Q4_K);
+    f.a.ne[0] = f.x.ne[0] = 19968;
+    f.a.ne[1] = f.dst.ne[0] = 6656;
+    auto c = f.context(32, 32, false);
+    c.vendor = "apple";
+    c.max_workgroups_per_dim = 1664;
+    c.mat_max_workgroup_x = 1024;
+    const auto select = [&](const auto & input, bool aligned = true, bool overlap = false) {
+        return library.get_mul_mat_vec_pipeline(input, overlap, aligned);
+    };
+    const auto chosen = select(c);
+    const auto & plan = decisions(chosen);
+    BICORE_CHECK(plan.logical_subgroup_size == 32 && plan.requested_subgroup_size == 0);
+    BICORE_CHECK(plan.wg_size == 64 && plan.outputs_per_wg == 4);
+    for (uint32_t offset : {0u, 16u}) {
+        BICORE_CHECK((production_dispatch(c, 1664, false, true, 0, offset, 1024) == std::array<uint32_t, 2>{1664, 1}));
+    }
+    BICORE_CHECK((production_dispatch(c, 1664, false, true, 0, 4, 1024) == std::array<uint32_t, 2>{416, 1}));
+    auto other = c;
+    other.vendor.clear();
+    const auto original = select(other);
+    BICORE_CHECK(decisions(original).wg_size == 128 && decisions(original).outputs_per_wg == 32);
+    const auto same = [&](const auto & pipe) { return pipe.pipeline.Get() == chosen.pipeline.Get(); };
+    BICORE_CHECK(!same(original) && !same(select(c, false)) && !same(select(c, true, true)));
+    other = c;
+    other.max_workgroups_per_dim = 1663;
+    BICORE_CHECK(select(other).pipeline.Get() == original.pipeline.Get());
+    BICORE_CHECK((production_dispatch(other, 1663, false, true, 0, 0, 1024) == std::array<uint32_t, 2>{208, 1}));
+    other = c;
+    other.min_subgroup_size = 16;
+    BICORE_CHECK(!same(select(other)));
+    f.x.ne[2] = f.dst.ne[2] = 2;
+    BICORE_CHECK(!same(select(c)));
+    f.x.ne[2] = f.dst.ne[2] = 1;
+    f.a.ne[0] = f.x.ne[0] = 19712;
+    BICORE_CHECK(!same(select(c)));
+    f.a.ne[0] = f.x.ne[0] = 19968;
+    BICORE_CHECK(same(select(c)));
+    emit(output, "q4_K-down-19968-6656.wgsl", chosen);
+}
+
+// Each specialization must have a distinct pipeline key. Exercise the
+// ordinary encoder too, including a wrapped grid with a partial last row.
+static void q4_complete_rows(const std::filesystem::path & output) {
+    auto ctx = recording_context();
+    auto & library = *ctx->shader_lib;
+    std::vector<webgpu_pipeline> variants;
+    for (const auto [k, m] : {std::pair{4096, 2048}, std::pair{2048, 8192}, std::pair{2048, 12288}}) {
+        Fixture f(GGML_TYPE_Q4_K);
+        f.a.ne[0] = f.x.ne[0] = k;
+        f.a.ne[1] = f.dst.ne[0] = m;
+        auto c = f.context(32, 32, false);
+        c.vendor = "apple";
+        c.mat_max_workgroup_x = 1024;
+        c.max_workgroups_per_dim = 65535;
+        const auto select = [&](const auto & input, bool aligned = true, bool overlap = false) {
+            return library.get_mul_mat_vec_pipeline(input, overlap, aligned);
+        };
+        const auto chosen = select(c);
+        const auto & plan = decisions(chosen);
+        BICORE_CHECK(plan.logical_subgroup_size == 32 && plan.wg_size == 64 && plan.outputs_per_wg == 4);
+        BICORE_CHECK(plan.requested_subgroup_size == 0);
+        const auto same = [&](const auto & pipe) { return pipe.pipeline.Get() == chosen.pipeline.Get(); };
+        for (const auto & other : variants) {
+            BICORE_CHECK(!same(other));
+        }
+        variants.push_back(chosen);
+        const auto groups = uint32_t(m) / plan.outputs_per_wg;
+        BICORE_CHECK((production_dispatch(c, 65535, false, true, 0, 16, 1024) == std::array<uint32_t, 2>{groups, 1}));
+        emit(output, "q4_K-full-" + std::to_string(k) + "-" + std::to_string(m) + ".wgsl", chosen);
+
+        // Verification uses a temporary single-column key. It must retain
+        // four subgroups and a 32-row grid after widening the inputs.
+        f.x.ne[1] = f.dst.ne[1] = 4;
+        bool created = false;
+        const auto verification = library.get_qwen4_verification_projection_pipeline(c, created);
+        BICORE_CHECK(created && !same(verification) && decisions(verification).wg_size == 128 &&
+                     decisions(verification).outputs_per_wg == 32);
+        f.x.ne[1] = f.dst.ne[1] = 1;
+
+        auto standard = c;
+        standard.vendor.clear();
+        const auto packet = select(standard);
+        BICORE_CHECK(!same(packet) && decisions(packet).outputs_per_wg == 32);
+        auto small = c;
+        small.max_workgroups_per_dim = groups - 1;
+        const auto wider = select(small);
+        BICORE_CHECK(!same(wider) && decisions(wider).wg_size == 128 && decisions(wider).outputs_per_wg == 32);
+        BICORE_CHECK((production_dispatch(small, groups - 1, false, true, 0, 16, 1024) ==
+                      std::array<uint32_t, 2>{uint32_t(m) / 32, 1}));
+        // Force a partial final row while fitting both axes, even at M=12288.
+        constexpr uint32_t limit = 23;
+        small.max_workgroups_per_dim = limit;
+        BICORE_CHECK(select(small).pipeline.Get() == packet.pipeline.Get());
+        const uint32_t packet_groups = uint32_t(m) / 32;
+        const auto tiled = production_dispatch(small, limit, false, true, 0, 16, 1024);
+        const uint32_t height = (packet_groups + limit - 1) / limit;
+        BICORE_CHECK(tiled[0] <= limit && tiled[1] <= limit && tiled[0] * tiled[1] > packet_groups);
+        BICORE_CHECK(tiled[1] == height && tiled[0] == (packet_groups + height - 1) / height);
+        small = c;
+        small.mat_max_workgroup_x = 64;
+        BICORE_CHECK(select(small).pipeline.Get() == packet.pipeline.Get());
+        auto narrow = c;
+        narrow.min_subgroup_size = narrow.max_subgroup_size = 16;
+        BICORE_CHECK(decisions(select(narrow)).outputs_per_wg == 64);
+        narrow.max_subgroup_size = 32;
+        BICORE_CHECK(!same(select(narrow)) && !same(select(c, false)) && !same(select(c, true, true)));
+        f.x.ne[2] = f.dst.ne[2] = 2;
+        BICORE_CHECK(!same(select(c)));
+        f.x.ne[2] = f.dst.ne[2] = 1;
+        f.a.ne[1] = f.dst.ne[0] = m + 1;
+        BICORE_CHECK(!same(select(c)));
+        f.a.ne[1] = f.dst.ne[0] = m;
+        BICORE_CHECK(same(select(c)));
+    }
+}
+
+// Check that ordinary paired Q6_K gets the same four-row grid on cold
+// dispatch and lookup. Raw storage and smaller device limits keep their tiles.
+static void q6_two_rows(const std::filesystem::path & output) {
+    auto ctx = recording_context();
+    for (const int64_t m : {12288, 248320}) {
+        Fixture f(GGML_TYPE_Q6_K);
+        f.a.ne[0] = f.x.ne[0] = 2048;
+        f.a.ne[1] = f.dst.ne[0] = m;
+        auto c = f.context(32, 32, false);
+        c.vendor = "apple";
+        c.mat_max_workgroup_x = 1024;
+        c.paired_q6_storage = true;
+        const uint32_t groups = uint32_t(m) / 4;
+        c.max_workgroups_per_dim = groups;
+        const auto select = [&](const auto & input) {
+            return ctx->shader_lib->get_mul_mat_vec_pipeline(input, false, true);
+        };
+        const auto chosen = select(c);
+        const auto & plan = decisions(chosen);
+        BICORE_CHECK(plan.logical_subgroup_size == 32 && plan.wg_size == 64 && plan.outputs_per_wg == 4);
+        BICORE_CHECK((production_dispatch(c, groups, false, true, 0, 16, 1024) == std::array<uint32_t, 2>{groups, 1}));
+        emit(output, "q6_K-two-" + std::to_string(m) + ".wgsl", chosen);
+        auto other = c;
+        other.max_workgroups_per_dim = groups - 1;
+        const auto fallback = select(other);
+        const uint32_t old_rows = m == 12288 ? 16 : 32;
+        BICORE_CHECK(decisions(fallback).wg_size == 128 && decisions(fallback).outputs_per_wg == old_rows);
+        BICORE_CHECK((production_dispatch(other, groups - 1, false, true, 0, 16, 1024) ==
+                      std::array<uint32_t, 2>{uint32_t(m) / old_rows, 1}));
+        other = c;
+        other.mat_max_workgroup_x = 64;
+        BICORE_CHECK(select(other).pipeline.Get() == chosen.pipeline.Get());
+        other.mat_max_workgroup_x = 63;
+        BICORE_CHECK(decisions(select(other)).wg_size == 128);
+        other = c;
+        other.paired_q6_storage = false;
+        BICORE_CHECK(decisions(select(other)).wg_size == 128);
+        other = c;
+        other.vendor.clear();
+        BICORE_CHECK(decisions(select(other)).wg_size == 128);
+        f.a.ne[1] = f.dst.ne[0] = m - 4;
+        BICORE_CHECK(decisions(select(c)).wg_size == 128);
+        f.a.ne[1] = f.dst.ne[0] = m;
+        f.x.ne[2] = f.dst.ne[2] = 2;
+        BICORE_CHECK(select(c).pipeline.Get() != chosen.pipeline.Get());
+        f.x.ne[2] = f.dst.ne[2] = 1;
+        BICORE_CHECK(select(c).pipeline.Get() == chosen.pipeline.Get());
+    }
+}
+
 static void q4_narrow_requests() {
     for (const auto [type, k, m] : {std::tuple{GGML_TYPE_Q4_0, 7680, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 2048},
                                     std::tuple{GGML_TYPE_Q4_K, 2048, 2048}, std::tuple{GGML_TYPE_Q4_0, 2048, 1536},
@@ -448,6 +620,9 @@ static void q6(const std::filesystem::path & output) {
 }
 static void all(const std::filesystem::path & output) {
     requests(output);
+    q4_complete_rows(output);
+    q6_two_rows(output);
+    q4_long_down(output);
     q4_narrow_requests();
     q4_512_requested(output);
     q6(output);

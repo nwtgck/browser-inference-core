@@ -84,6 +84,16 @@ if(LCB_NATIVE_CPU_CONTRACTS)
     add_subdirectory(cpu)
     add_subdirectory("${LCB_COMPILE_ROOT}/tests/runtimes/llama_cpp/inkling-output" inkling-output)
 
+    add_executable(sequence-removal sequence-removal.cpp
+        "${LCB_COMPILE_ROOT}/runtimes/llama-cpp/native/abi/sequence-removal.cpp")
+    target_include_directories(sequence-removal PRIVATE "${LCB_COMPILE_ROOT}/runtimes/llama-cpp/native/abi"
+        "${LCB_PREPARED_SOURCE}" "${LCB_PREPARED_SOURCE}/src" "${LCB_PREPARED_SOURCE}/common"
+        "${LCB_PREPARED_SOURCE}/tests")
+    target_compile_options(sequence-removal PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(sequence-removal PRIVATE -Wl,--gc-sections)
+    target_link_libraries(sequence-removal PRIVATE llama ggml-cpu)
+    add_test(NAME sequence-removal COMMAND sequence-removal)
+
     add_executable(sampler-grammar-greedy sampler-grammar-greedy.cpp)
     # The fixture supplies the vocabulary-only model and context outputs. Keep the real
     # vocabulary loader and sampler independent of the model's virtual memory factories.

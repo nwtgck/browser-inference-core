@@ -1,0 +1,24 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -5716,2 +5716,5 @@
+-        if (q8_hc_narrow_prefill && key.shared_mode == shared_mode::half_pairs && n % 32 != 0) {
++        // WGSL evaluates both select arguments. Guard incomplete activation
++        // tiles before loading, including when the binding ends at column N.
++        const bool partial_n = n % (WEBGPU_MUL_MAT_WG_SIZE_N * WEBGPU_MUL_MAT_TILE_N) != 0;
++        if (partial_n && key.shared_mode == shared_mode::half_pairs) {
+             key.shared_mode = shared_mode::half_pairs_partial_n;
+@@ -5745,3 +5748,5 @@
+-        if ((q2_c8 || q6_short_c8 || q8_short) && key.shared_mode == shared_mode::half_pairs_m8 &&
+-            n % (WEBGPU_MUL_MAT_WG_SIZE_N * WEBGPU_MUL_MAT_TILE_N) != 0) {
++        // Q4 K4 already guards its columns. Preserve each four-value loader
++        // and select the corresponding guarded Q6 variant below.
++        if (partial_n && key.shared_mode == shared_mode::half_pairs_m8 &&
++            !key.dense_q4_shared_k4 && context.q6_staging == ggml_webgpu_q6_staging::pairs) {
+             key.shared_mode = shared_mode::half_pairs_m8_partial_n;
+@@ -5760,3 +5765,4 @@
+         if (key.shared_mode == shared_mode::half_pairs_m8) {
+-            key.q6_staging = context.q6_staging;
++            key.q6_staging = partial_n && context.q6_staging == ggml_webgpu_q6_staging::four_values ?
++                                 ggml_webgpu_q6_staging::guarded_four_values : context.q6_staging;
+         }

@@ -34,8 +34,9 @@ inline void lcb_mtmd_check_retained_roles(const mtmd_model & model, ggml_context
         matrices.insert(model.mm_3_w);
         break;
     case PROJECTOR_TYPE_MUSE_GLIMMER:
-        // Three direct left operands of build_mm; position interpolation and
-        // patch/norm/bias weights are deliberately excluded.
+    case PROJECTOR_TYPE_MUSE_GLIMMER_1_5:
+        // Both variants use these direct build_mm operands after pixel shuffle.
+        // The position table and both temporal patch kernels remain excluded.
         matrices.insert(model.mm_0_w);
         matrices.insert(model.mm_1_w);
         matrices.insert(model.mm_2_w);

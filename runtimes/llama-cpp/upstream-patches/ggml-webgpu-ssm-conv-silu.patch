@@ -192,11 +192,11 @@ new file mode 100644
 +};
 +
 +// Padded higher axes are supported; individual F32 rows remain contiguous.
-+// Bound every intermediate before calling ggml_nbytes or narrowing to WGSL u32.
++// The span must fit both size_t bytes for ggml_nbytes and u32 words for WGSL.
 +inline bool ssm_conv_silu_layout(const ggml_tensor * tensor, bool dense, uint64_t & bytes) {
 +    bytes = 0;
 +    if (!tensor || tensor->type != GGML_TYPE_F32 || tensor->nb[0] != 4) { return false; }
-+    constexpr uint64_t max_bytes = uint64_t(UINT32_MAX) * 4;
++    constexpr uint64_t max_bytes = 4ull * (SIZE_MAX / 4 < UINT32_MAX ? SIZE_MAX / 4 : UINT32_MAX);
 +    uint64_t count = 1, span = 4;
 +    for (int axis = 0; axis < GGML_MAX_DIMS; ++axis) {
 +        if (tensor->ne[axis] <= 0 || uint64_t(tensor->ne[axis]) > UINT32_MAX - 31u ||

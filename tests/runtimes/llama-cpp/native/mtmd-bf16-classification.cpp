@@ -16,13 +16,13 @@ static_assert(lcb_mtmd_review_projector(PROJECTOR_TYPE_MOSHI_GEN) == MTMD_VISION
 int main() {
     for (auto type : {PROJECTOR_TYPE_MLP, PROJECTOR_TYPE_QWEN2VL, PROJECTOR_TYPE_QWEN25VL, PROJECTOR_TYPE_QWEN3VL,
                       PROJECTOR_TYPE_GEMMA3, PROJECTOR_TYPE_GEMMA4V, PROJECTOR_TYPE_GEMMA4UV, PROJECTOR_TYPE_LFM2,
-                      PROJECTOR_TYPE_LFM3VL, PROJECTOR_TYPE_MUSE_GLIMMER}) {
+                      PROJECTOR_TYPE_LFM3VL, PROJECTOR_TYPE_MUSE_GLIMMER, PROJECTOR_TYPE_MUSE_GLIMMER_1_5}) {
         // Use the real upstream spelling, and fail if a reviewed name vanishes.
         const auto & name = PROJECTOR_TYPE_NAMES.at(type);
         BICORE_CHECK(lcb_mtmd_classify_metadata(1, name.c_str(), nullptr) == MTMD_VISION_BF16_CANDIDATE_REVIEWED);
     }
     BICORE_CHECK(lcb_mtmd_classify_metadata(1, "muse-glimmer", nullptr) == MTMD_VISION_BF16_CANDIDATE_REVIEWED);
-    BICORE_CHECK(lcb_mtmd_classify_metadata(1, "muse-glimmer-1.5", nullptr) == MTMD_VISION_BF16_CANDIDATE_UNREVIEWED);
+    BICORE_CHECK(lcb_mtmd_classify_metadata(1, nullptr, "muse-glimmer-1.5") == MTMD_VISION_BF16_CANDIDATE_REVIEWED);
     for (const auto * name : {"fish_rt_a", "cohere_asr_v2", "reverb_gen", "reverb_spkenc"}) {
         BICORE_CHECK(lcb_mtmd_classify_metadata(1, name, nullptr) == MTMD_VISION_BF16_CANDIDATE_NOT_APPLICABLE);
     }

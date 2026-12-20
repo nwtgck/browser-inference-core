@@ -4,6 +4,7 @@
 #include "llama-model.h"
 #include "llama-qwen4-device-t1.h"
 #include "llama-qwen4-t1-transaction.h"
+#include "llama-sampler.h"
 #include "models/file-backed-rows.h"
 #include "models/models.h"
 #include "../ggml/src/ggml-webgpu-qwen4-device-storage.h"
@@ -225,6 +226,64 @@ bool llama_context::prepare_qwen4_gpu_append_storage() {
     return false;
 }
 
+void llama_context::initialize_qwen4_rows(bool defer) {
+    if (!prepare_qwen4_gpu_append_storage()) {
+        return;
+    }
+    if (defer && model.bicore_memory_policy() == LLAMA_BICORE_MEMORY_POLICY_PREFER_SPEED) {
+        qwen4_rows_deferred = true;
+        return;
+    }
+    prepare_qwen4_guarded_sampling();
+}
+
+int32_t llama_context::qwen4_prepare_rows_v1(const llama_sampler * sampler) {
+    if (!qwen4_t1_reserved || !qwen4_t1_model_admitted || !compact_qsa_memory || !exact_output.append_storage ||
+        !exact_output.api || !exact_output.state) {
+        return LLAMA_BICORE_QWEN4_ROWS_UNAVAILABLE_V1;
+    }
+    if (qwen4_device_blocked) {
+        return LLAMA_BICORE_QWEN4_ROWS_FAILED_V1;
+    }
+    if (exact_output.gpu_rows) {
+        return LLAMA_BICORE_QWEN4_ROWS_READY_V1;
+    }
+    if (!qwen4_rows_deferred) {
+        return LLAMA_BICORE_QWEN4_ROWS_UNAVAILABLE_V1;
+    }
+    if (!sampler) {
+        return LLAMA_BICORE_QWEN4_ROWS_DEFERRED_V1;
+    }
+    if (!llama_sampler_is_plain_host_greedy(sampler) && !llama_sampler_can_use_qwen4_compact(sampler)) {
+        return LLAMA_BICORE_QWEN4_ROWS_UNSUPPORTED_SAMPLER_V1;
+    }
+    // The new directory must not change an unconsumed or pending selection.
+    if (qwen4_pending || exact_output.queued || exact_output.lazy || qwen4_published_device_logits ||
+        qwen4_window_generation) {
+        return LLAMA_BICORE_QWEN4_ROWS_BUSY_V1;
+    }
+    const auto aborted = [&] { return abort_callback && abort_callback(abort_callback_data); };
+    if (aborted()) {
+        return LLAMA_BICORE_QWEN4_ROWS_CANCELLED_V1;
+    }
+    try {
+        synchronize();
+        if (aborted()) {
+            return LLAMA_BICORE_QWEN4_ROWS_CANCELLED_V1;
+        }
+        prepare_qwen4_guarded_sampling();
+        if (aborted()) {
+            qwen4_rows_deferred = !exact_output.gpu_rows;
+            return LLAMA_BICORE_QWEN4_ROWS_CANCELLED_V1;
+        }
+        qwen4_rows_deferred = false;
+        return exact_output.gpu_rows ? LLAMA_BICORE_QWEN4_ROWS_READY_V1 : LLAMA_BICORE_QWEN4_ROWS_UNAVAILABLE_V1;
+    } catch (const std::exception &) {
+        qwen4_rows_deferred = false;
+        return LLAMA_BICORE_QWEN4_ROWS_FAILED_V1;
+    }
+}
+
 bool llama_context::prepare_qwen4_gpu_rows() {
     if (exact_output.gpu_rows)
         return true;
@@ -265,6 +324,10 @@ bool llama_context::prepare_qwen4_gpu_rows() {
             exact_output.gpu_rows = configure(resident);
             if (exact_output.gpu_rows)
                 return true;
+            // Rebinding shared weights can suspend. Publishing a file-backed
+            // directory on cancellation would prevent a retry on this context.
+            if (abort_callback && abort_callback(abort_callback_data))
+                return false;
         } else if (!qwen4.bicore_resident_ple_attempted.exchange(true)) {
             static_assert(GGML_WEBGPU_QWEN4_PLE_IQ4_NL_ROW_BYTES == lcb_file_backed_rows::iq4_nl_row_bytes);
             const auto packed = reader->can_capture_q5_0()    ? storage::q5_0_128

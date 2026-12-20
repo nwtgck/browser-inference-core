@@ -392,7 +392,7 @@ static void test_roles() {
     for (projector_type kind :
          {PROJECTOR_TYPE_MLP, PROJECTOR_TYPE_MLP_NORM, PROJECTOR_TYPE_QWEN2VL, PROJECTOR_TYPE_QWEN25VL,
           PROJECTOR_TYPE_QWEN3VL, PROJECTOR_TYPE_LFM2, PROJECTOR_TYPE_LFM3VL, PROJECTOR_TYPE_GEMMA3,
-          PROJECTOR_TYPE_GEMMA4V, PROJECTOR_TYPE_MUSE_GLIMMER}) {
+          PROJECTOR_TYPE_GEMMA4V, PROJECTOR_TYPE_MUSE_GLIMMER, PROJECTOR_TYPE_MUSE_GLIMMER_1_5}) {
         fixture f;
         mtmd_model m{};
         m.proj_type = kind;
@@ -426,15 +426,24 @@ static void test_roles() {
         m.proj_type = PROJECTOR_TYPE_LFM2;
         rejected([&] { lcb_mtmd_check_retained_roles(m, f.weights); }, "role");
     }
-    for (auto member : {&mtmd_model::mm_0_w, &mtmd_model::mm_1_w, &mtmd_model::mm_2_w}) {
-        fixture f;
-        mtmd_model m{};
-        m.proj_type = PROJECTOR_TYPE_MUSE_GLIMMER;
-        m.*member = ggml_new_tensor_2d(f.weights, GGML_TYPE_BF16, 16, 32);
-        lcb_mtmd_check_retained_roles(m, f.weights);
-        ++checks;
-        m.position_embeddings = ggml_new_tensor_2d(f.weights, GGML_TYPE_BF16, 16, 16);
-        rejected([&] { lcb_mtmd_check_retained_roles(m, f.weights); }, "role");
+    for (auto kind : {PROJECTOR_TYPE_MUSE_GLIMMER, PROJECTOR_TYPE_MUSE_GLIMMER_1_5}) {
+        for (auto member : {&mtmd_model::mm_0_w, &mtmd_model::mm_1_w, &mtmd_model::mm_2_w}) {
+            fixture f;
+            mtmd_model m{};
+            m.proj_type = kind;
+            m.*member = ggml_new_tensor_2d(f.weights, GGML_TYPE_BF16, 16, 32);
+            lcb_mtmd_check_retained_roles(m, f.weights);
+            ++checks;
+            m.position_embeddings = ggml_new_tensor_2d(f.weights, GGML_TYPE_BF16, 16, 16);
+            rejected([&] { lcb_mtmd_check_retained_roles(m, f.weights); }, "role");
+        }
+        for (auto member : {&mtmd_model::patch_embeddings_0, &mtmd_model::patch_embeddings_1}) {
+            fixture f;
+            mtmd_model m{};
+            m.proj_type = kind;
+            m.*member = ggml_new_tensor_4d(f.weights, GGML_TYPE_BF16, 8, 8, 3, 32);
+            rejected([&] { lcb_mtmd_check_retained_roles(m, f.weights); }, "role");
+        }
     }
 }
 

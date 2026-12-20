@@ -331,6 +331,18 @@ static void check_encoded(const Shape & shape, int64_t tokens, bool subgroups = 
             BICORE_CHECK(name.find("_split_weights") == std::string::npos);
             BICORE_CHECK((name.find("_m64_transposed") != std::string::npos) == transposed);
             if (transposed) {
+                // The rounded M64 grid for 8,960 workgroups would address tile 280.
+                const auto previous_limit = limits.maxComputeWorkgroupsPerDimension;
+                limits.maxComputeWorkgroupsPerDimension = 191;
+                commands = {};
+                BICORE_CHECK(ggml_backend_graph_compute_async(&gpu.backend, graph) == GGML_STATUS_SUCCESS);
+                ggml_backend_synchronize(&gpu.backend);
+                BICORE_CHECK(commands.dispatches.size() == 2);
+                const auto & narrow = commands.dispatches.back();
+                BICORE_CHECK(narrow.y > 1 && narrow.x * narrow.y >= tiles * shape.m / 32);
+                BICORE_CHECK(gpu.context->bind_group_cache.slots[1].pipeline.Get()->name.find("_m64_transposed") ==
+                             std::string::npos);
+                limits.maxComputeWorkgroupsPerDimension = previous_limit;
                 BICORE_CHECK(ggml_prec_set_acc(output, GGML_PREC_F32));
                 limits.maxStorageBufferBindingSize = binding_cap;
                 BICORE_CHECK(!ggml_backend_dev_supports_op(&gpu.device, output));

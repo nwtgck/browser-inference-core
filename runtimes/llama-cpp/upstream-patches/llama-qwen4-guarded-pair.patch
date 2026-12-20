@@ -921,8 +921,8 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 -        auto * ctx = new llama_context(*model, params, storage.api ? &storage.current : nullptr);
 +        auto ctx = std::make_unique<llama_context>(
 +            *model, params, storage.api ? &storage.current : nullptr, reserve_qwen4_t1 || params.bicore_qwen4_pair);
-+        if (params.bicore_qwen4_pair && ctx->prepare_qwen4_gpu_append_storage()) {
-+            ctx->prepare_qwen4_guarded_sampling();
++        if (params.bicore_qwen4_pair) {
++            ctx->initialize_qwen4_rows(params.bicore_qwen4_defer_rows);
 +        }
          const auto & cparams = ctx->get_cparams();
  
@@ -979,7 +979,14 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    return decode(*compat.batch_ext, exact_greedy, qwen4_inputs);
  }
  
-@@ -5734,6 +6445,10 @@ int32_t llama_decode(llama_context * ctx, llama_batch batch) {
+@@ -5734,12 +6445,14 @@ int32_t llama_decode(llama_context * ctx, llama_batch batch) {
+ int32_t llama_bicore_qwen4_prepare_rows_v1(llama_context * ctx, const llama_sampler * sampler) {
+-    GGML_UNUSED(ctx);
+-    GGML_UNUSED(sampler);
+-    return LLAMA_BICORE_QWEN4_ROWS_UNAVAILABLE_V1;
++    return ctx ? ctx->qwen4_prepare_rows_v1(sampler) : LLAMA_BICORE_QWEN4_ROWS_UNAVAILABLE_V1;
+ }
+
  int32_t llama_decode_bicore_with_sampler(
          llama_context * ctx, const llama_batch * batch, const llama_sampler * sampler) {
 -    GGML_UNUSED(sampler);
@@ -992,7 +999,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +        ctx->decode(*batch, llama_qwen4_pick::compact) : llama_decode_batch(ctx, *batch);
  }
  
-@@ -5742,14 +6457,15 @@ int32_t llama_decode_bicore_qwen4_pair(
+@@ -5748,14 +6461,15 @@ int32_t llama_decode_bicore_qwen4_pair(
      if (!ticket) return -1;
      *ticket = 0;
 -    return llama_decode_bicore_with_sampler(ctx, batch, sampler);
@@ -1060,7 +1067,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +                                   ggml_tensor * embedding, ggml_tensor * ple);
      float * get_logits_ith(int32_t i);
  
-@@ -168,12 +184,39 @@ struct llama_context {
+@@ -168,12 +184,41 @@ struct llama_context {
              llama_memory_context_i * mctx,
                         ggml_status & ret,
 -                                bool qwen4_t1_decode = false);
@@ -1077,6 +1084,8 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +                               std::unique_ptr<class llama_qwen4_device_t1> adapter);
 +    llama_qwen4_device_t1_status observe_qwen4_t1_device(uint64_t ticket, struct llama_qwen4_device_t1_receipt & receipt);
 +    bool prepare_qwen4_gpu_append_storage();
++    void initialize_qwen4_rows(bool defer);
++    int32_t qwen4_prepare_rows_v1(const llama_sampler * sampler);
 +    bool prepare_qwen4_gpu_rows();
 +    bool prepare_qwen4_guarded_sampling();
 +    int decode_qwen4_guarded_sampling(const llama_batch & batch, const llama_sampler * sampler, uint64_t & ticket);
@@ -1103,7 +1112,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +               const llama_qwen4_input_plan * qwen4_inputs = nullptr);
  
      //
-@@ -297,5 +340,6 @@ public:
+@@ -297,5 +342,6 @@ public:
  
      // returns the result of ggml_backend_sched_graph_compute_async execution
 -    ggml_status graph_compute(ggml_cgraph * gf, bool batched, bool qwen4_t1 = false);
@@ -1111,7 +1120,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +                               ggml_backend_t following_producer = nullptr);
  
      // reserve a graph with a dummy ubatch of the specified size
-@@ -365,4 +409,54 @@ private:
+@@ -365,4 +411,54 @@ private:
      const bool qwen4_t1_model_admitted;
  
 +    struct qwen4_exact_output {
@@ -1166,7 +1175,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +
      llama_cparams cparams;
      bool kv_rows_active = false;
-@@ -553,3 +647,16 @@ private:
+@@ -553,3 +649,17 @@ private:
  
      mutable int32_t n_reused = 0; // number of times the previous graph was reused
 +
@@ -1180,6 +1189,7 @@ diff --git a/src/llama-context.h b/src/llama-context.h
 +    const ggml_cgraph * qwen4_published_graph = nullptr;
 +    uint64_t qwen4_published_generation = 0;
 +    uint64_t qwen4_device_epoch = 0;
++    bool qwen4_rows_deferred = false;
 +    bool qwen4_t1_reserved = false;
 +    bool qwen4_device_blocked = false;
  };

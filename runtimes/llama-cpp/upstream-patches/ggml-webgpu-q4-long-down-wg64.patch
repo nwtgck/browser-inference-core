@@ -1,0 +1,39 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -4699,4 +4699,12 @@
+                 ggml_webgpu_q8_narrow_matvec(*context.src0);
+             key.workgroup_size = one_subgroup ? key.subgroup_size : 128;
++            // Each subgroup reads 78 blocks per row in the long Q4_K down projection.
++            // Give each lane two accumulators and expose more independent workgroups.
++            using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
++            if (key.subgroup_mode == mode::packed_q4_k && key.subgroup_size == 32 &&
++                key.num_cols == 1 && context.vendor == "apple" && ggml_webgpu_matvec_long_down_shape(context) &&
++                context.mat_max_workgroup_x >= 64 && context.max_workgroups_per_dim >= 6656 / 4) {
++                key.workgroup_size = 64;
++            }
+             if (key.src0_type == GGML_TYPE_Q8_0 && key.subgroup_size && key.epilogue == post_op::none &&
+                 ggml_webgpu_q8_short_wide_matvec(*context.src0)) {
+@@ -5253,5 +5261,6 @@
+         if (key.src0_type == GGML_TYPE_Q8_0) { outputs_per_wg = key.q8_rows_per_tile; }
+         using mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind;
+         const bool packed_q4_k = key.subgroup_mode == mode::packed_q4_k;
++        const bool two_row_q4_k = packed_q4_k && wg_size == 64;
+         const bool vector_q6_k = key.subgroup_mode == mode::vector_q6_k_r8;
+         const bool q6_rows8 = key.subgroup_mode == mode::packed_q6_k_r8 || vector_q6_k;
+@@ -5259,5 +5268,6 @@
+         const bool hc_pre_mix_pair = key.epilogue == post_op::hc_pre_mix && key.src0_type == GGML_TYPE_BF16 &&
+                                      key.num_cols == 1 && logical_subgroup_size == 32 && wg_size == 128;
+-        if (packed_q4_k || q6_rows8 || paired_bf16_k8192 || hc_pre_mix_pair) { outputs_per_wg = 8; }
+-
++        if (two_row_q4_k) { outputs_per_wg = 2; }
++        else if (packed_q4_k || q6_rows8 || paired_bf16_k8192 || hc_pre_mix_pair) { outputs_per_wg = 8; }
++
+         if (key.use_mmvq) {
+@@ -5278,5 +5288,5 @@
+             if (packed_q4_k) {
+                 defines.push_back("Q4_PACKED_VEC4");
+-                variant += "_packed_vec4_r8";
++                variant += two_row_q4_k ? "_packed_vec4_r2" : "_packed_vec4_r8";
+                 using layout = ggml_webgpu_mul_mat_vec_pipeline_key::q4_layout;
+                 if (key.layout != layout::general) {

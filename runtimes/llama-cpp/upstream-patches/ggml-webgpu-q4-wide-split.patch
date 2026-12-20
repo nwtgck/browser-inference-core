@@ -1,0 +1,43 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -199,4 +199,11 @@
+     matvec_post_op matvec_epilogue = matvec_post_op::none;
+ };
++
++// The separate projection path uses the device-wide GLU workgroup size.
++inline bool ggml_webgpu_prefer_wide_q4_k4(const ggml_webgpu_shader_lib_context & context) {
++    return context.vendor == "apple" && context.supports_subgroups && !context.supports_subgroup_matrix &&
++           context.min_subgroup_size == 32 && context.max_subgroup_size == 32 &&
++           context.max_wg_size == 1024 && context.mat_max_workgroup_x >= 1024;
++}
+ 
+ // Use the upstream row-length policy for formats without a guarded override.
+@@ -5734,5 +5741,10 @@
+         key.dense_q4_shared_k4 = key.shared_mode == shared_mode::half_pairs_m8 &&
+             ((key.src0_type == GGML_TYPE_Q4_K &&
+-              ((k == 6656 && m == 19968 && n >= 32) || (k == 5120 && m == 17408 && n == 128))) ||
++              ((k == 6656 && m == 19968 && n >= 32) || (k == 5120 && m == 17408 && n == 128) ||
++               (k == 19968 && m == 6656 && (n == 98 || n == 127 || n == 128) &&
++                ggml_webgpu_prefer_wide_q4_k4(context) && ggml_is_contiguous(context.src0) &&
++                ggml_is_contiguous(context.src1) && ggml_is_contiguous(context.dst) &&
++                ggml_prec_get_acc(context.dst) == GGML_PREC_UNDEFINED &&
++                ggml_prec_get_src(context.dst, 1) == GGML_PREC_UNDEFINED))) ||
+              (key.src0_type == GGML_TYPE_Q4_0 &&
+               ((n == 128 && ((k == 2560 && m == 10240) || (k == 10240 && m == 2560) ||
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp
+@@ -113,4 +113,12 @@
+         ctx->param_arena.slot_size < matched->layout->parameter_words * sizeof(uint32_t) ||
+         limits.maxUniformBufferBindingSize < ctx->param_arena.slot_size) { return std::nullopt; }
++    // The wide fused tile holds two independent 8 x 4 accumulators per lane.
++    // Keep just one live at a time with the existing K4 projections, then
++    // run the split SwiGLU. Skip creating the unused fused pipeline.
++    if (matched->layout == &q4_k_swiglu &&
++        ggml_webgpu_prefer_wide_q4_k4(ggml_webgpu_mat_context(ctx, matched->gate->src[0],
++                                                              matched->gate->src[1], matched->gate))) {
++        return std::nullopt;
++    }
+     // Cached use counts can lag direct edge changes during an optional pipeline wait.
+     // Validate live readers even if the same graph is encoded with a warm pipeline.

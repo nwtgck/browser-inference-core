@@ -18,3 +18,15 @@ static webgpu_context recording_context() {
 #endif
     return ctx;
 }
+
+#ifdef GGML_WEBGPU_QWEN4_T1_PLAN
+// The native provider records into its ordinary plan directly. A provider
+// supporting guarded submissions must also select that plan for encoding.
+static void select_t1_recording(auto & ctx, webgpu_qwen4_t1::plan * plan) {
+    constexpr bool guarded = requires { ctx.qwen4_t1->prepared_batches(webgpu_qwen4_t1::epoch{}); };
+    static_assert(guarded == requires { ctx.qwen4_recording; });
+    if constexpr (guarded) {
+        ctx.qwen4_recording = plan;
+    }
+}
+#endif

@@ -25,6 +25,7 @@ static inline constexpr int32_t lcb_mtmd_review_projector(projector_type type) {
     case PROJECTOR_TYPE_LFM2:
     case PROJECTOR_TYPE_LFM3VL:
     case PROJECTOR_TYPE_MUSE_GLIMMER:
+    case PROJECTOR_TYPE_MUSE_GLIMMER_1_5:
         return MTMD_VISION_BF16_CANDIDATE_REVIEWED;
     // These are audio encoders, speaker encoders or audio generators. They do
     // not inherit the vision storage policy, even within a multimodal file.
@@ -119,7 +120,6 @@ static inline constexpr int32_t lcb_mtmd_review_projector(projector_type type) {
     case PROJECTOR_TYPE_MAGEVL:
     case PROJECTOR_TYPE_MINIMAX_M3:
     case PROJECTOR_TYPE_GRANITE4_VISION:
-    case PROJECTOR_TYPE_MUSE_GLIMMER_1_5:
     case PROJECTOR_TYPE_SENSENOVA_U1:
     case PROJECTOR_TYPE_COHERE2V:
     case PROJECTOR_TYPE_INKLING2V:

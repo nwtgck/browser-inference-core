@@ -9,7 +9,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-short-conv-state.hpp b/ggml/src/gg
  
  struct short_conv_state_plan {
      const ggml_tensor * past;
-@@ -65,3 +66,44 @@
+@@ -65,3 +66,45 @@
      plan = {past, current, concat, copy};
      return true;
  }
@@ -20,8 +20,9 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-short-conv-state.hpp b/ggml/src/gg
 +}
 +
 +inline int plan_short_conv_state_silu(const ggml_cgraph * graph, int index, const short_conv_state_plan & state,
-+                                     webgpu_fusion_view_sources & views, ssm_conv_silu_plan & conv) {
-+    if (state.history->ne[0] != 4 || !short_conv_state_inplace(state)) {
++                                     webgpu_fusion_view_sources & views, ssm_conv_silu_plan & conv,
++                                     bool private_history = false) {
++    if (state.history->ne[0] != 4 || (!private_history && !short_conv_state_inplace(state))) {
 +        return 0;
 +    }
 +
@@ -139,7 +140,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  static std::optional<webgpu_encoded_op> ggml_webgpu_short_conv_state(webgpu_context & ctx, ggml_cgraph * graph,
 -                                                                     int index, int & consumed) {
 +                                                                     int index, webgpu_fusion_view_sources & views,
-+                                                                     int & consumed) {
++                                                                     int & consumed, bool guarded = false) {
      short_conv_state_plan plan{};
      if (!plan_short_conv_state(graph, index, plan)) {
          return std::nullopt;
@@ -165,12 +166,21 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
      const uint32_t storage_bindings = inplace ? 3u : 4u;
      if (limits.maxStorageBuffersPerShaderStage < storage_bindings ||
          limits.maxBindingsPerBindGroup < storage_bindings + 1) {
-@@ -7253,7 +7304,7 @@
+@@ -7253,7 +7304,16 @@
          case GGML_OP_ADD_ID:
              return ggml_webgpu_add_id(ctx, src0, src1, src2, node);
          case GGML_OP_CONCAT:
 -            if (auto fused = ggml_webgpu_short_conv_state(ctx, cgraph, node_idx, num_encoded_ops)) { return fused; }
-+            if (auto fused = ggml_webgpu_short_conv_state(ctx, cgraph, node_idx, fusion_views, num_encoded_ops)) { return fused; }
++            {
++#ifdef GGML_WEBGPU_QWEN4_ROUTE
++                const bool guarded = ctx->qwen4_capture_before_submit;
++#else
++                constexpr bool guarded = false;
++#endif
++                if (auto fused = ggml_webgpu_short_conv_state(ctx, cgraph, node_idx, fusion_views, num_encoded_ops, guarded)) {
++                    return fused;
++                }
++            }
              if (ggml_get_op_params_i32(node, 0) == 1 && node->ne[1] == 2) {
                  if (auto fused = ggml_webgpu_concat_rms(ctx, *cgraph, node_idx, fusion_views, num_encoded_ops)) {
                      return fused;

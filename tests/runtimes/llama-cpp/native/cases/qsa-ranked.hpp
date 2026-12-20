@@ -125,7 +125,8 @@ static void stock_ties(StockTies test, uint32_t short_context_width = 0) {
     }
 #ifdef GGML_WEBGPU_GPU_PROFILE
     if (test == StockTies::profile_budget) {
-        ctx->profile_timestamp_query_count = WEBGPU_MAX_PROFILE_QUERY_COUNT - (short_context ? 2 * short_slots - 1 : 24);
+        ctx->profile_timestamp_query_count =
+            WEBGPU_MAX_PROFILE_QUERY_COUNT - (short_context ? 2 * short_slots - 1 : 24);
     } else if (short_context && routed) {
         ctx->profile_timestamp_query_count = WEBGPU_MAX_PROFILE_QUERY_COUNT - 2 * short_slots;
     }
@@ -209,7 +210,7 @@ static void stock_ties(StockTies test, uint32_t short_context_width = 0) {
         1, 1, 1, 1, arena.buffer.Get(), nullptr, arena.slot_stride, arena.slot_size, batch, 0, 0, false,
     };
     if (verify_replay) {
-        ctx->qwen4_t1.emplace(replay_epoch);
+        select_t1_recording(*ctx, &ctx->qwen4_t1.emplace(replay_epoch));
     }
 #endif
 #ifndef GGML_WEBGPU_GPU_PROFILE
@@ -233,14 +234,13 @@ static void stock_ties(StockTies test, uint32_t short_context_width = 0) {
         BICORE_CHECK(result->num_kernels == 1 + total && ctx->param_arena.next_slot <= ctx->param_arena.slot_count);
         BICORE_CHECK(slots[9].pipeline.Get()->name == "qsa_radix_topk_scatter_stock_ties");
         BICORE_CHECK(slots[10].pipeline.Get()->name == "argsort_order1");
-        auto params =
-            max_dispatches
-                ? std::array<uint32_t, 20>{8128, 17, 9, 16, 8, 1, 8, 1, 8, 1, 8, 1, 8, 64, 32, 16, 8, 4, 2, 1}
-                : std::array<uint32_t, 20>{4160, 17, 9, 15, 5, 1, 5, 1, 5, 1, 5, 1, 5, 17, 9, 5, 3, 2, 1, 0};
+        auto params = max_dispatches
+                          ? std::array<uint32_t, 20>{8128, 17, 9, 16, 8, 1, 8, 1, 8, 1, 8, 1, 8, 64, 32, 16, 8, 4, 2, 1}
+                          : std::array<uint32_t, 20>{4160, 17, 9, 15, 5, 1, 5, 1, 5, 1, 5, 1, 5, 17, 9, 5, 3, 2, 1, 0};
         if (short_context) {
             params = short_context_width == 1024
-                ? std::array<uint32_t, 20>{2112, 17, 9, 12, 3, 1, 3, 1, 3, 1, 3, 1, 3, 3, 2, 1, 0, 0, 0, 0}
-                : std::array<uint32_t, 20>{2112, 17, 9, 14, 3, 1, 3, 1, 3, 1, 3, 1, 3, 9, 5, 3, 2, 1, 0, 0};
+                         ? std::array<uint32_t, 20>{2112, 17, 9, 12, 3, 1, 3, 1, 3, 1, 3, 1, 3, 3, 2, 1, 0, 0, 0, 0}
+                         : std::array<uint32_t, 20>{2112, 17, 9, 14, 3, 1, 3, 1, 3, 1, 3, 1, 3, 9, 5, 3, 2, 1, 0, 0};
         }
         const auto & args = first.bindings[1];
         BICORE_CHECK(args.size == ggml_webgpu_qsa_ranked_args_bytes);
@@ -265,6 +265,7 @@ static void stock_ties(StockTies test, uint32_t short_context_width = 0) {
         if (verify_replay) {
             ctx->qwen4_t1->close_batch(arena.upload_data.data(), arena.slot_stride * arena.next_slot, arena.next_slot);
             ctx->qwen4_t1->finish(replay_epoch, false);
+            select_t1_recording(*ctx, nullptr);
             BICORE_CHECK(ctx->qwen4_t1->is_ready());
         }
 #endif
@@ -289,6 +290,8 @@ static void stock_ties(StockTies test, uint32_t short_context_width = 0) {
             drain_queue(ctx->global_ctx->queue.Get());
             commands.on_direct_dispatch = {};
             BICORE_CHECK(commands.dispatches.size() == recorded.size() && commands.indirect_grids.size() == total);
+            BICORE_CHECK(commands.dispatches.front().pipeline == recorded.front().pipeline &&
+                         commands.dispatches.front().group == recorded.front().group);
             for (size_t i = 0; i < total; ++i) {
                 const auto & replayed = commands.dispatches[i + 1];
                 BICORE_CHECK(replayed.pipeline == recorded[i + 1].pipeline && replayed.group == recorded[i + 1].group);
@@ -299,9 +302,10 @@ static void stock_ties(StockTies test, uint32_t short_context_width = 0) {
 #endif
     } else {
         BICORE_CHECK(label == (legacy_radix ? "qsa_radix_topk_histogram" : "argsort_order1"));
-        const auto kernels = short_context
-            ? (short_context_width == 1024 ? 3u : 5u) - uint32_t(below)
-            : (legacy_radix ? 9u : max_dispatches ? 7u : 6u);
+        const auto kernels = short_context ? (short_context_width == 1024 ? 3u : 5u) - uint32_t(below)
+                                           : (legacy_radix     ? 9u
+                                              : max_dispatches ? 7u
+                                                               : 6u);
         BICORE_CHECK(result->num_kernels == kernels);
         ctx->param_arena.flush(ctx->global_ctx->queue);
         const auto finished = ctx->active_command_encoder.Finish();
@@ -323,8 +327,8 @@ static void stock_ties_all() {
         stock_ties(test);
     }
     for (const uint32_t width : {256u, 1024u}) {
-        for (const auto test : {StockTies::eligible, StockTies::special_scores, StockTies::arena,
-                                StockTies::below_short_context}) {
+        for (const auto test :
+             {StockTies::eligible, StockTies::special_scores, StockTies::arena, StockTies::below_short_context}) {
             stock_ties(test, width);
         }
     }

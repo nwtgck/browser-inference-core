@@ -42,7 +42,7 @@ static unsigned mode(const Case & c) {
 static void exercise(const std::vector<Case> & inputs, const std::filesystem::path & output) {
     auto ctx = recording_context();
     std::map<std::tuple<ggml_type, ggml_type, bool, bool, bool, unsigned, uint32_t, uint32_t, uint32_t, uint32_t, bool,
-                        bool, bool>,
+                        bool, bool, bool>,
              unsigned>
         cache;
     for (const auto & input : inputs) {
@@ -78,7 +78,8 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         const auto selected = mode(input);
         BICORE_CHECK((pipeline.name.find("_half_pairs") != std::string::npos) == (selected != 0));
         BICORE_CHECK((pipeline.name.find("_half_pairs_m8") != std::string::npos) == (selected >= 2));
-        BICORE_CHECK(pipeline.name.ends_with("_half_pairs_m8_partial_n") == (selected == 3));
+        const bool partial_columns = selected && !input.q4_shared_k4 && input.n % 32 != 0;
+        BICORE_CHECK(pipeline.name.ends_with("_partial_n") == partial_columns);
         BICORE_CHECK(d.use_subgroup_matrix == input.subgroup);
         BICORE_CHECK(pipeline.name.ends_with("_packed_k64") ==
                      (input.packed_half && !input.packed_direct && !input.packed_wide_columns));
@@ -156,6 +157,7 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
                                     d.wg_size,
                                     input.packed_direct,
                                     input.q4_shared_k4,
+                                    partial_columns,
                                     input.packed_guarded_edges};
         const auto [position, inserted] = cache.emplace(key, pipeline.pipeline.Get()->id);
         BICORE_CHECK(inserted || position->second == pipeline.pipeline.Get()->id);
@@ -313,12 +315,9 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                 if (shape.paired_rows == 128) {
                     suffix = shape.type == GGML_TYPE_Q2_0 ? "_half_pairs_m8_wg128" : "_half_pairs_m16";
                 } else if (shape.paired_rows == 32) {
-                    const bool hc_partial = shape.type == GGML_TYPE_Q8_0 && shape.k == 8192 && shape.m == 260 &&
-                                            n >= 33 && n <= 96 && n % 32 != 0;
-                    suffix = hc_partial ? "_half_pairs_partial_n" : "_half_pairs";
+                    suffix = n % 32 ? "_half_pairs_partial_n" : "_half_pairs";
                 } else {
-                    const bool partial_n = n % 32 && shape.type != GGML_TYPE_Q4_0 && shape.type != GGML_TYPE_Q4_K &&
-                                           (shape.type != GGML_TYPE_Q6_K || n < 32);
+                    const bool partial_n = n % 32 && (!shared_k4 || shape.type == GGML_TYPE_Q2_0);
                     suffix = partial_n ? "_half_pairs_m8_partial_n" : "_half_pairs_m8";
                 }
                 break;
@@ -331,11 +330,13 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
                                                                               suffix + (shared_k4 ? k4_suffix : ""));
         const bool four_shared = pipeline.code.find("var<workgroup> shmem: array<vec4<f16>,") != std::string::npos;
         BICORE_CHECK(four_shared == shared_k4);
-        // The original long-down Q6 keeps its masked scalar loads.
-        if (shared_k4 && n % columns_per_group &&
-            (shape.type != GGML_TYPE_Q6_K || std::string_view{k4_suffix} != "_k4")) {
-            BICORE_CHECK(pipeline.code.find("var values = vec4<f16>(0.0h);") != std::string::npos);
-            BICORE_CHECK(pipeline.code.find("if (global_n < params.n)") != std::string::npos);
+        if (paired && n % columns_per_group) {
+            // The recorder binds only the logical columns. A mask applied
+            // after evaluating a load cannot protect the last workgroup.
+            const auto guard = pipeline.code.find("if (global_n < params.n)");
+            const auto read = pipeline.code.find("src1[src1_idx]");
+            BICORE_CHECK(read != std::string::npos && guard < read);
+            BICORE_CHECK(pipeline.code.find("select(f32(0.0), src1[") == std::string::npos);
             BICORE_CHECK(pipeline.code.find("if (global_col < params.n)") != std::string::npos);
         }
         const uint32_t groups = CEIL_DIV(shape.m, paired ? shape.paired_rows : 32) * CEIL_DIV(n, columns_per_group);
@@ -403,6 +404,45 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run({10240, 2560, GGML_TYPE_Q4_0}, 128, 0, false, true, nullptr, Precision::automatic, 32, true) ==
                  e2b_k4);
 
+    // The two 1536-wide projections reuse the four-value down projection
+    // shader. Keep ordinary pairs in the same cache for every other shape.
+    {
+        auto & global = *ctx->global_ctx;
+        auto & caps = global.capabilities;
+        const auto saved = caps;
+        const auto vendor = global.vendor;
+        constexpr Shape front{1536, 6144, GGML_TYPE_Q4_0};
+        const auto pairs = run(front, 128, 0, false, true, nullptr);
+        BICORE_CHECK(pairs != e2b_k4);
+        global.vendor = "apple";
+        caps.supports_subgroups = true;
+        caps.min_subgroup_size = caps.max_subgroup_size = 32;
+        limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 1024;
+        for (const Shape shape : {front, Shape{1536, 12288, GGML_TYPE_Q4_0}}) {
+            BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::automatic, 32, true) == e2b_k4);
+            const auto partial = run(shape, 127, 0, false, true, nullptr);
+            BICORE_CHECK(partial != pairs && partial != e2b_k4);
+            BICORE_CHECK(run(shape, 129, 0, false, true, nullptr) == partial);
+            BICORE_CHECK(run(shape, 96, 0, false, true, nullptr) == pairs);
+        }
+        BICORE_CHECK(run({1536, 6208, GGML_TYPE_Q4_0}, 128, 0, false, true, nullptr) == pairs);
+        BICORE_CHECK(run({1568, 6144, GGML_TYPE_Q4_0}, 128, 0, false, true, nullptr) == pairs);
+        BICORE_CHECK(run(front, 128, 0, false, true, nullptr, Precision::accumulator) == pairs);
+        BICORE_CHECK(run(front, 128, 0, false, true, nullptr, Precision::input) == pairs);
+        BICORE_CHECK(run(front, 128, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) ==
+                     pairs);
+        limits.maxComputeWorkgroupSizeX = 256;
+        BICORE_CHECK(run(front, 128, 0, false, true, nullptr) == pairs);
+        limits.maxComputeWorkgroupSizeX = 1024;
+        caps.min_subgroup_size = 16;
+        BICORE_CHECK(run(front, 128, 0, false, true, nullptr) == pairs);
+        caps.min_subgroup_size = 32;
+        global.vendor = "other";
+        BICORE_CHECK(run(front, 128, 0, false, true, nullptr) == pairs);
+        caps = saved;
+        global.vendor = vendor;
+    }
+
     constexpr Shape lfm3_down{7680, 2048, GGML_TYPE_Q4_0};
     BICORE_CHECK(run(lfm3_down, 128, 36, false, true, "q4-zero-lfm3-down-n128-k4", Precision::automatic, 32, true, 12,
                      32) == e2b_k4);
@@ -418,6 +458,56 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(qwen27_k4 != qwen27_pairs);
     BICORE_CHECK(run(qwen27_projection, 129, 288, false, true, nullptr, Precision::automatic, 32, false, 12, 32) ==
                  qwen27_pairs);
+
+    // Alternate exact and partial grids in the same cache. No final
+    // activation or output guard is present, even for a single valid column.
+    constexpr Shape q4_down{19968, 6656, GGML_TYPE_Q4_K};
+    constexpr Shape q4_short{19968, 6656, GGML_TYPE_Q4_K, 32};
+    const auto q4_full = run(q4_down, 96, 144, false, true, "q4-down-n96");
+    const auto q4_tail = run(q4_down, 98, 144, false, true, "q4-down-n98");
+    BICORE_CHECK(q4_tail != q4_full && q4_tail == qwen27_pairs);
+    for (int64_t n : {32, 33, 37, 64, 95, 96, 97, 102, 127, 128, 129}) {
+        BICORE_CHECK(run(q4_down, n, 144, false, true, nullptr) == (n % 32 ? q4_tail : q4_full));
+    }
+    const auto q4_narrow = run(q4_short, 31, 144, false, true, "q4-down-n31");
+    BICORE_CHECK(q4_narrow != q4_tail && q4_narrow != q4_full);
+    BICORE_CHECK(run(q4_short, 5, 0, false, true, nullptr) == q4_narrow);
+    BICORE_CHECK(run(q4_down, 98, 0, false, true, nullptr, Precision::automatic, 32, false, 12, 32, false, 16) ==
+                 q4_tail);
+
+    // The wide down projection shares the K4 pipeline with gate and up,
+    // including its own guarded load on the two incomplete tiles.
+    {
+        auto & global = *ctx->global_ctx;
+        auto & caps = global.capabilities;
+        const auto saved = caps;
+        const auto vendor = global.vendor;
+        global.vendor = "apple";
+        caps.supports_subgroups = true;
+        caps.min_subgroup_size = caps.max_subgroup_size = 32;
+        limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 1024;
+        for (const auto n : {128, 98, 127}) {
+            BICORE_CHECK(run(q4_down, n, 0, false, true, nullptr, Precision::automatic, 32, true) == qwen27_k4);
+        }
+        BICORE_CHECK(run(q4_down, 98, 144, false, true, nullptr, Precision::automatic, 32, true, 12, 32) == qwen27_k4);
+        BICORE_CHECK(run(q4_down, 98, 0, false, true, nullptr, Precision::automatic, 32, false, 12, 32, false, 16) ==
+                     q4_tail);
+        BICORE_CHECK(run(q4_down, 97, 0, false, true, nullptr) == q4_tail);
+        BICORE_CHECK(run(q4_down, 129, 0, false, true, nullptr) == q4_tail);
+        BICORE_CHECK(run(q4_down, 96, 0, false, true, nullptr) == q4_full);
+        BICORE_CHECK(run(q4_down, 128, 0, false, true, nullptr, Precision::accumulator) == q4_full);
+        BICORE_CHECK(run(q4_down, 98, 0, false, true, nullptr, Precision::input) == q4_tail);
+        limits.maxComputeWorkgroupSizeX = 256;
+        BICORE_CHECK(run(q4_down, 128, 0, false, true, nullptr) == q4_full);
+        limits.maxComputeWorkgroupSizeX = 1024;
+        caps.min_subgroup_size = 16;
+        BICORE_CHECK(run(q4_down, 128, 0, false, true, nullptr) == q4_full);
+        caps.min_subgroup_size = 32;
+        global.vendor = "other";
+        BICORE_CHECK(run(q4_down, 98, 0, false, true, nullptr) == q4_tail);
+        caps = saved;
+        global.vendor = vendor;
+    }
 
     // The K/V projection reuses the K4 cache entry, including its N112 tail.
     constexpr Shape kv{2048, 512, GGML_TYPE_Q4_0};
@@ -666,6 +756,8 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(wide_q8_extra != wide_q8_stock);
     BICORE_CHECK(run_short(extra_rows_q8, 128, 32, "q8-dense-wide-output-m128-offset", 34) == wide_q8_extra);
     BICORE_CHECK(run_short(wide_q8, 96, 32) == wide_q8_stock);
+    BICORE_CHECK(run_short(wide_q8, 95, 32) == q8_tail);
+    BICORE_CHECK(run_short({10240, 320, GGML_TYPE_Q8_0, 32}, 95, 32) == long_k_partial);
     BICORE_CHECK(run_short({2560, 10240, GGML_TYPE_Q8_0}, 128, 32) == wide_q8_stock);
 
     constexpr Shape gate_m128{5120, 17408, GGML_TYPE_Q2_0, 128};
@@ -736,6 +828,8 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     BICORE_CHECK(run(long_k_q6, 128, 210, false, true, "q6-dense-k6144-m2560-n128-stock", Precision::automatic, 32,
                      false, 32, 32) == q6_stock);
     const auto q4_stock = run_short(wide_q4, 128, 32);
+    const auto q6_tail = run_short(wide_q6, 127, 32);
+    BICORE_CHECK(q4_tail != q4_stock && q6_tail != q6_stock);
     ++limits.maxComputeWorkgroupStorageSize;
     const auto q6_n64 =
         run(wide_q6, 128, 210, false, true, "q6-dense-k2048-m12288-n128-n64", Precision::automatic, 64, false, 12, 32);
@@ -751,7 +845,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
         BICORE_CHECK(run_short(shape, 128, 32) == q6_stock);
         ++limits.maxComputeInvocationsPerWorkgroup;
         for (int64_t cols : {61, 84, 127, 129}) {
-            BICORE_CHECK(run_short(shape, cols, 32) == q6_stock);
+            BICORE_CHECK(run_short(shape, cols, 32) == q6_tail);
         }
         BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::input) == q6_stock);
         BICORE_CHECK(run(shape, 128, 0, false, true, nullptr, Precision::accumulator) == q6_stock);
@@ -787,7 +881,7 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
         BICORE_CHECK(run_short(shape, 128, fallback_columns) == fallback);
         ++limits.maxComputeInvocationsPerWorkgroup;
         for (int64_t n : {61, 84, 127, 129}) {
-            BICORE_CHECK(run_short(shape, n, 32) == stock);
+            BICORE_CHECK(run_short(shape, n, 32) == (q4 ? q4_tail : q6_tail));
         }
         BICORE_CHECK(run_short({1792, 12288, shape.type}, 128, 32) == stock);
         BICORE_CHECK(run_short({2048, 12224, shape.type}, 128, 32) == stock);
@@ -806,21 +900,28 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     const auto two_value_staging = run_short(q6_long_down, 37, 32, "q6-long-down-n37-stock");
     BICORE_CHECK(run_short(q6_long_down, 98, 32, "q6-long-down-n98-stock") == two_value_staging);
     ++limits.maxComputeWorkgroupStorageSize;
-    const auto four_value_staging =
-        run(q6_long_down, 37, 0, false, true, "q6-long-down-n37-k4", Precision::automatic, 32, true);
-    BICORE_CHECK(four_value_staging != two_value_staging);
-    BICORE_CHECK(run(q6_long_down, 98, 0, false, true, "q6-long-down-n98-k4", Precision::automatic, 32, true) ==
-                 four_value_staging);
-    for (const auto n : {32, 33, 127, 128}) {
+    const auto four_value_staging = run(q6_long_down, 128, 0, false, true, nullptr, Precision::automatic, 32, true);
+    const auto guarded = [&](const Shape & shape, int64_t n, const char * capture, size_t prefix = 210,
+                             size_t activation_prefix = 12, size_t output_prefix = 32) {
+        return run(shape, n, prefix, false, true, capture, Precision::automatic, 32, true, activation_prefix,
+                   output_prefix, false, 0, "_guarded_columns_k4");
+    };
+    const auto guarded_k4 = guarded(q6_long_down, 37, "q6-long-down-n37-k4", 0, 0, 0);
+    BICORE_CHECK(guarded_k4 != four_value_staging && guarded_k4 != two_value_staging && q6_tail == two_value_staging);
+    BICORE_CHECK(guarded(q6_long_down, 98, "q6-long-down-n98-k4", 0, 0, 0) == guarded_k4);
+    for (const auto n : {32, 96, 128}) {
         BICORE_CHECK(run(q6_long_down, n, 210, false, true, nullptr, Precision::automatic, 32, true, 12, 32) ==
                      four_value_staging);
+    }
+    for (const auto n : {33, 97, 127}) {
+        BICORE_CHECK(guarded(q6_long_down, n, nullptr) == guarded_k4);
     }
     BICORE_CHECK(run_short(q6_long_down, 129, 32) == two_value_staging);
     BICORE_CHECK(run_short({19712, 6656, GGML_TYPE_Q6_K}, 37, 32) == two_value_staging);
     BICORE_CHECK(run_short({19968, 6592, GGML_TYPE_Q6_K}, 37, 32) == two_value_staging);
     BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::input) == two_value_staging);
     BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::accumulator) == two_value_staging);
-    BICORE_CHECK(run(q6_long_down, 37, 0, true, false, nullptr) != four_value_staging);
+    BICORE_CHECK(run(q6_long_down, 37, 0, true, false, nullptr) != guarded_k4);
     BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, true) ==
                  two_value_staging);
     BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) ==
@@ -831,45 +932,40 @@ static void quant_paired_prefill(const std::filesystem::path & output) {
     --limits.maxComputeInvocationsPerWorkgroup;
     BICORE_CHECK(run_short(q6_long_down, 37, 32) == two_value_staging);
     ++limits.maxComputeInvocationsPerWorkgroup;
-    BICORE_CHECK(run(q6_long_down, 37, 0, false, true, nullptr, Precision::automatic, 32, true) == four_value_staging);
+    BICORE_CHECK(guarded(q6_long_down, 37, nullptr) == guarded_k4);
 
-    // Both guarded shapes reuse one M64/N32/K32 shader without aliasing the
-    // original long-down K4. The common fixture checks grid, binding and UBO.
+    // The Apple projections share the guarded variant with incomplete
+    // long-down groups. Complete long-down tiles retain the original K4.
     constexpr Shape flash_qkv{2560, 10240, GGML_TYPE_Q6_K};
-    const auto guarded = [&](const Shape & shape, int64_t n, const char * capture) {
-        return run(shape, n, 210, false, true, capture, Precision::automatic, 32, true, 12, 32, false, 0,
-                   "_guarded_columns_k4");
-    };
     ctx->global_ctx->vendor = "apple";
-    const auto guarded_k4 = guarded(long_k_q6, 39, "q6-guarded-k4-ssm-out-n39");
-    BICORE_CHECK(guarded_k4 != q6_stock && guarded_k4 != four_value_staging);
+    BICORE_CHECK(guarded(long_k_q6, 39, "q6-guarded-k4-ssm-out-n39") == guarded_k4);
     BICORE_CHECK(guarded(long_k_q6, 90, "q6-guarded-k4-ssm-out-n90") == guarded_k4);
     BICORE_CHECK(guarded(flash_qkv, 128, "q6-guarded-k4-qkv-n128") == guarded_k4);
     for (int64_t n : {38, 40, 64, 89, 91, 128}) {
-        BICORE_CHECK(run_short(long_k_q6, n, 32) == q6_stock);
+        BICORE_CHECK(run_short(long_k_q6, n, 32) == (n % 32 ? q6_tail : q6_stock));
     }
-    BICORE_CHECK(run_short(flash_qkv, 127, 32) == q6_stock);
+    BICORE_CHECK(run_short(flash_qkv, 127, 32) == q6_tail);
     BICORE_CHECK(run_short({2560, 10176, GGML_TYPE_Q6_K}, 128, 32) == q6_stock);
-    BICORE_CHECK(run(long_k_q6, 39, 0, false, true, nullptr, Precision::input) == q6_stock);
+    BICORE_CHECK(run(long_k_q6, 39, 0, false, true, nullptr, Precision::input) == q6_tail);
     BICORE_CHECK(run(flash_qkv, 128, 0, false, true, nullptr, Precision::accumulator) == q6_stock);
     BICORE_CHECK(run(long_k_q6, 39, 0, true, false, nullptr) != guarded_k4);
-    BICORE_CHECK(run(long_k_q6, 39, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, true) == q6_stock);
+    BICORE_CHECK(run(long_k_q6, 39, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, true) == q6_tail);
     BICORE_CHECK(run(long_k_q6, 39, 0, false, true, nullptr, Precision::automatic, 32, false, 0, 0, false, 16) ==
-                 q6_stock);
+                 q6_tail);
     --limits.maxComputeWorkgroupStorageSize;
-    BICORE_CHECK(run_short(long_k_q6, 39, 32) == q6_stock);
+    BICORE_CHECK(run_short(long_k_q6, 39, 32) == q6_tail);
     ++limits.maxComputeWorkgroupStorageSize;
     --limits.maxComputeWorkgroupSizeX;
     BICORE_CHECK(run_short(flash_qkv, 128, 32) == q6_stock);
     ++limits.maxComputeWorkgroupSizeX;
     --limits.maxComputeInvocationsPerWorkgroup;
-    BICORE_CHECK(run_short(long_k_q6, 90, 32) == q6_stock);
+    BICORE_CHECK(run_short(long_k_q6, 90, 32) == q6_tail);
     limits.maxComputeInvocationsPerWorkgroup = limits.maxComputeWorkgroupSizeX = 128;
     limits.maxComputeWorkgroupStorageSize = 8192;
     BICORE_CHECK(run_short(long_k_q6, 128, 64) == q6_n64);
     BICORE_CHECK(guarded(long_k_q6, 39, nullptr) == guarded_k4);
     ctx->global_ctx->vendor = "intel";
-    BICORE_CHECK(run_short(long_k_q6, 39, 32) == q6_stock);
+    BICORE_CHECK(run_short(long_k_q6, 39, 32) == q6_tail);
     BICORE_CHECK(run_short(flash_qkv, 128, 32) == q6_stock);
 }
 
@@ -993,7 +1089,81 @@ static void q4_zero_single_batch_axes() {
     BICORE_CHECK(select().name.ends_with("_half_pairs_m8_k4"));
 }
 
+// Exercise real template expansion, including the expert loader derived before
+// dense-only overlays. A value select alone would still evaluate an invalid load.
+static void unpaired_tile_bounds(const std::filesystem::path & output) {
+    auto ctx = recording_context();
+    enum class Path { regular, shared, subgroup, indexed, interleaved };
+    const auto select = [&](ggml_type type, int64_t k, int64_t m, int64_t n, Path path = Path::regular) {
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> graph(
+            ggml_init({ggml_tensor_overhead() * 5, nullptr, true}), &ggml_free);
+        auto * a = ggml_new_tensor_3d(graph.get(), type, k, m, path == Path::indexed ? 4 : 1);
+        auto * b = ggml_new_tensor_3d(graph.get(), GGML_TYPE_F32, k, path == Path::indexed ? 1 : n,
+                                      path == Path::indexed ? n : 1);
+        auto * ids = path == Path::indexed ? ggml_new_tensor_2d(graph.get(), GGML_TYPE_I32, 2, n) : nullptr;
+        ggml_webgpu_shader_lib_context c{};
+        c.src0 = a;
+        c.src1 = b;
+        c.src2 = ids;
+        c.dst = ids ? ggml_mul_mat_id(graph.get(), a, b, ids) : ggml_mul_mat(graph.get(), a, b);
+        c.max_wg_size = c.mat_max_workgroup_x = 256;
+        c.wg_mem_limit_bytes = 16384;
+        c.supports_subgroup_matrix = path == Path::subgroup;
+        c.min_subgroup_size = c.max_subgroup_size = 16;
+        c.sg_mat_m = c.sg_mat_n = c.sg_mat_k = 8;
+        c.qwen4_hc_interleaved = path == Path::interleaved;
+        const auto pipeline = ids ? ctx->shader_lib->get_mul_mat_id_pipeline(c, true)
+                                  : ctx->shader_lib->get_mul_mat_fast_pipeline(c, path == Path::shared, true);
+        const auto & code = pipeline.pipeline.Get()->code;
+        if (ids) {
+            BICORE_CHECK(
+                code.find("gathered_src1_offset[tile_n] + select(0u, global_src10, global_src10 < params.k)") !=
+                std::string::npos);
+        } else {
+            BICORE_CHECK(code.find("let src1_idx = select(batch_offset, batch_offset + global_n * params.stride_11") !=
+                         std::string::npos);
+            BICORE_CHECK(code.find("(global_n < params.n) & (global_k < params.k)") != std::string::npos);
+        }
+        BICORE_CHECK(code.find("let src1_val = select(") < code.find("[src1_idx/"));
+        BICORE_CHECK(code.find("[src1_idx/") != std::string::npos);
+        if (path == Path::interleaved) {
+            BICORE_CHECK(code.find("let hc_row = select(0u, global_m, global_m < params.m)") != std::string::npos);
+            BICORE_CHECK(code.find("(hc_row / 4u) * 4096u") != std::string::npos);
+        } else if (!ggml_is_quantized(type)) {
+            BICORE_CHECK(code.find("let src0_idx = select(batch_offset, batch_offset + global_m * params.stride_01") !=
+                         std::string::npos);
+            BICORE_CHECK(code.find("(global_m < params.m) & (global_k < params.k)") != std::string::npos);
+            BICORE_CHECK(code.find("let src0_val = select(") != std::string::npos);
+        }
+        if (path != Path::subgroup) {
+            std::ofstream(output / ("bounds-" + pipeline.name + ".wgsl")) << code;
+        }
+        return pipeline.pipeline.Get();
+    };
+    // Complete and partial columns share a single pipeline in either order.
+    for (const auto type : {GGML_TYPE_Q8_0, GGML_TYPE_Q5_K, GGML_TYPE_Q6_K, GGML_TYPE_IQ4_XS, GGML_TYPE_Q2_0}) {
+        const auto full = select(type, 256, 64, 32);
+        BICORE_CHECK(select(type, 256, 64, 33) == full);
+        BICORE_CHECK(select(type, 256, 64, 31) == full);
+        BICORE_CHECK(select(type, 256, 64, 32) == full);
+    }
+    for (const auto type : {GGML_TYPE_F32, GGML_TYPE_BF16, GGML_TYPE_F16}) {
+        select(type, 13, 35, 33);
+        select(type, 13, 35, 33, Path::indexed);
+        select(type, 12, 36, 31);
+        select(type, 12, 36, 31, Path::indexed);
+        if (type != GGML_TYPE_F16) {
+            select(type, 2560, 48, 17);
+        }
+    }
+    select(GGML_TYPE_F32, 13, 35, 33, Path::shared);
+    select(GGML_TYPE_F32, 36, 36, 33, Path::subgroup);
+    select(GGML_TYPE_BF16, 8192, 260, 7, Path::interleaved);
+    select(GGML_TYPE_BF16, 8192, 260, 64, Path::interleaved);
+}
+
 static void all(const std::filesystem::path & output) {
+    unpaired_tile_bounds(output);
     q4_zero_single_batch_axes();
     compact_bf16_matvec(output);
     quant_paired_prefill(output);
@@ -1263,14 +1433,14 @@ static void all(const std::filesystem::path & output) {
         return test;
     };
     cases.push_back(q6_short(1024, 512, 4, 0, 128));
-    auto minimum_tile = q6_short(1024, 512, 5, 3, 8);
+    auto minimum_tile = q6_short(1024, 512, 5, 2, 8);
     minimum_tile.max_wg_size = 64;
     cases.push_back(minimum_tile);
-    cases.push_back(q6_short(1024, 512, 31, 3, 8));
+    cases.push_back(q6_short(1024, 512, 31, 2, 8));
     cases.push_back(q6_short(1024, 512, 32, 2, 8));
     cases.push_back(q6_short(1024, 512, 33, 2, 16));
-    cases.push_back(q6_short(2304, 3072, 14, 3, 48));
-    cases.push_back(q6_short(3072, 2304, 14, 3, 36));
+    cases.push_back(q6_short(2304, 3072, 14, 2, 48));
+    cases.push_back(q6_short(3072, 2304, 14, 2, 36));
     cases.push_back(q6_short(768, 512, 14, 0, 16));
     cases.push_back(q6_short(1024, 448, 14, 0, 14));
     cases.push_back(q6_short(1024, 511, 14, 0, 16));

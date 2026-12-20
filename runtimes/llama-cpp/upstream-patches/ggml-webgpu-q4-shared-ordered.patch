@@ -1,0 +1,151 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2065,3 +2065,4 @@
+ enum class ggml_webgpu_q4_prefill_glu_mode {
+     q4_0_geglu, q4_k_wide, q4_k_shared_m32, q4_k_shared_m64, q4_k_shared_m32_n64,
++    shared_ordered, shared_split_glu,
+ };
+@@ -3925,4 +3926,21 @@
+                     if (mode == glu_mode::q4_0_geglu) {
+                         return create_scoped_pipeline(wgsl_q4_prefill_geglu, "q4_0_prefill_geglu_m64_n32_k32");
++                    }
++                    if (mode == glu_mode::shared_split_glu) {
++                        std::vector<std::string> defines{"OP_SWIGLU", "TYPE_F32", "WG_SIZE=1024"};
++                        return create_scoped_pipeline(preprocessor.preprocess(wgsl_glu, defines),
++                                                      "q4_k_shared_prefill_glu_split");
++                    }
++                    if (mode == glu_mode::shared_ordered) {
++                        // The Apple M32 fused kernel sums adjacent K values in reverse order
++                        // in rows one through three of each four-row group.
++                        std::vector<std::string> defines{
++                            "INIT_SRC0_SHMEM_Q4_K", "INIT_SRC1_SHMEM_FLOAT", "SCALAR",
++                            "BYTE_HELPERS", "U32_DEQUANT_HELPERS", "DENSE_Q4_SHARED_K4", "Q4_K_SHARED_ORDERED",
++                            "SRC0_INNER_TYPE=u32", "SRC1_INNER_TYPE=f32", "TILE_M=8u",
++                            "TILE_N=4u", "TILE_K=32u", "WORKGROUP_SIZE_M=8u", "WORKGROUP_SIZE_N=8u",
++                        };
++                        return create_scoped_pipeline(preprocessor.preprocess(wgsl_mul_mat_reg_tile_half_pairs, defines),
++                                                      "q4_k_shared_prefill_ordered_m64_n32_k32");
+                     }
+                     const bool wide = mode == glu_mode::q4_k_wide;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_reg_tile_half_pairs.wgsl
+@@ -199,4 +199,13 @@
+                 let src1_vector = shmem[(TILE_WEIGHTS_SHMEM + src1_idx) / 4u];
+                 for (var tm = 0u; tm < TILE_M; tm++) {
++#ifdef Q4_K_SHARED_ORDERED
++                    let reverse = (tm % 4u) != 0u;
++                    let weight = select(src0_vector[tm], src0_vector[tm].yxwz, reverse);
++                    let x = select(src1_vector, src1_vector.yxwz, reverse);
++                    acc[tm][tn] += f32(weight.x) * f32(x.x);
++                    acc[tm][tn] += f32(weight.y) * f32(x.y);
++                    acc[tm][tn] += f32(weight.z) * f32(x.z);
++                    acc[tm][tn] += f32(weight.w) * f32(x.w);
++#else
+                     let weight = src0_vector[tm];
+                     acc[tm][tn] += f32(weight.x) * f32(src1_vector.x);
+@@ -204,4 +213,5 @@
+                     acc[tm][tn] += f32(weight.z) * f32(src1_vector.z);
+                     acc[tm][tn] += f32(weight.w) * f32(src1_vector.w);
++#endif
+ #ifdef BICORE_Q4_K_PREFILL_SWIGLU
+                     let up_weight = up_vector[tm];
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-q4-prefill-geglu.hpp
+@@ -146,4 +146,64 @@
+ }
+-
++
++// Only the matched shared-expert graph may request the ordered projection.
++// Ordinary matrix operations, even at the same shape, retain their own order.
++static bool shared_intermediates(webgpu_context & ctx, const ggml_cgraph & graph, int index,
++                                 const dispatch_plan & dispatch, std::array<binding, 2> & scratch) {
++    const auto & caps = ctx->global_ctx->capabilities;
++    const auto & limits = caps.limits;
++    const auto & arena = ctx->param_arena;
++    if (dispatch.layout != &q4_k_shared_full || ctx->global_ctx->vendor != "apple" ||
++        !caps.supports_subgroups || caps.min_subgroup_size != 32 || caps.max_subgroup_size != 32 ||
++        limits.maxComputeInvocationsPerWorkgroup != 1024 || limits.maxComputeWorkgroupSizeX < 1024 ||
++        limits.maxComputeWorkgroupsPerDimension < 64 || arena.next_slot > arena.slot_count ||
++        arena.slot_count - arena.next_slot < operations) { return false; }
++    auto * output = graph.nodes[index + 2];
++    std::array<buffer_facts, 2> facts{};
++    for (size_t i = 0; i < scratch.size(); ++i) {
++        if (!get_binding(ctx, output->src[i], facts, scratch[i])) { return false; }
++        for (const auto & extent : dispatch.bindings) {
++            if (bindings_overlap(scratch[i], extent)) { return false; }
++        }
++    }
++    return !bindings_overlap(scratch[0], scratch[1]);
++}
++
++static webgpu_encoded_op ordered_shared(webgpu_context & ctx, const dispatch_plan & plan,
++                                        const std::array<binding, 2> & scratch,
++                                        const webgpu_pipeline & projection, const webgpu_pipeline & glu) {
++    constexpr uint32_t k = q4_k_shared_full.k, m = q4_k_shared_full.m, n = q4_k_shared_full.n;
++    constexpr uint32_t stride = k / 256, count = m * n;
++    const auto & b = plan.bindings;
++    const auto entries = [](const binding & a, const binding & x, const binding & result) {
++        return std::array<wgpu::BindGroupEntry, 3>{
++            ggml_webgpu_make_bind_group_entry(0, a.buffer, a.offset, a.size),
++            ggml_webgpu_make_bind_group_entry(1, x.buffer, x.offset, x.size),
++            ggml_webgpu_make_bind_group_entry(2, result.buffer, result.offset, result.size),
++        };
++    };
++    const auto matmul = [&](const binding & a, const binding & result) {
++        return std::array<uint32_t, 16>{
++            a.element_offset, b[1].element_offset, result.element_offset, m, n, k, stride, k,
++            m * stride, n * k, m * stride, n * k, 1, 1, 1, 1,
++        };
++    };
++    const auto gate_args = matmul(b[0], scratch[0]);
++    const auto up_args = matmul(b[3], scratch[1]);
++    const std::array<uint32_t, 19> glu_args = {
++        scratch[0].element_offset, scratch[1].element_offset, b[2].element_offset,
++        m, count, count, m, count, count, m, count, count, count, m, n, 1, 0, 0, 0,
++    };
++    const auto gate_io = entries(b[0], b[1], scratch[0]);
++    const auto up_io = entries(b[3], b[1], scratch[1]);
++    const auto glu_io = entries(scratch[0], scratch[1], b[2]);
++    constexpr uint32_t groups = (m / 64) * (n / 32);
++    const webgpu_dispatch_view calls[] = {
++        {projection, gate_args, gate_io, {groups, 1}},
++        {projection, up_args, up_io, {groups, 1}},
++        {glu, glu_args, glu_io, {count / 1024, 1}},
++    };
++    return ggml_backend_webgpu_build_impl<operations>(ctx, calls, operations);
++}
++
+ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_cgraph & graph, int index,
+                                                 webgpu_fusion_view_sources & views, int & consumed, bool & created) {
+@@ -152,5 +212,27 @@
+     if (!dispatch) { return std::nullopt; }
+     const auto * layout = dispatch->layout;
+-    const auto pipeline = ctx->shader_lib->get_q4_prefill_glu_pipeline(layout->mode, created);
++    std::array<binding, 2> scratch{};
++    if (layout == &q4_k_shared_full && shared_intermediates(ctx, graph, index, *dispatch, scratch)) {
++        bool built_projection = false, built_glu = false;
++        auto projection = ctx->shader_lib->get_q4_prefill_glu_pipeline(glu_mode::shared_ordered, built_projection);
++        webgpu_pipeline glu{};
++        if (projection.pipeline) {
++            glu = ctx->shader_lib->get_q4_prefill_glu_pipeline(glu_mode::shared_split_glu, built_glu);
++        }
++        created = built_projection || built_glu;
++        if (created) {
++            views.invalidate();
++            dispatch = plan(ctx, graph, index, views);
++            if (!dispatch || dispatch->layout != layout) { return std::nullopt; }
++        }
++        if (projection.pipeline && glu.pipeline &&
++            (!created || shared_intermediates(ctx, graph, index, *dispatch, scratch))) {
++            consumed = operations;
++            return ordered_shared(ctx, *dispatch, scratch, projection, glu);
++        }
++    }
++    bool built_fused = false;
++    const auto pipeline = ctx->shader_lib->get_q4_prefill_glu_pipeline(layout->mode, built_fused);
++    created = created || built_fused;
+     if (created) { views.invalidate(); }
+     if (!pipeline.pipeline) { return std::nullopt; }

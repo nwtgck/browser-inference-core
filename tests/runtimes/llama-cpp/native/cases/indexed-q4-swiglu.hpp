@@ -66,8 +66,8 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
     const std::array roots{gate_weight, up_weight, input, ids->view_src, gate, up, dst, other_input, other_ids};
     const bool aligned_input = guard == Guard::packed || guard == Guard::packed_missing_feature ||
                                guard == Guard::packed_rejected || guard == Guard::packed_cold_unaligned ||
-                               guard == Guard::packed_non_apple ||
-                               guard == Guard::raw_misaligned_weight || guard == Guard::raw_cold_misaligned_weight;
+                               guard == Guard::packed_non_apple || guard == Guard::raw_misaligned_weight ||
+                               guard == Guard::raw_cold_misaligned_weight;
     if (aligned_input) {
         gpu.context->global_ctx->vendor = guard == Guard::packed_non_apple ? "intel" : "apple";
     }
@@ -256,6 +256,12 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
         webgpu_fusion_view_sources views(slice);
         const auto aligned = plan(gpu.context, slice, 0, views);
         BICORE_CHECK(aligned && aligned->can_use_raw_vec2(caps));
+        const auto maximum = limits.maxComputeWorkgroupsPerDimension;
+        limits.maxComputeWorkgroupsPerDimension = 31;
+        BICORE_CHECK(!aligned->can_use_raw_vec2(caps) && aligned->can_use_packed_activation(caps));
+        limits.maxComputeWorkgroupsPerDimension = 32;
+        BICORE_CHECK(aligned->can_use_raw_vec2(caps));
+        limits.maxComputeWorkgroupsPerDimension = maximum;
         for (const auto index : {0, 2}) {
             auto wrong_offset = *aligned;
             wrong_offset.bindings[index].offset += 4;
@@ -345,11 +351,11 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
             }
             const bool split = guard == Guard::split_weights || guard == Guard::cold_split;
             const bool packed = guard == Guard::packed || guard == Guard::packed_rejected ||
-                                guard == Guard::packed_non_apple ||
-                                guard == Guard::raw_misaligned_weight || guard == Guard::raw_cold_misaligned_weight;
+                                guard == Guard::packed_non_apple || guard == Guard::raw_misaligned_weight ||
+                                guard == Guard::raw_cold_misaligned_weight;
             std::string name = packed ? "indexed_q4_swiglu_r8_sg32_wg128_packed" : "indexed_q4_swiglu_r4_sg32_wg128";
             if (guard == Guard::packed) {
-                name += "_raw_vec2";
+                name = "indexed_q4_swiglu_r2_sg32_wg64_packed_raw_vec2";
             }
             if (tokens > 1) {
                 name += "_short_batch";
@@ -361,7 +367,8 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
             const size_t storage_bindings = split ? 7 : 5;
             BICORE_CHECK(slot->bindings.size() == storage_bindings + 1);
             uint32_t gx, gy;
-            compute_2d_workgroups((packed ? 128 : 256) * tokens, limits.maxComputeWorkgroupsPerDimension, gx, gy);
+            const uint32_t groups = guard == Guard::packed ? 1024 : packed ? 128 : 256;
+            compute_2d_workgroups(groups * tokens, limits.maxComputeWorkgroupsPerDimension, gx, gy);
             BICORE_CHECK(command.x == gx && command.y == gy && command.z == 1);
             if (iteration && ready) {
                 BICORE_CHECK(slot->pipeline.Get()->id == fused_pipeline);
@@ -383,9 +390,12 @@ static void run(Guard guard, const std::filesystem::path & output, uint32_t toke
                     BICORE_CHECK(high.offset == entry.offset + split_bytes && high.size == split_bytes);
                 }
             }
-            const bool small_alignment = guard == Guard::raw_misaligned_weight || guard == Guard::raw_cold_misaligned_weight;
+            const bool small_alignment =
+                guard == Guard::raw_misaligned_weight || guard == Guard::raw_cold_misaligned_weight;
             const uint32_t up_offset = small_alignment ? 0u : guard == Guard::cold_rebase ? 3u : 2u;
-            const uint32_t input_offset = small_alignment ? 0u : guard == Guard::packed_cold_unaligned ? 5u : uint32_t(input_prefix / 4);
+            const uint32_t input_offset = small_alignment                         ? 0u
+                                          : guard == Guard::packed_cold_unaligned ? 5u
+                                                                                  : uint32_t(input_prefix / 4);
             const std::array<uint32_t, 15> expected_params{split || small_alignment ? 0u : 1u,
                                                            input_offset,
                                                            small_alignment ? 0u : 21u,

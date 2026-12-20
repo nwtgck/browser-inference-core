@@ -1,0 +1,199 @@
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2715,6 +2715,7 @@
+ 
+     auto shader_lib_ctx = ggml_webgpu_mat_context(ctx, src0, src1, dst);
+     shader_lib_ctx.matvec_epilogue = post_op;
++    shader_lib_ctx.max_workgroups_per_dim = ctx->global_ctx->capabilities.limits.maxComputeWorkgroupsPerDimension;
+ 
+     if (post && !ggml_webgpu_matvec_post_supported(shader_lib_ctx, post_op, false)) { return {}; }
+ 
+diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+--- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
+@@ -2079,2 +2079,4 @@
+     int       vectorized;
++    enum class q4_layout : uint8_t { general, full_rows, blocks_2048, blocks_4096 };
++    q4_layout layout = q4_layout::general;
+     bool      paired_q6_storage = false;
+@@ -2094,2 +2096,3 @@
+                paired_q6_storage == other.paired_q6_storage && qwen4_hc_interleaved == other.qwen4_hc_interleaved &&
++               layout == other.layout &&
+                num_cols == other.num_cols && workgroup_size == other.workgroup_size &&
+@@ -2104,2 +2107,3 @@
+         ggml_webgpu_hash_combine(seed, key.requested_subgroup_size);
++        ggml_webgpu_hash_combine(seed, key.layout);
+         ggml_webgpu_hash_combine(seed, key.epilogue);
+@@ -4645,6 +4649,15 @@
+                 (k == 2048 && (m == 8192 || m == 12288)) ||
+                 (k == 4096 && m == 6656 && key.subgroup_size == 16) || ggml_webgpu_matvec_long_down_shape(context)) {
+                 key.subgroup_mode = ggml_webgpu_mul_mat_vec_pipeline_key::subgroup_mode_kind::packed_q4_k;
++                // At SG32, four subgroups own eight complete rows each.
++                // Only the two block variants specialize the number of K steps.
++                if (context.vendor == "apple" && key.subgroup_size == 32 && key.num_cols == 1 &&
++                    context.mat_max_workgroup_x >= 128 && context.max_workgroups_per_dim >= m / 32) {
++                    using layout = ggml_webgpu_mul_mat_vec_pipeline_key::q4_layout;
++                    if (k == 2048 && m == 8192)  { key.layout = layout::full_rows; }
++                    if (k == 2048 && m == 12288) { key.layout = layout::blocks_2048; }
++                    if (k == 4096 && m == 2048)  { key.layout = layout::blocks_4096; }
++                }
+             }
+         }
+         if (vec4_aligned && key.src0_type == GGML_TYPE_Q6_K && (key.subgroup_size || key.requested_subgroup_size)) {
+@@ -5256,6 +5269,17 @@
+             if (packed_q4_k) {
+                 defines.push_back("Q4_PACKED_VEC4");
+                 variant += "_packed_vec4_r8";
++                using layout = ggml_webgpu_mul_mat_vec_pipeline_key::q4_layout;
++                if (key.layout != layout::general) {
++                    defines.push_back("Q4_K_FULL_ROWS");
++                    variant += "_full_rows";
++                }
++                if (key.layout == layout::blocks_2048 || key.layout == layout::blocks_4096) {
++                    // Each pair of half-subgroups consumes two 256-value blocks per step.
++                    const int steps = key.layout == layout::blocks_2048 ? 4 : 8;
++                    defines.push_back("Q4_K_BLOCK_STEPS=" + std::to_string(steps) + "u");
++                    variant += "_steps" + std::to_string(steps);
++                }
+             }
+             if (key.q6_packed_vec4) {
+                 defines.push_back("Q6_PACKED_VEC4");
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/q8_subgroup_matvec.wgsl
+@@ -6,7 +6,9 @@
+ 
+ // WG_SIZE is the checked fixed subgroup width for the unchanged accumulator.
+ // The actual workgroup has Q8_SUBGROUP_WORKGROUP_SIZE invocations.
++#ifndef Q4_K_BLOCK_STEPS
+ #define DECLARE_BYTE_LOADERS_SRC0
++#endif
+ #include "common_decls.tmpl"
+ #define Q8_DECODE_PAIRED_WORDS
+ #include "mul_mat_vec_acc.tmpl"
+@@ -50,7 +52,19 @@
+ #endif
+ };
+ 
++#ifdef Q4_K_BLOCK_STEPS
++struct Q4Block {
++    dm: u32,
++    sc0: u32,
++    sc2: u32,
++    sc4: u32,
++    low: array<u32, 16>,
++    high: array<u32, 16>,
++};
++@group(0) @binding(0) var<storage, read_write> src0: array<Q4Block>;
++#else
+ @group(0) @binding(0) var<storage, read_write> src0: array<SRC0_TYPE>;
++#endif
+ #if defined(Q4_PACKED_VEC4) || defined(Q6_PACKED_VEC4)
+ @group(0) @binding(1) var<storage, read_write> src1: array<vec4<f32>>;
+ #else
+@@ -119,6 +133,13 @@
+     @builtin(subgroup_invocation_id) subgroup_invocation_id: u32,
+     @builtin(num_subgroups) num_subgroups: u32
+ ) {
++#ifdef Q4_K_BLOCK_STEPS
++    let wg_linear = wg_id.y * num_wg.x + wg_id.x;
++    let row_base = wg_linear * 32u + subgroup_id * 8u;
++    let src0_batch_offset = params.offset_src0;
++    let src1_idx_base = params.offset_src1;
++    let dst_idx_base = params.offset_dst + row_base;
++#else
+     let rows_per_wg: u32 = (Q8_SUBGROUP_WORKGROUP_SIZE / WG_SIZE) * OUTPUTS_PER_WG;
+     let output_groups = (params.m + rows_per_wg - 1u) / rows_per_wg;
+     let wg_linear = wg_id.y * num_wg.x + wg_id.x;
+@@ -144,6 +165,7 @@
+     let src0_batch_offset = params.offset_src0 + src03_idx * params.stride_03 + src02_idx * params.stride_02;
+     let src1_idx_base = params.offset_src1 + dst3_idx * params.stride_13 + dst2_idx * params.stride_12;
+     let dst_idx_base = params.offset_dst + dst3_idx * dst3_stride + dst2_idx * dst2_stride + row_base;
++#endif
+ 
+ #ifdef HC_PROJECTION_R4_FOUR_COLUMNS
+     let owns_rows = subgroup_id == 0u;
+diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+--- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
++++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
+@@ -1002,9 +1002,14 @@
+     let sc2_byte = 4u + (im + 2u) * 2u;
+     let sc4_byte = 4u + (im + 4u) * 2u;
+ 
++#ifdef Q4_K_BLOCK_STEPS
++    for (var step = 0u; step < Q4_K_BLOCK_STEPS; step++) {
++        let block = block_group + step * num_block_groups;
++#else
+     let num_blocks = params.k / BLOCK_SIZE;
+ 
+     for (var block = block_group; block < num_blocks; block += num_block_groups) {
++#endif
+ #ifdef Q4_PACKED_VEC4
+ #if NUM_COLS > 1
+         let x_base = src1_idx_base + block * BLOCK_SIZE + y_offset;
+@@ -1066,11 +1071,24 @@
+ #else
+             let output_row = row_base + row;
+ #endif
+-            if (output_row < params.m) {
+-                let block_byte_base = (src0_batch_offset + output_row * params.stride_01 + block) * BLOCK_SIZE_BYTES;
++#ifdef Q4_K_FULL_ROWS
++            {
++#else
++            if (output_row < params.m) {
++#endif
++#ifdef Q4_K_BLOCK_STEPS
++                let block_index = src0_batch_offset + output_row * params.stride_01 + block;
++                let item = &src0[block_index];
++#else
++                let block_byte_base = (src0_batch_offset + output_row * params.stride_01 + block) * BLOCK_SIZE_BYTES;
++#endif
+ 
+ #ifdef Q4_PACKED_VEC4
++#ifdef Q4_K_BLOCK_STEPS
++                let half_scales = unpack2x16float((*item).dm);
++#else
+                 let half_scales = unpack2x16float(src0[block_byte_base / 4u]);
++#endif
+                 let d = f32(f16(half_scales.x));
+                 let dmin = f32(f16(half_scales.y));
+ #else
+@@ -1078,11 +1096,23 @@
+                 let dmin = f32(load_f16_at_src0(block_byte_base + 2u));
+ #endif
+ 
++#ifdef Q4_K_BLOCK_STEPS
++                let sc0_u32 = (*item).sc0;
++#else
+                 let sc0_u32 = load_u32_at_src0_aligned(block_byte_base + sc0_byte);
++#endif
+                 let sc0 = select(sc0_u32 & 0xFFFFu, sc0_u32 >> 16u, (sc0_byte & 2u) != 0u);
++#ifdef Q4_K_BLOCK_STEPS
++                let sc2_u32 = (*item).sc2;
++#else
+                 let sc2_u32 = load_u32_at_src0_aligned(block_byte_base + sc2_byte);
++#endif
+                 let sc2 = select(sc2_u32 & 0xFFFFu, sc2_u32 >> 16u, (sc2_byte & 2u) != 0u);
++#ifdef Q4_K_BLOCK_STEPS
++                let sc4_u32 = (*item).sc4;
++#else
+                 let sc4_u32 = load_u32_at_src0_aligned(block_byte_base + sc4_byte);
++#endif
+                 let sc4 = select(sc4_u32 & 0xFFFFu, sc4_u32 >> 16u, (sc4_byte & 2u) != 0u);
+ 
+                 let sc16_0 = sc0 & 0x3F3Fu;
+@@ -1099,8 +1129,13 @@
+                 let min2 = f32(sc16_3 & 0xFFu);
+                 let min3 = f32((sc16_3 >> 8u) & 0xFFu);
+ 
++#ifdef Q4_K_BLOCK_STEPS
++                let q1_u32 = (*item).low[q_offset / 4u];
++                let q2_u32 = (*item).high[q_offset / 4u];
++#else
+                 let q1_u32 = load_u32_at_src0_aligned(block_byte_base + 16u + q_offset);
+                 let q2_u32 = load_u32_at_src0_aligned(block_byte_base + 80u + q_offset);
++#endif
+ 
+ #ifdef Q4_PACKED_VEC4
+                 let q0 = vec4<f32>(unpack4xU8(q1_u32 & 0x0f0f0f0fu));
