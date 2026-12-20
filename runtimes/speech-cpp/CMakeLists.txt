@@ -15,6 +15,7 @@ option(SPCB_NATIVE_CHECK "Native ABI checks, not a browser distribution" OFF)
 option(SPCB_MEMORY64 "Use 64-bit Wasm addresses; file offsets are always 64-bit" OFF)
 option(SPCB_WEBGPU "Include the WebGPU backend in Wasm builds" ON)
 option(SPCB_JSPI "Use JavaScript Promise Integration" ON)
+option(BICORE_FAST_TEST_LINK "Use -O1 for the final non-Asyncify Release test link" ON)
 set(SPCB_MAXIMUM_MEMORY "4294967296" CACHE STRING "Wasm linear memory ceiling")
 set(SPCB_VARIANT "browser" CACHE STRING "browser or test")
 if(NOT SPCB_VARIANT MATCHES "^(browser|test)$")
@@ -109,6 +110,9 @@ else()
         target_include_directories(core PRIVATE "${SPCB_COMPILE_ROOT}/tests/runtimes/speech-cpp/native"
             "${SPCB_SOURCE}/src/common")
         target_compile_definitions(core PRIVATE SPCB_VARIANT_TEST=1)
+        if(BICORE_FAST_TEST_LINK AND SPCB_JSPI)
+            target_link_options(core PRIVATE "$<$<CONFIG:Release>:-O1>")
+        endif()
     endif()
     set_property(TARGET core APPEND PROPERTY LINK_DEPENDS
         "${SPCB_GENERATED}/exports.json" "${SPCB_GENERATED}/jspi-exports.json"

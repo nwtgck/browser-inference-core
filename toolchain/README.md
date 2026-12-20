@@ -97,14 +97,14 @@ preparation never downloads one implicitly.
 
 ## Caches
 
-Caches are optional accelerators. Cold builds use the same compiler, source,
-patches, and checks; a hit never substitutes a previously built runtime.
+Caches are optional. Cold builds use the same compiler, source, patches and checks.
 
 | Data | Restore scope | Use |
 | --- | --- | --- |
 | Dawn archive | Exact pinned archive SHA-256 | Verify on every use, then extract afresh |
-| Emscripten cache | Exact compiler, environment, runtime, profile, and variant partition; source-specific save keys | Reuse earlier source snapshots inside that partition; let the SDK check and resolve required cache entries; a miss retains the fresh SDK cache |
-| ccache | Exact compiler, environment, runtime, profile, and variant partition; source-specific save keys | Permit earlier source keys only inside that partition and let ccache check individual commands and dependencies |
+| Emscripten cache | Compiler, environment, runtime, first profile and variant | The SDK resolves the required system libraries for each build |
+| ccache | Prefer the first profile's partition, then compatible snapshots for the same runtime, compiler and environment | Match memory width, Asyncify and threading settings, then let ccache check each command and preprocessed input |
+| Staged Wasm | One archive per matrix row, one input key and file inventory per profile and variant selection | Verify against a signed publication before staging each matching result |
 
 Successful push, pull request and manual runs can save on every branch unless
 the workflow's `cache_mode` input is `cold` or the key was an exact hit. The cold
@@ -112,16 +112,22 @@ mode disables both restore and save. Saving remains subject to GitHub's
 [ref-based cache access rules](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache):
 pull request caches belong to `refs/pull/<number>/merge` and can be restored by
 reruns of that pull request. The workflow does not expand cache write permissions.
-A restore is adopted only after the restore step
-succeeds and its matched key belongs to the requested partition; a miss or
-failure keeps the fresh cache. Cache keys describe the selected compiler/environment and runtime profile
-partition; a hit remains an accelerator, not a source or artifact receipt.
+
+The first profile of a group identifies the archive prefix. A group can recover
+earlier results when a new profile is added. The workflow verifies the previous
+publication's integrity document against the repository and signing workflow.
+Offline verification checks its digest, the selected build inputs and all cached
+file identities independently for each profile. A missing or rejected member
+is rebuilt. The original build commit and the current source selection remain
+distinct in the provenance. Publication verifies all source snapshots, patches
+and compiled inputs even for restored results.
 
 The ccache configuration is created outside restored data and uses a
 content-based compiler check, preprocessor mode, no sloppiness, and a 256 MB
-local limit for each runtime/profile/variant. Generated bindings, build trees,
-final JavaScript, Wasm, types, and model data are not cache inputs. Their
-validation and publication remain separate from cache use.
+local limit per job. Group members use the same paths with a fresh source
+snapshot and build directory per profile. Within a profile, Ninja reconfigures
+the build for the second variant and recompiles changed inputs before linking.
+See [verification](../docs/verification.md) for the test link settings.
 
 Dawn's archive digest checks the downloaded bytes. Emscripten and ccache
 entries depend on GitHub's cache scope and the key partition; they are not a

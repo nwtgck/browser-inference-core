@@ -21,6 +21,7 @@ import { actionSteps, checkoutRoot, executable, executeShell, jobs, jobSteps, li
 test('the runtime matrices stay independent until their package gates join', () => {
   const dependencies = {
     'host-and-publication-checks': [],
+    'llama-cpp-native-checks': [],
     'llama-cpp-compile': [],
     'llama-cpp-package': ['llama-cpp-compile'],
     'stable-diffusion-cpp-checks': [],
@@ -41,13 +42,25 @@ test('the runtime matrices stay independent until their package gates join', () 
     assert.equal(job.concurrency, undefined);
     assert.equal(object({ value: job.strategy ?? {} })['max-parallel'], undefined);
   }
-  for (const [name, profiles, count] of [['llama-cpp-compile', llamaProfiles, 5], ['stable-diffusion-cpp-compile', imageProfiles, 3], ['speech-cpp-compile', speechProfiles, 1]] as const) {
-    const strategy = object({ value: object({ value: jobs[name] }).strategy });
+  for (const [name, profiles] of [['llama-cpp-compile', llamaProfiles], ['stable-diffusion-cpp-compile', imageProfiles], ['speech-cpp-compile', speechProfiles]] as const) {
+    const job = object({ value: jobs[name] });
+    const strategy = object({ value: job.strategy });
     const matrix = object({ value: strategy.matrix });
     assert.equal(strategy['fail-fast'], false);
-    assert.deepEqual(list({ value: matrix.profile }).sort(), Object.keys(profiles).sort());
-    assert.equal(list({ value: matrix.profile }).length, count);
-    assert.deepEqual(matrix.variant, ['browser', 'test']);
+    assert.deepEqual(Object.keys(matrix), ['include']);
+    assert.equal(object({ value: job.env }).BIC_METRICS_VARIANT, '${{ matrix.variant }}');
+    const selected: string[] = [];
+    for (const value of list({ value: matrix.include })) {
+      const row = object({ value });
+      const group = text({ value: row.profile }).split('+');
+      const variant = text({ value: row.variant });
+      for (const profile of group) {
+        for (const item of variant === 'both' ? ['browser', 'test'] : [variant]) {
+          selected.push(profile + '/' + item);
+        }
+      }
+    }
+    assert.deepEqual(selected.sort(), Object.keys(profiles).flatMap(profile => [profile + '/browser', profile + '/test']).sort());
   }
   for (const runtime of ['llama', 'stable-diffusion', 'speech']) {
     assert.equal(object({ value: jobs[`${runtime}-cpp-compile`] }).name, `Compile ${runtime}.cpp / ` + '${{ matrix.profile }} / ${{ matrix.variant }}');
@@ -135,7 +148,7 @@ if(command==='ccache') process.stdout.write('ccache fixture\\n');
 if(command==='node'&&args[1]==='cache-plan'){
   const output=args[args.indexOf('--output')+1];
   fs.mkdirSync(path.dirname(output),{recursive:true});
-  fs.writeFileSync(output,JSON.stringify({dawnKey:'dawn',emKey:'em',emRestorePrefix:'em-prefix',ccKey:'cc',ccRestorePrefix:'prefix',emStagingPath:'em',ccStagingPath:'cc',environment:{EM_CACHE:'fixture'}}));
+  fs.writeFileSync(output,JSON.stringify({dawnKey:'dawn',emKey:'em',emRestorePrefix:'em-prefix',ccKey:'cc',ccRestorePrefix:'prefix',ccSharedPrefix:'shared',wasmKey:'1'.repeat(64),emStagingPath:'em',ccStagingPath:'cc',environment:{EM_CACHE:'fixture'}}));
 }
 `;
     for (const command of ['npm', 'node', 'git', 'ccache']) {
@@ -145,10 +158,15 @@ if(command==='node'&&args[1]==='cache-plan'){
     await cp(join(checkoutRoot, 'toolchain/config.json'), join(root, 'toolchain/config.json'));
     const runtime = text({ value: object({ value: object({ value: jobs[name] }).env }).BIC_METRICS_RUNTIME });
     const compile = name.endsWith('-compile');
-    const environment = { HOME: join(root, 'home'), GITHUB_WORKSPACE: root, GITHUB_OUTPUT: join(root, 'output'), GITHUB_ENV: join(root, 'env'), LCB_SOURCE_COMMIT: 'a'.repeat(40), BIC_METRICS_RUNTIME: runtime, BIC_METRICS_PROFILE: runtime === 'speech-cpp' ? 'webgpu-wasm32-jspi' : runtime === 'stable-diffusion-cpp' ? 'webgpu-wasm32-jspi' : 'cpu-wasm32', BIC_METRICS_VARIANT: 'browser', BIC_OFFLINE_ENVIRONMENT: 'fixture', RUNNER_OS: 'Linux', RUNNER_ARCH: 'X64', CALLS: join(root, 'calls.jsonl') };
+    const environment = { CHECKED_OUT_COMMIT: 'a'.repeat(40), HOME: join(root, 'home'), GITHUB_WORKSPACE: root, GITHUB_OUTPUT: join(root, 'output'), GITHUB_ENV: join(root, 'env'), LCB_SOURCE_COMMIT: 'a'.repeat(40), BIC_METRICS_RUNTIME: runtime, BIC_METRICS_PROFILE: runtime === 'speech-cpp' ? 'webgpu-wasm32-jspi' : runtime === 'stable-diffusion-cpp' ? 'webgpu-wasm32-jspi' : 'cpu-wasm32+webgpu-wasm32-jspi', BIC_METRICS_VARIANT: 'both', BIC_OFFLINE_ENVIRONMENT: 'fixture', RUNNER_OS: 'Linux', RUNNER_ARCH: 'X64', CALLS: join(root, 'calls.jsonl') };
     const acquisition = namedStep({ job: name, name: 'Acquire locked development dependencies (online)' });
     await executeShell({ root, script: text({ value: acquisition.run }), environment });
     const emit = namedStep({ job: name, name: compile ? 'Emit tools and plan cache partitions' : 'Emit the checked-out tools and verify source identity' });
+    if (name === 'consumer-report') {
+      const checkout = actionSteps({ job: name, action: 'actions/checkout' })[0];
+      assert.equal(object({ value: emit.env }).CHECKED_OUT_COMMIT, '${{ steps.' + text({ value: checkout?.id }) + '.outputs.commit }}');
+      await assert.rejects(executeShell({ root, script: offlineScript({ step: emit }), environment: { ...environment, CHECKED_OUT_COMMIT: 'b'.repeat(40) } }));
+    }
     await executeShell({ root, script: offlineScript({ step: emit }), environment });
     const calls = await readCalls({ root });
     const npm = calls.filter(call => call.command === 'npm');
@@ -165,12 +183,36 @@ if(command==='node'&&args[1]==='cache-plan'){
         assert.ok(calls.indexOf(check) < calls.indexOf(cache));
       }
       const args = [...cache.args];
+      assert.ok(args.includes('--wasm-result'));
+      const commit = await git({ root: checkoutRoot, args: ['rev-parse', 'HEAD'] });
+      args[args.indexOf('--source-commit') + 1] = commit;
       args[args.indexOf('--checkout-root') + 1] = checkoutRoot;
       await runProcess({ command: process.execPath, args, cwd: checkoutRoot, env: { kind: 'inherit', removePrefixes: [], overrides: { BIC_METRICS_MODE: 'off' } } });
       const planned = object({ value: JSON.parse(await readFile(join(root, 'build/cache-plan.json'), 'utf8')) });
       assert.equal(object({ value: planned.environment }).EM_CACHE, join(root, '.tools/emsdk/upstream/emscripten/cache'));
-      assert.equal(planned.ccStagingPath, `.cache/restored/${environment.BIC_METRICS_RUNTIME}/${environment.BIC_METRICS_PROFILE}/browser/cc`);
-      assert.equal(planned.emKey, text({ value: planned.emRestorePrefix }) + environment.LCB_SOURCE_COMMIT);
+      assert.equal(planned.ccStagingPath, `.cache/restored/${environment.BIC_METRICS_RUNTIME}/objects/${text({ value: planned.ccNamespace })}/cc`);
+      assert.equal(planned.emKey, text({ value: planned.emRestorePrefix }) + commit);
+      const members = list({ value: planned.members }).map(value => object({ value }));
+      assert.deepEqual(members.map(m => m.profile), environment.BIC_METRICS_PROFILE.split('+'));
+      assert.equal(new Set(members.map(m => m.identity)).size, members.length);
+      assert.equal(new Set(members.map(m => m.key)).size, members.length);
+      assert.equal(planned.groupFallback, members.length > 1 ? planned.resultPrefix : '');
+      if (runtime === 'llama-cpp') {
+        const planFor = async ({ profile }: { profile: string }) => {
+          const command = [...args];
+          command[command.indexOf('--profile') + 1] = profile;
+          await runProcess({ command: process.execPath, args: command, cwd: checkoutRoot });
+          return object({ value: JSON.parse(await readFile(join(root, 'build/cache-plan.json'), 'utf8')) });
+        };
+        const alone = await planFor({ profile: 'cpu-wasm32' });
+        assert.deepEqual(alone.members, [members[0]]);
+        assert.equal(alone.resultPrefix, planned.groupFallback);
+        assert.notEqual(alone.wasmKey, planned.wasmKey);
+        await assert.rejects(planFor({ profile: 'cpu-wasm32+webgpu-wasm64-jspi' }), /compatible compiler/u);
+        await assert.rejects(planFor({ profile: 'cpu-wasm32+webgpu-wasm32-asyncify' }), /compatible compiler/u);
+        await assert.rejects(planFor({ profile: 'cpu-wasm32+cpu-wasm32' }), /distinct profiles/u);
+      }
+      assert.match(text({ value: planned.wasmKey }), /^[0-9a-f]{64}$/u);
       assert.ok((await readFile(join(root, 'output'), 'utf8')).split('\n').includes('em-prefix=em-prefix'));
     } else {
       assert.deepEqual(npm.map(call => call.args), [['ci', '--ignore-scripts', '--no-audit', '--no-fund'], ['run', name.endsWith('-package') || name === 'publish' || name === 'consumer-report' ? 'tooling:build:production' : 'tooling:build']]);
@@ -203,6 +245,79 @@ test('the speech compile project emits independently resolvable runtime and work
   }
 });
 
+test('only a successfully verified publication digest reaches the offline restore', async () => {
+  const job = 'speech-cpp-compile';
+  const proof = namedStep({ job, name: 'Verify previous publication attestation (online)' });
+  const script = text({ value: proof.run });
+  const offline = namedStep({ job, name: 'Check staged Wasm against the verified publication' });
+  const document = 'browser-inference-core-artifact-integrity.yaml';
+  const repository = 'example/project';
+  assert.deepEqual(proof.env, { GH_TOKEN: '${{ github.token }}' });
+  assert.deepEqual(offline.env, { VERIFIED_DIGEST: '${{ steps.proof.outputs.digest }}' });
+  for (const failure of ['api', 'attestation', 'none']) {
+    await using temporary = await temporaryDirectory();
+    const root = temporary.root;
+    const output = join(root, 'output');
+    await executable({
+      root,
+      name: 'gh',
+      source: `\
+const fs=require('node:fs');
+const args=process.argv.slice(2);
+fs.appendFileSync(process.env.CALLS,JSON.stringify({command:'gh',args})+'\\n');
+if (args[0] === process.env.REJECT) process.exit(1);
+if (args[0] === 'api') process.stdout.write('publication bytes');
+`,
+    });
+    const environment = { GITHUB_REPOSITORY: repository, RUNNER_TEMP: root, GITHUB_OUTPUT: output, REJECT: failure, CALLS: join(root, 'calls.jsonl') };
+    const run = executeShell({ root, script, environment });
+    if (failure !== 'none') {
+      await assert.rejects(run);
+      await assert.rejects(readFile(output), { code: 'ENOENT' });
+      continue;
+    }
+    await run;
+    assert.deepEqual((await readCalls({ root })).map(call => call.args), [
+      ['api', '-H', 'Accept: application/vnd.github.raw+json', `repos/${repository}/contents/${document}?ref=artifacts`],
+      ['attestation', 'verify', join(root, document), '--repo', repository, '--signer-workflow', repository + '/.github/workflows/build.yml', '--deny-self-hosted-runners'],
+    ]);
+    const digest = createHash('sha256').update('publication bytes').digest('hex');
+    assert.equal(await readFile(output, 'utf8'), `digest=${digest}\n`);
+    for (const action of ['restore', 'save']) {
+      const step = action === 'restore' ? offline : namedStep({ job, name: 'Bind newly built Wasm to the publication manifest' });
+      await executable({ root, name: 'node', source: `require('node:fs').appendFileSync(process.env.CALLS,JSON.stringify({command:'node',args:process.argv.slice(2)})+'\\n');` });
+      await mkdir(join(root, 'build'), { recursive: true });
+      await writeFile(join(root, 'build/cache-plan.json'), JSON.stringify({ members: [{ profile: 'profile', key: 'key', identity: 'id' }] }));
+      await executeShell({ root, script: offlineScript({ step }), environment: { ...environment, VERIFIED_DIGEST: digest, BIC_CACHE_ID: 'id', LCB_SOURCE_COMMIT: 'sha', BIC_METRICS_RUNTIME: 'speech-cpp', BIC_METRICS_PROFILE: 'profile', BIC_METRICS_VARIANT: 'both' } });
+      assert.deepEqual((await readCalls({ root })).at(-1)?.args, [
+        'build/tooling/tools/ci/cli.js', 'wasm-result', action, '--runtime', 'speech-cpp', '--profile', 'profile', '--variant', 'both',
+        '--key', 'key', '--identity', 'id', '--source-commit', 'sha',
+        ...action === 'restore' ? ['--repository', repository, '--verified-digest', digest, '--document', join(root, document)] : [],
+      ]);
+    }
+    // A damaged neighbor must leave the second profile eligible for reuse.
+    await writeFile(join(root, 'build/cache-plan.json'), JSON.stringify({
+      members: [
+        { profile: 'bad', key: 'bad-key', identity: 'bad-id' },
+        { profile: 'good', key: 'good-key', identity: 'good-id' },
+      ],
+    }));
+    await executable({ root, name: 'node', source: `process.exit(process.argv.includes('bad-key') ? 1 : 0);` });
+    await executeShell({
+      root,
+      script: offlineScript({ step: offline }),
+      environment: {
+        ...environment,
+        VERIFIED_DIGEST: digest,
+        LCB_SOURCE_COMMIT: 'sha',
+        BIC_METRICS_RUNTIME: 'llama-cpp',
+        BIC_METRICS_VARIANT: 'both',
+      },
+    });
+    assert.match(await readFile(output, 'utf8'), /verified=\+good\+\ncomplete=false\n$/u);
+  }
+});
+
 test('cache policy and publication trust are evaluated independently', () => {
   function condition({ expression, context }: { expression: unknown; context: Record<string, unknown> }): boolean {
     const source = text({ value: expression });
@@ -214,21 +329,66 @@ test('cache policy and publication trust are evaluated independently', () => {
     const saves = actionSteps({ job: name, action: 'actions/cache/save' });
     const restores = actionSteps({ job: name, action: 'actions/cache/restore' });
     const build = namedStep({ job: name, name: 'Prepare, build and stage the selected runtime' });
-    assert.equal(saves.length, 3);
-    assert.equal(restores.length, 3);
+    assert.equal(saves.length, 4);
+    assert.equal(restores.length, 4);
     for (const restore of restores) {
       const options = object({ value: restore.with });
       const save = saves.find(step => step.id === `save-${text({ value: restore.id })}`);
       assert.ok(save);
       assert.deepEqual(save.with, { key: options.key, path: options.path });
-      assert.equal(options['restore-keys'], restore.id === 'cc' ? '${{ steps.plan.outputs.cc-prefix }}' : restore.id === 'em' ? '${{ steps.plan.outputs.em-prefix }}' : undefined);
+      assert.equal(options['restore-keys'], restore.id === 'cc' ? '${{ steps.plan.outputs.cc-prefix }}\n${{ steps.plan.outputs.cc-shared-prefix }}\n' :
+        restore.id === 'em' ? '${{ steps.plan.outputs.em-prefix }}' : restore.id === 'result' ? '${{ steps.plan.outputs.wasm-key }}-\n${{ steps.plan.outputs.wasm-fallback }}\n' : undefined);
     }
     for (const step of restores) {
       assert.equal(step['continue-on-error'], true);
-      assert.equal(condition({ expression: step.if, context: { env: { BIC_CACHE_MODE: 'cold' } } }), false);
-      assert.equal(condition({ expression: step.if, context: { env: { BIC_CACHE_MODE: 'enabled' } } }), true);
+      assert.equal(condition({ expression: step.if, context: { steps: { reuse: { outcome: 'skipped', outputs: {} } }, env: { BIC_CACHE_MODE: 'cold' } } }), false);
+      assert.equal(condition({ expression: step.if, context: { steps: { reuse: { outcome: 'skipped', outputs: {} } }, env: { BIC_CACHE_MODE: 'enabled' } } }), true);
     }
-    for (const save of saves) {
+    const proof = namedStep({ job: name, name: 'Verify previous publication attestation (online)' });
+    const reuse = namedStep({ job: name, name: 'Check staged Wasm against the verified publication' });
+    const record = namedStep({ job: name, name: 'Bind newly built Wasm to the publication manifest' });
+    assert.deepEqual(object({ value: jobs[name] }).permissions, { contents: 'read', attestations: 'read' });
+    assert.equal(proof['continue-on-error'], true);
+    assert.equal(reuse['continue-on-error'], true);
+    assert.equal(record['continue-on-error'], true);
+    const resultSave = saves.find(step => step.id === 'save-result');
+    assert.ok(resultSave);
+    assert.equal(resultSave['continue-on-error'], true);
+    const compiler = namedStep({ job: name, name: 'Acquire pinned compiler (online)' });
+    const dawn = namedStep({ job: name, name: 'Acquire pinned Dawn archive (online on cache miss)' });
+    for (const [mode, outcome, match, verified, installed] of [
+      ['cold', 'skipped', '', 'skipped', 'skipped'],
+      ['enabled', 'success', '', 'skipped', 'skipped'],
+      ['enabled', 'failure', 'partial', 'skipped', 'skipped'],
+      ['enabled', 'success', 'key', 'failure', 'skipped'],
+      ['enabled', 'success', 'key', 'success', 'failure'],
+      ['enabled', 'success', 'key', 'success', 'partial'],
+      ['enabled', 'success', 'key', 'success', 'success'],
+    ]) {
+      const hit = installed === 'success';
+      const steps = {
+        result: { outcome, outputs: { 'cache-matched-key': match } },
+        proof: { outcome: verified },
+        reuse: { outcome: installed === 'partial' ? 'success' : installed, outputs: { complete: String(hit) } },
+        build: { outcome: hit ? 'skipped' : 'success' },
+        record: { outcome: hit || mode === 'cold' ? 'skipped' : 'success' },
+      };
+      const context = { steps, env: { BIC_CACHE_MODE: mode }, success: () => true };
+      assert.equal(condition({ expression: text({ value: proof.if }).replace('.cache-matched-key', "['cache-matched-key']"), context }), verified !== 'skipped');
+      assert.equal(condition({ expression: reuse.if, context }), installed !== 'skipped');
+      for (const step of [compiler, dawn, build]) {
+        assert.equal(condition({ expression: step.if, context }), !hit);
+      }
+      for (const step of [record, resultSave, ...restores.filter(step => step.id !== 'result')]) {
+        assert.equal(condition({ expression: step.if, context }), !hit && mode !== 'cold');
+      }
+      if (hit) {
+        for (const step of saves.filter(step => step !== resultSave)) {
+          assert.equal(condition({ expression: text({ value: step.if }).replaceAll('.cache-hit', "['cache-hit']"), context }), false);
+        }
+      }
+    }
+    for (const save of saves.filter(step => step !== resultSave)) {
       assert.equal(save['continue-on-error'], true);
       const contexts = [
         { event: 'push', ref: 'develop', actor: 'human', mode: 'enabled', succeeded: true, hit: 'false', allowed: true },
@@ -243,13 +403,15 @@ test('cache policy and publication trust are evaluated independently', () => {
       ];
       for (const scenario of contexts) {
         const github = { event_name: scenario.event, ref_name: scenario.ref, actor: scenario.actor, repository: 'owner/repo', event: { repository: { default_branch: 'develop' }, pull_request: { head: { repo: { full_name: 'someone/fork' } } } } };
-        const steps = Object.fromEntries(['dawn', 'em', 'cc'].map(name => [name, { outputs: { 'cache-hit': scenario.hit } }]));
+        const steps = { reuse: { outcome: 'skipped', outputs: {} }, ...Object.fromEntries(['dawn', 'em', 'cc'].map(name => [name, { outputs: { 'cache-hit': scenario.hit } }])), build: { outputs: { restoredEm: 'false' } } };
         const expression = text({ value: save.if }).replaceAll('.cache-hit', "['cache-hit']");
         assert.equal(condition({ expression, context: { github, steps, env: { BIC_CACHE_MODE: scenario.mode }, success: () => scenario.succeeded } }), scenario.allowed);
+        steps.build.outputs.restoredEm = 'true';
+        assert.equal(condition({ expression, context: { github, steps, env: { BIC_CACHE_MODE: scenario.mode }, success: () => scenario.succeeded } }), scenario.allowed && save.id !== 'save-em');
         // Step env permits data contexts; status functions belong to step if.
         const eligible = condition({ expression: object({ value: build.env }).SAVE_CACHES, context: { env: { BIC_CACHE_MODE: scenario.mode } } });
         assert.equal(eligible, scenario.mode === 'enabled');
-        assert.equal(condition({ expression: build.if, context: { success: () => scenario.succeeded } }), scenario.succeeded);
+        assert.equal(condition({ expression: build.if, context: { steps, success: () => scenario.succeeded } }), scenario.succeeded);
       }
     }
   }
@@ -370,7 +532,10 @@ if (process.env.FAIL_NATIVE_TEST === 'true' && process.argv.includes('build/tool
     await executable({ root, name: command, source: recorder });
   }
   const job = 'host-and-publication-checks';
-  const step = namedStep({ job, name: 'Test host, tooling and current native contracts' });
+  const step = namedStep({ job, name: 'Test host and tooling' });
+  const native = namedStep({ job: 'llama-cpp-native-checks', name: 'Test current native contracts' });
+  assert.equal(native.if, undefined);
+  assert.equal(native['continue-on-error'], undefined);
   const prepare = namedStep({ job, name: 'Prepare pinned Dawn for the host and SDK checks' });
   const readSdk = namedStep({ job, name: 'Read the pinned compiler settings' });
   const acquireSdk = namedStep({ job, name: 'Acquire pinned compiler (online)' });
@@ -406,7 +571,8 @@ if (process.env.FAIL_NATIVE_TEST === 'true' && process.argv.includes('build/tool
   ]]);
   const sdkTests = calls.filter(call => call.args.includes('build/tooling/tests/tools/toolchain/tsd-sdk.test.js'));
   assert.deepEqual(sdkTests, [{ command: 'node', args: ['--test', 'build/tooling/tests/tools/abi/wasm.test.js', 'build/tooling/tests/tools/toolchain/tsd-sdk.test.js'], environment: { sdk, node: process.execPath, config: join(sdk, '.emscripten') } }]);
-  await assert.rejects(executeShell({ root, script: offlineScript({ step }), environment: { ...environment, FAIL_NATIVE_TEST: 'true' } }), {
+  assert.ok(!calls.some(call => call.args.includes('build/tooling/tests/runtimes/llama-cpp/native-validation.test.js')));
+  await assert.rejects(executeShell({ root, script: offlineScript({ step: native }), environment: { ...environment, FAIL_NATIVE_TEST: 'true' } }), {
     exitCode: 137,
     message: /Native validation exited at/u,
   });
@@ -474,7 +640,7 @@ fs.appendFileSync(process.env.CALLS, JSON.stringify({command:'docker',args:proce
 `,
   });
   const hostSteps = new Set(['Read the pinned compiler settings', 'Preserve publication status after a reporting failure']);
-  const online = new Set(['Acquire offline execution image (online)', 'Acquire locked development dependencies (online)', 'Acquire pinned Dawn headers for native contracts (online)', 'Acquire pinned compiler (online)', 'Acquire pinned Dawn archive (online on cache miss)', 'Install browser test harness (online)', 'Prepare Chromium (online)', 'Publish append-only artifact commit', 'Publish the verified npm tarball (online)', 'Resolve the published npm dependency (online)']);
+  const online = new Set(['Verify previous publication attestation (online)', 'Acquire offline execution image (online)', 'Acquire locked development dependencies (online)', 'Acquire pinned Dawn headers for native contracts (online)', 'Acquire pinned compiler (online)', 'Acquire pinned Dawn archive (online on cache miss)', 'Install browser test harness (online)', 'Prepare Chromium (online)', 'Publish append-only artifact commit', 'Publish the verified npm tarball (online)', 'Resolve the published npm dependency (online)']);
   for (const filename of await readdir(join(checkoutRoot, '.github/workflows'))) {
     if (!filename.endsWith('.yml')) {
       continue;
@@ -551,6 +717,11 @@ if(args[0]==='run') process.stdout.write('installed-package-fixture\\nnode-versi
 `,
     });
     await executeShell({ root, script: text({ value: namedStep({ job: name, name: 'Acquire offline execution image (online)' }).run }), environment: { RUNNER_TEMP: runner, GITHUB_WORKSPACE: join(root, 'checkout'), GITHUB_JOB: name, GITHUB_ENV: join(root, 'environment'), CALLS: join(root, 'calls.jsonl'), RECIPE: join(root, 'recipe'), CONTEXT: join(root, 'context.json') } });
+    if (name === 'consumer-report') {
+      assert.deepEqual((await readCalls({ root })).map(call => call.args), [['pull', 'node:22.16.0-bookworm-slim']]);
+      assert.equal(await readFile(join(root, 'environment'), 'utf8'), 'BIC_OFFLINE_IMAGE=node:22.16.0-bookworm-slim\n');
+      continue;
+    }
     const context = object({ value: JSON.parse(await readFile(join(root, 'context.json'), 'utf8')) });
     assert.ok(text({ value: context.root }).startsWith(runner + '/'));
     assert.deepEqual(context.files, ['Dockerfile']);
@@ -561,11 +732,24 @@ if(args[0]==='run') process.stdout.write('installed-package-fixture\\nnode-versi
       assert.ok(words[1]?.startsWith('--from='), 'Only an acquired base image supplies copied files');
     }
     const commands = await readCalls({ root });
-    const nodeImage = name === 'speech-cpp-package' ? 'node:24.13.1-bookworm' : 'node:22.16.0-bookworm';
+    const compile = name.endsWith('-compile');
+    const nodeVersion = name === 'speech-cpp-package' ? '24.13.1' : '22.16.0';
+    // The compile image's base identities and recipe partition both compiler caches.
+    const nodeImage = `node:${nodeVersion}-${compile ? 'bookworm' : 'bookworm-slim'}`;
     const bases = recipe.split('\n').map(line => line.trim().split(/\s+/u)).filter(words => words[0] === 'FROM').map(words => words[1]);
     assert.deepEqual(bases, [nodeImage, 'ubuntu:24.04']);
     assert.deepEqual(commands.filter(call => call.args[0] === 'pull').map(call => call.args[1]), bases);
     assert.deepEqual(commands.find(call => call.args[0] === 'image')?.args.slice(4), bases);
+    const install = recipe.match(/apt-get install\b(.*?)&&/su);
+    assert.ok(install?.[1]);
+    const packages = new Set(install[1].split(/\s+/u));
+    const browser = jobSteps({ name }).some(step => step.name === 'Prepare Chromium (online)');
+    for (const dependency of ['libnss3', 'libgbm1', 'fonts-liberation']) {
+      assert.equal(packages.has(dependency), browser, `${name}: ${dependency}`);
+    }
+    for (const dependency of ['build-essential', 'cmake', 'ninja-build', 'clang', 'ccache']) {
+      assert.equal(packages.has(dependency), compile || name.endsWith('-checks'), `${name}: ${dependency}`);
+    }
     const observation = commands.find(call => call.args[0] === 'run');
     assert.ok(observation);
     assert.equal(observation.args[observation.args.indexOf('--network') + 1], 'none');
@@ -575,8 +759,10 @@ if(args[0]==='run') process.stdout.write('installed-package-fixture\\nnode-versi
     const exports = await readFile(join(root, 'environment'), 'utf8');
     assert.match(exports, /BIC_OFFLINE_ENVIRONMENT=[0-9a-f]{64}/u);
     const identity = await readFile(join(text({ value: context.root }), 'environment'), 'utf8');
+    assert.ok(identity.includes(recipe));
     assert.ok(identity.includes('installed-package-fixture'));
     assert.ok(identity.includes('node-fixture'));
+    assert.ok(exports.split('\n').includes(`BIC_OFFLINE_ENVIRONMENT=${createHash('sha256').update(identity).digest('hex')}`));
   }
 });
 
@@ -690,6 +876,8 @@ if(command==='npm') process.exit(Number(process.env.NPM_EXIT));
 test('the actual build shell adopts complete cache restores and keeps fresh caches after failed or absent restores', async () => {
   for (const scenario of [
     { outcome: 'success', restored: true, save: false, expected: 'restored', mode: 'off', runtime: 'llama-cpp', profile: 'cpu-wasm32', variant: 'browser', emMatch: 'exact' },
+    { outcome: 'success', restored: true, save: true, expected: 'restored', mode: 'off', runtime: 'speech-cpp', profile: 'webgpu-wasm32-jspi', variant: 'both', emMatch: 'prefix' },
+    { outcome: 'success', restored: true, save: false, expected: 'restored', mode: 'off', runtime: 'llama-cpp', profile: 'webgpu-wasm64-jspi', variant: 'test', emMatch: 'prefix' },
     { outcome: 'failure', restored: true, save: false, expected: 'fresh', mode: 'off', runtime: 'llama-cpp', profile: 'cpu-wasm32', variant: 'browser', emMatch: 'prefix' },
     { outcome: 'success', restored: false, save: false, expected: 'fresh', mode: 'off', runtime: 'llama-cpp', profile: 'cpu-wasm32', variant: 'browser', emMatch: 'prefix' },
     { outcome: 'success', restored: true, save: true, expected: 'restored', mode: 'off', runtime: 'llama-cpp', profile: 'cpu-wasm32', variant: 'browser', emMatch: 'prefix' },
@@ -709,7 +897,8 @@ test('the actual build shell adopts complete cache restores and keeps fresh cach
     const ccCachePath = `.cache/ccache/${scenario.runtime}/${scenario.profile}/${scenario.variant}`;
     const emStagingPath = `.cache/restored/${scenario.runtime}/${scenario.profile}/${scenario.variant}/em`;
     const ccStagingPath = `.cache/restored/${scenario.runtime}/${scenario.profile}/${scenario.variant}/cc`;
-    const prefix = 'partition-cc-';
+    const ccSharedPrefix = 'partition-cc-';
+    const prefix = ccSharedPrefix + 'c'.repeat(32) + '-';
     const ccKey = prefix + 'a'.repeat(40);
     const emRestorePrefix = 'partition-em-';
     const emKey = emRestorePrefix + 'a'.repeat(40);
@@ -717,7 +906,18 @@ test('the actual build shell adopts complete cache restores and keeps fresh cach
     await mkdir(join(root, 'build/tooling/tools/toolchain'), { recursive: true });
     await writeFile(join(root, 'build/tooling/package.json'), '{"type":"module"}');
     await cp(join(checkoutRoot, 'build/tooling/tools/toolchain/cache.js'), join(root, 'build/tooling/tools/toolchain/cache.js'));
-    await writeFile(join(root, 'build/cache-plan.json'), JSON.stringify({ dawnKey: 'dawn', emKey, emRestorePrefix, ccKey, ccRestorePrefix: prefix, emStagingPath, ccStagingPath, emCachePath, ccCachePath }));
+    const grouped = scenario.runtime === 'llama-cpp' && scenario.variant === 'both' && scenario.outcome === 'success';
+    const companion = 'webgpu-wasm32-jspi';
+    const members = [{ profile: scenario.profile, identity: 'id' }];
+    if (grouped) {
+      members.push({ profile: companion, identity: 'neighbor' });
+      if (scenario.save) {
+        await mkdir(join(root, 'build/runtimes/llama-cpp/stage', companion), { recursive: true });
+      }
+    }
+    const notice = scenario.runtime === 'llama-cpp' ? 'webgpu-wasm64-jspi' : 'webgpu-wasm32-jspi';
+    const plannedMembers = members.map(m => ({ ...m, notices: notice === m.profile && scenario.variant !== 'test' }));
+    await writeFile(join(root, 'build/cache-plan.json'), JSON.stringify({ members: plannedMembers, dawnKey: 'dawn', emKey, emRestorePrefix, ccKey, ccRestorePrefix: prefix, ccSharedPrefix, emStagingPath, ccStagingPath, emCachePath, ccCachePath }));
     for (const location of [emCachePath, ccCachePath]) {
       await mkdir(join(root, location), { recursive: true });
       await writeFile(join(root, location, 'marker'), 'fresh');
@@ -743,7 +943,7 @@ if(args[0]==='--input-type=module'){
   const result=cp.spawnSync(process.env.REAL_NODE,args,{stdio:'inherit'});
   process.exit(result.status??1);
 }
-fs.appendFileSync(process.env.CALLS,JSON.stringify({command:'node',args,environment:{EM_CACHE:process.env.EM_CACHE??'',BICORE_LLAMA_ABI_SCHEMA:process.env.BICORE_LLAMA_ABI_SCHEMA??'',BICORE_SD_ABI_SCHEMA:process.env.BICORE_SD_ABI_SCHEMA??'',BICORE_SPEECH_ABI_SCHEMA:process.env.BICORE_SPEECH_ABI_SCHEMA??'',BICORE_EMSDK_ROOT:process.env.BICORE_EMSDK_ROOT??'',BICORE_EMSDK_NODE:process.env.BICORE_EMSDK_NODE??'',EM_CONFIG:process.env.EM_CONFIG??''}})+'\\n');
+fs.appendFileSync(process.env.CALLS,JSON.stringify({command:'node',args,environment:{BIC_CACHE_ID:process.env.BIC_CACHE_ID??'',EM_CACHE:process.env.EM_CACHE??'',BICORE_LLAMA_ABI_SCHEMA:process.env.BICORE_LLAMA_ABI_SCHEMA??'',BICORE_SD_ABI_SCHEMA:process.env.BICORE_SD_ABI_SCHEMA??'',BICORE_SPEECH_ABI_SCHEMA:process.env.BICORE_SPEECH_ABI_SCHEMA??'',BICORE_EMSDK_ROOT:process.env.BICORE_EMSDK_ROOT??'',BICORE_EMSDK_NODE:process.env.BICORE_EMSDK_NODE??'',EM_CONFIG:process.env.EM_CONFIG??''}})+'\\n');
 `,
     });
     await executable({
@@ -754,13 +954,26 @@ require('node:fs').appendFileSync(process.env.CALLS,JSON.stringify({command:'cca
 `,
     });
     const planned = join(root, emCachePath);
-    await executeShell({ root, script, environment: { HOME: join(root, 'home'), GITHUB_WORKSPACE: root, LCB_SOURCE_COMMIT: 'a'.repeat(40), BIC_METRICS_MODE: scenario.mode, BIC_METRICS_RUNTIME: scenario.runtime, BIC_METRICS_PROFILE: scenario.profile, BIC_METRICS_VARIANT: scenario.variant, DAWN_MATCHED: '', DAWN_HIT: '', DAWN_OUTCOME: 'skipped', EM_CACHE: planned, EM_MATCHED: emMatched, EM_HIT: scenario.emMatch === 'exact' ? 'true' : 'false', CC_MATCHED: prefix + 'b'.repeat(40), CC_HIT: 'false', EM_OUTCOME: scenario.outcome, CC_OUTCOME: scenario.outcome, SAVE_CACHES: String(scenario.save), EMSDK_NODE: process.execPath, REAL_NODE: process.execPath, CALLS: join(root, 'calls.jsonl') } });
+    const output = join(root, 'build-output');
+    await executeShell({ root, script, environment: { HOME: join(root, 'home'), GITHUB_WORKSPACE: root, GITHUB_OUTPUT: output, LCB_SOURCE_COMMIT: 'a'.repeat(40), BIC_METRICS_MODE: scenario.mode, BIC_METRICS_RUNTIME: scenario.runtime, BIC_METRICS_PROFILE: members.map(member => member.profile).join('+'), VERIFIED_PROFILES: grouped && scenario.save ? '+' + companion + '+' : '', BIC_METRICS_VARIANT: scenario.variant, DAWN_MATCHED: '', DAWN_HIT: '', DAWN_OUTCOME: 'skipped', EM_CACHE: planned, EM_MATCHED: emMatched, EM_HIT: scenario.emMatch === 'exact' ? 'true' : 'false', CC_MATCHED: (scenario.save ? ccSharedPrefix + 'd'.repeat(32) + '-' : prefix) + 'b'.repeat(40), CC_HIT: 'false', EM_OUTCOME: scenario.outcome, CC_OUTCOME: scenario.outcome, SAVE_CACHES: String(scenario.save), EMSDK_NODE: process.execPath, REAL_NODE: process.execPath, CALLS: join(root, 'calls.jsonl') } });
     const expectedEm = scenario.emMatch === 'other' || scenario.emMatch === 'malformed' ? 'fresh' : scenario.expected;
+    if (expectedEm === 'restored') {
+      assert.equal(await readFile(output, 'utf8'), 'restoredEm=true\n');
+    } else {
+      await assert.rejects(readFile(output), { code: 'ENOENT' });
+    }
     assert.equal(await readFile(join(root, scenario.save ? emStagingPath : emCachePath, 'marker'), 'utf8'), expectedEm);
     assert.equal(await readFile(join(root, scenario.save ? ccStagingPath : ccCachePath, 'marker'), 'utf8'), scenario.expected);
     const calls = await readCalls({ root });
     const builds = calls.filter(call => call.command === 'node' && call.args[0]?.includes(`/runtimes/${scenario.runtime}/tools/cli.js`));
-    assert.equal(builds.length, 1);
+    const pending = grouped && scenario.save ? members.slice(0, 1) : members;
+    assert.deepEqual(calls.filter(call => call.command === 'ccache').map(call => call.args), pending.flatMap(() => [['--zero-stats'], ['--show-stats']]));
+    assert.deepEqual(builds.map(call => ({
+      profile: call.args[call.args.indexOf('--profile') + 1],
+      identity: call.environment?.BIC_CACHE_ID,
+    })), pending);
+    assert.ok(builds.every(call => call.environment?.EM_CACHE === planned));
+    assert.equal(new Set(builds.map(call => call.args[call.args.indexOf('--output-root') + 1])).size, 1);
     const build = builds[0];
     assert.ok(build);
     assert.equal(build.environment?.EM_CACHE, planned);
@@ -768,6 +981,8 @@ require('node:fs').appendFileSync(process.env.CALLS,JSON.stringify({command:'cca
     assert.equal(build.args[build.args.indexOf('--variant') + 1], scenario.variant);
     assert.equal(build.args[build.args.indexOf('--expected-commit') + 1], 'a'.repeat(40));
     assert.ok(build.args.includes('--fresh'));
+    assert.ok(build.args.includes('--ci-workspace'));
+    assert.equal(build.args.includes('--include-toolchain-notices'), scenario.profile === notice && scenario.variant !== 'test');
     assert.ok(calls.every(call => call.args[0] !== '--test'));
   }
 });
@@ -878,7 +1093,9 @@ if (process.env.FAIL_UPLOAD) process.exit(7);
     assert.equal(args[args.indexOf('--title') + 1], 'Source bbbbbbbbbbbb · Artifact aaaaaaaaaaaa');
     assert.ok(args.includes('--prerelease') && args.includes('--latest=false'));
     const notes = await readFile(text({ value: args[args.indexOf('--notes-file') + 1] }), 'utf8');
-    assert.ok(notes.includes(source) && notes.includes(integrity) && notes.includes(`npm install ${url}`));
+    assert.ok(notes.includes(`Source commit: https://github.com/${repository}/commit/${source}`));
+    assert.ok(notes.includes(`Artifact commit: https://github.com/${repository}/commit/${commit}`));
+    assert.ok(notes.includes(integrity) && notes.includes(`npm install ${url}`));
   }
   const show = namedStep({ job: 'publish', name: 'Show install commands for the published artifact' });
   const upload = actionSteps({ job: 'publish', action: 'actions/upload-artifact' }).find(entry => object({ value: entry.with }).name === 'publication-guide-${{ github.run_attempt }}');
@@ -898,6 +1115,8 @@ if (process.env.FAIL_UPLOAD) process.exit(7);
     assert.ok(displayed.startsWith(earlier));
     const [visible, legacy] = displayed.split('<details>');
     assert.ok(visible);
+    assert.ok(visible.includes(`Source commit: https://github.com/${repository}/commit/${source}`));
+    assert.ok(visible.includes(`Artifact commit: https://github.com/${repository}/commit/${commit}`));
     const git = `github:${repository}#${commit}`;
     assert.ok(visible.includes(`npm install ${outcome === 'success' ? url : git}`));
     assert.equal(visible.includes(integrity), outcome === 'success');
@@ -1003,12 +1222,34 @@ process.stdout.write('feat: runtime <one> & "two"\\n');
       ...packages.map(specifier => `npm install ${specifier}`),
       `npm install ${packages.join(' ')}`,
     ]);
-    assert.ok(displayed.includes(`**Source commit:** \`${environment.LCB_SOURCE_COMMIT}\``));
+    assert.ok(displayed.includes(`Source commit: https://github.com/${environment.GITHUB_REPOSITORY}/commit/${environment.LCB_SOURCE_COMMIT}`));
+    assert.ok(displayed.includes(`Artifact commit: https://github.com/${environment.GITHUB_REPOSITORY}/commit/${environment.ARTIFACT_COMMIT}`));
     assert.equal(displayed.includes('**Source commit title:**'), failsTitle === 'false');
     if (failsTitle === 'false') {
       assert.ok(displayed.includes('<code>feat: runtime &lt;one&gt; &amp; &quot;two&quot;</code>'));
     }
   }
+});
+
+test('the offline report fixture reads the frozen version and rejects a missing version before npm resolution', async () => {
+  await using temporary = await temporaryDirectory();
+  const root = temporary.root;
+  const step = namedStep({ job: 'consumer-report', name: 'Prepare the optional npm fixture' });
+  const guide = join(root, 'build/publication-guide');
+  await mkdir(guide, { recursive: true });
+  const script = offlineScript({ step });
+  const environment = { HOME: join(root, 'home'), GITHUB_WORKSPACE: root, ARTIFACT_COMMIT: 'b'.repeat(40), GITHUB_REPOSITORY: 'example/core' };
+  const frozen = join(guide, 'frozen.json');
+  await writeFile(frozen, JSON.stringify({ report: { data: { package: {} } } }));
+  await assert.rejects(executeShell({ root, script, environment }), /Missing published version/u);
+  await writeFile(frozen, JSON.stringify({ report: { data: { package: { version: '1.2.3' } } } }));
+  await mkdir(join(root, 'build/tooling/tools'), { recursive: true });
+  await writeFile(join(root, 'build/tooling/tools/cli.js'), 'console.log(JSON.stringify(process.argv.slice(2)))');
+  const result = await executeShell({ root, script, environment });
+  assert.deepEqual(JSON.parse(result.stdout.toString()), [
+    'publication', 'npm-fixture', '--directory', join(root, 'build/consumer-lock'),
+    '--repository', environment.GITHUB_REPOSITORY, '--commit', environment.ARTIFACT_COMMIT, '--version', '1.2.3',
+  ]);
 });
 
 test('the separate consumer job reports the original publication attempt and only adds integration details to the summary', async () => {

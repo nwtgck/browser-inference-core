@@ -1,13 +1,18 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yargs from 'yargs';
+import { restoreWasmResult, saveWasmResult } from '#tools/ci/wasm-result';
+import { readMetadataBytes } from '#tools/package/files';
+import { runtimeNames } from '#tools/shared/contracts';
+import { requiredString } from '#tools/toolchain/cli-options';
+import { observeSource } from '#tools/source/capture';
 import { cacheObservation, createMetrics, printObservation } from '#tools/ci/metrics';
 import { runObservedCommand } from '#tools/ci/command';
 import { ninjaSummary, readRecords, summarize, type Summary } from '#tools/ci/summary';
 import { directory as ensureDirectory, isContained } from '#tools/shared/files';
-import { READ_ENV_BIC_METRICS_MODE } from '#tools/shared/node-env';
+import { READ_ENV_BIC_METRICS_MODE, READ_ENV_BIC_METRICS_VARIANT } from '#tools/shared/node-env';
 
 async function writeSummary({ directory, checkoutRoot, report }: { directory: string; checkoutRoot: string; report: Summary }): Promise<void> {
   const target = resolve(directory);
@@ -87,9 +92,39 @@ export async function main({ args, checkoutRoot }: { args: readonly string[]; ch
         process.exitCode = outcome.exitCode ?? 1;
       }
     })
+    .command('wasm-result <operation>', 'Archive or verify a staged Wasm result', builder => builder
+      .positional('operation', { choices: ['save', 'restore'] as const, demandOption: true })
+      .option('runtime', { choices: runtimeNames, demandOption: true })
+      .option('profile', requiredString).option('variant', requiredString)
+      .option('key', requiredString).option('identity', requiredString).option('source-commit', requiredString)
+      .option('repository', { type: 'string' }).option('document', { type: 'string' }).option('verified-digest', { type: 'string' }), async options => {
+      const { runtime, profile, variant, key, identity, repository, document } = options;
+      const selection = { runtime, profile, variant, key, identity, sourceCommit: options['source-commit'] };
+      const cache = join(checkoutRoot, '.cache/wasm-result', profile);
+      const output = join(checkoutRoot, 'build/runtimes', runtime);
+      await observeSource({ checkoutRoot, mode: { kind: 'release', expectedCommit: selection.sourceCommit } });
+      switch (options.operation) {
+      case 'save':
+        await saveWasmResult({ output, cache, selection });
+        return;
+      case 'restore': {
+        const verifiedDigest = options['verified-digest'];
+        if (!repository || !document || !verifiedDigest) {
+          throw new Error('A verified publication is required to restore Wasm');
+        }
+        await restoreWasmResult({ output, cache, selection, repository, verifiedDigest, document: await readMetadataBytes({ path: document }) });
+        return;
+      }
+      default: {
+        const exhaustive: never = options.operation;
+        throw new Error(String(exhaustive));
+      }
+      }
+    })
     .command('cache', 'Record an Actions cache observation', builder => builder
       .option('kind', { choices: ['dawn', 'em', 'cc'] as const, demandOption: true })
       .option('requested', { type: 'string', default: '' })
+      .option('shared-prefix', { type: 'string', default: '' })
       .option('matched', { type: 'string', default: '' })
       .option('hit', { type: 'string', default: '' })
       .option('outcome', { type: 'string', default: '' })
@@ -98,6 +133,7 @@ export async function main({ args, checkoutRoot }: { args: readonly string[]; ch
         observation: cacheObservation({
           kind: options.kind,
           requested: options.requested,
+          sharedPrefix: options['shared-prefix'],
           matched: options.matched,
           hit: options.hit,
           outcome: options.outcome,
@@ -119,7 +155,11 @@ export async function main({ args, checkoutRoot }: { args: readonly string[]; ch
         return;
       }
       try {
-        if (options.ninja) {
+        if (options.ninja && READ_ENV_BIC_METRICS_VARIANT() === 'both') {
+          const previousPath = join(dirname(options.ninja), 'variants/browser/.ninja_log');
+          await metrics.observeNinja({ variant: 'browser', observation: await ninjaSummary({ path: previousPath }) });
+          await metrics.observeNinja({ variant: 'test', observation: await ninjaSummary({ path: options.ninja, previousPath }) });
+        } else if (options.ninja) {
           await metrics.observeNinja({ observation: await ninjaSummary({ path: options.ninja }) });
         }
         if (options.directory) {

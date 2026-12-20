@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { decodeRootManifest, decodePackageMetadata, type RootManifest, type FileIdentity, type FileEntry, type PackageMetadata } from '#dto/shared';
+import { decodeRootManifest, decodePackageMetadata, type RootManifest, type FileIdentity, type FileEntry, type PackageMetadata, type BuildCache, type WasmResult } from '#dto/shared';
 import { decodeLlamaManifest, type LlamaManifest } from '#dto/llama-cpp';
 import { decodeStableDiffusionManifest, type StableDiffusionManifest } from '#dto/stable-diffusion-cpp';
 import { decodeSpeechManifest, type SpeechManifest } from '#dto/speech-cpp';
@@ -26,8 +26,46 @@ export type ValidatedPackage = {
 };
 type RuntimeValidations = { 'llama-cpp': RuntimeValidation<LlamaManifest>; 'stable-diffusion-cpp': RuntimeValidation<StableDiffusionManifest>; 'speech-cpp': RuntimeValidation<SpeechManifest> };
 
+/** Bind each optional cache entry in the attestation to the validated variants it covers. */
+function wasmResults({ runtimes }: { runtimes: RuntimeValidations }): WasmResult[] {
+  const results = new Map<string, WasmResult>();
+  for (const runtime of runtimeNames) {
+    const { profiles, sourceCommit } = runtimes[runtime].manifest;
+    for (const [profile, data] of Object.entries(profiles)) {
+      const variants: Record<string, { buildCache: BuildCache }> = data.variants;
+      for (const [variant, { buildCache }] of Object.entries(variants)) {
+        const { wasmResult: result, verifiedAgainst } = buildCache;
+        if (!result && verifiedAgainst === undefined) {
+          continue;
+        }
+        if (!result || result.runtime !== runtime || result.profile !== profile ||
+            (result.variant !== 'both' && result.variant !== variant) ||
+            !/^[a-f0-9]{64}$/u.test(result.key) || !/^[a-f0-9]{64}$/u.test(result.sha256) ||
+            !/^[a-f0-9]{40}$/u.test(result.builtFrom) ||
+            (verifiedAgainst === undefined ? result.builtFrom !== sourceCommit : !/^[a-f0-9]{64}$/u.test(verifiedAgainst))) {
+          throw new Error('Wasm result differs from validated variant');
+        }
+        if (result.variant === 'both') {
+          const sibling = variants[variant === 'browser' ? 'test' : 'browser']?.buildCache;
+          assertSame({ actual: sibling?.wasmResult, expected: result, message: 'Inconsistent paired Wasm result' });
+          assertSame({ actual: sibling?.verifiedAgainst, expected: verifiedAgainst, message: 'Inconsistent paired Wasm publication' });
+          if (variant === 'test') {
+            continue;
+          }
+        }
+        if (results.has(result.key)) {
+          throw new Error('Duplicate Wasm result key');
+        }
+        results.set(result.key, result);
+      }
+    }
+  }
+  return [...results.values()].sort((a, b) => a.key.localeCompare(b.key));
+}
+
 async function validateAggregateRoot({ directory, manifest, manifestBytes, manifestIdentity, metadata, runtimes, checkNpm }: { directory: string; manifest: RootManifest; manifestBytes: Buffer; manifestIdentity: FileIdentity; metadata: PackageMetadata; runtimes: RuntimeValidations; checkNpm: boolean }): Promise<ValidatedPackage> {
   validatePackageMetadata({ metadata, name: packageName, exports: packageExports() });
+  assertSame({ actual: manifest.wasmResults ?? [], expected: wasmResults({ runtimes }), message: 'Wasm results differ from runtime manifests' });
   const expected = inventory({ entries: manifest.files });
   const owned = [...rootFiles, ...runtimeNames.map(runtime => `${artifactDirectories[runtime]}/manifest.json`)].sort();
   assertSame({ actual: [...expected.keys()].sort(), expected: owned, message: 'Root inventory must own only root files and runtime manifests' });
@@ -165,6 +203,10 @@ export async function assembleValidatedPackage({ sourceRoot, runtimes, output, c
     entries.push({ path, ...await fileIdentity({ path: join(output, path) }) });
   }
   const manifest: RootManifest = { formatVersion: 6, sourceCommit, runtimes: { 'llama-cpp': { manifest: `${artifactDirectories['llama-cpp']}/manifest.json`, manifestFormatVersion: 2 }, 'stable-diffusion-cpp': { manifest: `${artifactDirectories['stable-diffusion-cpp']}/manifest.json`, manifestFormatVersion: 2 }, 'speech-cpp': { manifest: `${artifactDirectories['speech-cpp']}/manifest.json`, manifestFormatVersion: 2 } }, files: entries };
+  const results = wasmResults({ runtimes });
+  if (results.length) {
+    manifest.wasmResults = results;
+  }
   const raw = Buffer.from(JSON.stringify(manifest, undefined, 2) + '\n');
   await writeFile(join(output, 'manifest.json'), raw);
   return validateAggregateRoot({ directory: output, manifest, manifestBytes: raw, manifestIdentity: bytesIdentity({ data: raw }), metadata, runtimes, checkNpm });

@@ -1,3 +1,4 @@
+import { buildVariants, buildWorkspace, firstBuildVariant, type PairedBuild, type WorkspaceSelection } from '#tools/shared/build-variants';
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -127,7 +128,7 @@ export function annotateBrowserModule({ source }: { source: string }): string {
 }
 
 export type BuildContext = { checkoutRoot: string; toolingRoot: string; outputRoot: string; toolchainRoot: string };
-export type BuildSelection = { profile: string; variant: string; kind: 'native' | 'wasm'; jobs: number; fresh: boolean; includeToolchainNotices: boolean; configureOnly: boolean; python: string };
+export type BuildSelection = { profile: string; variant: string; kind: 'native' | 'wasm'; jobs: number; fresh: boolean; ciWorkspace?: boolean; includeToolchainNotices: boolean; configureOnly: boolean; python: string };
 export type CapturedSources = { snapshot: SourceSnapshot; inputs: CompileInputs; llamaCommit: string; buildInfo: { commit: string; number: number } };
 export type BuiltProfile = { kind: 'built'; buildDirectory: string; runtimeDirectory: string; generatedDirectory: string; provenance: LlamaProvenance };
 export type ConfiguredProfile = { kind: 'configured'; buildDirectory: string; compilationDatabase: string };
@@ -137,7 +138,7 @@ function toolchainPaths({ toolchainRoot }: { toolchainRoot: string }) {
 }
 
 /** Stabilize only compiler inputs; the current checkout continues to own Node tools. */
-export async function prepareBuildInputs({ context, source, selection, additionalInputs }: { context: BuildContext; source: SourceState; selection: { profile: string; variant: string; kind: 'native' | 'wasm' }; additionalInputs: readonly string[] }): Promise<CapturedSources> {
+export async function prepareBuildInputs({ context, source, selection, additionalInputs }: { context: BuildContext; source: SourceState; selection: WorkspaceSelection; additionalInputs: readonly string[] }): Promise<CapturedSources> {
   let revision: string | undefined;
   switch (source.mode) {
   case 'release': revision = source.head;
@@ -150,7 +151,7 @@ export async function prepareBuildInputs({ context, source, selection, additiona
   }
   }
   const llamaCommit = await upstreamCommit({ checkoutRoot: context.checkoutRoot, revision });
-  const destination = resolve(context.outputRoot, 'source-inputs', selection.kind, selection.profile, selection.variant);
+  const { snapshotRoot: destination } = buildWorkspace({ outputRoot: resolve(context.outputRoot), selection });
   let snapshot: SourceSnapshot | undefined;
   await withOutputDirectories({
     destinations: [destination],
@@ -177,10 +178,6 @@ export async function prepareBuildInputs({ context, source, selection, additiona
   }
   const commit = (await gitRead({ sourceRoot: join(context.checkoutRoot, upstreamPath), args: ['rev-parse', '--short', llamaCommit] })).toString('utf8').trim();
   return { snapshot, inputs: { compileRoot: snapshot.compileRoot, upstreamRoots: { llama: upstream } }, llamaCommit, buildInfo: { commit, number } };
-}
-
-function buildDirectory({ context, selection }: { context: BuildContext; selection: BuildSelection }): string {
-  return resolve(context.outputRoot, 'build', selection.kind, selection.profile, selection.variant);
 }
 
 async function runBuildCommand({ command, args, cwd, env, log, capture }: { command: string; args: readonly string[]; cwd: string; env: ChildEnvironment; log: string; capture: 'pipe' | 'tee' }): Promise<void> {
@@ -212,8 +209,7 @@ export async function checkSdkDeclarationCompiler({ emscriptenRoot, buildRoot, e
   }
 }
 
-export async function buildPrepared({ context, source, prepared, selection, configuration, chosen }: { context: BuildContext; source: CapturedSources; prepared: PreparedSources; selection: BuildSelection; configuration: Configuration; chosen: { profile: Profile; variant: Variant } }): Promise<BuiltProfile | ConfiguredProfile> {
-  const buildRoot = buildDirectory({ context, selection });
+export async function buildPrepared({ context, source, prepared, selection, configuration, chosen, buildRoot }: { buildRoot: string; context: BuildContext; source: CapturedSources; prepared: PreparedSources; selection: BuildSelection; configuration: Configuration; chosen: { profile: Profile; variant: Variant } }): Promise<BuiltProfile | ConfiguredProfile> {
   await directory({ path: buildRoot, create: true });
   await rm(join(buildRoot, 'provenance.json'), { force: true });
   const { memory64, webgpu, jspi, asyncify, pthreads, maximumMemory, gpuProfile, ...unhandledProfile } = chosen.profile;
@@ -378,7 +374,7 @@ export async function stageBuiltProfile({ context, selection, built }: { context
   });
 }
 
-export async function buildRuntime({ context, selection, mode }: { context: BuildContext; selection: BuildSelection; mode: SourceMode }): Promise<BuiltProfile | ConfiguredProfile> {
+export async function buildRuntime({ context, selection, mode }: { context: BuildContext; selection: BuildSelection; mode: SourceMode }): Promise<BuiltProfile | ConfiguredProfile | PairedBuild> {
   if (!Number.isSafeInteger(selection.jobs) || selection.jobs <= 0) {
     throw new Error('Build jobs must be a positive integer');
   }
@@ -387,10 +383,11 @@ export async function buildRuntime({ context, selection, mode }: { context: Buil
     throw new Error('Tooling root must belong to the executing checkout');
   }
   const configuration = await loadConfiguration({ checkoutRoot: context.checkoutRoot });
-  const chosen = selectConfiguration({ configuration, profile: selection.profile, variant: selection.variant });
+  const first = firstBuildVariant({ selection });
+  const chosen = selectConfiguration({ configuration, profile: selection.profile, variant: first });
+  const { buildRoot } = buildWorkspace({ outputRoot: resolve(context.outputRoot), selection });
   const state = await observeSource({ checkoutRoot: context.checkoutRoot, mode });
   const source = await prepareBuildInputs({ context, source: state, selection, additionalInputs: [] });
-  const buildRoot = buildDirectory({ context, selection });
   if (selection.fresh) {
     await rm(buildRoot, { recursive: true, force: true });
   }
@@ -400,26 +397,17 @@ export async function buildRuntime({ context, selection, mode }: { context: Buil
     python: selection.python,
     options: { target: selection.kind, webgpu: chosen.profile.webgpu, gpuProfile: chosen.profile.gpuProfile === true, fileRows: chosen.profile.memory64, qsa: true, mtmdMode: chosen.profile.webgpu ? 'webgpu' : 'cpu' },
   });
-  const result = await buildPrepared({ context, source, prepared, selection, configuration, chosen });
-  switch (result.kind) {
-  case 'configured': return result;
-  case 'built':
-    switch (selection.kind) {
-    case 'native': break;
-    case 'wasm': {
-      await stageBuiltProfile({ context, selection, built: result });
-      break;
-    }
-    default: {
-      const _ex: never = selection.kind;
-      throw new Error(`Unknown build kind: ${String(_ex)}`);
-    }
-    }
-    break;
-  default: {
-    const _ex: never = result;
-    throw new Error(`Unknown build result: ${String(_ex)}`);
-  }
-  }
-  return result;
+  return buildVariants({
+    buildRoot,
+    variant: selection.variant,
+    build: async ({ variant }) => {
+      const current = { ...selection, variant, includeToolchainNotices: selection.includeToolchainNotices && variant === first };
+      const selected = variant === first ? chosen : selectConfiguration({ configuration, profile: selection.profile, variant });
+      const result = await buildPrepared({ context, source, prepared, selection: current, configuration, chosen: selected, buildRoot });
+      if (result.kind === 'built' && current.kind === 'wasm') {
+        await stageBuiltProfile({ context, selection: current, built: result });
+      }
+      return result;
+    },
+  });
 }

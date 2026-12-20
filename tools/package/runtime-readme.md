@@ -25,6 +25,11 @@ Replace `<runtime>` with `llama-cpp`, `stable-diffusion-cpp` or `speech-cpp`. Se
 profile listed in its manifest and either the `browser` or `test` variant.
 Keep the module, WebAssembly binary and schema from the same artifact commit.
 
+Use `browser` for application performance measurements. The `test` variant enables
+assertions and Node.js support. For non-Asyncify profiles, its final Release link
+uses `-O1` to shorten builds. This can increase test Wasm size and affect startup
+and throughput. C and C++ compilation keeps its usual optimization settings.
+
 The generated host types preserve the C types for function calls and memory
 operations. `allocRecord` returns a pointer to the named record. `getField`,
 `setField` and `fieldAddress` check the record, pointer and field as a group.

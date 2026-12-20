@@ -40,12 +40,27 @@ export type CompilerInputs = z.infer<typeof compilerInputsSchema>;
 
 export const validationSchema = z.object({ compiled: z.boolean(), browserSmoke: z.boolean().optional(), realModelInference: z.boolean().optional() }).catchall(jsonSchema);
 export type Validation = z.infer<typeof validationSchema>;
-export const buildCacheSchema = z.object({ identity: z.string().optional(), compilerWrapper: z.string().optional() }).catchall(jsonSchema);
+const wasmResultSchema = z.object({
+  key: z.string(),
+  sha256: z.string(),
+  builtFrom: z.string(),
+  runtime: runtimeNameSchema,
+  profile: z.string(),
+  variant: z.string(),
+}).catchall(jsonSchema);
+export type WasmResult = z.infer<typeof wasmResultSchema>;
+export const buildCacheSchema = z.object({
+  identity: z.string().optional(),
+  compilerWrapper: z.string().optional(),
+  wasmResult: wasmResultSchema.optional(),
+  verifiedAgainst: z.string().optional(),
+}).catchall(jsonSchema);
 export type BuildCache = z.infer<typeof buildCacheSchema>;
 
 export const rootManifestSchema = z.object({
   formatVersion: z.literal(6),
   sourceCommit: z.string(),
+  wasmResults: z.array(wasmResultSchema).optional(),
   runtimes: z.object({
     'llama-cpp': z.object({ manifest: z.string(), manifestFormatVersion: z.literal(2) }).catchall(jsonSchema),
     'stable-diffusion-cpp': z.object({ manifest: z.string(), manifestFormatVersion: z.literal(2) }).catchall(jsonSchema),

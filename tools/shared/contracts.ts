@@ -2,6 +2,12 @@ import type { FileEntry } from '#dto/shared';
 import { relativePath } from './files.js';
 
 export const runtimeNames = ['llama-cpp', 'stable-diffusion-cpp', 'speech-cpp'] as const;
+/** A single browser build supplies the SDK notices for each runtime package. */
+export const noticeProfiles = {
+  'llama-cpp': 'webgpu-wasm64-jspi',
+  'stable-diffusion-cpp': 'webgpu-wasm32-jspi',
+  'speech-cpp': 'webgpu-wasm32-jspi',
+} as const;
 export const artifactDirectories = {
   'llama-cpp': 'runtimes/llama-cpp-browser-core',
   'stable-diffusion-cpp': 'runtimes/stable-diffusion-cpp-browser-core',

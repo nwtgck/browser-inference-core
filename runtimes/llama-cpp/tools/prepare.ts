@@ -8,7 +8,7 @@ import { withOutputDirectories } from '#tools/shared/output';
 import { temporaryDirectory } from '#tools/shared/temporary-directory';
 import { applyPatch, type PatchReceipt } from '#tools/source/patches';
 import { generateWgsl } from '#tools/source/wgsl';
-import { loadConfiguration, runtimePath } from '#runtimes/llama-cpp/tools/config';
+import { runtimePath, type Configuration } from '#runtimes/llama-cpp/tools/config';
 import { compactCpuRoutes, modelPatches, mtmdPatches, patchDirectory, qwen4PairSources, wasmCpuPatches, webgpuPatches, type SourceMode } from '#runtimes/llama-cpp/tools/recipe';
 
 const webgpuBase = 'ggml/src/ggml-webgpu';
@@ -640,21 +640,51 @@ export async function verifyPreparedSources({ prepared }: { prepared: PreparedSo
   }
 }
 
-export async function collectSourceFacts({ checkoutRoot, inputs, output, python }: { checkoutRoot: string; inputs: CompileInputs; output: string; python: string }): Promise<Record<string, PreparationReceipt>> {
-  const result: Record<string, PreparationReceipt> = {};
-  const preparedByOptions = new Map<string, PreparationReceipt>();
-  const configuration = await loadConfiguration({ checkoutRoot });
-  for (const [profile, options] of Object.entries(configuration.profiles)) {
-    const preparation = { target: 'wasm' as const, webgpu: options.webgpu, gpuProfile: options.gpuProfile === true, fileRows: options.memory64, qsa: true, mtmdMode: options.webgpu ? 'webgpu' as const : 'cpu' as const };
-    const key = JSON.stringify(preparation);
-    let receipt = preparedByOptions.get(key);
-    if (receipt === undefined) {
-      const prepared = await prepareSources({ inputs, output: join(output, profile), python, options: preparation });
-      await verifyPreparedSources({ prepared });
-      receipt = prepared.receipt;
-      preparedByOptions.set(key, receipt);
+/** Each distinct preparation owns the first matching profile's output directory. */
+export async function collectSourceFacts({ profiles, output, prepare }: {
+  profiles: Configuration['profiles'];
+  output: string;
+  prepare: ({ output, options }: { output: string; options: PreparationOptions }) => Promise<PreparedSources>;
+}): Promise<Record<string, PreparationReceipt>> {
+  type Preparation = { output: string; options: PreparationOptions; receipt?: PreparationReceipt };
+  const unique = new Map<string, Preparation>();
+  const byProfile = new Map<string, Preparation>();
+  for (const [profile, config] of Object.entries(profiles)) {
+    const options: PreparationOptions = { target: 'wasm', webgpu: config.webgpu, gpuProfile: config.gpuProfile === true, fileRows: config.memory64, qsa: true, mtmdMode: config.webgpu ? 'webgpu' : 'cpu' };
+    const key = JSON.stringify(options);
+    let preparation = unique.get(key);
+    if (!preparation) {
+      preparation = { output: join(output, profile), options };
+      unique.set(key, preparation);
     }
-    result[profile] = receipt;
+    byProfile.set(profile, preparation);
+  }
+
+  // Bound concurrent full-tree copies, patch applications and verification reads.
+  const pending = [...unique.values()];
+  async function worker(): Promise<void> {
+    for (let job = pending.shift(); job; job = pending.shift()) {
+      const prepared = await prepare({ output: job.output, options: job.options });
+      await verifyPreparedSources({ prepared });
+      job.receipt = prepared.receipt;
+    }
+  }
+  const workers = [worker(), worker()];
+  try {
+    await Promise.all(workers);
+  } catch (error) {
+    // No writer may outlive the caller's cleanup of the publication workspace.
+    pending.length = 0;
+    await Promise.allSettled(workers);
+    throw error;
+  }
+
+  const result: Record<string, PreparationReceipt> = {};
+  for (const [profile, preparation] of byProfile) {
+    if (!preparation.receipt) {
+      throw new Error(`Missing source preparation for ${profile}`);
+    }
+    result[profile] = preparation.receipt;
   }
   return result;
 }

@@ -1,6 +1,6 @@
 import { link, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { decodeFrozenPublication, type SourceFacts, type ReportData, type FrozenPublication, type JsonObject, type Validation } from '#dto/shared';
+import { decodeFrozenPublication, type SourceFacts, type ReportData, type FrozenPublication, type JsonObject, type Validation, type TreeFingerprint, type FileIdentity } from '#dto/shared';
 import { artifactDirectories, runtimeNames } from '#tools/shared/contracts';
 import { isContained, optionalStat, directory } from '#tools/shared/files';
 import { withOutputDirectories } from '#tools/shared/output';
@@ -12,8 +12,9 @@ import { checkPublicExports } from '#tools/package/public-exports';
 import { canonicalJson } from '#tools/abi/schema';
 import { gitBlob, gitObjectId, localGit, verifyGitTree } from './git.js';
 import { unmeasuredPublication, type MeasurePublication } from './metrics.js';
+import type { OnFingerprint } from './source.js';
 
-export type VerifySource = ({ sourceCommit, manifests }: { sourceCommit: string; manifests: RuntimeManifests }) => Promise<SourceFacts>;
+export type VerifySource = ({ sourceCommit, manifests, onFingerprint }: { sourceCommit: string; manifests: RuntimeManifests; onFingerprint?: OnFingerprint }) => Promise<SourceFacts>;
 export type ConfirmedPublication = { commit: string; frozen: FrozenPublication };
 
 export function checkFrozen({ frozen }: { frozen: FrozenPublication }): void {
@@ -144,15 +145,32 @@ async function installFrozenSnapshot({ snapshot, receiptPath, releaseDirectory, 
 
 async function freezeSnapshot({ snapshot, release, validated, branch, repository, verifySource, measure }: { snapshot: string; release: string | undefined; validated: ValidatedPackage; branch: string; repository: string; verifySource: VerifySource; measure: MeasurePublication }): Promise<FrozenPublication> {
   await measure({ phase: 'publication.freeze.public-exports', operation: () => checkPublicExports({ directory: snapshot, runtimes: validated.runtimes }) });
-  const data = await createReportData({ validated, verifySource });
   const sourceCommit = validated.manifest.sourceCommit;
-  const manifest = await readBoundFile({ root: snapshot, entry: { path: 'manifest.json', ...validated.manifestIdentity } });
-  const integrityBytes = encodeArtifactIntegrity({ repository, sourceCommit, fingerprint: data.source.treeFingerprint, manifest });
-  const integrity = bytesIdentity({ data: integrityBytes });
-  await writeFile(join(snapshot, artifactIntegrityPath), integrityBytes, { flag: 'wx' });
   const files = new Map(validated.files);
-  files.set(artifactIntegrityPath, { path: artifactIntegrityPath, ...integrity });
-  await measure({ phase: 'publication.freeze.npm-pack', operation: () => checkNpmPack({ directory: snapshot, files, releaseDirectory: release }) });
+  let packed: { fingerprint: TreeFingerprint; integrity: FileIdentity } | undefined;
+  async function packOnce({ treeFingerprint }: { treeFingerprint: TreeFingerprint }): Promise<FileIdentity> {
+    if (packed) {
+      assertSame({ actual: packed.fingerprint, expected: treeFingerprint, message: 'Packed source fingerprint differs from verified source' });
+      return packed.integrity;
+    }
+    const fingerprint = structuredClone(treeFingerprint);
+    const manifest = await readBoundFile({ root: snapshot, entry: { path: 'manifest.json', ...validated.manifestIdentity } });
+    const integrityBytes = encodeArtifactIntegrity({ repository, sourceCommit, fingerprint, manifest });
+    const integrity = bytesIdentity({ data: integrityBytes });
+    await writeFile(join(snapshot, artifactIntegrityPath), integrityBytes, { flag: 'wx' });
+    files.set(artifactIntegrityPath, { path: artifactIntegrityPath, ...integrity });
+    await measure({ phase: 'publication.freeze.npm-pack', operation: () => checkNpmPack({ directory: snapshot, files, releaseDirectory: release }) });
+    packed = { fingerprint, integrity };
+    return integrity;
+  }
+
+  // A verifier can supply the fingerprint early. Only stage Git after the
+  // verified source and the private npm archive agree on that same fingerprint.
+  const data = await createReportData({
+    validated,
+    verifySource: ({ sourceCommit, manifests }) => verifySource({ sourceCommit, manifests, onFingerprint: packOnce }),
+  });
+  const integrity = await packOnce({ treeFingerprint: data.source.treeFingerprint });
   const tree = await measure({
     phase: 'publication.freeze.git-stage',
     operation: async () => {

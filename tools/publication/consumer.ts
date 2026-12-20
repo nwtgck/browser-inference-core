@@ -46,8 +46,8 @@ export function renderInstallGuide({ repository, commit, sourceCommit, format }:
   const git = installCommands({ specifier: `github:${repository}#${commit}` });
   const lines = [
     '# Browser inference runtime artifact', '',
-    `Artifact commit: \`${commit}\``, '',
-    `Source commit: \`${sourceCommit}\``, '',
+    `Artifact commit: https://github.com/${repository}/commit/${commit}`, '',
+    `Source commit: https://github.com/${repository}/commit/${sourceCommit}`, '',
   ];
   switch (format) {
   case 'release': {

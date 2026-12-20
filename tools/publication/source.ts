@@ -2,11 +2,11 @@ import { join } from 'node:path';
 import type { CompilerInputs, PatchReceipt, SourceIdentity, SourceInputs, SourceFacts, TreeIdentity } from '#dto/shared';
 import type { PreparationReceipt } from '#dto/llama-cpp';
 import type { PreparedSources } from '#dto/stable-diffusion-cpp';
-import { observeSource, snapshotCompileInputs, exportCommit } from '#tools/source/capture';
+import { observeSource, snapshotCompileInputs, exportCommit, type SourceState } from '#tools/source/capture';
 import { treeIdentity } from '#tools/shared/files';
 import { assertSame } from '#tools/package/files';
 import type { RuntimeManifests } from '#tools/package/aggregate';
-import { collectSourceFacts } from '#runtimes/llama-cpp/tools/prepare';
+import { collectSourceFacts, prepareSources as prepareLlamaSources } from '#runtimes/llama-cpp/tools/prepare';
 import { loadConfiguration as loadLlamaConfiguration, sourceCaptureSelection as llamaSelection, upstreamPath, upstreamCommit } from '#runtimes/llama-cpp/tools/config';
 import { prepareRuntimeSources } from '#runtimes/stable-diffusion-cpp/tools/prepare';
 import { loadConfiguration as loadImageConfiguration, upstreamFacts } from '#runtimes/stable-diffusion-cpp/tools/config';
@@ -76,33 +76,67 @@ function verifySourceInputs({ recorded, expected, sourceCommit }: { recorded: So
   assertSame({ actual: fileFacts({ files: recorded.files }), expected: fileFacts({ files: expected }), message: 'Compiler input snapshot differs from selected Git inputs' });
 }
 
-/** One release-source verification at freeze. It never creates a second Node environment. */
-export async function verifyPublicationSources({ sourceRoot, workRoot, sourceCommit, manifests, python, measure }: { sourceRoot: string; workRoot: string; sourceCommit: string; manifests: RuntimeManifests; python: string; measure?: MeasurePublication }): Promise<SourceFacts> {
+export type OnFingerprint = ({ treeFingerprint }: { treeFingerprint: SourceFacts['treeFingerprint'] }) => Promise<unknown>;
+
+// No sibling operation may outlive cleanup of the private publication workspace.
+async function finishTogether<T extends readonly unknown[]>({ jobs }: { jobs: readonly [...T] }) {
+  try {
+    return await Promise.all(jobs);
+  } catch (error) {
+    await Promise.allSettled(jobs);
+    throw error;
+  }
+}
+
+/** The archive needs the committed fingerprint, while the report needs all runtime checks too. */
+export async function verifyPublicationSources({ sourceRoot, workRoot, sourceCommit, manifests, python, measure, onFingerprint }: { sourceRoot: string; workRoot: string; sourceCommit: string; manifests: RuntimeManifests; python: string; measure?: MeasurePublication; onFingerprint?: OnFingerprint }): Promise<SourceFacts> {
   const observe = measure ?? unmeasuredPublication;
-  const runtimes = await observe({ phase: 'publication.freeze.source-preparation', operation: () => verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manifests, python }) });
-  const treeFingerprint = await observe({ phase: 'publication.freeze.source-fingerprint', operation: () => captureTreeFingerprint({ sourceRoot, sourceCommit }) });
+  const [runtimes, treeFingerprint] = await finishTogether({
+    jobs: [
+      observe({ phase: 'publication.freeze.source-preparation', operation: () => verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manifests, python, observe }) }),
+      observe({ phase: 'publication.freeze.source-fingerprint', operation: () => captureTreeFingerprint({ sourceRoot, sourceCommit }) }).then(async fingerprint => {
+        await onFingerprint?.({ treeFingerprint: fingerprint });
+        return fingerprint;
+      }),
+    ],
+  });
+  // Fingerprinting can now finish before the last runtime, so recheck HEAD and
+  // the clean checkout (including submodules) at the end of verification.
+  await observeSource({ checkoutRoot: sourceRoot, mode: { kind: 'release', expectedCommit: sourceCommit } });
   return { sourceCommit, treeFingerprint, runtimes };
 }
 
-async function verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manifests, python }: { sourceRoot: string; workRoot: string; sourceCommit: string; manifests: RuntimeManifests; python: string }): Promise<SourceFacts['runtimes']> {
-  // These loaders verify that the supplied checkout owns the executing modules
-  // and their static configuration. The snapshot is only compiler input.
-  await loadLlamaConfiguration({ checkoutRoot: sourceRoot });
-  const imageConfiguration = await loadImageConfiguration({ checkoutRoot: sourceRoot });
-  const speechConfiguration = await loadSpeechConfiguration({ checkoutRoot: sourceRoot });
+async function verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manifests, python, observe }: { sourceRoot: string; workRoot: string; sourceCommit: string; manifests: RuntimeManifests; python: string; observe: MeasurePublication }): Promise<SourceFacts['runtimes']> {
   const source = await observeSource({ checkoutRoot: sourceRoot, mode: { kind: 'release', expectedCommit: sourceCommit } });
+  // Each runtime owns its snapshot and preparation directories. Shared source
+  // objects and the executing checkout remain read-only.
+  const [llama, image, speech] = await finishTogether({
+    jobs: [
+      observe({ phase: 'publication.freeze.source-preparation.llama', operation: () => verifyLlama({ source, workRoot, manifest: manifests['llama-cpp'], python }) }),
+      observe({ phase: 'publication.freeze.source-preparation.image', operation: () => verifyImage({ source, workRoot, manifest: manifests['stable-diffusion-cpp'] }) }),
+      observe({ phase: 'publication.freeze.source-preparation.speech', operation: () => verifySpeech({ source, workRoot, manifest: manifests['speech-cpp'] }) }),
+    ],
+  });
+  return { 'llama-cpp': llama, 'stable-diffusion-cpp': image, 'speech-cpp': speech };
+}
+
+async function verifyLlama({ source, workRoot, manifest, python }: { source: SourceState; workRoot: string; manifest: RuntimeManifests['llama-cpp']; python: string }): Promise<SourceFacts['runtimes']['llama-cpp']> {
+  const { checkoutRoot: sourceRoot, head: sourceCommit } = source;
+  const llamaConfiguration = await loadLlamaConfiguration({ checkoutRoot: sourceRoot });
   const llamaSnapshot = await snapshotCompileInputs({ source, destination: join(workRoot, 'llama-cpp/compile-inputs'), ...llamaSelection({ kind: 'wasm' }), replace: false });
-  const imageSnapshot = await snapshotCompileInputs({ source, destination: join(workRoot, 'stable-diffusion-cpp/compile-inputs'), ...imageSelection(), replace: false });
-  const speechSnapshot = await snapshotCompileInputs({ source, destination: join(workRoot, 'speech-cpp/compile-inputs'), ...speechSelection(), replace: false });
   const llamaCommit = await upstreamCommit({ checkoutRoot: sourceRoot, revision: sourceCommit });
-  if (manifests['llama-cpp'].llamaCommit !== llamaCommit) {
+  if (manifest.llamaCommit !== llamaCommit) {
     throw new Error('Llama package upstream differs from selected gitlink');
   }
   const upstream = join(workRoot, 'llama-cpp/upstream');
   await exportCommit({ sourceRoot: join(sourceRoot, upstreamPath), revision: llamaCommit, destination: upstream });
-  const prepared = await collectSourceFacts({ checkoutRoot: sourceRoot, inputs: { compileRoot: llamaSnapshot.compileRoot, upstreamRoots: { llama: upstream } }, output: join(workRoot, 'llama-cpp/prepared'), python });
+  const prepared = await collectSourceFacts({
+    profiles: llamaConfiguration.profiles,
+    output: join(workRoot, 'llama-cpp/prepared'),
+    prepare: ({ output, options }) => prepareLlamaSources({ inputs: { compileRoot: llamaSnapshot.compileRoot, upstreamRoots: { llama: upstream } }, output, options, python }),
+  });
   const llamaVariants: string[] = [];
-  for (const [profile, data] of Object.entries(manifests['llama-cpp'].profiles)) {
+  for (const [profile, data] of Object.entries(manifest.profiles)) {
     for (const [variant, information] of Object.entries(data.variants)) {
       const expected = prepared[profile];
       if (!expected) {
@@ -114,9 +148,16 @@ async function verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manife
       llamaVariants.push(`${profile}/${variant}`);
     }
   }
+  return { upstream: llamaCommit, preparations: Object.fromEntries(Object.entries(prepared).map(([name, receipt]) => [name, { upstream: receipt.upstream, options: receipt.options, patches: receipt.patches.map(({ file, target, mode, sha256, reason }) => ({ file, target, mode, sha256, reason })), prepared: treeIdentity({ files: receipt.outputs }) }])), verifiedVariants: llamaVariants };
+}
+
+async function verifyImage({ source, workRoot, manifest }: { source: SourceState; workRoot: string; manifest: RuntimeManifests['stable-diffusion-cpp'] }): Promise<SourceFacts['runtimes']['stable-diffusion-cpp']> {
+  const { checkoutRoot: sourceRoot, head: sourceCommit } = source;
+  const imageConfiguration = await loadImageConfiguration({ checkoutRoot: sourceRoot });
+  const imageSnapshot = await snapshotCompileInputs({ source, destination: join(workRoot, 'stable-diffusion-cpp/compile-inputs'), ...imageSelection(), replace: false });
   const image = (await prepareRuntimeSources({ snapshot: imageSnapshot, declarations: imageConfiguration.upstreams, output: join(workRoot, 'stable-diffusion-cpp/prepared'), replace: false })).facts;
   const imageVariants: string[] = [];
-  for (const [profile, data] of Object.entries(manifests['stable-diffusion-cpp'].profiles)) {
+  for (const [profile, data] of Object.entries(manifest.profiles)) {
     for (const [variant, information] of Object.entries(data.variants)) {
       verifySourceInputs({ recorded: information.sourceInputs, expected: imageSnapshot.files, sourceCommit });
       assertSame({ actual: treeFacts({ tree: information.preparedSources }), expected: treeFacts({ tree: image.identity }), message: 'Prepared image sources differ from selected inputs' });
@@ -126,9 +167,16 @@ async function verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manife
       imageVariants.push(`${profile}/${variant}`);
     }
   }
+  return { upstreams: image.receipt.upstreams, preparation: image.identity, patches: image.receipt.patches.map(({ file, target, mode, sha256, reason }) => ({ file, target, mode, sha256, reason })), verifiedVariants: imageVariants };
+}
+
+async function verifySpeech({ source, workRoot, manifest }: { source: SourceState; workRoot: string; manifest: RuntimeManifests['speech-cpp'] }): Promise<SourceFacts['runtimes']['speech-cpp']> {
+  const { checkoutRoot: sourceRoot, head: sourceCommit } = source;
+  const speechConfiguration = await loadSpeechConfiguration({ checkoutRoot: sourceRoot });
+  const speechSnapshot = await snapshotCompileInputs({ source, destination: join(workRoot, 'speech-cpp/compile-inputs'), ...speechSelection(), replace: false });
   const speech = (await prepareSpeechRuntimeSources({ snapshot: speechSnapshot, declarations: speechConfiguration.upstreams, output: join(workRoot, 'speech-cpp/prepared'), replace: false })).facts;
   const speechVariants: string[] = [];
-  for (const [profile, data] of Object.entries(manifests['speech-cpp'].profiles)) {
+  for (const [profile, data] of Object.entries(manifest.profiles)) {
     for (const [variant, information] of Object.entries(data.variants)) {
       verifySourceInputs({ recorded: information.sourceInputs, expected: speechSnapshot.files, sourceCommit });
       assertSame({ actual: treeFacts({ tree: information.preparedSources }), expected: treeFacts({ tree: speech.identity }), message: 'Prepared speech sources differ from selected inputs' });
@@ -138,9 +186,5 @@ async function verifyRuntimeSources({ sourceRoot, workRoot, sourceCommit, manife
       speechVariants.push(`${profile}/${variant}`);
     }
   }
-  return {
-    'llama-cpp': { upstream: llamaCommit, preparations: Object.fromEntries(Object.entries(prepared).map(([name, receipt]) => [name, { upstream: receipt.upstream, options: receipt.options, patches: receipt.patches.map(({ file, target, mode, sha256, reason }) => ({ file, target, mode, sha256, reason })), prepared: treeIdentity({ files: receipt.outputs }) }])), verifiedVariants: llamaVariants },
-    'stable-diffusion-cpp': { upstreams: image.receipt.upstreams, preparation: image.identity, patches: image.receipt.patches.map(({ file, target, mode, sha256, reason }) => ({ file, target, mode, sha256, reason })), verifiedVariants: imageVariants },
-    'speech-cpp': { upstreams: speech.receipt.upstreams, preparation: speech.identity, patches: speech.receipt.patches.map(({ file, target, mode, sha256, reason }) => ({ file, target, mode, sha256, reason })), verifiedVariants: speechVariants },
-  };
+  return { upstreams: speech.receipt.upstreams, preparation: speech.identity, patches: speech.receipt.patches.map(({ file, target, mode, sha256, reason }) => ({ file, target, mode, sha256, reason })), verifiedVariants: speechVariants };
 }

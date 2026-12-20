@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yargs from 'yargs';
 import type { SourceMode } from '#tools/source/capture';
-import { cachePlanOptions, runCachePlan, writeCachePlan } from '#tools/toolchain/cli-options';
+import { buildVariantDescription, cachePlanOptions, planRuntimeProfiles, writeCachePlan } from '#tools/toolchain/cli-options';
 import { createMetrics } from '#tools/ci/metrics';
 import { buildRuntime, prepareBuildInputs } from './build.js';
 import { loadConfiguration, selectConfiguration } from './config.js';
@@ -46,8 +46,7 @@ export async function main({ args }: { args: readonly string[] }): Promise<void>
     .command('cache-plan', 'Plan isolated runtime compiler caches', (command) => command.options(cachePlanOptions), async (argv) => {
       const checkoutRoot = path.resolve(argv['checkout-root']);
       const configuration = await loadConfiguration({ checkoutRoot });
-      const selected = selectConfiguration({ configuration, profile: argv.profile, variant: argv.variant });
-      const value = await runCachePlan({ runtime: 'stable-diffusion-cpp', checkoutRoot, workRoot: argv['work-root'], profile: argv.profile, variant: argv.variant, profileConfiguration: selected.profile, variantConfiguration: selected.variant, sourceCommit: argv['source-commit'], ccacheVersion: argv['ccache-version'], environment: argv.environment, os: argv.os, arch: argv.arch });
+      const value = await planRuntimeProfiles({ runtime: 'stable-diffusion-cpp', configuration, select: selectConfiguration, options: argv });
       await writeCachePlan({ value, output: argv.output });
     })
     .command('build', 'Build and stage one profile from this checkout', (command) => command.options({
@@ -56,9 +55,10 @@ export async function main({ args }: { args: readonly string[] }): Promise<void>
       'tooling-root': { type: 'string', demandOption: true, description: 'Normal emit directory belonging to this checkout' },
       'toolchain-root': { type: 'string', demandOption: true, description: 'Acquired pinned Emscripten and Dawn inputs' },
       profile: { type: 'string', demandOption: true },
-      variant: { type: 'string', demandOption: true },
+      variant: { type: 'string', demandOption: true, description: buildVariantDescription },
       jobs: { type: 'number', default: 4 },
       fresh: { type: 'boolean', default: false },
+      'ci-workspace': { type: 'boolean', default: false, description: 'Use fixed paths in an isolated CI job. Requires --fresh and --kind wasm.' },
       kind: { choices: ['wasm', 'native'] as const, default: 'wasm' as const },
       'include-toolchain-notices': { type: 'boolean', default: false },
     }), async (argv) => {
@@ -70,7 +70,7 @@ export async function main({ args }: { args: readonly string[] }): Promise<void>
         packageKind: undefined,
         operation: async () => buildRuntime({
           context,
-          selection: { profile: argv.profile, variant: argv.variant, kind: argv.kind, jobs: argv.jobs, fresh: argv.fresh, includeToolchainNotices: argv['include-toolchain-notices'] },
+          selection: { profile: argv.profile, variant: argv.variant, kind: argv.kind, jobs: argv.jobs, fresh: argv.fresh, ciWorkspace: argv['ci-workspace'], includeToolchainNotices: argv['include-toolchain-notices'] },
           mode: sourceMode({ local: argv.local, expectedCommit: argv['expected-commit'] }),
         }),
       });

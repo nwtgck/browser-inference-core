@@ -30,22 +30,48 @@ export function unionLength({ intervals }: { intervals: readonly Interval[] }): 
   return total;
 }
 
+async function readNinjaLog({ path }: { path: string }): Promise<string | undefined> {
+  const info = await lstat(path);
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > 8 * 1024 * 1024) {
+    return undefined;
+  }
+  return readFile(path, 'utf8');
+}
+
 /** Ninja rows are output observations, not individual commands or total wall time. */
-export async function ninjaSummary({ path }: { path: string }): Promise<NinjaSummary> {
+export async function ninjaSummary({ path, previousPath }: { path: string; previousPath?: string }): Promise<NinjaSummary> {
   try {
-    const info = await lstat(path);
-    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > 8 * 1024 * 1024) {
+    const log = await readNinjaLog({ path });
+    if (log === undefined) {
       return { status: 'unavailable' };
     }
-    const lines = (await readFile(path, 'utf8')).split('\n');
-    if (lines.shift() !== '# ninja log v5') {
+    const header = '# ninja log v5\n';
+    if (!log.startsWith(header)) {
       return { status: 'unknown-format' };
     }
+    const lines = log.slice(header.length).split('\n');
     if (lines.at(-1) === '') {
       lines.pop();
     }
     if (lines.length > 100000 || lines.some((line) => Buffer.byteLength(line) > maxRecord)) {
       return { status: 'oversized' };
+    }
+    if (previousPath !== undefined) {
+      const previous = await readNinjaLog({ path: previousPath });
+      if (!previous?.startsWith(header) || !previous.endsWith('\n')) {
+        return { status: 'unavailable' };
+      }
+      // Reconfiguration can reorder the existing Ninja rows. Compare the
+      // complete prefix including duplicate rows before discarding it.
+      const earlier = previous.slice(header.length).split('\n');
+      earlier.pop();
+      if (earlier.length > lines.length) {
+        return { status: 'unavailable' };
+      }
+      const prefix = lines.splice(0, earlier.length).sort();
+      if (earlier.sort().some((row, index) => row !== prefix[index])) {
+        return { status: 'unavailable' };
+      }
     }
     const groups = new Map<Category, Interval[]>();
     for (const line of lines) {

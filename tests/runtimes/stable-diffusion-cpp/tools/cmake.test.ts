@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { runProcess } from '#tools/shared/process';
@@ -43,7 +43,7 @@ async function configure({ variant, jspi, memory64, identities }: { variant: str
     await writeFile(receipt, JSON.stringify({ upstreams: identities }));
     await runProcess({
       command: 'cmake',
-      args: ['-S', runtime, '-B', output, '-DEMSCRIPTEN=ON',
+      args: ['-S', runtime, '-B', output, '-G', 'Ninja', '-DEMSCRIPTEN=ON',
         `-DSDCB_SOURCE=${sd}`, `-DSDCB_GGML_SOURCE=${ggml}`, `-DSDCB_PROVENANCE=${receipt}`,
         `-DEMDAWNWEBGPU_DIR=${dawnRoot}`,
         `-DSDCB_CHECKOUT_ROOT=${sourceRoot}`, `-DSDCB_COMPILE_ROOT=${sourceRoot}`, `-DSDCB_TOOLING_ROOT=${toolingRoot}`, `-DSDCB_NODE=${process.execPath}`,
@@ -57,7 +57,7 @@ async function configure({ variant, jspi, memory64, identities }: { variant: str
       data[name] = await readFile(path.join(output, `${name}.txt`), 'utf8');
     }
     const dawnLinkInput = path.join(output, 'emdawnwebgpu-library-link-input.js');
-    return { fixture, data, sourceRoot, dawnLinkInput };
+    return { fixture, data, sourceRoot, dawnLinkInput, output, runtime };
   } catch (error) {
     await fixture[Symbol.asyncDispose]();
     throw error;
@@ -76,7 +76,10 @@ test('evaluated CMake targets preserve browser/test and suspension boundaries', 
       assert.ok(data['abi-inputs']?.startsWith(`core;stable-diffusion-cpp;${sourceRoot};`));
       assert.equal(data['backend-defines']?.split(';').filter((value) => value === 'GGML_WEBGPU_BATCH_PARAM_UPLOADS=1').length, 1);
       assert.ok(data['link-options']?.includes(jspi ? '-sJSPI=1' : '-sASYNCIFY=1'));
-      assert.ok(data['link-inputs']?.includes('exports.json'));
+      const inputs = data['link-inputs']?.split(';') ?? [];
+      assert.ok(inputs.includes(path.join(configured.output, 'generated/exports.json')));
+      assert.equal(inputs.includes(path.join(configured.output, 'generated/jspi-exports.json')), jspi);
+      assert.equal(data['link-options']?.split(';').includes(`-sJSPI_EXPORTS=@${path.join(configured.output, 'generated/jspi-exports.json')}`), jspi);
       assert.ok(data['link-inputs']?.split(';').includes(dawnLinkInput));
       assert.equal(await readFile(dawnLinkInput, 'utf8'), dawnLibrary);
       assert.equal(data['sources']?.includes('/wasm-probes.cpp'), variant === 'test');
@@ -86,6 +89,90 @@ test('evaluated CMake targets preserve browser/test and suspension boundaries', 
         assert.equal(data['backend-options']?.includes('-exceptions'), false);
       }
     }
+  }
+});
+
+test('only the final JSPI test link defaults to -O1 in Release', async () => {
+  const { fixture: workspace, output, runtime } = await configure({ variant: 'browser', jspi: true, memory64: false, identities });
+  await using fixture = workspace;
+  // Reconfigure the same tree as in a paired build. Inspect the effective
+  // optimization level after CMake combines language flags and target options.
+  for (const [buildType, variant, jspi, fast, expectedLink] of [
+    ['Release', 'browser', 'ON', undefined, '-O3'],
+    ['Release', 'test', 'ON', undefined, '-O1'],
+    ['Release', 'test', 'OFF', undefined, '-O3'],
+    ['Debug', 'test', 'ON', undefined, '-O0'],
+    ['Release', 'test', 'ON', 'OFF', '-O3'],
+  ] as const) {
+    await runProcess({
+      command: 'cmake',
+      args: ['-S', runtime, '-B', output, '-DCMAKE_CXX_FLAGS_RELEASE=-O3', '-DCMAKE_CXX_FLAGS_DEBUG=-O0',
+        `-DCMAKE_BUILD_TYPE=${buildType}`, `-DSDCB_VARIANT=${variant}`, `-DSDCB_JSPI=${jspi}`,
+        ...(fast ? [`-DBICORE_FAST_TEST_LINK=${fast}`] : [])],
+      cwd: fixture.root,
+    });
+    const { stdout } = await runProcess({ command: 'ninja', args: ['-t', 'commands', 'core'], cwd: output });
+    const commands = stdout.toString().trim().split('\n').map((line) => line.split(/\s+/u));
+    const compileCommands = commands.filter((args) => args.includes('-c'));
+    assert.ok(compileCommands.length > 0);
+    for (const args of compileCommands) {
+      assert.equal(args.filter((flag) => flag.startsWith('-O')).at(-1), buildType === 'Release' ? '-O3' : '-O0');
+    }
+    const link = commands.find((args) => args.includes('runtime/core.mjs'));
+    assert.ok(link);
+    assert.equal(link.filter((flag) => flag.startsWith('-O')).at(-1), expectedLink);
+  }
+});
+
+test('Ninja relinks for consumed export lists and compiled fingerprints, independently of type declarations', async () => {
+  for (const jspi of [false, true]) {
+    const { fixture: workspace, sourceRoot, output, runtime } = await configure({ variant: 'browser', jspi, memory64: false, identities });
+    await using fixture = workspace;
+    // Keep the production core and ABI dependency edges. Strip only the Wasm
+    // flags so a host compiler can build the small observation executable.
+    await appendFile(path.join(runtime, 'CMakeLists.txt'), `
+set_property(TARGET core stable-diffusion PROPERTY COMPILE_OPTIONS "")
+set_property(TARGET core PROPERTY LINK_OPTIONS "")
+`);
+    await write({ root: runtime, name: 'native/abi/metadata.cpp', text: '#include "fingerprint.h"\n#include <cstdio>\nint main() { std::puts(BICORE_ABI_FINGERPRINT); }\n' });
+    for (const file of ['Bindings.cmake', 'ConfigureFingerprint.cmake', 'fingerprint.h.in']) {
+      await copyFile(path.resolve('tools/abi', file), path.join(sourceRoot, 'tools/abi', file));
+    }
+    await write({ root: fixture.root, name: 'src/lib/libasync.js', text: '' });
+    await write({ root: sourceRoot, name: 'tests/runtimes/stable-diffusion-cpp/native/browser-probes.h', text: '' });
+    await write({ root: runtime, name: 'bindings/module-options.d.ts', text: '' });
+    const input = path.join(runtime, 'tools/bindings.ts');
+    await write({ root: runtime, name: 'tools/bindings.ts', text: '' });
+    // Seed the generator's products. Changing one at a time isolates Ninja's
+    // downstream behavior even for lists that normally change together.
+    const generated = path.join(output, 'generated');
+    for (const name of ['schema.json', 'schema.mjs', 'functions.d.ts', 'functions.mjs', 'exports.json', 'jspi-exports.json', 'core.d.ts', 'module-options.d.ts']) {
+      await write({ root: generated, name, text: '' });
+    }
+    for (const name of ['abi.json', 'core.d.ts', 'module-options.d.ts']) {
+      await write({ root: path.join(output, 'runtime'), name, text: '' });
+    }
+    const fingerprint = path.join(generated, 'abi-fingerprint.json');
+    await writeFile(fingerprint, JSON.stringify({ schemaSha256: 'a'.repeat(64) }));
+    await runProcess({ command: 'cmake', args: ['-S', runtime, '-B', output, `-DEMSCRIPTEN_ROOT_PATH=${fixture.root}`], cwd: fixture.root });
+    const executable = path.join(output, 'runtime/core.mjs');
+    async function build() {
+      await runProcess({ command: 'cmake', args: ['--build', output, '--target', 'core'], cwd: fixture.root });
+      return (await stat(executable, { bigint: true })).mtimeNs;
+    }
+    const first = await build();
+    await writeFile(path.join(generated, 'module-options.d.ts'), 'export type Options = {};\n');
+    assert.equal(await build(), first);
+    await writeFile(path.join(generated, 'exports.json'), '["_entry"]\n');
+    const exportsChanged = await build();
+    assert.ok(exportsChanged > first);
+    await writeFile(path.join(generated, 'jspi-exports.json'), '["_suspend"]\n');
+    assert.equal((await build()) > exportsChanged, jspi);
+    await writeFile(fingerprint, JSON.stringify({ schemaSha256: 'b'.repeat(64) }));
+    await writeFile(input, '// rerun fingerprint generation\n');
+    await build();
+    const result = await runProcess({ command: executable, args: [], cwd: fixture.root });
+    assert.equal(result.stdout.toString().trim(), 'b'.repeat(64));
   }
 });
 

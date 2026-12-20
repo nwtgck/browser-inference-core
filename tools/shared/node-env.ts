@@ -1,4 +1,5 @@
 // The only semantic Node environment readers. Keep defaults and parsing at the call site.
+export const READ_ENV_CI = () => process.env.CI;
 export const READ_ENV_BIC_CACHE_ID = () => process.env.BIC_CACHE_ID;
 export const READ_ENV_BIC_CACHE_MODE = () => process.env.BIC_CACHE_MODE;
 export const READ_ENV_BIC_METRICS_DIR = () => process.env.BIC_METRICS_DIR;

@@ -17,6 +17,7 @@ option(LCB_WEBGPU "Link the WebGPU backend" OFF)
 option(LCB_WEBGPU_BF16_PROJECTOR "Enable reviewed vision BF16 loader handling" ON)
 option(LCB_JSPI "Suspend WebGPU calls with JSPI" ${LCB_WEBGPU})
 option(LCB_ASYNCIFY "Suspend WebGPU calls with Asyncify" OFF)
+option(BICORE_FAST_TEST_LINK "Use -O1 for the final non-Asyncify Release test link" ON)
 set(LCB_MAXIMUM_MEMORY "4294967296" CACHE STRING "Maximum WebAssembly linear memory in bytes")
 set(LCB_VARIANT "browser" CACHE STRING "Runtime variant: browser or test")
 set_property(CACHE LCB_VARIANT PROPERTY STRINGS browser test)
@@ -250,6 +251,7 @@ else()
     # Declaration generation is part of this link. Re-run it when preparing a
     # warm SDK changes the generator or its native signature conversions.
     set_property(TARGET core APPEND PROPERTY LINK_DEPENDS
+        "${LCB_LINK_EXPORTS}"
         "${EMSCRIPTEN_ROOT_PATH}/tools/emscripten.py"
         "${EMSCRIPTEN_ROOT_PATH}/tools/native_sigs.py"
         "${EMSCRIPTEN_ROOT_PATH}/src/lib/libasync.js")
@@ -291,6 +293,9 @@ else()
         target_link_options(core PRIVATE "--js-library=${production_profile_link_input}")
         set_property(TARGET core APPEND PROPERTY LINK_DEPENDS "${production_profile_link_input}")
     endif()
+    if(BICORE_FAST_TEST_LINK AND LCB_VARIANT STREQUAL "test" AND NOT LCB_ASYNCIFY)
+        target_link_options(core PRIVATE "$<$<CONFIG:Release>:-O1>")
+    endif()
     if(LCB_WEBGPU AND LCB_VARIANT STREQUAL "browser")
         # A local navigator would hide the earlier browser-version assertion guard.
         if(NOT LCB_ASSERTIONS EQUAL 0)
@@ -301,6 +306,7 @@ else()
         set_property(TARGET core APPEND PROPERTY LINK_DEPENDS "${LCB_HOST_NAVIGATOR_PRE_JS}")
     endif()
     if(LCB_JSPI)
+        set_property(TARGET core APPEND PROPERTY LINK_DEPENDS "${LCB_LINK_JSPI_EXPORTS}")
         target_link_options(core PRIVATE -sJSPI=1 "-sJSPI_EXPORTS=@${LCB_LINK_JSPI_EXPORTS}")
     elseif(LCB_ASYNCIFY)
         # Keep indirect-call instrumentation: backend dispatch can suspend through

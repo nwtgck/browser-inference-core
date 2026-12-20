@@ -42,6 +42,27 @@ JavaScript and Wasm. Browser smoke uses bounded synthetic inputs; real-model
 quality, ordinary generation throughput and prefill performance require their
 own measurements. See [validation tiers](validation-tiers.md).
 
+## Reproducing an optimized test link
+
+Measure application performance with the `browser` variant. For non-Asyncify
+Wasm profiles the `test` variant uses `-O1` at the final Release link to reduce
+build time. C and C++ compilation, `browser` links, Asyncify profiles and other
+build configurations retain their usual optimization settings.
+
+To investigate a possible link optimization issue, start with a local
+`--kind wasm --variant test --local` build. In the same toolchain environment,
+use its existing CMake build directory to relink with standard Release flags.
+Set `output_root` and `profile` to the values used for that build.
+
+```sh
+build="$output_root/build/wasm/$profile/test"
+cmake -DBICORE_FAST_TEST_LINK=OFF "$build"
+cmake --build "$build" --target core
+```
+
+Inspect the files under `$build/runtime` locally. Direct CMake commands leave
+provenance and staged packages unchanged. A fresh CLI build resets the option.
+
 ## Independent CPU and CMake checks
 
 The host CI job runs these standard-library Python tests once inside its
