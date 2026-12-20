@@ -4053,7 +4053,8 @@
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm32-asyncify",
               "variant": "browser"
-            }
+            },
+            "verifiedAgainst": "363d1c740c30600354688df7a6607839bfb9fe806dc37c07674bb5d42fb038b3"
           },
           "validation": {
             "compiled": true,
@@ -7480,7 +7481,8 @@
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm32-asyncify",
               "variant": "test"
-            }
+            },
+            "verifiedAgainst": "363d1c740c30600354688df7a6607839bfb9fe806dc37c07674bb5d42fb038b3"
           },
           "validation": {
             "compiled": true,
@@ -10858,7 +10860,8 @@
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"
-            }
+            },
+            "verifiedAgainst": "363d1c740c30600354688df7a6607839bfb9fe806dc37c07674bb5d42fb038b3"
           },
           "validation": {
             "compiled": true,
@@ -14285,7 +14288,8 @@
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"
-            }
+            },
+            "verifiedAgainst": "363d1c740c30600354688df7a6607839bfb9fe806dc37c07674bb5d42fb038b3"
           },
           "validation": {
             "compiled": true,
@@ -17663,7 +17667,8 @@
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm64-jspi",
               "variant": "both"
-            }
+            },
+            "verifiedAgainst": "363d1c740c30600354688df7a6607839bfb9fe806dc37c07674bb5d42fb038b3"
           },
           "validation": {
             "compiled": true,
@@ -21090,7 +21095,8 @@
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm64-jspi",
               "variant": "both"
-            }
+            },
+            "verifiedAgainst": "363d1c740c30600354688df7a6607839bfb9fe806dc37c07674bb5d42fb038b3"
           },
           "validation": {
             "compiled": true,
