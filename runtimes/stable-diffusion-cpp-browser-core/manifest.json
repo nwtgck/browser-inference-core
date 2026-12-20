@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "stable-diffusion-cpp",
   "abiVersion": 3,
-  "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+  "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
   "schemaSha256": "5dbd61cc33911c2d66ebbc0bc928341e6193544fc44190dbdbf03bf43cb41fff",
   "upstreams": {
     "stable-diffusion": {
@@ -549,8 +549,8 @@
       "path": "profiles/webgpu-wasm32-asyncify/browser/core.mjs"
     },
     {
-      "bytes": 46253743,
-      "sha256": "3a9457fdacc7fcd7f293aad91ecdb1c594394fae6d0c0c56690fdd5c555f60db",
+      "bytes": 46250156,
+      "sha256": "e0f8c4004a24d9a839d53f64ceb8c02e5b96499d7e965d76bfd0e84592fa59fd",
       "path": "profiles/webgpu-wasm32-asyncify/browser/core.wasm"
     },
     {
@@ -574,8 +574,8 @@
       "path": "profiles/webgpu-wasm32-asyncify/test/core.mjs"
     },
     {
-      "bytes": 46740096,
-      "sha256": "feac51e2e00c46867cd3f8c7c040731066d89d005f0a48d4525f06a9a1a17887",
+      "bytes": 46736942,
+      "sha256": "f5de69ed21494373466f7b6b07181809f1ca7c7c7a970902a4488db22c89988f",
       "path": "profiles/webgpu-wasm32-asyncify/test/core.wasm"
     },
     {
@@ -599,8 +599,8 @@
       "path": "profiles/webgpu-wasm32-jspi/browser/core.mjs"
     },
     {
-      "bytes": 39087293,
-      "sha256": "0598e04dda7a28634cdd8640159474fe6344be6732545877c7d61381a5c797c3",
+      "bytes": 39084314,
+      "sha256": "c80daf5968a12e16a6a29075f3beb584b900d27445ba3ca9a0207ac86bbe0ac0",
       "path": "profiles/webgpu-wasm32-jspi/browser/core.wasm"
     },
     {
@@ -624,8 +624,8 @@
       "path": "profiles/webgpu-wasm32-jspi/test/core.mjs"
     },
     {
-      "bytes": 39373734,
-      "sha256": "24da011a16d818e6a2e8b3a0fab6eee6055a09e0ed9f2a7ccf342fb704dc04f0",
+      "bytes": 39371204,
+      "sha256": "cad7966b973dd9f09f0c1ceb334c55fe310c3ecd52772b4e205fa20e274f1ec5",
       "path": "profiles/webgpu-wasm32-jspi/test/core.wasm"
     },
     {
@@ -649,8 +649,8 @@
       "path": "profiles/webgpu-wasm64-jspi/browser/core.mjs"
     },
     {
-      "bytes": 39466337,
-      "sha256": "cef8bb1063f55396dd831d259669e64add5c7c4c920bc0f4df39c685e0a745d6",
+      "bytes": 39463366,
+      "sha256": "9aa89e62a944873956e510757fa72552a39f438ceacf5105cfb95916d63d88eb",
       "path": "profiles/webgpu-wasm64-jspi/browser/core.wasm"
     },
     {
@@ -674,8 +674,8 @@
       "path": "profiles/webgpu-wasm64-jspi/test/core.mjs"
     },
     {
-      "bytes": 39767528,
-      "sha256": "e510fecbff8acdc3cd5ca0b6b115bc0f0013acb324f59d3a6547b76872066480",
+      "bytes": 39765006,
+      "sha256": "e1e0049795c8b259d445cec292b29342fa493c13b16265747db89eeaec1cef52",
       "path": "profiles/webgpu-wasm64-jspi/test/core.wasm"
     },
     {
@@ -691,7 +691,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "browser",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -721,19 +721,19 @@
           "cmakeCommand": [
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/source-inputs/wasm/webgpu-wasm32-asyncify/browser/runtimes/stable-diffusion-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/source-inputs/runtimes/stable-diffusion-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-asyncify/browser",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
             "-DSDCB_VARIANT=browser",
-            "-DSDCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-asyncify/browser/prepared/stable-diffusion",
-            "-DSDCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-asyncify/browser/prepared/ggml/ggml",
-            "-DSDCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-asyncify/browser/prepared/patch-provenance.json",
+            "-DSDCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/stable-diffusion",
+            "-DSDCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/ggml/ggml",
+            "-DSDCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/patch-provenance.json",
             "-DSDCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DSDCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/source-inputs/wasm/webgpu-wasm32-asyncify/browser",
+            "-DSDCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/source-inputs",
             "-DSDCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DSDCB_NODE=/usr/local/bin/node",
             "-DSDCB_NATIVE_CHECK=OFF",
@@ -1584,11 +1584,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
-                "bytes": 9734,
-                "sha256": "e286add8fc78ba020e910add71707bb0aaa37040178867afa9f089a82f8f81e1"
+                "bytes": 9797,
+                "sha256": "1cdcd1bdde4e63ac0aa6489c9eb6ffba65f7ece455fcccab498d53627bc78434"
               },
               "runtimes/stable-diffusion-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -2003,8 +2003,8 @@
                 "sha256": "eb2f1ed4ff7804084c9d40d56d7e148fce4a2816e6d49e9aeaea47f9961cf2af"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -2826,12 +2826,12 @@
                   "sha256": "dbffc3df9816cc3f7e5428f9fb9afa13db4ac2979899605a057121bb031ba136"
                 },
                 "build/upstream/ggml/src/CMakeFiles/ggml-cpu.dir/cmake_pch.h": {
-                  "bytes": 242,
-                  "sha256": "beb99214c04d392f4010e09b54c3b554bd170123ee6a7d05d012ec1e3b610ccc"
+                  "bytes": 219,
+                  "sha256": "df00ac48278d82d1619b01a02fa2cf5a4fe014f02804710377a7aedf503e65f8"
                 },
                 "build/upstream/ggml/src/CMakeFiles/ggml-cpu.dir/cmake_pch.hxx": {
-                  "bytes": 283,
-                  "sha256": "4caa09e7ef203822f688b610d07009a46cf6e30f32bf4fb381bcfea035c1b3a0"
+                  "bytes": 260,
+                  "sha256": "bac804f4d447029e8411ab11f36a61a52bd8fe7a865282273d3d4e9623bfe4ea"
                 }
               },
               "ggml-webgpu": {
@@ -4045,7 +4045,15 @@
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
             "identity": "58478bf804fb657053b184bcfc864d96",
-            "compilerWrapper": "ccache"
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "694683c8849df017751014531cfb10061258f21e778c5550a241326ccf21e0a3",
+              "sha256": "b30ead34e0d6013b35b851b7155d45d6b3de3467230aaf2c0ef2569e941464c8",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "stable-diffusion-cpp",
+              "profile": "webgpu-wasm32-asyncify",
+              "variant": "browser"
+            }
           },
           "validation": {
             "compiled": true,
@@ -4062,7 +4070,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "test",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -4092,19 +4100,19 @@
           "cmakeCommand": [
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/source-inputs/wasm/webgpu-wasm32-asyncify/test/runtimes/stable-diffusion-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/source-inputs/runtimes/stable-diffusion-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-asyncify/test",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
             "-DSDCB_VARIANT=test",
-            "-DSDCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-asyncify/test/prepared/stable-diffusion",
-            "-DSDCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-asyncify/test/prepared/ggml/ggml",
-            "-DSDCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-asyncify/test/prepared/patch-provenance.json",
+            "-DSDCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/stable-diffusion",
+            "-DSDCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/ggml/ggml",
+            "-DSDCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/patch-provenance.json",
             "-DSDCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DSDCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/source-inputs/wasm/webgpu-wasm32-asyncify/test",
+            "-DSDCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/source-inputs",
             "-DSDCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DSDCB_NODE=/usr/local/bin/node",
             "-DSDCB_NATIVE_CHECK=OFF",
@@ -4955,11 +4963,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
-                "bytes": 9734,
-                "sha256": "e286add8fc78ba020e910add71707bb0aaa37040178867afa9f089a82f8f81e1"
+                "bytes": 9797,
+                "sha256": "1cdcd1bdde4e63ac0aa6489c9eb6ffba65f7ece455fcccab498d53627bc78434"
               },
               "runtimes/stable-diffusion-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -5374,8 +5382,8 @@
                 "sha256": "eb2f1ed4ff7804084c9d40d56d7e148fce4a2816e6d49e9aeaea47f9961cf2af"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -6245,12 +6253,12 @@
                   "sha256": "dbffc3df9816cc3f7e5428f9fb9afa13db4ac2979899605a057121bb031ba136"
                 },
                 "build/upstream/ggml/src/CMakeFiles/ggml-cpu.dir/cmake_pch.h": {
-                  "bytes": 239,
-                  "sha256": "ec923c3821fdc6ec5b9688cdf86b4726de7dad77bfb81d6399b1ac06c364478f"
+                  "bytes": 219,
+                  "sha256": "df00ac48278d82d1619b01a02fa2cf5a4fe014f02804710377a7aedf503e65f8"
                 },
                 "build/upstream/ggml/src/CMakeFiles/ggml-cpu.dir/cmake_pch.hxx": {
-                  "bytes": 280,
-                  "sha256": "2e7cf01b0b5819432312f01c4f32644af74b0a2f51ae6f274aef83f687e6a3c7"
+                  "bytes": 260,
+                  "sha256": "bac804f4d447029e8411ab11f36a61a52bd8fe7a865282273d3d4e9623bfe4ea"
                 }
               },
               "ggml-webgpu": {
@@ -7464,7 +7472,15 @@
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
             "identity": "bd38b990c39d09a4050690354c7eddd2",
-            "compilerWrapper": "ccache"
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "5393b91037be41edb45f3a86ccc275c83d9490e6bb913bc9da247a92fdc4165a",
+              "sha256": "1943498720b1110d0114d42f5b457bad7db3eca361591bfd3378dca9d9938400",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "stable-diffusion-cpp",
+              "profile": "webgpu-wasm32-asyncify",
+              "variant": "test"
+            }
           },
           "validation": {
             "compiled": true,
@@ -7480,7 +7496,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -7510,19 +7526,19 @@
           "cmakeCommand": [
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/source-inputs/wasm/webgpu-wasm32-jspi/browser/runtimes/stable-diffusion-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/source-inputs/runtimes/stable-diffusion-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-jspi/browser",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
             "-DSDCB_VARIANT=browser",
-            "-DSDCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-jspi/browser/prepared/stable-diffusion",
-            "-DSDCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-jspi/browser/prepared/ggml/ggml",
-            "-DSDCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-jspi/browser/prepared/patch-provenance.json",
+            "-DSDCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/stable-diffusion",
+            "-DSDCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/ggml/ggml",
+            "-DSDCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/patch-provenance.json",
             "-DSDCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DSDCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/source-inputs/wasm/webgpu-wasm32-jspi/browser",
+            "-DSDCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/source-inputs",
             "-DSDCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DSDCB_NODE=/usr/local/bin/node",
             "-DSDCB_NATIVE_CHECK=OFF",
@@ -8373,11 +8389,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
-                "bytes": 9734,
-                "sha256": "e286add8fc78ba020e910add71707bb0aaa37040178867afa9f089a82f8f81e1"
+                "bytes": 9797,
+                "sha256": "1cdcd1bdde4e63ac0aa6489c9eb6ffba65f7ece455fcccab498d53627bc78434"
               },
               "runtimes/stable-diffusion-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -8792,8 +8808,8 @@
                 "sha256": "eb2f1ed4ff7804084c9d40d56d7e148fce4a2816e6d49e9aeaea47f9961cf2af"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -9615,12 +9631,12 @@
                   "sha256": "dbffc3df9816cc3f7e5428f9fb9afa13db4ac2979899605a057121bb031ba136"
                 },
                 "build/upstream/ggml/src/CMakeFiles/ggml-cpu.dir/cmake_pch.h": {
-                  "bytes": 238,
-                  "sha256": "5be0e7e7bf415aabed5fd47b04aaa60395c216e09e2cb31cb49b1022a6136ce0"
+                  "bytes": 219,
+                  "sha256": "df00ac48278d82d1619b01a02fa2cf5a4fe014f02804710377a7aedf503e65f8"
                 },
                 "build/upstream/ggml/src/CMakeFiles/ggml-cpu.dir/cmake_pch.hxx": {
-                  "bytes": 279,
-                  "sha256": "e647e20a2c3ce9396619d1529714802e0146879fadc24453d173546a1e2bb72c"
+                  "bytes": 260,
+                  "sha256": "bac804f4d447029e8411ab11f36a61a52bd8fe7a865282273d3d4e9623bfe4ea"
                 }
               },
               "ggml-webgpu": {
@@ -10833,8 +10849,16 @@
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "c3641f43bbce6a6051aeb8964f5d9c20",
-            "compilerWrapper": "ccache"
+            "identity": "778ccd8350f8e505c7af297a1397c79e",
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "a47a09e2b03804b8a952da4b10ca1b565df652abfb27166b44bd30ac5b17f872",
+              "sha256": "5d1887820e0261ae99b643333cc50a9bb1eca7b2dd6b6f5db98d25b63ebae7ef",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "stable-diffusion-cpp",
+              "profile": "webgpu-wasm32-jspi",
+              "variant": "both"
+            }
           },
           "validation": {
             "compiled": true,
@@ -10851,7 +10875,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -10881,19 +10905,19 @@
           "cmakeCommand": [
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/source-inputs/wasm/webgpu-wasm32-jspi/test/runtimes/stable-diffusion-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/source-inputs/runtimes/stable-diffusion-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-jspi/test",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
             "-DSDCB_VARIANT=test",
-            "-DSDCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-jspi/test/prepared/stable-diffusion",
-            "-DSDCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-jspi/test/prepared/ggml/ggml",
-            "-DSDCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm32-jspi/test/prepared/patch-provenance.json",
+            "-DSDCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/stable-diffusion",
+            "-DSDCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/ggml/ggml",
+            "-DSDCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/patch-provenance.json",
             "-DSDCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DSDCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/source-inputs/wasm/webgpu-wasm32-jspi/test",
+            "-DSDCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/source-inputs",
             "-DSDCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DSDCB_NODE=/usr/local/bin/node",
             "-DSDCB_NATIVE_CHECK=OFF",
@@ -11744,11 +11768,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
-                "bytes": 9734,
-                "sha256": "e286add8fc78ba020e910add71707bb0aaa37040178867afa9f089a82f8f81e1"
+                "bytes": 9797,
+                "sha256": "1cdcd1bdde4e63ac0aa6489c9eb6ffba65f7ece455fcccab498d53627bc78434"
               },
               "runtimes/stable-diffusion-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -12163,8 +12187,8 @@
                 "sha256": "eb2f1ed4ff7804084c9d40d56d7e148fce4a2816e6d49e9aeaea47f9961cf2af"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -13034,12 +13058,12 @@
                   "sha256": "dbffc3df9816cc3f7e5428f9fb9afa13db4ac2979899605a057121bb031ba136"
                 },
                 "build/upstream/ggml/src/CMakeFiles/ggml-cpu.dir/cmake_pch.h": {
-                  "bytes": 235,
-                  "sha256": "c9544480f398ded258c5fa6f1f936de0a5bbd250a701196a1bb0c338bb02ef3f"
+                  "bytes": 219,
+                  "sha256": "df00ac48278d82d1619b01a02fa2cf5a4fe014f02804710377a7aedf503e65f8"
                 },
                 "build/upstream/ggml/src/CMakeFiles/ggml-cpu.dir/cmake_pch.hxx": {
-                  "bytes": 276,
-                  "sha256": "5e174d2573dca90d92fce73029e8bdf835203dd5b2121a209270302de6bfd639"
+                  "bytes": 260,
+                  "sha256": "bac804f4d447029e8411ab11f36a61a52bd8fe7a865282273d3d4e9623bfe4ea"
                 }
               },
               "ggml-webgpu": {
@@ -14252,8 +14276,16 @@
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "ea95cd5b4830b775071038da9369f4d3",
-            "compilerWrapper": "ccache"
+            "identity": "778ccd8350f8e505c7af297a1397c79e",
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "a47a09e2b03804b8a952da4b10ca1b565df652abfb27166b44bd30ac5b17f872",
+              "sha256": "5d1887820e0261ae99b643333cc50a9bb1eca7b2dd6b6f5db98d25b63ebae7ef",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "stable-diffusion-cpp",
+              "profile": "webgpu-wasm32-jspi",
+              "variant": "both"
+            }
           },
           "validation": {
             "compiled": true,
@@ -14269,7 +14301,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "browser",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -14299,19 +14331,19 @@
           "cmakeCommand": [
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/source-inputs/wasm/webgpu-wasm64-jspi/browser/runtimes/stable-diffusion-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/source-inputs/runtimes/stable-diffusion-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm64-jspi/browser",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
             "-DSDCB_VARIANT=browser",
-            "-DSDCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm64-jspi/browser/prepared/stable-diffusion",
-            "-DSDCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm64-jspi/browser/prepared/ggml/ggml",
-            "-DSDCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm64-jspi/browser/prepared/patch-provenance.json",
+            "-DSDCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/stable-diffusion",
+            "-DSDCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/ggml/ggml",
+            "-DSDCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/patch-provenance.json",
             "-DSDCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DSDCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/source-inputs/wasm/webgpu-wasm64-jspi/browser",
+            "-DSDCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/source-inputs",
             "-DSDCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DSDCB_NODE=/usr/local/bin/node",
             "-DSDCB_NATIVE_CHECK=OFF",
@@ -15162,11 +15194,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
-                "bytes": 9734,
-                "sha256": "e286add8fc78ba020e910add71707bb0aaa37040178867afa9f089a82f8f81e1"
+                "bytes": 9797,
+                "sha256": "1cdcd1bdde4e63ac0aa6489c9eb6ffba65f7ece455fcccab498d53627bc78434"
               },
               "runtimes/stable-diffusion-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -15581,8 +15613,8 @@
                 "sha256": "eb2f1ed4ff7804084c9d40d56d7e148fce4a2816e6d49e9aeaea47f9961cf2af"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -16404,12 +16436,12 @@
                   "sha256": "dbffc3df9816cc3f7e5428f9fb9afa13db4ac2979899605a057121bb031ba136"
                 },
                 "build/upstream/ggml/src/CMakeFiles/ggml-cpu.dir/cmake_pch.h": {
-                  "bytes": 238,
-                  "sha256": "432d7f1a33504f7cd53faea77041282c11ee71eea225f1b896a64ed06aad2bc7"
+                  "bytes": 219,
+                  "sha256": "df00ac48278d82d1619b01a02fa2cf5a4fe014f02804710377a7aedf503e65f8"
                 },
                 "build/upstream/ggml/src/CMakeFiles/ggml-cpu.dir/cmake_pch.hxx": {
-                  "bytes": 279,
-                  "sha256": "5da134c4c72e04b26ab01577a1288735f368d4af235bad9392db6ef88f8588d1"
+                  "bytes": 260,
+                  "sha256": "bac804f4d447029e8411ab11f36a61a52bd8fe7a865282273d3d4e9623bfe4ea"
                 }
               },
               "ggml-webgpu": {
@@ -17622,8 +17654,16 @@
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "131f4481c2445db9cd6a35e089b19080",
-            "compilerWrapper": "ccache"
+            "identity": "61be29304e3b5707e2b799c536971f88",
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "d443a5cf55c29eeb0ac4a74113996061717c07dfb3606c8ea23561e94d23082a",
+              "sha256": "df9e6a3f75d8fec1d2f65de125181e12fdd7187a7de693cc2fa6f2dad421899d",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "stable-diffusion-cpp",
+              "profile": "webgpu-wasm64-jspi",
+              "variant": "both"
+            }
           },
           "validation": {
             "compiled": true,
@@ -17640,7 +17680,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "test",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -17670,19 +17710,19 @@
           "cmakeCommand": [
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/source-inputs/wasm/webgpu-wasm64-jspi/test/runtimes/stable-diffusion-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/source-inputs/runtimes/stable-diffusion-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm64-jspi/test",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
             "-DSDCB_VARIANT=test",
-            "-DSDCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm64-jspi/test/prepared/stable-diffusion",
-            "-DSDCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm64-jspi/test/prepared/ggml/ggml",
-            "-DSDCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/build/wasm/webgpu-wasm64-jspi/test/prepared/patch-provenance.json",
+            "-DSDCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/stable-diffusion",
+            "-DSDCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/ggml/ggml",
+            "-DSDCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/build/prepared/patch-provenance.json",
             "-DSDCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DSDCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/source-inputs/wasm/webgpu-wasm64-jspi/test",
+            "-DSDCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/stable-diffusion-cpp/ci-workspace/source-inputs",
             "-DSDCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DSDCB_NODE=/usr/local/bin/node",
             "-DSDCB_NATIVE_CHECK=OFF",
@@ -18533,11 +18573,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
-                "bytes": 9734,
-                "sha256": "e286add8fc78ba020e910add71707bb0aaa37040178867afa9f089a82f8f81e1"
+                "bytes": 9797,
+                "sha256": "1cdcd1bdde4e63ac0aa6489c9eb6ffba65f7ece455fcccab498d53627bc78434"
               },
               "runtimes/stable-diffusion-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -18952,8 +18992,8 @@
                 "sha256": "eb2f1ed4ff7804084c9d40d56d7e148fce4a2816e6d49e9aeaea47f9961cf2af"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -19823,12 +19863,12 @@
                   "sha256": "dbffc3df9816cc3f7e5428f9fb9afa13db4ac2979899605a057121bb031ba136"
                 },
                 "build/upstream/ggml/src/CMakeFiles/ggml-cpu.dir/cmake_pch.h": {
-                  "bytes": 235,
-                  "sha256": "b88d8a4786babaf1e0c915dfc1261916386641adf62d52a3f00115fea930ba77"
+                  "bytes": 219,
+                  "sha256": "df00ac48278d82d1619b01a02fa2cf5a4fe014f02804710377a7aedf503e65f8"
                 },
                 "build/upstream/ggml/src/CMakeFiles/ggml-cpu.dir/cmake_pch.hxx": {
-                  "bytes": 276,
-                  "sha256": "56f7c26a2bc4a12d52d285b2bb562d2d1258a5eac760c103ff236fa8b5187b67"
+                  "bytes": 260,
+                  "sha256": "bac804f4d447029e8411ab11f36a61a52bd8fe7a865282273d3d4e9623bfe4ea"
                 }
               },
               "ggml-webgpu": {
@@ -21041,8 +21081,16 @@
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "51bbf02194d6f38ad5a399e83adfa5b1",
-            "compilerWrapper": "ccache"
+            "identity": "61be29304e3b5707e2b799c536971f88",
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "d443a5cf55c29eeb0ac4a74113996061717c07dfb3606c8ea23561e94d23082a",
+              "sha256": "df9e6a3f75d8fec1d2f65de125181e12fdd7187a7de693cc2fa6f2dad421899d",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "stable-diffusion-cpp",
+              "profile": "webgpu-wasm64-jspi",
+              "variant": "both"
+            }
           },
           "validation": {
             "compiled": true,

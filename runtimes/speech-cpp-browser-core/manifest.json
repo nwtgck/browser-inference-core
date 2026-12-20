@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "speech-cpp",
   "abiVersion": 3,
-  "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+  "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
   "schemaSha256": "c4a99fe13eb0e515e0ec295c1dd6665ec68cd8167d3ae5de5e90497bf55103a4",
   "upstreams": {
     "speech": {
@@ -454,8 +454,8 @@
       "path": "profiles/webgpu-wasm32-jspi/browser/core.mjs"
     },
     {
-      "bytes": 5434548,
-      "sha256": "742d8ab1abef7c7da88493b8817b7edf7abbe38e0615cf4bf9ff353ba0c8f284",
+      "bytes": 5434263,
+      "sha256": "3b8bef4be762a87332d94bc1273eb7f3f6baa5b655e93193dd2b9f6b9570acb0",
       "path": "profiles/webgpu-wasm32-jspi/browser/core.wasm"
     },
     {
@@ -479,8 +479,8 @@
       "path": "profiles/webgpu-wasm32-jspi/test/core.mjs"
     },
     {
-      "bytes": 5594121,
-      "sha256": "8c1679d02cc92d0dd0e41fe4c0f74935c991cf96ff78e59f104ecdce6d5234f9",
+      "bytes": 5593879,
+      "sha256": "ad4a4cd6dc01e447e535d5bd828436825ecc65439ad4c8d78248bd64390d97e0",
       "path": "profiles/webgpu-wasm32-jspi/test/core.wasm"
     },
     {
@@ -496,7 +496,7 @@
           "runtime": "speech-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "upstreams": {
             "speech": {
@@ -525,19 +525,19 @@
           "cmakeCommand": [
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/source-inputs/wasm/webgpu-wasm32-jspi/browser/runtimes/speech-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/source-inputs/runtimes/speech-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/build/wasm/webgpu-wasm32-jspi/browser",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
             "-DSPCB_VARIANT=browser",
-            "-DSPCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/build/wasm/webgpu-wasm32-jspi/browser/prepared/speech",
-            "-DSPCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/build/wasm/webgpu-wasm32-jspi/browser/prepared/ggml",
-            "-DSPCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/build/wasm/webgpu-wasm32-jspi/browser/prepared/patch-provenance.json",
+            "-DSPCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/build/prepared/speech",
+            "-DSPCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/build/prepared/ggml",
+            "-DSPCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/build/prepared/patch-provenance.json",
             "-DSPCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DSPCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/source-inputs/wasm/webgpu-wasm32-jspi/browser",
+            "-DSPCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/source-inputs",
             "-DSPCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DSPCB_NODE=/usr/local/bin/node",
             "-DSPCB_NATIVE_CHECK=OFF",
@@ -644,7 +644,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/speech-cpp/CMakeLists.txt": {
                 "bytes": 8425,
@@ -715,8 +715,8 @@
                 "sha256": "2111769c597ac122d0cbb13e17dd381cc6bd5dd6abd62e19da3203b0704d9f23"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -2420,8 +2420,16 @@
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "21cbe823253d74497d1b5d5ec0240f59",
-            "compilerWrapper": "ccache"
+            "identity": "74c0d275d62f0d081a0d1d4c2f9f4039",
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "4cc40f1e3681ed38d362be876c3688fb4e64beaf086aec15571240db4f322294",
+              "sha256": "2be0abf651821d0677fa44e153c49e0ba646a24fe76d3c1749e4ab05a9da538c",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "speech-cpp",
+              "profile": "webgpu-wasm32-jspi",
+              "variant": "both"
+            }
           },
           "validation": {
             "compiled": true,
@@ -2434,7 +2442,7 @@
           "runtime": "speech-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "upstreams": {
             "speech": {
@@ -2463,19 +2471,19 @@
           "cmakeCommand": [
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/source-inputs/wasm/webgpu-wasm32-jspi/test/runtimes/speech-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/source-inputs/runtimes/speech-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/build/wasm/webgpu-wasm32-jspi/test",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
             "-DSPCB_VARIANT=test",
-            "-DSPCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/build/wasm/webgpu-wasm32-jspi/test/prepared/speech",
-            "-DSPCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/build/wasm/webgpu-wasm32-jspi/test/prepared/ggml",
-            "-DSPCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/build/wasm/webgpu-wasm32-jspi/test/prepared/patch-provenance.json",
+            "-DSPCB_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/build/prepared/speech",
+            "-DSPCB_GGML_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/build/prepared/ggml",
+            "-DSPCB_PROVENANCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/build/prepared/patch-provenance.json",
             "-DSPCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DSPCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/source-inputs/wasm/webgpu-wasm32-jspi/test",
+            "-DSPCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/source-inputs",
             "-DSPCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DSPCB_NODE=/usr/local/bin/node",
             "-DSPCB_NATIVE_CHECK=OFF",
@@ -2582,7 +2590,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/speech-cpp/CMakeLists.txt": {
                 "bytes": 8425,
@@ -2653,8 +2661,8 @@
                 "sha256": "2111769c597ac122d0cbb13e17dd381cc6bd5dd6abd62e19da3203b0704d9f23"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -4374,8 +4382,16 @@
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "014aa8598dd2c12d8daf9f4cc06f71d1",
-            "compilerWrapper": "ccache"
+            "identity": "74c0d275d62f0d081a0d1d4c2f9f4039",
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "4cc40f1e3681ed38d362be876c3688fb4e64beaf086aec15571240db4f322294",
+              "sha256": "2be0abf651821d0677fa44e153c49e0ba646a24fe76d3c1749e4ab05a9da538c",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "speech-cpp",
+              "profile": "webgpu-wasm32-jspi",
+              "variant": "both"
+            }
           },
           "validation": {
             "compiled": true,

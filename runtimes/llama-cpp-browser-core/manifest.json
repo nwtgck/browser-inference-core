@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "llama-cpp",
   "abiVersion": 3,
-  "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+  "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
   "schemaSha256": "875d8ee7c491039ad9b0b62071fd0eac5a41f5f9b64443276e8e85ab6ea848fa",
   "llamaCommit": "79513e8fbb9d1d668b5d5f085789576aa077b061",
   "licenseRoots": [
@@ -1652,8 +1652,8 @@
       "path": "profiles/cpu-wasm32/browser/core.mjs"
     },
     {
-      "bytes": 8336690,
-      "sha256": "b4e0cf52ff395ce9591ac12c321ba91a65e78c735383dcc88fbcd18fc75b53ba",
+      "bytes": 8333617,
+      "sha256": "239fde5808ace95684ec8384ed5b8fdce38d67324e3299794f40f7cfee4d9d26",
       "path": "profiles/cpu-wasm32/browser/core.wasm"
     },
     {
@@ -1687,8 +1687,8 @@
       "path": "profiles/cpu-wasm32/test/core.mjs"
     },
     {
-      "bytes": 8516241,
-      "sha256": "fb9f6585291153ab6b240575f6d39e227d0e10cc9ca2c4a63956d711b6077de4",
+      "bytes": 8514009,
+      "sha256": "80d52439a8b886eb61cd5478ea9389acd0ef9063ede6659b90bfbb1aace31221",
       "path": "profiles/cpu-wasm32/test/core.wasm"
     },
     {
@@ -1722,8 +1722,8 @@
       "path": "profiles/webgpu-wasm32-asyncify/browser/core.mjs"
     },
     {
-      "bytes": 21744654,
-      "sha256": "79cff5be0e8787a9f55293638601a29a0c60fb5c56f81c30e3b39c410200471f",
+      "bytes": 21738029,
+      "sha256": "2467a1cbae245d55efb6b3d4bdaff416b1495af230348f33e29006698860ce78",
       "path": "profiles/webgpu-wasm32-asyncify/browser/core.wasm"
     },
     {
@@ -1757,8 +1757,8 @@
       "path": "profiles/webgpu-wasm32-asyncify/test/core.mjs"
     },
     {
-      "bytes": 22006776,
-      "sha256": "b9b31a6eed9a5de91bcf6f6141e18a9f790520f18fa0060a2b8ba0a9a93f5934",
+      "bytes": 22001013,
+      "sha256": "9127a2cb8eca80f8995b2b4a2e31179f9422a52c2767e35a5b8bda57a40cd356",
       "path": "profiles/webgpu-wasm32-asyncify/test/core.wasm"
     },
     {
@@ -1792,8 +1792,8 @@
       "path": "profiles/webgpu-wasm32-jspi/browser/core.mjs"
     },
     {
-      "bytes": 12556270,
-      "sha256": "4a10e3e315de7cbaa6ec9fcd7ff5e9a67f641b3324a861f957d53e97d434e789",
+      "bytes": 12550799,
+      "sha256": "0b19315cb6450e4acb934c18f1a4c361481ea9c5fdfb6b54c8891a0bbe78ad35",
       "path": "profiles/webgpu-wasm32-jspi/browser/core.wasm"
     },
     {
@@ -1827,8 +1827,8 @@
       "path": "profiles/webgpu-wasm32-jspi/test/core.mjs"
     },
     {
-      "bytes": 12755200,
-      "sha256": "2e0d2a5a8a3bde696d9c5a2b67fe6cefc7b96b9fb3656a65fe257a513a458a0b",
+      "bytes": 12750592,
+      "sha256": "fc54b14847b43dc371de1f46a967afddd3e458b0cffea3da83e0a31a785e4ecb",
       "path": "profiles/webgpu-wasm32-jspi/test/core.wasm"
     },
     {
@@ -1862,8 +1862,8 @@
       "path": "profiles/webgpu-wasm64-jspi/browser/core.mjs"
     },
     {
-      "bytes": 13326562,
-      "sha256": "81a82748f57702baac1aa8aca31617a18ffc62e112b634b7d91a52a14882832d",
+      "bytes": 13320970,
+      "sha256": "ec32749aebedbaec050d42ea3842691b4121457ab7f51e28e1f3148543e55489",
       "path": "profiles/webgpu-wasm64-jspi/browser/core.wasm"
     },
     {
@@ -1897,8 +1897,8 @@
       "path": "profiles/webgpu-wasm64-jspi/test/core.mjs"
     },
     {
-      "bytes": 13528370,
-      "sha256": "ca9790f0b463d46b9878aade9c23efc1f88301c93cc8ebf0f4ab7382cfa82750",
+      "bytes": 13523576,
+      "sha256": "deb529bbaec8449c587c48cc7460e9d6a2f1094258672a4a0d4f14f2f32d904a",
       "path": "profiles/webgpu-wasm64-jspi/test/core.wasm"
     },
     {
@@ -1932,8 +1932,8 @@
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/browser/core.mjs"
     },
     {
-      "bytes": 13493512,
-      "sha256": "601f39398be557a8cf6a71f6787b1c10023141a9b8b6d5724e79104aaea28f1c",
+      "bytes": 13484292,
+      "sha256": "ed3c68499a8468ef0fac323c5815a83822f4529acadec1bc85ad3a91c1dbe44d",
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/browser/core.wasm"
     },
     {
@@ -1977,8 +1977,8 @@
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/test/core.mjs"
     },
     {
-      "bytes": 13693428,
-      "sha256": "718b57fda7be3f93a34d57777e2a4771830ff4c94383b30303f005a983462943",
+      "bytes": 13685107,
+      "sha256": "73f62a57f3f018a5a65ea68a3303713fbd33fc7971ab8fef09851a31f653d053",
       "path": "profiles/webgpu-wasm64-jspi-gpu-profile/test/core.wasm"
     },
     {
@@ -2014,7 +2014,7 @@
           "runtime": "llama-cpp",
           "profile": "cpu-wasm32",
           "variant": "browser",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -2058,11 +2058,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
-                "bytes": 20016,
-                "sha256": "616fb11632b015d6dcf0ecc050c73f330dd5563226f8fc639def47a8dd27e768"
+                "bytes": 20136,
+                "sha256": "b1931315f7ce1e8ad459f02acea65e4732cb07315c2a61d7e0adf6e6f1c299a1"
               },
               "runtimes/llama-cpp/cmake/FileBackedRowsOverlay.cmake": {
                 "bytes": 654,
@@ -4273,8 +4273,8 @@
                 "sha256": "b41bbc90ca7e7132b23a431375829e4d0b4034f702b1875ab9c55ac6574aa596"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -47190,56 +47190,56 @@
                 "sha256": "811f8badb24b84a18a24599147cb5f8b6c9b76dd3aa0d180cfe23fa86611080d"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                "bytes": 914,
-                "sha256": "29d042bb64645a28a964abe8c48ba42901b3458b3129a48c067203f5075ef587"
+                "bytes": 870,
+                "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                "bytes": 3623,
-                "sha256": "ed2f73542a9fbeb9aaae761979febf54447258fc8af98008925526316692c9e7"
+                "bytes": 3447,
+                "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                "bytes": 3611,
-                "sha256": "b2aae04370af9ce76bd860c505fecb0996bf7c3edd75e6afd523b8b2f2d65981"
+                "bytes": 3435,
+                "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                "bytes": 3579,
-                "sha256": "26013545211229c70254a7c70a434ca52421b0c8117189d38a3f15959ab06701"
+                "bytes": 3403,
+                "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                "bytes": 3619,
-                "sha256": "561bf9d50ecd925383b0d0c00cad0481256ef51a1d4c210c4d4b101e51814463"
+                "bytes": 3443,
+                "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                "bytes": 3614,
-                "sha256": "72babb7af9182fb496472a1d224fdd579c88980ade574567588eb33c9ff3a1d5"
+                "bytes": 3438,
+                "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                "bytes": 3596,
-                "sha256": "6e5aa3c1826625986facb87a27ddb56d2a3bb56912f8829636c6e6a6e882dfcf"
+                "bytes": 3420,
+                "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                "bytes": 3613,
-                "sha256": "09783dc94db9df409609587dfdd4d4d4ee159227481faf3c7877ad08384952a7"
+                "bytes": 3437,
+                "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 3625,
-                "sha256": "07cd4046116c45250f0dcb25244cfdf4bfdd72b316361ea3305d3794c0255563"
+                "bytes": 3449,
+                "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3617,
-                "sha256": "f105b94c76504924985bba63a92d0ff547601d07d3c5f9d59f67deb67578178c"
+                "bytes": 3441,
+                "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3615,
-                "sha256": "778f499562a892a42bdc8560365930e23fa0e897b60165a267eaf9c3bec022d6"
+                "bytes": 3439,
+                "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3600,
-                "sha256": "74a0fd2bed1719914c240a0f61b0fda0a90a2a676a376805cac33731810f2731"
+                "bytes": 3424,
+                "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3594,
-                "sha256": "bba91a942a7ce71158d1a84aa0c663e1264031fc1c179722ea86b605555b448c"
+                "bytes": 3418,
+                "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
               },
               "prepared/src/llama.cpp": {
                 "bytes": 26248,
@@ -47654,24 +47654,24 @@
                 "sha256": "e6925a05bd4c2c2df286a107e7bc9b96417e5f1c76b456ccb546d06426b5e4aa"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 2812,
-                "sha256": "b01a75485d43502ef5e5a11ab19020690cc0cc3e5b0145ff56970179f3d06ba2"
+                "bytes": 2680,
+                "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3763,
-                "sha256": "73283efbaede493adfbf17547978b105fb807f4d0e041afc1c3a193eed7aeaa3"
+                "bytes": 3587,
+                "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3731,
-                "sha256": "11e7efdd87c17964e115ddd6f38a27f82f17acbba6f26977f4d0ea3c30cb41ce"
+                "bytes": 3555,
+                "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3751,
-                "sha256": "ee2facfbb8736c85222b929fc13293d72eec47add866bc488e9da4f4ad44970a"
+                "bytes": 3575,
+                "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3748,
-                "sha256": "0eb49a2c6acc8128dfa58f271692ae18770a63159ee42e3bc24938e33fd884a2"
+                "bytes": 3572,
+                "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
               },
               "prepared/tools/mtmd/mtmd.cpp": {
                 "bytes": 304817,
@@ -48321,56 +48321,56 @@
               },
               "llama": {
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                  "bytes": 914,
-                  "sha256": "29d042bb64645a28a964abe8c48ba42901b3458b3129a48c067203f5075ef587"
+                  "bytes": 870,
+                  "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                  "bytes": 3623,
-                  "sha256": "ed2f73542a9fbeb9aaae761979febf54447258fc8af98008925526316692c9e7"
+                  "bytes": 3447,
+                  "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                  "bytes": 3611,
-                  "sha256": "b2aae04370af9ce76bd860c505fecb0996bf7c3edd75e6afd523b8b2f2d65981"
+                  "bytes": 3435,
+                  "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                  "bytes": 3579,
-                  "sha256": "26013545211229c70254a7c70a434ca52421b0c8117189d38a3f15959ab06701"
+                  "bytes": 3403,
+                  "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                  "bytes": 3619,
-                  "sha256": "561bf9d50ecd925383b0d0c00cad0481256ef51a1d4c210c4d4b101e51814463"
+                  "bytes": 3443,
+                  "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                  "bytes": 3614,
-                  "sha256": "72babb7af9182fb496472a1d224fdd579c88980ade574567588eb33c9ff3a1d5"
+                  "bytes": 3438,
+                  "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                  "bytes": 3596,
-                  "sha256": "6e5aa3c1826625986facb87a27ddb56d2a3bb56912f8829636c6e6a6e882dfcf"
+                  "bytes": 3420,
+                  "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                  "bytes": 3613,
-                  "sha256": "09783dc94db9df409609587dfdd4d4d4ee159227481faf3c7877ad08384952a7"
+                  "bytes": 3437,
+                  "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 3625,
-                  "sha256": "07cd4046116c45250f0dcb25244cfdf4bfdd72b316361ea3305d3794c0255563"
+                  "bytes": 3449,
+                  "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3617,
-                  "sha256": "f105b94c76504924985bba63a92d0ff547601d07d3c5f9d59f67deb67578178c"
+                  "bytes": 3441,
+                  "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3615,
-                  "sha256": "778f499562a892a42bdc8560365930e23fa0e897b60165a267eaf9c3bec022d6"
+                  "bytes": 3439,
+                  "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3600,
-                  "sha256": "74a0fd2bed1719914c240a0f61b0fda0a90a2a676a376805cac33731810f2731"
+                  "bytes": 3424,
+                  "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3594,
-                  "sha256": "bba91a942a7ce71158d1a84aa0c663e1264031fc1c179722ea86b605555b448c"
+                  "bytes": 3418,
+                  "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
                 },
                 "prepared/include/llama.h": {
                   "bytes": 103531,
@@ -49303,24 +49303,24 @@
               },
               "mtmd": {
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 2812,
-                  "sha256": "b01a75485d43502ef5e5a11ab19020690cc0cc3e5b0145ff56970179f3d06ba2"
+                  "bytes": 2680,
+                  "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3763,
-                  "sha256": "73283efbaede493adfbf17547978b105fb807f4d0e041afc1c3a193eed7aeaa3"
+                  "bytes": 3587,
+                  "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3731,
-                  "sha256": "11e7efdd87c17964e115ddd6f38a27f82f17acbba6f26977f4d0ea3c30cb41ce"
+                  "bytes": 3555,
+                  "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3751,
-                  "sha256": "ee2facfbb8736c85222b929fc13293d72eec47add866bc488e9da4f4ad44970a"
+                  "bytes": 3575,
+                  "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3748,
-                  "sha256": "0eb49a2c6acc8128dfa58f271692ae18770a63159ee42e3bc24938e33fd884a2"
+                  "bytes": 3572,
+                  "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
                 },
                 "prepared/tools/mtmd/mtmd.cpp": {
                   "bytes": 304817,
@@ -49702,19 +49702,19 @@
             "/home/runner/work/browser-inference-core/browser-inference-core/.tools/emsdk/upstream/emscripten/emcmake.py",
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/cpu-wasm32/browser/compile/runtimes/llama-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile/runtimes/llama-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/cpu-wasm32/browser",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DLCB_VARIANT=browser",
             "-DLCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/cpu-wasm32/browser/compile",
+            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile",
             "-DLCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DLCB_NODE=/usr/local/bin/node",
-            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/cpu-wasm32/browser/prepared/llama.cpp",
-            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/cpu-wasm32/browser/prepared/llama.cpp",
+            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
+            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
             "-DPython3_EXECUTABLE=python3",
             "-DLCB_NATIVE_CHECK=OFF",
             "-DLLAMA_BUILD_COMMIT=79513e8",
@@ -49730,10 +49730,18 @@
             "-DLCB_ASYNCIFY=OFF",
             "-DLCB_MAXIMUM_MEMORY=4294967296"
           ],
-          "builtAtUnix": 1797740053,
+          "builtAtUnix": 1797751766,
           "buildCache": {
-            "identity": "2e8d6f48e9bef8a84d48dd0ec86c0f75",
-            "compilerWrapper": "ccache"
+            "identity": "f714d8a43ba4d1c747d4207e9aea92c0",
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "981b55da2f7937f3a661baf7af7c0ed8693d06289f3ae10cb34ee2872c000e5c",
+              "sha256": "c54cbd9cf2f9c4d7a8bb4d62a904a2bc24c5a4484706b5aa9fa2fba3e2b48780",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "llama-cpp",
+              "profile": "cpu-wasm32",
+              "variant": "both"
+            }
           },
           "visionBf16Storage": {
             "version": 1,
@@ -49772,7 +49780,7 @@
           "runtime": "llama-cpp",
           "profile": "cpu-wasm32",
           "variant": "test",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -49816,11 +49824,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
-                "bytes": 20016,
-                "sha256": "616fb11632b015d6dcf0ecc050c73f330dd5563226f8fc639def47a8dd27e768"
+                "bytes": 20136,
+                "sha256": "b1931315f7ce1e8ad459f02acea65e4732cb07315c2a61d7e0adf6e6f1c299a1"
               },
               "runtimes/llama-cpp/cmake/FileBackedRowsOverlay.cmake": {
                 "bytes": 654,
@@ -52031,8 +52039,8 @@
                 "sha256": "b41bbc90ca7e7132b23a431375829e4d0b4034f702b1875ab9c55ac6574aa596"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -94948,56 +94956,56 @@
                 "sha256": "811f8badb24b84a18a24599147cb5f8b6c9b76dd3aa0d180cfe23fa86611080d"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                "bytes": 902,
-                "sha256": "45bb6135da8b453ceb6297ee216ddb5a7003324d04e56b0c5af367402480ae8d"
+                "bytes": 870,
+                "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                "bytes": 3575,
-                "sha256": "b8755458091d60f8413a955b7991101795e7672738b8b47953790c5ce163b704"
+                "bytes": 3447,
+                "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                "bytes": 3563,
-                "sha256": "cda51ffb468700cab544eaca913df26b1c1a4dc9c0f60f4ab9454cdba4eedd3c"
+                "bytes": 3435,
+                "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                "bytes": 3531,
-                "sha256": "08d0b525216677310b44ff5f1d0e9d10fb5f38b4435d59eed40fe700e2688a56"
+                "bytes": 3403,
+                "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                "bytes": 3571,
-                "sha256": "bb79db4259a103395c997d0e435d32e910fc2320f0a8c77fe889ac52ffe34bbd"
+                "bytes": 3443,
+                "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                "bytes": 3566,
-                "sha256": "85d3f2a5d0b8a14448082916d5cc3d73731fcdd9040539f46e687f591a5340ef"
+                "bytes": 3438,
+                "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                "bytes": 3548,
-                "sha256": "8afa9a2ffca196e31c0b8b1980b9d6bd4e95c89a2500a0ea346a735642f94542"
+                "bytes": 3420,
+                "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                "bytes": 3565,
-                "sha256": "9ef6f83681ce8df51884e2c15c3cc54282caa838aef5af6300ea3f929097acd2"
+                "bytes": 3437,
+                "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 3577,
-                "sha256": "e136d862d9446624d211206fd072eafba506d1d63084d9ec4251d1ed64bc2354"
+                "bytes": 3449,
+                "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3569,
-                "sha256": "1feba1abb568cf3718f2c94f9cb789347f72902951339c79766d15fc46be760c"
+                "bytes": 3441,
+                "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3567,
-                "sha256": "bebc245f3db3b696a7898c1782caf67fc7fa2a8dcb27e5e74c5f868978f7f735"
+                "bytes": 3439,
+                "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3552,
-                "sha256": "fe6175f53d7a78f66196b3239897bbd55b2c0079429fe2dd7abf6f684b6c0b94"
+                "bytes": 3424,
+                "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3546,
-                "sha256": "c76b8930c0747acc11c79cc93608108fb5b95607668c8415427ee634822d0c62"
+                "bytes": 3418,
+                "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
               },
               "prepared/src/llama.cpp": {
                 "bytes": 26248,
@@ -95412,24 +95420,24 @@
                 "sha256": "e6925a05bd4c2c2df286a107e7bc9b96417e5f1c76b456ccb546d06426b5e4aa"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 2776,
-                "sha256": "5b054c93f02afc3cb2b191c9a3039e13a177abf63ad822bbb1a5534a3c46de3e"
+                "bytes": 2680,
+                "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3715,
-                "sha256": "81eea81a3d278d924e696d1b3e7a2c9b96af671921ad4f34b31d8f68a3960dc2"
+                "bytes": 3587,
+                "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3683,
-                "sha256": "2abb5f957028070fe2e0a36f92ff58e4011248157353abb342900d2f04697db3"
+                "bytes": 3555,
+                "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3703,
-                "sha256": "df5c9e827ffa925af0e439d135c154d63d8287f713be207441e287e78efd02f3"
+                "bytes": 3575,
+                "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3700,
-                "sha256": "6b6b821b3853ad24c37945a469da3d259d0c340cb701e5650ef936f27d2cf992"
+                "bytes": 3572,
+                "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
               },
               "prepared/tools/mtmd/mtmd.cpp": {
                 "bytes": 304817,
@@ -96079,56 +96087,56 @@
               },
               "llama": {
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                  "bytes": 902,
-                  "sha256": "45bb6135da8b453ceb6297ee216ddb5a7003324d04e56b0c5af367402480ae8d"
+                  "bytes": 870,
+                  "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                  "bytes": 3575,
-                  "sha256": "b8755458091d60f8413a955b7991101795e7672738b8b47953790c5ce163b704"
+                  "bytes": 3447,
+                  "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                  "bytes": 3563,
-                  "sha256": "cda51ffb468700cab544eaca913df26b1c1a4dc9c0f60f4ab9454cdba4eedd3c"
+                  "bytes": 3435,
+                  "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                  "bytes": 3531,
-                  "sha256": "08d0b525216677310b44ff5f1d0e9d10fb5f38b4435d59eed40fe700e2688a56"
+                  "bytes": 3403,
+                  "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                  "bytes": 3571,
-                  "sha256": "bb79db4259a103395c997d0e435d32e910fc2320f0a8c77fe889ac52ffe34bbd"
+                  "bytes": 3443,
+                  "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                  "bytes": 3566,
-                  "sha256": "85d3f2a5d0b8a14448082916d5cc3d73731fcdd9040539f46e687f591a5340ef"
+                  "bytes": 3438,
+                  "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                  "bytes": 3548,
-                  "sha256": "8afa9a2ffca196e31c0b8b1980b9d6bd4e95c89a2500a0ea346a735642f94542"
+                  "bytes": 3420,
+                  "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                  "bytes": 3565,
-                  "sha256": "9ef6f83681ce8df51884e2c15c3cc54282caa838aef5af6300ea3f929097acd2"
+                  "bytes": 3437,
+                  "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 3577,
-                  "sha256": "e136d862d9446624d211206fd072eafba506d1d63084d9ec4251d1ed64bc2354"
+                  "bytes": 3449,
+                  "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3569,
-                  "sha256": "1feba1abb568cf3718f2c94f9cb789347f72902951339c79766d15fc46be760c"
+                  "bytes": 3441,
+                  "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3567,
-                  "sha256": "bebc245f3db3b696a7898c1782caf67fc7fa2a8dcb27e5e74c5f868978f7f735"
+                  "bytes": 3439,
+                  "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3552,
-                  "sha256": "fe6175f53d7a78f66196b3239897bbd55b2c0079429fe2dd7abf6f684b6c0b94"
+                  "bytes": 3424,
+                  "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3546,
-                  "sha256": "c76b8930c0747acc11c79cc93608108fb5b95607668c8415427ee634822d0c62"
+                  "bytes": 3418,
+                  "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
                 },
                 "prepared/include/llama.h": {
                   "bytes": 103531,
@@ -97061,24 +97069,24 @@
               },
               "mtmd": {
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 2776,
-                  "sha256": "5b054c93f02afc3cb2b191c9a3039e13a177abf63ad822bbb1a5534a3c46de3e"
+                  "bytes": 2680,
+                  "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3715,
-                  "sha256": "81eea81a3d278d924e696d1b3e7a2c9b96af671921ad4f34b31d8f68a3960dc2"
+                  "bytes": 3587,
+                  "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3683,
-                  "sha256": "2abb5f957028070fe2e0a36f92ff58e4011248157353abb342900d2f04697db3"
+                  "bytes": 3555,
+                  "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3703,
-                  "sha256": "df5c9e827ffa925af0e439d135c154d63d8287f713be207441e287e78efd02f3"
+                  "bytes": 3575,
+                  "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3700,
-                  "sha256": "6b6b821b3853ad24c37945a469da3d259d0c340cb701e5650ef936f27d2cf992"
+                  "bytes": 3572,
+                  "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
                 },
                 "prepared/tools/mtmd/mtmd.cpp": {
                   "bytes": 304817,
@@ -97460,19 +97468,19 @@
             "/home/runner/work/browser-inference-core/browser-inference-core/.tools/emsdk/upstream/emscripten/emcmake.py",
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/cpu-wasm32/test/compile/runtimes/llama-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile/runtimes/llama-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/cpu-wasm32/test",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DLCB_VARIANT=test",
             "-DLCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/cpu-wasm32/test/compile",
+            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile",
             "-DLCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DLCB_NODE=/usr/local/bin/node",
-            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/cpu-wasm32/test/prepared/llama.cpp",
-            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/cpu-wasm32/test/prepared/llama.cpp",
+            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
+            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
             "-DPython3_EXECUTABLE=python3",
             "-DLCB_NATIVE_CHECK=OFF",
             "-DLLAMA_BUILD_COMMIT=79513e8",
@@ -97488,10 +97496,18 @@
             "-DLCB_ASYNCIFY=OFF",
             "-DLCB_MAXIMUM_MEMORY=4294967296"
           ],
-          "builtAtUnix": 1797740177,
+          "builtAtUnix": 1797751874,
           "buildCache": {
-            "identity": "abac0aec209a79c04f14730e81018d80",
-            "compilerWrapper": "ccache"
+            "identity": "f714d8a43ba4d1c747d4207e9aea92c0",
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "981b55da2f7937f3a661baf7af7c0ed8693d06289f3ae10cb34ee2872c000e5c",
+              "sha256": "c54cbd9cf2f9c4d7a8bb4d62a904a2bc24c5a4484706b5aa9fa2fba3e2b48780",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "llama-cpp",
+              "profile": "cpu-wasm32",
+              "variant": "both"
+            }
           },
           "visionBf16Storage": {
             "version": 1,
@@ -97515,7 +97531,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "browser",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -97563,11 +97579,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
-                "bytes": 20016,
-                "sha256": "616fb11632b015d6dcf0ecc050c73f330dd5563226f8fc639def47a8dd27e768"
+                "bytes": 20136,
+                "sha256": "b1931315f7ce1e8ad459f02acea65e4732cb07315c2a61d7e0adf6e6f1c299a1"
               },
               "runtimes/llama-cpp/cmake/FileBackedRowsOverlay.cmake": {
                 "bytes": 654,
@@ -99778,8 +99794,8 @@
                 "sha256": "b41bbc90ca7e7132b23a431375829e4d0b4034f702b1875ab9c55ac6574aa596"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -151888,56 +151904,56 @@
                 "sha256": "493f436349aae8afd38af974f30ded411abb65276aef81bd7248c59f6d094bee"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                "bytes": 962,
-                "sha256": "d99378ca78642054c5bd04f071deb1a4f512e98d309d7021c8ba54e1c025595c"
+                "bytes": 870,
+                "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                "bytes": 3815,
-                "sha256": "f3463139966e7268af51d29d43a1e38cf97cf7504c75282b2f42a18fb26f185b"
+                "bytes": 3447,
+                "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                "bytes": 3803,
-                "sha256": "b646f0ef232d821349d8d595a3b085b3508128fe0b6c9e5f9b27c83f30fdeaf0"
+                "bytes": 3435,
+                "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                "bytes": 3771,
-                "sha256": "16a04247919c5cb1de759427dac8691ca3534b0a172ff1486bc1176c625a4c85"
+                "bytes": 3403,
+                "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                "bytes": 3811,
-                "sha256": "6cdcf9c02d5ffca3136c832f3b854a8970fd4f79301204a4cdba1c0a44ffb9e7"
+                "bytes": 3443,
+                "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                "bytes": 3806,
-                "sha256": "ee2a15ea5d2ea5b1e3b1c998387c67d53679c45eebb5a31573e9f6f2651d4e79"
+                "bytes": 3438,
+                "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                "bytes": 3788,
-                "sha256": "5a0d482f0ebaaadd6ddec78b6bfaa0c67da800ef828c4e7bc936a9b5028d150c"
+                "bytes": 3420,
+                "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                "bytes": 3805,
-                "sha256": "bf60c849b2166a414e20d68cb4c5f4982121881644086e2719b849256883437c"
+                "bytes": 3437,
+                "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 3817,
-                "sha256": "3abe94a22fe1f36112eee431a70c81ad69da0ad82c6701060873cd4952abd958"
+                "bytes": 3449,
+                "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3809,
-                "sha256": "3475e223a0e6d0cf9bc6755ebef1bb391f267adaa126b0197f63a49dd4d6f2c4"
+                "bytes": 3441,
+                "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3807,
-                "sha256": "a29191762bad6dada517840a711bbea51772c679115d48702032e28e5f5bed48"
+                "bytes": 3439,
+                "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3792,
-                "sha256": "23fe6b93210f4331266e23a055a4d80153f2ee99270e251af2c0a0f5f901e6a8"
+                "bytes": 3424,
+                "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3786,
-                "sha256": "a36d57e87aacc1dacc20abd60bc0333876f440fbbe0c414ca6cba553e7eeacaf"
+                "bytes": 3418,
+                "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
               },
               "prepared/src/llama.cpp": {
                 "bytes": 26248,
@@ -152352,24 +152368,24 @@
                 "sha256": "e6925a05bd4c2c2df286a107e7bc9b96417e5f1c76b456ccb546d06426b5e4aa"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 2956,
-                "sha256": "f8d9bb95e957c36427ba75a37a55cb234971207fe2194dd43f3a4f5c5e92adba"
+                "bytes": 2680,
+                "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3955,
-                "sha256": "845647a4b5fb17a562e35fdfae2cb9fd32fc61335a54f9d668fd47102245f35b"
+                "bytes": 3587,
+                "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3923,
-                "sha256": "bb5a2ec4294565f70805833b3fe92d923d38476266a5428026ab8b849c7ba759"
+                "bytes": 3555,
+                "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3943,
-                "sha256": "1ff4df5b1e89b42fb649c2ca8369e83027b281aafd8f36ffb6b5945891210fe9"
+                "bytes": 3575,
+                "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3940,
-                "sha256": "4fb07b90581f6f58dab9bf679fe3330f19dc7cddaaec989c0d8aba0667e91d15"
+                "bytes": 3572,
+                "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
               },
               "prepared/tools/mtmd/mtmd.cpp": {
                 "bytes": 304817,
@@ -153033,56 +153049,56 @@
               },
               "llama": {
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                  "bytes": 962,
-                  "sha256": "d99378ca78642054c5bd04f071deb1a4f512e98d309d7021c8ba54e1c025595c"
+                  "bytes": 870,
+                  "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                  "bytes": 3815,
-                  "sha256": "f3463139966e7268af51d29d43a1e38cf97cf7504c75282b2f42a18fb26f185b"
+                  "bytes": 3447,
+                  "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                  "bytes": 3803,
-                  "sha256": "b646f0ef232d821349d8d595a3b085b3508128fe0b6c9e5f9b27c83f30fdeaf0"
+                  "bytes": 3435,
+                  "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                  "bytes": 3771,
-                  "sha256": "16a04247919c5cb1de759427dac8691ca3534b0a172ff1486bc1176c625a4c85"
+                  "bytes": 3403,
+                  "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                  "bytes": 3811,
-                  "sha256": "6cdcf9c02d5ffca3136c832f3b854a8970fd4f79301204a4cdba1c0a44ffb9e7"
+                  "bytes": 3443,
+                  "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                  "bytes": 3806,
-                  "sha256": "ee2a15ea5d2ea5b1e3b1c998387c67d53679c45eebb5a31573e9f6f2651d4e79"
+                  "bytes": 3438,
+                  "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                  "bytes": 3788,
-                  "sha256": "5a0d482f0ebaaadd6ddec78b6bfaa0c67da800ef828c4e7bc936a9b5028d150c"
+                  "bytes": 3420,
+                  "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                  "bytes": 3805,
-                  "sha256": "bf60c849b2166a414e20d68cb4c5f4982121881644086e2719b849256883437c"
+                  "bytes": 3437,
+                  "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 3817,
-                  "sha256": "3abe94a22fe1f36112eee431a70c81ad69da0ad82c6701060873cd4952abd958"
+                  "bytes": 3449,
+                  "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3809,
-                  "sha256": "3475e223a0e6d0cf9bc6755ebef1bb391f267adaa126b0197f63a49dd4d6f2c4"
+                  "bytes": 3441,
+                  "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3807,
-                  "sha256": "a29191762bad6dada517840a711bbea51772c679115d48702032e28e5f5bed48"
+                  "bytes": 3439,
+                  "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3792,
-                  "sha256": "23fe6b93210f4331266e23a055a4d80153f2ee99270e251af2c0a0f5f901e6a8"
+                  "bytes": 3424,
+                  "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3786,
-                  "sha256": "a36d57e87aacc1dacc20abd60bc0333876f440fbbe0c414ca6cba553e7eeacaf"
+                  "bytes": 3418,
+                  "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
                 },
                 "prepared/include/llama.h": {
                   "bytes": 103531,
@@ -154015,24 +154031,24 @@
               },
               "mtmd": {
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 2956,
-                  "sha256": "f8d9bb95e957c36427ba75a37a55cb234971207fe2194dd43f3a4f5c5e92adba"
+                  "bytes": 2680,
+                  "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3955,
-                  "sha256": "845647a4b5fb17a562e35fdfae2cb9fd32fc61335a54f9d668fd47102245f35b"
+                  "bytes": 3587,
+                  "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3923,
-                  "sha256": "bb5a2ec4294565f70805833b3fe92d923d38476266a5428026ab8b849c7ba759"
+                  "bytes": 3555,
+                  "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3943,
-                  "sha256": "1ff4df5b1e89b42fb649c2ca8369e83027b281aafd8f36ffb6b5945891210fe9"
+                  "bytes": 3575,
+                  "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3940,
-                  "sha256": "4fb07b90581f6f58dab9bf679fe3330f19dc7cddaaec989c0d8aba0667e91d15"
+                  "bytes": 3572,
+                  "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
                 },
                 "prepared/tools/mtmd/mtmd.cpp": {
                   "bytes": 304817,
@@ -154414,19 +154430,19 @@
             "/home/runner/work/browser-inference-core/browser-inference-core/.tools/emsdk/upstream/emscripten/emcmake.py",
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm32-asyncify/browser/compile/runtimes/llama-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile/runtimes/llama-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm32-asyncify/browser",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DLCB_VARIANT=browser",
             "-DLCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm32-asyncify/browser/compile",
+            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile",
             "-DLCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DLCB_NODE=/usr/local/bin/node",
-            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm32-asyncify/browser/prepared/llama.cpp",
-            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm32-asyncify/browser/prepared/llama.cpp",
+            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
+            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
             "-DPython3_EXECUTABLE=python3",
             "-DLCB_NATIVE_CHECK=OFF",
             "-DLLAMA_BUILD_COMMIT=79513e8",
@@ -154443,10 +154459,18 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1797740150,
+          "builtAtUnix": 1797751769,
           "buildCache": {
             "identity": "2c2d2126405272158785fa63f2cfb4f1",
-            "compilerWrapper": "ccache"
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "8145264e96b0d7687bcdbdc548e74e0c43321bd1c6a6c356a4643f4226186bcb",
+              "sha256": "a007ccfd6ac73000710cfae4562f419201b7a5978c614efac67c11aa3854d335",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "llama-cpp",
+              "profile": "webgpu-wasm32-asyncify",
+              "variant": "browser"
+            }
           },
           "visionBf16Storage": {
             "version": 1,
@@ -154490,7 +154514,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "test",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -154538,11 +154562,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
-                "bytes": 20016,
-                "sha256": "616fb11632b015d6dcf0ecc050c73f330dd5563226f8fc639def47a8dd27e768"
+                "bytes": 20136,
+                "sha256": "b1931315f7ce1e8ad459f02acea65e4732cb07315c2a61d7e0adf6e6f1c299a1"
               },
               "runtimes/llama-cpp/cmake/FileBackedRowsOverlay.cmake": {
                 "bytes": 654,
@@ -156753,8 +156777,8 @@
                 "sha256": "b41bbc90ca7e7132b23a431375829e4d0b4034f702b1875ab9c55ac6574aa596"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -208863,56 +208887,56 @@
                 "sha256": "493f436349aae8afd38af974f30ded411abb65276aef81bd7248c59f6d094bee"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                "bytes": 950,
-                "sha256": "3002af8bfacbda1791283a8878faf29a02b382d71cc98ee025cb15f9f9bea004"
+                "bytes": 870,
+                "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                "bytes": 3767,
-                "sha256": "ae46ba512aa03c8464a0f185228092daf9c58121200a30b32c524fdb3c94790b"
+                "bytes": 3447,
+                "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                "bytes": 3755,
-                "sha256": "5375122738936f4fcd819fbf66241c78fdcf9d4ed1817f929c7456e93ffc3223"
+                "bytes": 3435,
+                "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                "bytes": 3723,
-                "sha256": "77b6cad970dc3bf7b5db907bdf44fff011357187f1a83cefff95e910ddf8f6be"
+                "bytes": 3403,
+                "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                "bytes": 3763,
-                "sha256": "b35c2133c18e50b4d08a7e175737de730fdcc747d4ce11559378dab8464a6ac3"
+                "bytes": 3443,
+                "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                "bytes": 3758,
-                "sha256": "9a3abb4dbab7482b64cbc3a050cf347f7b2a370bd66196b0ab4abe2eb0fb29d1"
+                "bytes": 3438,
+                "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                "bytes": 3740,
-                "sha256": "c3ee9d18c0430e6e7b07b52335ce41eb2646566bd12096bc9c2639159e0bcd34"
+                "bytes": 3420,
+                "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                "bytes": 3757,
-                "sha256": "dab65902b6921bc22235ff3ccbc28207c424fb24608c58e973c3e259dd78b21b"
+                "bytes": 3437,
+                "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 3769,
-                "sha256": "f7800365d1d89a9d01a666f357093f8dbfbe38087887e5c4dfe182ff3cc0fc3c"
+                "bytes": 3449,
+                "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3761,
-                "sha256": "726e51eee3088f7ef9ec0a4b33fc28e01f1b633195add05e630e310266384fd2"
+                "bytes": 3441,
+                "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3759,
-                "sha256": "4b0d7348d2956d9e4e1fbb60a70207cfc50a788465e2e5985de668ca6a1950f2"
+                "bytes": 3439,
+                "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3744,
-                "sha256": "ea2d6712a307ba7070692e10af6117d7a4f14f363742ad13b86249c8938fbdd7"
+                "bytes": 3424,
+                "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3738,
-                "sha256": "a1255db415f4b491ea0ad2efd5b1dba54c5e88a7880c1b7af78cbe9295ae84e5"
+                "bytes": 3418,
+                "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
               },
               "prepared/src/llama.cpp": {
                 "bytes": 26248,
@@ -209327,24 +209351,24 @@
                 "sha256": "e6925a05bd4c2c2df286a107e7bc9b96417e5f1c76b456ccb546d06426b5e4aa"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 2920,
-                "sha256": "d80dc14788d260d269d896c0ede453473678eab7d1749979ca43ced37c2e274d"
+                "bytes": 2680,
+                "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3907,
-                "sha256": "89ca2d2c44b29a8071507c450105fd76f5bb3e30340b432157e80474d3852c4a"
+                "bytes": 3587,
+                "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3875,
-                "sha256": "36b296ae7e4d2e25951b593f17a93dadd259334d66f423c644aa6064a91b2bc1"
+                "bytes": 3555,
+                "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3895,
-                "sha256": "161df92c0b3080fdb3f8c84f9766742865987496c54bc4e100d3789d4385f549"
+                "bytes": 3575,
+                "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3892,
-                "sha256": "b8908ae018acad893a8dba438d3533743c6e44827f1b923b4ab4e623cd9ba657"
+                "bytes": 3572,
+                "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
               },
               "prepared/tools/mtmd/mtmd.cpp": {
                 "bytes": 304817,
@@ -210008,56 +210032,56 @@
               },
               "llama": {
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                  "bytes": 950,
-                  "sha256": "3002af8bfacbda1791283a8878faf29a02b382d71cc98ee025cb15f9f9bea004"
+                  "bytes": 870,
+                  "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                  "bytes": 3767,
-                  "sha256": "ae46ba512aa03c8464a0f185228092daf9c58121200a30b32c524fdb3c94790b"
+                  "bytes": 3447,
+                  "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                  "bytes": 3755,
-                  "sha256": "5375122738936f4fcd819fbf66241c78fdcf9d4ed1817f929c7456e93ffc3223"
+                  "bytes": 3435,
+                  "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                  "bytes": 3723,
-                  "sha256": "77b6cad970dc3bf7b5db907bdf44fff011357187f1a83cefff95e910ddf8f6be"
+                  "bytes": 3403,
+                  "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                  "bytes": 3763,
-                  "sha256": "b35c2133c18e50b4d08a7e175737de730fdcc747d4ce11559378dab8464a6ac3"
+                  "bytes": 3443,
+                  "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                  "bytes": 3758,
-                  "sha256": "9a3abb4dbab7482b64cbc3a050cf347f7b2a370bd66196b0ab4abe2eb0fb29d1"
+                  "bytes": 3438,
+                  "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                  "bytes": 3740,
-                  "sha256": "c3ee9d18c0430e6e7b07b52335ce41eb2646566bd12096bc9c2639159e0bcd34"
+                  "bytes": 3420,
+                  "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                  "bytes": 3757,
-                  "sha256": "dab65902b6921bc22235ff3ccbc28207c424fb24608c58e973c3e259dd78b21b"
+                  "bytes": 3437,
+                  "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 3769,
-                  "sha256": "f7800365d1d89a9d01a666f357093f8dbfbe38087887e5c4dfe182ff3cc0fc3c"
+                  "bytes": 3449,
+                  "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3761,
-                  "sha256": "726e51eee3088f7ef9ec0a4b33fc28e01f1b633195add05e630e310266384fd2"
+                  "bytes": 3441,
+                  "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3759,
-                  "sha256": "4b0d7348d2956d9e4e1fbb60a70207cfc50a788465e2e5985de668ca6a1950f2"
+                  "bytes": 3439,
+                  "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3744,
-                  "sha256": "ea2d6712a307ba7070692e10af6117d7a4f14f363742ad13b86249c8938fbdd7"
+                  "bytes": 3424,
+                  "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3738,
-                  "sha256": "a1255db415f4b491ea0ad2efd5b1dba54c5e88a7880c1b7af78cbe9295ae84e5"
+                  "bytes": 3418,
+                  "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
                 },
                 "prepared/include/llama.h": {
                   "bytes": 103531,
@@ -210990,24 +211014,24 @@
               },
               "mtmd": {
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 2920,
-                  "sha256": "d80dc14788d260d269d896c0ede453473678eab7d1749979ca43ced37c2e274d"
+                  "bytes": 2680,
+                  "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3907,
-                  "sha256": "89ca2d2c44b29a8071507c450105fd76f5bb3e30340b432157e80474d3852c4a"
+                  "bytes": 3587,
+                  "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3875,
-                  "sha256": "36b296ae7e4d2e25951b593f17a93dadd259334d66f423c644aa6064a91b2bc1"
+                  "bytes": 3555,
+                  "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3895,
-                  "sha256": "161df92c0b3080fdb3f8c84f9766742865987496c54bc4e100d3789d4385f549"
+                  "bytes": 3575,
+                  "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3892,
-                  "sha256": "b8908ae018acad893a8dba438d3533743c6e44827f1b923b4ab4e623cd9ba657"
+                  "bytes": 3572,
+                  "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
                 },
                 "prepared/tools/mtmd/mtmd.cpp": {
                   "bytes": 304817,
@@ -211389,19 +211413,19 @@
             "/home/runner/work/browser-inference-core/browser-inference-core/.tools/emsdk/upstream/emscripten/emcmake.py",
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm32-asyncify/test/compile/runtimes/llama-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile/runtimes/llama-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm32-asyncify/test",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DLCB_VARIANT=test",
             "-DLCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm32-asyncify/test/compile",
+            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile",
             "-DLCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DLCB_NODE=/usr/local/bin/node",
-            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm32-asyncify/test/prepared/llama.cpp",
-            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm32-asyncify/test/prepared/llama.cpp",
+            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
+            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
             "-DPython3_EXECUTABLE=python3",
             "-DLCB_NATIVE_CHECK=OFF",
             "-DLLAMA_BUILD_COMMIT=79513e8",
@@ -211418,10 +211442,18 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1797740333,
+          "builtAtUnix": 1797751775,
           "buildCache": {
             "identity": "3be3a16670bb11aad6de457754531141",
-            "compilerWrapper": "ccache"
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "500bad76398f24c3c60d48807c16595db3986463bf8cafd12e4d12f19797d0f9",
+              "sha256": "18d3215b2a65a91e45af272f47fa18118361a79c84bb7fb510a8479ac709edc3",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "llama-cpp",
+              "profile": "webgpu-wasm32-asyncify",
+              "variant": "test"
+            }
           },
           "visionBf16Storage": {
             "version": 1,
@@ -211445,7 +211477,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -211493,11 +211525,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
-                "bytes": 20016,
-                "sha256": "616fb11632b015d6dcf0ecc050c73f330dd5563226f8fc639def47a8dd27e768"
+                "bytes": 20136,
+                "sha256": "b1931315f7ce1e8ad459f02acea65e4732cb07315c2a61d7e0adf6e6f1c299a1"
               },
               "runtimes/llama-cpp/cmake/FileBackedRowsOverlay.cmake": {
                 "bytes": 654,
@@ -213708,8 +213740,8 @@
                 "sha256": "b41bbc90ca7e7132b23a431375829e4d0b4034f702b1875ab9c55ac6574aa596"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -265818,56 +265850,56 @@
                 "sha256": "493f436349aae8afd38af974f30ded411abb65276aef81bd7248c59f6d094bee"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                "bytes": 946,
-                "sha256": "3a20a0f142b56d9bd9b704639e3c5e2261c515574bebb0ed4ef2cce43d2cd8b9"
+                "bytes": 870,
+                "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                "bytes": 3751,
-                "sha256": "1806e9e4c27dca48107b79c0bfe8749ed879f867ecac47b74fd06224ce18815c"
+                "bytes": 3447,
+                "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                "bytes": 3739,
-                "sha256": "6ecbd3c00fabb7b3b415b7f1a6ac79ed818c697dbe44d2c5977b5c1b167c821e"
+                "bytes": 3435,
+                "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                "bytes": 3707,
-                "sha256": "a879db9b860840f08ca52180dcf4cdf04fa8816c2c1739a6eee4e38c1eacfc08"
+                "bytes": 3403,
+                "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                "bytes": 3747,
-                "sha256": "ad12b9f363fc861a2d9ac3ee889c98b70b0c84b70ba814574b2a0f6149ca86b7"
+                "bytes": 3443,
+                "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                "bytes": 3742,
-                "sha256": "2848878e3ec8e1e1d98c191cbd3c8590f19c72560dbebba69b91c5d7b274db55"
+                "bytes": 3438,
+                "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                "bytes": 3724,
-                "sha256": "aea6cdff835be474d1cd0404ce47a43e7832ea354bbb9582d6c22962147e94ba"
+                "bytes": 3420,
+                "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                "bytes": 3741,
-                "sha256": "9b779be81614cd0327a0f9c7b967b945e8cee44c3e06a28399d20f0439c1b197"
+                "bytes": 3437,
+                "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 3753,
-                "sha256": "07a469f7744c9021b6acdc7b981e3329ac26a7b48226b181199d674bbe525a7b"
+                "bytes": 3449,
+                "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3745,
-                "sha256": "927bdb1f051d888fbcce0191dcd237d01a3883dc179ec7c9e064be12400437f4"
+                "bytes": 3441,
+                "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3743,
-                "sha256": "3bc23d831f55fcd145970dcd27db9f5586e49175c521b695ed5840d2859869bb"
+                "bytes": 3439,
+                "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3728,
-                "sha256": "17c999411eda7f47660753992f7af59b5c7e4e00fde282d1af508568fe2b4ed7"
+                "bytes": 3424,
+                "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3722,
-                "sha256": "85538d43a046ff51a27005dfd716e5b4a9f3270c7b6267cd87270dfeeaffcfca"
+                "bytes": 3418,
+                "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
               },
               "prepared/src/llama.cpp": {
                 "bytes": 26248,
@@ -266282,24 +266314,24 @@
                 "sha256": "e6925a05bd4c2c2df286a107e7bc9b96417e5f1c76b456ccb546d06426b5e4aa"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 2908,
-                "sha256": "cd59978e26da62199f87e0aab1a8bfbd44acefa80eb2850938dd15591e219402"
+                "bytes": 2680,
+                "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3891,
-                "sha256": "0ef13896e7f15512f201e0926b020f25c679d8d70b4f1fe04729aec760434a2a"
+                "bytes": 3587,
+                "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3859,
-                "sha256": "a038b4baf68355df7c97fc1d97c4d28fc0d491e318efad83e50f2d6218ceb8ed"
+                "bytes": 3555,
+                "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3879,
-                "sha256": "3df49bc251ecd5e34faac6009ee0ddd54f80d909ecd7fbcef8fb9b025f650123"
+                "bytes": 3575,
+                "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3876,
-                "sha256": "5483909be2edeae000994d483fb2f7bed465812218e02d10da2c3a1530250877"
+                "bytes": 3572,
+                "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
               },
               "prepared/tools/mtmd/mtmd.cpp": {
                 "bytes": 304817,
@@ -266963,56 +266995,56 @@
               },
               "llama": {
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                  "bytes": 946,
-                  "sha256": "3a20a0f142b56d9bd9b704639e3c5e2261c515574bebb0ed4ef2cce43d2cd8b9"
+                  "bytes": 870,
+                  "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                  "bytes": 3751,
-                  "sha256": "1806e9e4c27dca48107b79c0bfe8749ed879f867ecac47b74fd06224ce18815c"
+                  "bytes": 3447,
+                  "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                  "bytes": 3739,
-                  "sha256": "6ecbd3c00fabb7b3b415b7f1a6ac79ed818c697dbe44d2c5977b5c1b167c821e"
+                  "bytes": 3435,
+                  "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                  "bytes": 3707,
-                  "sha256": "a879db9b860840f08ca52180dcf4cdf04fa8816c2c1739a6eee4e38c1eacfc08"
+                  "bytes": 3403,
+                  "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                  "bytes": 3747,
-                  "sha256": "ad12b9f363fc861a2d9ac3ee889c98b70b0c84b70ba814574b2a0f6149ca86b7"
+                  "bytes": 3443,
+                  "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                  "bytes": 3742,
-                  "sha256": "2848878e3ec8e1e1d98c191cbd3c8590f19c72560dbebba69b91c5d7b274db55"
+                  "bytes": 3438,
+                  "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                  "bytes": 3724,
-                  "sha256": "aea6cdff835be474d1cd0404ce47a43e7832ea354bbb9582d6c22962147e94ba"
+                  "bytes": 3420,
+                  "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                  "bytes": 3741,
-                  "sha256": "9b779be81614cd0327a0f9c7b967b945e8cee44c3e06a28399d20f0439c1b197"
+                  "bytes": 3437,
+                  "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 3753,
-                  "sha256": "07a469f7744c9021b6acdc7b981e3329ac26a7b48226b181199d674bbe525a7b"
+                  "bytes": 3449,
+                  "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3745,
-                  "sha256": "927bdb1f051d888fbcce0191dcd237d01a3883dc179ec7c9e064be12400437f4"
+                  "bytes": 3441,
+                  "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3743,
-                  "sha256": "3bc23d831f55fcd145970dcd27db9f5586e49175c521b695ed5840d2859869bb"
+                  "bytes": 3439,
+                  "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3728,
-                  "sha256": "17c999411eda7f47660753992f7af59b5c7e4e00fde282d1af508568fe2b4ed7"
+                  "bytes": 3424,
+                  "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3722,
-                  "sha256": "85538d43a046ff51a27005dfd716e5b4a9f3270c7b6267cd87270dfeeaffcfca"
+                  "bytes": 3418,
+                  "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
                 },
                 "prepared/include/llama.h": {
                   "bytes": 103531,
@@ -267945,24 +267977,24 @@
               },
               "mtmd": {
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 2908,
-                  "sha256": "cd59978e26da62199f87e0aab1a8bfbd44acefa80eb2850938dd15591e219402"
+                  "bytes": 2680,
+                  "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3891,
-                  "sha256": "0ef13896e7f15512f201e0926b020f25c679d8d70b4f1fe04729aec760434a2a"
+                  "bytes": 3587,
+                  "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3859,
-                  "sha256": "a038b4baf68355df7c97fc1d97c4d28fc0d491e318efad83e50f2d6218ceb8ed"
+                  "bytes": 3555,
+                  "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3879,
-                  "sha256": "3df49bc251ecd5e34faac6009ee0ddd54f80d909ecd7fbcef8fb9b025f650123"
+                  "bytes": 3575,
+                  "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3876,
-                  "sha256": "5483909be2edeae000994d483fb2f7bed465812218e02d10da2c3a1530250877"
+                  "bytes": 3572,
+                  "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
                 },
                 "prepared/tools/mtmd/mtmd.cpp": {
                   "bytes": 304817,
@@ -268344,19 +268376,19 @@
             "/home/runner/work/browser-inference-core/browser-inference-core/.tools/emsdk/upstream/emscripten/emcmake.py",
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm32-jspi/browser/compile/runtimes/llama-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile/runtimes/llama-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm32-jspi/browser",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DLCB_VARIANT=browser",
             "-DLCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm32-jspi/browser/compile",
+            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile",
             "-DLCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DLCB_NODE=/usr/local/bin/node",
-            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm32-jspi/browser/prepared/llama.cpp",
-            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm32-jspi/browser/prepared/llama.cpp",
+            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
+            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
             "-DPython3_EXECUTABLE=python3",
             "-DLCB_NATIVE_CHECK=OFF",
             "-DLLAMA_BUILD_COMMIT=79513e8",
@@ -268373,10 +268405,18 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1797740153,
+          "builtAtUnix": 1797751694,
           "buildCache": {
-            "identity": "43935f149886d20593fe2ce5ef3d47a5",
-            "compilerWrapper": "ccache"
+            "identity": "a5d5dcd8d90e80ac966f81dd7fa95dc7",
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "212e81f90220d66eba9b46ba023b2200dfb80fefc89cea86d8847e4bb25c28fb",
+              "sha256": "781a5a1578027538648567259b109b2c4fc438b62f70c26efe277d8213304bab",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "llama-cpp",
+              "profile": "webgpu-wasm32-jspi",
+              "variant": "both"
+            }
           },
           "visionBf16Storage": {
             "version": 1,
@@ -268420,7 +268460,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -268468,11 +268508,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
-                "bytes": 20016,
-                "sha256": "616fb11632b015d6dcf0ecc050c73f330dd5563226f8fc639def47a8dd27e768"
+                "bytes": 20136,
+                "sha256": "b1931315f7ce1e8ad459f02acea65e4732cb07315c2a61d7e0adf6e6f1c299a1"
               },
               "runtimes/llama-cpp/cmake/FileBackedRowsOverlay.cmake": {
                 "bytes": 654,
@@ -270683,8 +270723,8 @@
                 "sha256": "b41bbc90ca7e7132b23a431375829e4d0b4034f702b1875ab9c55ac6574aa596"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -322793,56 +322833,56 @@
                 "sha256": "493f436349aae8afd38af974f30ded411abb65276aef81bd7248c59f6d094bee"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                "bytes": 934,
-                "sha256": "73fa0d958b8a2d9581bff1bab74d2e434b059ada3095aba6c3818bdd851b07ab"
+                "bytes": 870,
+                "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                "bytes": 3703,
-                "sha256": "bade1136d7ba5cb6128a34a37613976109b663fdc5ce9e21229bb6a3de27154d"
+                "bytes": 3447,
+                "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                "bytes": 3691,
-                "sha256": "c0ce1857c1062c2a96c4b3e575de79fb717231d0fd811708789e2919466d5c77"
+                "bytes": 3435,
+                "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                "bytes": 3659,
-                "sha256": "bd0626846c517cb59517305b6f66c98101063fc962edd900c9918fec4d202677"
+                "bytes": 3403,
+                "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                "bytes": 3699,
-                "sha256": "3832301635b9276f7b5390b421da8d1207e5135cb34209b17c7a73e3803ef9eb"
+                "bytes": 3443,
+                "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                "bytes": 3694,
-                "sha256": "b2c32f6f6fd356fa860fe836dc349ae6bf2b90beb71d45de63a0197f6663ef57"
+                "bytes": 3438,
+                "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                "bytes": 3676,
-                "sha256": "11a161e279c7412c8e0733b6960a691dcb98ad9a1c158d0f30d7d473c8b5fc21"
+                "bytes": 3420,
+                "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                "bytes": 3693,
-                "sha256": "53e733623dd4c8e2a0b2999e27fd96600705885cfd58e2b5a8ae54794382c11f"
+                "bytes": 3437,
+                "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 3705,
-                "sha256": "e484610bf7b4948380b79e3aef43fa8de5a101339283ef09a9dd21f7a8ebb9ed"
+                "bytes": 3449,
+                "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3697,
-                "sha256": "b257c267c0e6243e3ef8500528c6810d3c37f2d958f1c7512d89baa09c3eeec9"
+                "bytes": 3441,
+                "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3695,
-                "sha256": "deaa3aabeb354956796eff30d6cb922a90037ca1dff628263f1b071a3d55b22e"
+                "bytes": 3439,
+                "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3680,
-                "sha256": "5c2d8e6446c54014cf68206fbf8e8fa0c31060628bf45394b5e90aec92aa1021"
+                "bytes": 3424,
+                "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3674,
-                "sha256": "2f7d82f27f996d8ed849a31a460076895b6f03ba79b33f3d8160b15d3cbc9922"
+                "bytes": 3418,
+                "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
               },
               "prepared/src/llama.cpp": {
                 "bytes": 26248,
@@ -323257,24 +323297,24 @@
                 "sha256": "e6925a05bd4c2c2df286a107e7bc9b96417e5f1c76b456ccb546d06426b5e4aa"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 2872,
-                "sha256": "595fe9cb2f6f44e8912a219bff7cde1b48a474beb299f93bb364c5068ac531fd"
+                "bytes": 2680,
+                "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3843,
-                "sha256": "7d347437a3539864859f440e5a71c5012114545f7a7012a6e811a83be7b98fb0"
+                "bytes": 3587,
+                "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3811,
-                "sha256": "336649155eb78432c50da4409da285866ae05ede264dff32ef1f6a3b130eed2b"
+                "bytes": 3555,
+                "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3831,
-                "sha256": "2ccf6010d6ecde77b4fcef5aa93081cde4495f7ccca392f1e1ef6baa9851d8b5"
+                "bytes": 3575,
+                "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3828,
-                "sha256": "fe4b718a298bce64c466712d1490678e3cdc1e30ad38e26b671c4fa23c6affd5"
+                "bytes": 3572,
+                "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
               },
               "prepared/tools/mtmd/mtmd.cpp": {
                 "bytes": 304817,
@@ -323938,56 +323978,56 @@
               },
               "llama": {
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                  "bytes": 934,
-                  "sha256": "73fa0d958b8a2d9581bff1bab74d2e434b059ada3095aba6c3818bdd851b07ab"
+                  "bytes": 870,
+                  "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                  "bytes": 3703,
-                  "sha256": "bade1136d7ba5cb6128a34a37613976109b663fdc5ce9e21229bb6a3de27154d"
+                  "bytes": 3447,
+                  "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                  "bytes": 3691,
-                  "sha256": "c0ce1857c1062c2a96c4b3e575de79fb717231d0fd811708789e2919466d5c77"
+                  "bytes": 3435,
+                  "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                  "bytes": 3659,
-                  "sha256": "bd0626846c517cb59517305b6f66c98101063fc962edd900c9918fec4d202677"
+                  "bytes": 3403,
+                  "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                  "bytes": 3699,
-                  "sha256": "3832301635b9276f7b5390b421da8d1207e5135cb34209b17c7a73e3803ef9eb"
+                  "bytes": 3443,
+                  "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                  "bytes": 3694,
-                  "sha256": "b2c32f6f6fd356fa860fe836dc349ae6bf2b90beb71d45de63a0197f6663ef57"
+                  "bytes": 3438,
+                  "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                  "bytes": 3676,
-                  "sha256": "11a161e279c7412c8e0733b6960a691dcb98ad9a1c158d0f30d7d473c8b5fc21"
+                  "bytes": 3420,
+                  "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                  "bytes": 3693,
-                  "sha256": "53e733623dd4c8e2a0b2999e27fd96600705885cfd58e2b5a8ae54794382c11f"
+                  "bytes": 3437,
+                  "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 3705,
-                  "sha256": "e484610bf7b4948380b79e3aef43fa8de5a101339283ef09a9dd21f7a8ebb9ed"
+                  "bytes": 3449,
+                  "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3697,
-                  "sha256": "b257c267c0e6243e3ef8500528c6810d3c37f2d958f1c7512d89baa09c3eeec9"
+                  "bytes": 3441,
+                  "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3695,
-                  "sha256": "deaa3aabeb354956796eff30d6cb922a90037ca1dff628263f1b071a3d55b22e"
+                  "bytes": 3439,
+                  "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3680,
-                  "sha256": "5c2d8e6446c54014cf68206fbf8e8fa0c31060628bf45394b5e90aec92aa1021"
+                  "bytes": 3424,
+                  "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3674,
-                  "sha256": "2f7d82f27f996d8ed849a31a460076895b6f03ba79b33f3d8160b15d3cbc9922"
+                  "bytes": 3418,
+                  "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
                 },
                 "prepared/include/llama.h": {
                   "bytes": 103531,
@@ -324920,24 +324960,24 @@
               },
               "mtmd": {
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 2872,
-                  "sha256": "595fe9cb2f6f44e8912a219bff7cde1b48a474beb299f93bb364c5068ac531fd"
+                  "bytes": 2680,
+                  "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3843,
-                  "sha256": "7d347437a3539864859f440e5a71c5012114545f7a7012a6e811a83be7b98fb0"
+                  "bytes": 3587,
+                  "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3811,
-                  "sha256": "336649155eb78432c50da4409da285866ae05ede264dff32ef1f6a3b130eed2b"
+                  "bytes": 3555,
+                  "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3831,
-                  "sha256": "2ccf6010d6ecde77b4fcef5aa93081cde4495f7ccca392f1e1ef6baa9851d8b5"
+                  "bytes": 3575,
+                  "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3828,
-                  "sha256": "fe4b718a298bce64c466712d1490678e3cdc1e30ad38e26b671c4fa23c6affd5"
+                  "bytes": 3572,
+                  "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
                 },
                 "prepared/tools/mtmd/mtmd.cpp": {
                   "bytes": 304817,
@@ -325319,19 +325359,19 @@
             "/home/runner/work/browser-inference-core/browser-inference-core/.tools/emsdk/upstream/emscripten/emcmake.py",
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm32-jspi/test/compile/runtimes/llama-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile/runtimes/llama-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm32-jspi/test",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DLCB_VARIANT=test",
             "-DLCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm32-jspi/test/compile",
+            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile",
             "-DLCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DLCB_NODE=/usr/local/bin/node",
-            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm32-jspi/test/prepared/llama.cpp",
-            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm32-jspi/test/prepared/llama.cpp",
+            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
+            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
             "-DPython3_EXECUTABLE=python3",
             "-DLCB_NATIVE_CHECK=OFF",
             "-DLLAMA_BUILD_COMMIT=79513e8",
@@ -325348,10 +325388,18 @@
             "-DLCB_MAXIMUM_MEMORY=4294967296",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1797740081,
+          "builtAtUnix": 1797751781,
           "buildCache": {
-            "identity": "1252a25a1fe7ad5b58664ad447cd1e19",
-            "compilerWrapper": "ccache"
+            "identity": "a5d5dcd8d90e80ac966f81dd7fa95dc7",
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "212e81f90220d66eba9b46ba023b2200dfb80fefc89cea86d8847e4bb25c28fb",
+              "sha256": "781a5a1578027538648567259b109b2c4fc438b62f70c26efe277d8213304bab",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "llama-cpp",
+              "profile": "webgpu-wasm32-jspi",
+              "variant": "both"
+            }
           },
           "visionBf16Storage": {
             "version": 1,
@@ -325375,7 +325423,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "browser",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -325423,11 +325471,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
-                "bytes": 20016,
-                "sha256": "616fb11632b015d6dcf0ecc050c73f330dd5563226f8fc639def47a8dd27e768"
+                "bytes": 20136,
+                "sha256": "b1931315f7ce1e8ad459f02acea65e4732cb07315c2a61d7e0adf6e6f1c299a1"
               },
               "runtimes/llama-cpp/cmake/FileBackedRowsOverlay.cmake": {
                 "bytes": 654,
@@ -327638,8 +327686,8 @@
                 "sha256": "b41bbc90ca7e7132b23a431375829e4d0b4034f702b1875ab9c55ac6574aa596"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -380405,56 +380453,56 @@
                 "sha256": "63f98b7478a724eeb7e3c54928497ac3e4d0d8c92850f7a82332a3aed5f9e110"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                "bytes": 946,
-                "sha256": "54c3f7478b624c1f8322d10eafee15d7a8dd96f657179453895fd884a6e05da6"
+                "bytes": 870,
+                "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                "bytes": 3751,
-                "sha256": "2b02f06683bfa94457ced57adb400662a2c8f1d48e3a68e09516fef20f060cfd"
+                "bytes": 3447,
+                "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                "bytes": 3739,
-                "sha256": "e85a4b2c3d495f79fad2cd3a6097022ec1e9a1425423b033c4e2a51c06717c89"
+                "bytes": 3435,
+                "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                "bytes": 3707,
-                "sha256": "d8cd1fe6a1d1909b2a27451b0ced39a3a4a5d53db8af2bc927f18f867594c035"
+                "bytes": 3403,
+                "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                "bytes": 3747,
-                "sha256": "25026c33d7a336e4e7106e23913eadaa991ee921f027c47d1f04aeb86a121f26"
+                "bytes": 3443,
+                "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                "bytes": 3742,
-                "sha256": "469d61a295663b44ccf5072c069781575655ba13b1bc6fe3092ebbde82fe1e5e"
+                "bytes": 3438,
+                "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                "bytes": 3724,
-                "sha256": "e296be75be849480c981f7ea090d48b8c471d17432159a049f20c8bbeaeb60ab"
+                "bytes": 3420,
+                "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                "bytes": 3741,
-                "sha256": "2b1b653ec21d0b7f2273b26f904cdf04a5f6a82b0e5b2643c25a98c5d95c8e93"
+                "bytes": 3437,
+                "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 3753,
-                "sha256": "20ca2834ec2669cfc866b31e1e1efde1569d1f8339255a7d37c375ebb5aaf007"
+                "bytes": 3449,
+                "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3745,
-                "sha256": "fc67a6e8c0efb04442daf6f50b9c881bbc224f77682613674c4cebd7d09ea14e"
+                "bytes": 3441,
+                "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3743,
-                "sha256": "19708f0e80d161fa5f5b13092683f85336422b38e93b26337ace6cf660d98d3c"
+                "bytes": 3439,
+                "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3728,
-                "sha256": "c37adee6403d3a59562365f51241b642943646090dd7ebda562ec1162c3a7bca"
+                "bytes": 3424,
+                "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3722,
-                "sha256": "fda2ef41d9f767ae7f5eb000d549b8489035b190f78aa23d36aa67b8a5f79e29"
+                "bytes": 3418,
+                "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
               },
               "prepared/src/llama.cpp": {
                 "bytes": 27419,
@@ -380885,24 +380933,24 @@
                 "sha256": "e6925a05bd4c2c2df286a107e7bc9b96417e5f1c76b456ccb546d06426b5e4aa"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 2908,
-                "sha256": "3b2fe899c27f3f1b4052cca49d8734cc12d444526bb7a3035f70e34ce711a4b8"
+                "bytes": 2680,
+                "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3891,
-                "sha256": "a10b827a1075c5a0e50fa03d04b3e0d250579ebc23dfd8c2713e3948bad629d4"
+                "bytes": 3587,
+                "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3859,
-                "sha256": "9269f8e4f2329c7703b3670c62dae845c615cfb78ae9a1acbc8b492fb6ed66ee"
+                "bytes": 3555,
+                "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3879,
-                "sha256": "2eeee8dc7f265bc57007511ad7fe88217281ae801e10df8d9484b49ffb36083f"
+                "bytes": 3575,
+                "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3876,
-                "sha256": "d8ca22eff1bd19e470c14765ad60923608c780e7069fb34973eb7e20082d51fa"
+                "bytes": 3572,
+                "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
               },
               "prepared/tools/mtmd/mtmd.cpp": {
                 "bytes": 304817,
@@ -381574,56 +381622,56 @@
               },
               "llama": {
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                  "bytes": 946,
-                  "sha256": "54c3f7478b624c1f8322d10eafee15d7a8dd96f657179453895fd884a6e05da6"
+                  "bytes": 870,
+                  "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                  "bytes": 3751,
-                  "sha256": "2b02f06683bfa94457ced57adb400662a2c8f1d48e3a68e09516fef20f060cfd"
+                  "bytes": 3447,
+                  "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                  "bytes": 3739,
-                  "sha256": "e85a4b2c3d495f79fad2cd3a6097022ec1e9a1425423b033c4e2a51c06717c89"
+                  "bytes": 3435,
+                  "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                  "bytes": 3707,
-                  "sha256": "d8cd1fe6a1d1909b2a27451b0ced39a3a4a5d53db8af2bc927f18f867594c035"
+                  "bytes": 3403,
+                  "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                  "bytes": 3747,
-                  "sha256": "25026c33d7a336e4e7106e23913eadaa991ee921f027c47d1f04aeb86a121f26"
+                  "bytes": 3443,
+                  "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                  "bytes": 3742,
-                  "sha256": "469d61a295663b44ccf5072c069781575655ba13b1bc6fe3092ebbde82fe1e5e"
+                  "bytes": 3438,
+                  "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                  "bytes": 3724,
-                  "sha256": "e296be75be849480c981f7ea090d48b8c471d17432159a049f20c8bbeaeb60ab"
+                  "bytes": 3420,
+                  "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                  "bytes": 3741,
-                  "sha256": "2b1b653ec21d0b7f2273b26f904cdf04a5f6a82b0e5b2643c25a98c5d95c8e93"
+                  "bytes": 3437,
+                  "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 3753,
-                  "sha256": "20ca2834ec2669cfc866b31e1e1efde1569d1f8339255a7d37c375ebb5aaf007"
+                  "bytes": 3449,
+                  "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3745,
-                  "sha256": "fc67a6e8c0efb04442daf6f50b9c881bbc224f77682613674c4cebd7d09ea14e"
+                  "bytes": 3441,
+                  "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3743,
-                  "sha256": "19708f0e80d161fa5f5b13092683f85336422b38e93b26337ace6cf660d98d3c"
+                  "bytes": 3439,
+                  "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3728,
-                  "sha256": "c37adee6403d3a59562365f51241b642943646090dd7ebda562ec1162c3a7bca"
+                  "bytes": 3424,
+                  "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3722,
-                  "sha256": "fda2ef41d9f767ae7f5eb000d549b8489035b190f78aa23d36aa67b8a5f79e29"
+                  "bytes": 3418,
+                  "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
                 },
                 "prepared/include/llama.h": {
                   "bytes": 103531,
@@ -382572,24 +382620,24 @@
               },
               "mtmd": {
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 2908,
-                  "sha256": "3b2fe899c27f3f1b4052cca49d8734cc12d444526bb7a3035f70e34ce711a4b8"
+                  "bytes": 2680,
+                  "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3891,
-                  "sha256": "a10b827a1075c5a0e50fa03d04b3e0d250579ebc23dfd8c2713e3948bad629d4"
+                  "bytes": 3587,
+                  "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3859,
-                  "sha256": "9269f8e4f2329c7703b3670c62dae845c615cfb78ae9a1acbc8b492fb6ed66ee"
+                  "bytes": 3555,
+                  "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3879,
-                  "sha256": "2eeee8dc7f265bc57007511ad7fe88217281ae801e10df8d9484b49ffb36083f"
+                  "bytes": 3575,
+                  "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3876,
-                  "sha256": "d8ca22eff1bd19e470c14765ad60923608c780e7069fb34973eb7e20082d51fa"
+                  "bytes": 3572,
+                  "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
                 },
                 "prepared/tools/mtmd/mtmd.cpp": {
                   "bytes": 304817,
@@ -382971,19 +383019,19 @@
             "/home/runner/work/browser-inference-core/browser-inference-core/.tools/emsdk/upstream/emscripten/emcmake.py",
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm64-jspi/browser/compile/runtimes/llama-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile/runtimes/llama-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm64-jspi/browser",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DLCB_VARIANT=browser",
             "-DLCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm64-jspi/browser/compile",
+            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile",
             "-DLCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DLCB_NODE=/usr/local/bin/node",
-            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm64-jspi/browser/prepared/llama.cpp",
-            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm64-jspi/browser/prepared/llama.cpp",
+            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
+            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
             "-DPython3_EXECUTABLE=python3",
             "-DLCB_NATIVE_CHECK=OFF",
             "-DLLAMA_BUILD_COMMIT=79513e8",
@@ -383000,10 +383048,18 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1797740159,
+          "builtAtUnix": 1797751683,
           "buildCache": {
             "identity": "e16a7ef01f743d8a811a5a307bd01a71",
-            "compilerWrapper": "ccache"
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "21e4a366b9b22aa35409f4f97401455a07bf18b132c70797d3550c045e5417d2",
+              "sha256": "2f1660006c81ddf0f8ec8f3bafac55790d99b4fd42c79aa1bbb1078efeff8c91",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "llama-cpp",
+              "profile": "webgpu-wasm64-jspi",
+              "variant": "browser"
+            }
           },
           "visionBf16Storage": {
             "version": 1,
@@ -383047,7 +383103,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "test",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -383095,11 +383151,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
-                "bytes": 20016,
-                "sha256": "616fb11632b015d6dcf0ecc050c73f330dd5563226f8fc639def47a8dd27e768"
+                "bytes": 20136,
+                "sha256": "b1931315f7ce1e8ad459f02acea65e4732cb07315c2a61d7e0adf6e6f1c299a1"
               },
               "runtimes/llama-cpp/cmake/FileBackedRowsOverlay.cmake": {
                 "bytes": 654,
@@ -385310,8 +385366,8 @@
                 "sha256": "b41bbc90ca7e7132b23a431375829e4d0b4034f702b1875ab9c55ac6574aa596"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -438077,56 +438133,56 @@
                 "sha256": "63f98b7478a724eeb7e3c54928497ac3e4d0d8c92850f7a82332a3aed5f9e110"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                "bytes": 934,
-                "sha256": "7445220b32ae97e83ddc43710e8dd91de55ef3e75da7d04dc3efc28db74bd17d"
+                "bytes": 870,
+                "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                "bytes": 3703,
-                "sha256": "b03299b8eefb0ce28149a0238a945f540509f930614e3baca36e682a6d1415a3"
+                "bytes": 3447,
+                "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                "bytes": 3691,
-                "sha256": "8eb82a2692342f5370969efc11dba7ed6e0f6325bb15191737b894f3a255aac1"
+                "bytes": 3435,
+                "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                "bytes": 3659,
-                "sha256": "37ad3fe78688f6360c574ac8d01babd8191d398d39d09cc8e9d3bf945c906b7d"
+                "bytes": 3403,
+                "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                "bytes": 3699,
-                "sha256": "5e295bd841d1106ca05b7903ef4524138d3b5edadd5c12ca0225fc5412d57e8e"
+                "bytes": 3443,
+                "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                "bytes": 3694,
-                "sha256": "0868ced201267c73aa82111481372173ab681756cd1c7c3208269b1e543402d7"
+                "bytes": 3438,
+                "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                "bytes": 3676,
-                "sha256": "515d4abc75112f176788297e3c5a4e4281e5dcefa1a0dcdcb67bf6549dfdcfa5"
+                "bytes": 3420,
+                "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                "bytes": 3693,
-                "sha256": "0095b8fb80c61b22c8810577e1d8aa3aa1dd704bca5bac0adbba4453cb36cd64"
+                "bytes": 3437,
+                "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 3705,
-                "sha256": "e791af52fc0284b377e54ca7b04820aa8016b8b8000cff0b67c97e2aa723ebc9"
+                "bytes": 3449,
+                "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3697,
-                "sha256": "263e0bf8a16b147e4aa16dadcb9aa8d137931120aa5cad85e75c76acde3ebe6b"
+                "bytes": 3441,
+                "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3695,
-                "sha256": "4c9066f2f8d60e28d5c2dc97bdc5e83867687b20526de74a334026ae67d16472"
+                "bytes": 3439,
+                "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3680,
-                "sha256": "065466b801a9d480d559bdc6c66843560969b8ec342a5af3b5dc84aec9001cf5"
+                "bytes": 3424,
+                "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3674,
-                "sha256": "527aea784faf3c660083f14a9f352d189ecf90168ef31f695fa6fdd1456f7519"
+                "bytes": 3418,
+                "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
               },
               "prepared/src/llama.cpp": {
                 "bytes": 27419,
@@ -438557,24 +438613,24 @@
                 "sha256": "e6925a05bd4c2c2df286a107e7bc9b96417e5f1c76b456ccb546d06426b5e4aa"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 2872,
-                "sha256": "c53bbebc066ceb0404b2e15c1c3dea1833c6817b232489e0e5f5c05df9700d16"
+                "bytes": 2680,
+                "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3843,
-                "sha256": "ba9184b97c71cd949d39adee4e6c0298b965ab2d363ca0e5d738c05f8cb3bcde"
+                "bytes": 3587,
+                "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3811,
-                "sha256": "f1a23d61d4c1cfaf5773aab819ba19ddeaf94f439ce9fe0ac5423eeba81c0073"
+                "bytes": 3555,
+                "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3831,
-                "sha256": "844151404c11d278272cbf0be9ebcb1a77e0a10aefe67bafc2c7d130bdd40922"
+                "bytes": 3575,
+                "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3828,
-                "sha256": "4e629b067a38693b0e95ce91a3cf5599fb25070e53965549097f9aa3a4cd97ec"
+                "bytes": 3572,
+                "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
               },
               "prepared/tools/mtmd/mtmd.cpp": {
                 "bytes": 304817,
@@ -439246,56 +439302,56 @@
               },
               "llama": {
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                  "bytes": 934,
-                  "sha256": "7445220b32ae97e83ddc43710e8dd91de55ef3e75da7d04dc3efc28db74bd17d"
+                  "bytes": 870,
+                  "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                  "bytes": 3703,
-                  "sha256": "b03299b8eefb0ce28149a0238a945f540509f930614e3baca36e682a6d1415a3"
+                  "bytes": 3447,
+                  "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                  "bytes": 3691,
-                  "sha256": "8eb82a2692342f5370969efc11dba7ed6e0f6325bb15191737b894f3a255aac1"
+                  "bytes": 3435,
+                  "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                  "bytes": 3659,
-                  "sha256": "37ad3fe78688f6360c574ac8d01babd8191d398d39d09cc8e9d3bf945c906b7d"
+                  "bytes": 3403,
+                  "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                  "bytes": 3699,
-                  "sha256": "5e295bd841d1106ca05b7903ef4524138d3b5edadd5c12ca0225fc5412d57e8e"
+                  "bytes": 3443,
+                  "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                  "bytes": 3694,
-                  "sha256": "0868ced201267c73aa82111481372173ab681756cd1c7c3208269b1e543402d7"
+                  "bytes": 3438,
+                  "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                  "bytes": 3676,
-                  "sha256": "515d4abc75112f176788297e3c5a4e4281e5dcefa1a0dcdcb67bf6549dfdcfa5"
+                  "bytes": 3420,
+                  "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                  "bytes": 3693,
-                  "sha256": "0095b8fb80c61b22c8810577e1d8aa3aa1dd704bca5bac0adbba4453cb36cd64"
+                  "bytes": 3437,
+                  "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 3705,
-                  "sha256": "e791af52fc0284b377e54ca7b04820aa8016b8b8000cff0b67c97e2aa723ebc9"
+                  "bytes": 3449,
+                  "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3697,
-                  "sha256": "263e0bf8a16b147e4aa16dadcb9aa8d137931120aa5cad85e75c76acde3ebe6b"
+                  "bytes": 3441,
+                  "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3695,
-                  "sha256": "4c9066f2f8d60e28d5c2dc97bdc5e83867687b20526de74a334026ae67d16472"
+                  "bytes": 3439,
+                  "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3680,
-                  "sha256": "065466b801a9d480d559bdc6c66843560969b8ec342a5af3b5dc84aec9001cf5"
+                  "bytes": 3424,
+                  "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3674,
-                  "sha256": "527aea784faf3c660083f14a9f352d189ecf90168ef31f695fa6fdd1456f7519"
+                  "bytes": 3418,
+                  "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
                 },
                 "prepared/include/llama.h": {
                   "bytes": 103531,
@@ -440244,24 +440300,24 @@
               },
               "mtmd": {
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 2872,
-                  "sha256": "c53bbebc066ceb0404b2e15c1c3dea1833c6817b232489e0e5f5c05df9700d16"
+                  "bytes": 2680,
+                  "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3843,
-                  "sha256": "ba9184b97c71cd949d39adee4e6c0298b965ab2d363ca0e5d738c05f8cb3bcde"
+                  "bytes": 3587,
+                  "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3811,
-                  "sha256": "f1a23d61d4c1cfaf5773aab819ba19ddeaf94f439ce9fe0ac5423eeba81c0073"
+                  "bytes": 3555,
+                  "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3831,
-                  "sha256": "844151404c11d278272cbf0be9ebcb1a77e0a10aefe67bafc2c7d130bdd40922"
+                  "bytes": 3575,
+                  "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3828,
-                  "sha256": "4e629b067a38693b0e95ce91a3cf5599fb25070e53965549097f9aa3a4cd97ec"
+                  "bytes": 3572,
+                  "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
                 },
                 "prepared/tools/mtmd/mtmd.cpp": {
                   "bytes": 304817,
@@ -440643,19 +440699,19 @@
             "/home/runner/work/browser-inference-core/browser-inference-core/.tools/emsdk/upstream/emscripten/emcmake.py",
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm64-jspi/test/compile/runtimes/llama-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile/runtimes/llama-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm64-jspi/test",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DLCB_VARIANT=test",
             "-DLCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm64-jspi/test/compile",
+            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile",
             "-DLCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DLCB_NODE=/usr/local/bin/node",
-            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm64-jspi/test/prepared/llama.cpp",
-            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm64-jspi/test/prepared/llama.cpp",
+            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
+            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
             "-DPython3_EXECUTABLE=python3",
             "-DLCB_NATIVE_CHECK=OFF",
             "-DLLAMA_BUILD_COMMIT=79513e8",
@@ -440672,10 +440728,18 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1797740290,
+          "builtAtUnix": 1797751795,
           "buildCache": {
             "identity": "f36038b75f55b247007acfdae1e9b38a",
-            "compilerWrapper": "ccache"
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "ab560bcd631fd378b3c06fa0f7bc7fcb50699c151aec9c7dc0de71a54809bb69",
+              "sha256": "444e05163c64e2eb1c15d5f45d3013233f82b433095e042b531b1d64f761bc3e",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "llama-cpp",
+              "profile": "webgpu-wasm64-jspi",
+              "variant": "test"
+            }
           },
           "visionBf16Storage": {
             "version": 1,
@@ -440699,7 +440763,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi-gpu-profile",
           "variant": "browser",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -440748,11 +440812,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
-                "bytes": 20016,
-                "sha256": "616fb11632b015d6dcf0ecc050c73f330dd5563226f8fc639def47a8dd27e768"
+                "bytes": 20136,
+                "sha256": "b1931315f7ce1e8ad459f02acea65e4732cb07315c2a61d7e0adf6e6f1c299a1"
               },
               "runtimes/llama-cpp/cmake/FileBackedRowsOverlay.cmake": {
                 "bytes": 654,
@@ -442963,8 +443027,8 @@
                 "sha256": "b41bbc90ca7e7132b23a431375829e4d0b4034f702b1875ab9c55ac6574aa596"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -496036,56 +496100,56 @@
                 "sha256": "63f98b7478a724eeb7e3c54928497ac3e4d0d8c92850f7a82332a3aed5f9e110"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                "bytes": 994,
-                "sha256": "15b7b83767591c6a30cef8118d5127c4255ff181ade4939fbc14cc28a485bbaa"
+                "bytes": 870,
+                "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                "bytes": 3943,
-                "sha256": "59edd6659bbcedda5e1693dc81155a1787269ad9aeb44e24f7e1976e8182c49a"
+                "bytes": 3447,
+                "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                "bytes": 3931,
-                "sha256": "43e25e97e410890092dbb83531c06bc8f8e7708746ea5e3f715f2538ee716719"
+                "bytes": 3435,
+                "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                "bytes": 3899,
-                "sha256": "da9e6f228b16ba850e959dd9b75c13aca182d44ec0e8c44275b9468f70ceedb2"
+                "bytes": 3403,
+                "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                "bytes": 3939,
-                "sha256": "05daa2d340f67c30915789c7c975e6f36f2d5b2d23d688e3fa68d828f4010949"
+                "bytes": 3443,
+                "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                "bytes": 3934,
-                "sha256": "a8331defce88a0daec0f6f88089c155b364e4fa31d7b8ff5a03f3d72c51dddfa"
+                "bytes": 3438,
+                "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                "bytes": 3916,
-                "sha256": "2e4bbe3d00d67909a25e5fac3aaa3729dcce269753544f801d10b391c9836c79"
+                "bytes": 3420,
+                "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                "bytes": 3933,
-                "sha256": "333d67080ea2809c16d81bddbd92094282291b90336afe27b9f6dcd10f1efa25"
+                "bytes": 3437,
+                "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 3945,
-                "sha256": "d5ecd3fc11aa9751f88982303b50cc4e8f9fac15331eef91ca01a0068b3e2335"
+                "bytes": 3449,
+                "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3937,
-                "sha256": "ffc86a35a05e5c64a718e4eb256fb884733d66d02acfad0180d11a40f98ad0ec"
+                "bytes": 3441,
+                "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3935,
-                "sha256": "5c28d364f977ef48b55c49e23c18ecea4a4fe8c895bedee5e259cd2304171db6"
+                "bytes": 3439,
+                "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3920,
-                "sha256": "8b0ef0d3c06494e9536c22c5903632117c1df9498e3a9df7e6e866589183824f"
+                "bytes": 3424,
+                "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3914,
-                "sha256": "7f27f70f76c6da6776a22b11d7459d1e2e67e21d35851723af2536e17a8bf7aa"
+                "bytes": 3418,
+                "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
               },
               "prepared/src/llama.cpp": {
                 "bytes": 27419,
@@ -496516,24 +496580,24 @@
                 "sha256": "e6925a05bd4c2c2df286a107e7bc9b96417e5f1c76b456ccb546d06426b5e4aa"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 3052,
-                "sha256": "85c1a8b54e8edab31581e2dd93e6e64d886b1efa0d749f770e4cf1d81e93a17c"
+                "bytes": 2680,
+                "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 4083,
-                "sha256": "b5a0f276586438d1aea9fba18f9159a4b80ca8a2fe66bbbb6542af827b1b9cf3"
+                "bytes": 3587,
+                "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 4051,
-                "sha256": "08283a3ec50074822e26bed7b5608d16f5a2e5f980e660d9681a518f212177dc"
+                "bytes": 3555,
+                "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 4071,
-                "sha256": "f42fe3c35e9543e542b864d2cf5d8b25051d6b25f6184b04744960a749f3f364"
+                "bytes": 3575,
+                "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 4068,
-                "sha256": "b7bd0e555c83ea408a8137dbc881d04b0164162e23d636083b13869bd9fd4d9b"
+                "bytes": 3572,
+                "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
               },
               "prepared/tools/mtmd/mtmd.cpp": {
                 "bytes": 304817,
@@ -497209,56 +497273,56 @@
               },
               "llama": {
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                  "bytes": 994,
-                  "sha256": "15b7b83767591c6a30cef8118d5127c4255ff181ade4939fbc14cc28a485bbaa"
+                  "bytes": 870,
+                  "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                  "bytes": 3943,
-                  "sha256": "59edd6659bbcedda5e1693dc81155a1787269ad9aeb44e24f7e1976e8182c49a"
+                  "bytes": 3447,
+                  "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                  "bytes": 3931,
-                  "sha256": "43e25e97e410890092dbb83531c06bc8f8e7708746ea5e3f715f2538ee716719"
+                  "bytes": 3435,
+                  "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                  "bytes": 3899,
-                  "sha256": "da9e6f228b16ba850e959dd9b75c13aca182d44ec0e8c44275b9468f70ceedb2"
+                  "bytes": 3403,
+                  "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                  "bytes": 3939,
-                  "sha256": "05daa2d340f67c30915789c7c975e6f36f2d5b2d23d688e3fa68d828f4010949"
+                  "bytes": 3443,
+                  "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                  "bytes": 3934,
-                  "sha256": "a8331defce88a0daec0f6f88089c155b364e4fa31d7b8ff5a03f3d72c51dddfa"
+                  "bytes": 3438,
+                  "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                  "bytes": 3916,
-                  "sha256": "2e4bbe3d00d67909a25e5fac3aaa3729dcce269753544f801d10b391c9836c79"
+                  "bytes": 3420,
+                  "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                  "bytes": 3933,
-                  "sha256": "333d67080ea2809c16d81bddbd92094282291b90336afe27b9f6dcd10f1efa25"
+                  "bytes": 3437,
+                  "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 3945,
-                  "sha256": "d5ecd3fc11aa9751f88982303b50cc4e8f9fac15331eef91ca01a0068b3e2335"
+                  "bytes": 3449,
+                  "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3937,
-                  "sha256": "ffc86a35a05e5c64a718e4eb256fb884733d66d02acfad0180d11a40f98ad0ec"
+                  "bytes": 3441,
+                  "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3935,
-                  "sha256": "5c28d364f977ef48b55c49e23c18ecea4a4fe8c895bedee5e259cd2304171db6"
+                  "bytes": 3439,
+                  "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3920,
-                  "sha256": "8b0ef0d3c06494e9536c22c5903632117c1df9498e3a9df7e6e866589183824f"
+                  "bytes": 3424,
+                  "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3914,
-                  "sha256": "7f27f70f76c6da6776a22b11d7459d1e2e67e21d35851723af2536e17a8bf7aa"
+                  "bytes": 3418,
+                  "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
                 },
                 "prepared/include/llama.h": {
                   "bytes": 103531,
@@ -498207,24 +498271,24 @@
               },
               "mtmd": {
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 3052,
-                  "sha256": "85c1a8b54e8edab31581e2dd93e6e64d886b1efa0d749f770e4cf1d81e93a17c"
+                  "bytes": 2680,
+                  "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 4083,
-                  "sha256": "b5a0f276586438d1aea9fba18f9159a4b80ca8a2fe66bbbb6542af827b1b9cf3"
+                  "bytes": 3587,
+                  "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 4051,
-                  "sha256": "08283a3ec50074822e26bed7b5608d16f5a2e5f980e660d9681a518f212177dc"
+                  "bytes": 3555,
+                  "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 4071,
-                  "sha256": "f42fe3c35e9543e542b864d2cf5d8b25051d6b25f6184b04744960a749f3f364"
+                  "bytes": 3575,
+                  "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 4068,
-                  "sha256": "b7bd0e555c83ea408a8137dbc881d04b0164162e23d636083b13869bd9fd4d9b"
+                  "bytes": 3572,
+                  "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
                 },
                 "prepared/tools/mtmd/mtmd.cpp": {
                   "bytes": 304817,
@@ -498606,19 +498670,19 @@
             "/home/runner/work/browser-inference-core/browser-inference-core/.tools/emsdk/upstream/emscripten/emcmake.py",
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm64-jspi-gpu-profile/browser/compile/runtimes/llama-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile/runtimes/llama-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm64-jspi-gpu-profile/browser",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DLCB_VARIANT=browser",
             "-DLCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm64-jspi-gpu-profile/browser/compile",
+            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile",
             "-DLCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DLCB_NODE=/usr/local/bin/node",
-            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm64-jspi-gpu-profile/browser/prepared/llama.cpp",
-            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm64-jspi-gpu-profile/browser/prepared/llama.cpp",
+            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
+            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
             "-DPython3_EXECUTABLE=python3",
             "-DLCB_NATIVE_CHECK=OFF",
             "-DLLAMA_BUILD_COMMIT=79513e8",
@@ -498635,10 +498699,18 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1797740174,
+          "builtAtUnix": 1797751693,
           "buildCache": {
-            "identity": "e136e7a08aa2827bcb63ad087e2f0495",
-            "compilerWrapper": "ccache"
+            "identity": "8da7cc35270976b3912fd42182909eab",
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "2d4242747a041e120cdc331254c69c19b5f485c3847ba953a100e85c54ee5c93",
+              "sha256": "8523071190a8e0fad161ff2eeca0d0b5b5de477f580891a0b56be3811f57422f",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "llama-cpp",
+              "profile": "webgpu-wasm64-jspi-gpu-profile",
+              "variant": "both"
+            }
           },
           "visionBf16Storage": {
             "version": 1,
@@ -498682,7 +498754,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi-gpu-profile",
           "variant": "test",
-          "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+          "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -498731,11 +498803,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+            "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
-                "bytes": 20016,
-                "sha256": "616fb11632b015d6dcf0ecc050c73f330dd5563226f8fc639def47a8dd27e768"
+                "bytes": 20136,
+                "sha256": "b1931315f7ce1e8ad459f02acea65e4732cb07315c2a61d7e0adf6e6f1c299a1"
               },
               "runtimes/llama-cpp/cmake/FileBackedRowsOverlay.cmake": {
                 "bytes": 654,
@@ -500946,8 +501018,8 @@
                 "sha256": "b41bbc90ca7e7132b23a431375829e4d0b4034f702b1875ab9c55ac6574aa596"
               },
               "tools/abi/Bindings.cmake": {
-                "bytes": 5260,
-                "sha256": "ccc756b076afb0d9debec267969f46186cf7267e208d4537485c83a5186b3764"
+                "bytes": 5325,
+                "sha256": "a2bf2eec7ce61fdc6e2637b6ea9c5bb0ba2e4503c3ba430eee2782da72166727"
               },
               "tools/abi/ConfigureFingerprint.cmake": {
                 "bytes": 496,
@@ -554019,56 +554091,56 @@
                 "sha256": "63f98b7478a724eeb7e3c54928497ac3e4d0d8c92850f7a82332a3aed5f9e110"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                "bytes": 982,
-                "sha256": "4dda070a453cb2438d30e17271852a369312a4129abac159443625360b7d5136"
+                "bytes": 870,
+                "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                "bytes": 3895,
-                "sha256": "955456e95725e53da0c7eaa3ae89e977e6021d5ac337c4ce6e924c63481e58e8"
+                "bytes": 3447,
+                "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                "bytes": 3883,
-                "sha256": "11e532ba445efddd42cc6883db4057512bbcb6fa9df1e82b13061c4225f083c8"
+                "bytes": 3435,
+                "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                "bytes": 3851,
-                "sha256": "64215c698944546b686f10d3219301efb8295745f1ec125aa798dcc93e1d792b"
+                "bytes": 3403,
+                "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                "bytes": 3891,
-                "sha256": "4c3baf4f13d50757fb9779f472a4aa6e1ff7ab0213893ddc83b56cc91172baa7"
+                "bytes": 3443,
+                "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                "bytes": 3886,
-                "sha256": "7a35ba73ceff81823a23040dd8f8c47c6c0c2f80d92c09cb98e526bc388f51e7"
+                "bytes": 3438,
+                "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                "bytes": 3868,
-                "sha256": "27362a004fc30526ecba9e2fbde9ff6b678b696b05ad2976ad9402e744a2802e"
+                "bytes": 3420,
+                "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                "bytes": 3885,
-                "sha256": "7845c671c0db8182877fd688cf28dd3608793d8e2c2cd90e7642f46347a04cf5"
+                "bytes": 3437,
+                "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 3897,
-                "sha256": "8c983a957c37a54f605a0bde49c550f990f666d7b36f451fd14498ddd619aef5"
+                "bytes": 3449,
+                "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 3889,
-                "sha256": "8a47c2bf10638f82ff826f32e40c6396e34798f78f07d731630fb336950702dc"
+                "bytes": 3441,
+                "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 3887,
-                "sha256": "0b9ffe14df90f8f31df1f9dee07c9e1e33af4d2713f8102518026fe4ecb18a65"
+                "bytes": 3439,
+                "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 3872,
-                "sha256": "bc6a008b38b2208670df0cbec1eb86b53f8e0d18ab0e4c797d28590958a64d8c"
+                "bytes": 3424,
+                "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
               },
               "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 3866,
-                "sha256": "41ccdb5effdcc78e91bfb3dec4a2e5b0e75c54e9147341e025e68f6cc2ddfe90"
+                "bytes": 3418,
+                "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
               },
               "prepared/src/llama.cpp": {
                 "bytes": 27419,
@@ -554499,24 +554571,24 @@
                 "sha256": "e6925a05bd4c2c2df286a107e7bc9b96417e5f1c76b456ccb546d06426b5e4aa"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                "bytes": 3016,
-                "sha256": "4328e981e2cf37add318486411b65d014be5a6235fa118812807c57d3e774f68"
+                "bytes": 2680,
+                "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                "bytes": 4035,
-                "sha256": "74f0fa6a39713b7c100402b9a9d07fb9e00d30035e6d1df18f49a08d490f9128"
+                "bytes": 3587,
+                "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                "bytes": 4003,
-                "sha256": "59d77fff739e6dad8be4f4f38d0b77478765451e7677bdc12328c8b12b546bb3"
+                "bytes": 3555,
+                "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                "bytes": 4023,
-                "sha256": "11aba18f73223c3b0f5dfcaef561159de65996413195b2f52e300f4b2aa7fecd"
+                "bytes": 3575,
+                "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
               },
               "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                "bytes": 4020,
-                "sha256": "e6b8968a502b38c9a7c6e4c5a060d1e5aa2341a9e0fcedd6be78867e21fd6e99"
+                "bytes": 3572,
+                "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
               },
               "prepared/tools/mtmd/mtmd.cpp": {
                 "bytes": 304817,
@@ -555192,56 +555264,56 @@
               },
               "llama": {
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx": {
-                  "bytes": 982,
-                  "sha256": "4dda070a453cb2438d30e17271852a369312a4129abac159443625360b7d5136"
+                  "bytes": 870,
+                  "sha256": "d259e2752e0d538d3524d0610bc69d0287fb75cde979494b3cd89f6568efe503"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx": {
-                  "bytes": 3895,
-                  "sha256": "955456e95725e53da0c7eaa3ae89e977e6021d5ac337c4ce6e924c63481e58e8"
+                  "bytes": 3447,
+                  "sha256": "416113d453c40861a8d562ebe99b39d50bbcce4ff57be610b6baa6d45e6d5ef7"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx": {
-                  "bytes": 3883,
-                  "sha256": "11e532ba445efddd42cc6883db4057512bbcb6fa9df1e82b13061c4225f083c8"
+                  "bytes": 3435,
+                  "sha256": "a4abacce30235f388a8f954a3e535386be2bd4a241aab86bf03cdbfffeefe020"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx": {
-                  "bytes": 3851,
-                  "sha256": "64215c698944546b686f10d3219301efb8295745f1ec125aa798dcc93e1d792b"
+                  "bytes": 3403,
+                  "sha256": "0ee1f28174497e1a04cfea056a03b565ec9ad650172db4cce687fdb1ca52cdfb"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx": {
-                  "bytes": 3891,
-                  "sha256": "4c3baf4f13d50757fb9779f472a4aa6e1ff7ab0213893ddc83b56cc91172baa7"
+                  "bytes": 3443,
+                  "sha256": "1533532813aed82b172369816bb43b335b36ad5571929abd8d1bf533ea3c23e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx": {
-                  "bytes": 3886,
-                  "sha256": "7a35ba73ceff81823a23040dd8f8c47c6c0c2f80d92c09cb98e526bc388f51e7"
+                  "bytes": 3438,
+                  "sha256": "c5c2f36ebb13e7fb0545b863a9098436055d52867daca0386acf36f472910363"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx": {
-                  "bytes": 3868,
-                  "sha256": "27362a004fc30526ecba9e2fbde9ff6b678b696b05ad2976ad9402e744a2802e"
+                  "bytes": 3420,
+                  "sha256": "6f2ee11cf0a30eb2eeb98ae098325428384d35988415311dde5602d955247b31"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx": {
-                  "bytes": 3885,
-                  "sha256": "7845c671c0db8182877fd688cf28dd3608793d8e2c2cd90e7642f46347a04cf5"
+                  "bytes": 3437,
+                  "sha256": "75230127fba1e07c4ed79e99cf1d92f6ed4cb98a50e718f5cdb548341850bbce"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 3897,
-                  "sha256": "8c983a957c37a54f605a0bde49c550f990f666d7b36f451fd14498ddd619aef5"
+                  "bytes": 3449,
+                  "sha256": "8c2227930affd478b7a6119b96f44c64293ec460c356dd31a63c5557a4b12da3"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 3889,
-                  "sha256": "8a47c2bf10638f82ff826f32e40c6396e34798f78f07d731630fb336950702dc"
+                  "bytes": 3441,
+                  "sha256": "a7f71f2bb01e965f89751b0d54bfdf1f6b737114e9f058a6ee1695c2ad6de5ab"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 3887,
-                  "sha256": "0b9ffe14df90f8f31df1f9dee07c9e1e33af4d2713f8102518026fe4ecb18a65"
+                  "bytes": 3439,
+                  "sha256": "72d58b0b1316269c85e4498f7a3efb4c1812d9d6487e485d7fc33f3d7e28c165"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 3872,
-                  "sha256": "bc6a008b38b2208670df0cbec1eb86b53f8e0d18ab0e4c797d28590958a64d8c"
+                  "bytes": 3424,
+                  "sha256": "a949fba2c0f89bb81f699fb078785d09a893d42d040f37608a82052bfc1311e5"
                 },
                 "build/llama/src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 3866,
-                  "sha256": "41ccdb5effdcc78e91bfb3dec4a2e5b0e75c54e9147341e025e68f6cc2ddfe90"
+                  "bytes": 3418,
+                  "sha256": "ccce6d6cce59e00fcb682a4cfc5405b7b4234fa578c485482e3dce306197e590"
                 },
                 "prepared/include/llama.h": {
                   "bytes": 103531,
@@ -556190,24 +556262,24 @@
               },
               "mtmd": {
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx": {
-                  "bytes": 3016,
-                  "sha256": "4328e981e2cf37add318486411b65d014be5a6235fa118812807c57d3e774f68"
+                  "bytes": 2680,
+                  "sha256": "edc18d7d26fc85ebfb6d3d36b854aaeea5b8afb777205d1fb1c3348488173052"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx": {
-                  "bytes": 4035,
-                  "sha256": "74f0fa6a39713b7c100402b9a9d07fb9e00d30035e6d1df18f49a08d490f9128"
+                  "bytes": 3587,
+                  "sha256": "419257affc26e7f3d75d08da0d3f434d46299151ad914f5b1d6796ef3c48378e"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx": {
-                  "bytes": 4003,
-                  "sha256": "59d77fff739e6dad8be4f4f38d0b77478765451e7677bdc12328c8b12b546bb3"
+                  "bytes": 3555,
+                  "sha256": "74e11c6140478defb7e8a1121ab6fe205aaaaaf003a21b1adfa3b43d6c554463"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx": {
-                  "bytes": 4023,
-                  "sha256": "11aba18f73223c3b0f5dfcaef561159de65996413195b2f52e300f4b2aa7fecd"
+                  "bytes": 3575,
+                  "sha256": "4a60b81518199bdf6d7cef32b95e0e6eef330c56448103cc653819c49f7035e0"
                 },
                 "build/llama/tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx": {
-                  "bytes": 4020,
-                  "sha256": "e6b8968a502b38c9a7c6e4c5a060d1e5aa2341a9e0fcedd6be78867e21fd6e99"
+                  "bytes": 3572,
+                  "sha256": "6957d23d54c8721530bf2bb59dea97216b4d8f7ff49bd28cec15c0d272a2c6fa"
                 },
                 "prepared/tools/mtmd/mtmd.cpp": {
                   "bytes": 304817,
@@ -556589,19 +556661,19 @@
             "/home/runner/work/browser-inference-core/browser-inference-core/.tools/emsdk/upstream/emscripten/emcmake.py",
             "cmake",
             "-S",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm64-jspi-gpu-profile/test/compile/runtimes/llama-cpp",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile/runtimes/llama-cpp",
             "-B",
-            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm64-jspi-gpu-profile/test",
+            "/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build",
             "-G",
             "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DLCB_VARIANT=test",
             "-DLCB_CHECKOUT_ROOT=/home/runner/work/browser-inference-core/browser-inference-core",
-            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/source-inputs/wasm/webgpu-wasm64-jspi-gpu-profile/test/compile",
+            "-DLCB_COMPILE_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/source-inputs/compile",
             "-DLCB_TOOLING_ROOT=/home/runner/work/browser-inference-core/browser-inference-core/build/tooling",
             "-DLCB_NODE=/usr/local/bin/node",
-            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm64-jspi-gpu-profile/test/prepared/llama.cpp",
-            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/build/wasm/webgpu-wasm64-jspi-gpu-profile/test/prepared/llama.cpp",
+            "-DLCB_LLAMA_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
+            "-DLCB_PREPARED_SOURCE=/home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/llama-cpp/ci-workspace/build/prepared/llama.cpp",
             "-DPython3_EXECUTABLE=python3",
             "-DLCB_NATIVE_CHECK=OFF",
             "-DLLAMA_BUILD_COMMIT=79513e8",
@@ -556618,10 +556690,18 @@
             "-DLCB_MAXIMUM_MEMORY=17179869184",
             "-DEMDAWNWEBGPU_DIR=/home/runner/work/browser-inference-core/browser-inference-core/.tools/emdawnwebgpu_pkg"
           ],
-          "builtAtUnix": 1797740129,
+          "builtAtUnix": 1797751774,
           "buildCache": {
-            "identity": "13f790961a803e2413d5e1ff3d26c53f",
-            "compilerWrapper": "ccache"
+            "identity": "8da7cc35270976b3912fd42182909eab",
+            "compilerWrapper": "ccache",
+            "wasmResult": {
+              "key": "2d4242747a041e120cdc331254c69c19b5f485c3847ba953a100e85c54ee5c93",
+              "sha256": "8523071190a8e0fad161ff2eeca0d0b5b5de477f580891a0b56be3811f57422f",
+              "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+              "runtime": "llama-cpp",
+              "profile": "webgpu-wasm64-jspi-gpu-profile",
+              "variant": "both"
+            }
           },
           "visionBf16Storage": {
             "version": 1,

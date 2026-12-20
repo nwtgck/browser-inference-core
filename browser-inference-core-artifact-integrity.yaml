@@ -13,11 +13,11 @@ schema_version: 1
 kind: browser_inference_core_artifact_integrity
 source:
   repository: https://github.com/nwtgck/browser-inference-core
-  commit: d6fdbd752294219993db866d0aaf38b8fa649363
+  commit: 20ad95c85def865f5b7a12276ec6e985afbc5926
   tree_fingerprint:
     algorithm: sha256
     scheme: git-committed-tree-sha256-v1
-    value: 6b5627549676c991efc071ca6635ba011d18d12b356ed7d92843477abe34119c
+    value: 759306de11b524e4ddc178b43266e320bb3ac98b3ea79a27359fcb4ed729e792
     reproduce: |
       # Run with Bash from the repository root after initializing recursive submodules.
       # Hashes committed objects only; changed and untracked worktree files are excluded.
@@ -63,12 +63,12 @@ source:
       )
 manifest:
   path: manifest.json
-  size: 1520
-  sha256: 20c70a4b3a1d521d0b07df9af44f51a8a161e474751ec9e80cf16e6105875c61
+  size: 5625
+  sha256: 2df166920ade43a528d6eb7a424fe2fd366d14791b620b50148281035db8792a
   contents: |
     {
       "formatVersion": 6,
-      "sourceCommit": "d6fdbd752294219993db866d0aaf38b8fa649363",
+      "sourceCommit": "20ad95c85def865f5b7a12276ec6e985afbc5926",
       "runtimes": {
         "llama-cpp": {
           "manifest": "runtimes/llama-cpp-browser-core/manifest.json",
@@ -101,18 +101,116 @@ manifest:
         },
         {
           "path": "runtimes/llama-cpp-browser-core/manifest.json",
-          "bytes": 29061208,
-          "sha256": "f82c304b19f55203f1027097bca6c655990fec041885920664850d395f974c89"
+          "bytes": 29064395,
+          "sha256": "6ef0faa73bda50ee143ee9e2acf1020390d96fe1a599b6c6dec69e10a30d6b10"
         },
         {
           "path": "runtimes/speech-cpp-browser-core/manifest.json",
-          "bytes": 220999,
-          "sha256": "7170c8962096fa54b1cb8fe7f90508a74a07095ade9eabbd5727d0b44d00f70c"
+          "bytes": 221615,
+          "sha256": "50190016d071d2e5287ee4d2df9a7fa21ec584a776d372f3f09a7c55e9dfa92b"
         },
         {
           "path": "runtimes/stable-diffusion-cpp-browser-core/manifest.json",
-          "bytes": 1170482,
-          "sha256": "a5aff61b3420667fd09f88f430c3d51910b8f97ef0424eec91c5db491e745da0"
+          "bytes": 1172353,
+          "sha256": "7a013673beea0e09a88c3ffccd84e1f3bec1f8b199fdbc46ba7464b0bf8dc0e0"
+        }
+      ],
+      "wasmResults": [
+        {
+          "key": "212e81f90220d66eba9b46ba023b2200dfb80fefc89cea86d8847e4bb25c28fb",
+          "sha256": "781a5a1578027538648567259b109b2c4fc438b62f70c26efe277d8213304bab",
+          "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+          "runtime": "llama-cpp",
+          "profile": "webgpu-wasm32-jspi",
+          "variant": "both"
+        },
+        {
+          "key": "21e4a366b9b22aa35409f4f97401455a07bf18b132c70797d3550c045e5417d2",
+          "sha256": "2f1660006c81ddf0f8ec8f3bafac55790d99b4fd42c79aa1bbb1078efeff8c91",
+          "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+          "runtime": "llama-cpp",
+          "profile": "webgpu-wasm64-jspi",
+          "variant": "browser"
+        },
+        {
+          "key": "2d4242747a041e120cdc331254c69c19b5f485c3847ba953a100e85c54ee5c93",
+          "sha256": "8523071190a8e0fad161ff2eeca0d0b5b5de477f580891a0b56be3811f57422f",
+          "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+          "runtime": "llama-cpp",
+          "profile": "webgpu-wasm64-jspi-gpu-profile",
+          "variant": "both"
+        },
+        {
+          "key": "4cc40f1e3681ed38d362be876c3688fb4e64beaf086aec15571240db4f322294",
+          "sha256": "2be0abf651821d0677fa44e153c49e0ba646a24fe76d3c1749e4ab05a9da538c",
+          "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+          "runtime": "speech-cpp",
+          "profile": "webgpu-wasm32-jspi",
+          "variant": "both"
+        },
+        {
+          "key": "500bad76398f24c3c60d48807c16595db3986463bf8cafd12e4d12f19797d0f9",
+          "sha256": "18d3215b2a65a91e45af272f47fa18118361a79c84bb7fb510a8479ac709edc3",
+          "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+          "runtime": "llama-cpp",
+          "profile": "webgpu-wasm32-asyncify",
+          "variant": "test"
+        },
+        {
+          "key": "5393b91037be41edb45f3a86ccc275c83d9490e6bb913bc9da247a92fdc4165a",
+          "sha256": "1943498720b1110d0114d42f5b457bad7db3eca361591bfd3378dca9d9938400",
+          "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+          "runtime": "stable-diffusion-cpp",
+          "profile": "webgpu-wasm32-asyncify",
+          "variant": "test"
+        },
+        {
+          "key": "694683c8849df017751014531cfb10061258f21e778c5550a241326ccf21e0a3",
+          "sha256": "b30ead34e0d6013b35b851b7155d45d6b3de3467230aaf2c0ef2569e941464c8",
+          "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+          "runtime": "stable-diffusion-cpp",
+          "profile": "webgpu-wasm32-asyncify",
+          "variant": "browser"
+        },
+        {
+          "key": "8145264e96b0d7687bcdbdc548e74e0c43321bd1c6a6c356a4643f4226186bcb",
+          "sha256": "a007ccfd6ac73000710cfae4562f419201b7a5978c614efac67c11aa3854d335",
+          "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+          "runtime": "llama-cpp",
+          "profile": "webgpu-wasm32-asyncify",
+          "variant": "browser"
+        },
+        {
+          "key": "981b55da2f7937f3a661baf7af7c0ed8693d06289f3ae10cb34ee2872c000e5c",
+          "sha256": "c54cbd9cf2f9c4d7a8bb4d62a904a2bc24c5a4484706b5aa9fa2fba3e2b48780",
+          "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+          "runtime": "llama-cpp",
+          "profile": "cpu-wasm32",
+          "variant": "both"
+        },
+        {
+          "key": "a47a09e2b03804b8a952da4b10ca1b565df652abfb27166b44bd30ac5b17f872",
+          "sha256": "5d1887820e0261ae99b643333cc50a9bb1eca7b2dd6b6f5db98d25b63ebae7ef",
+          "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+          "runtime": "stable-diffusion-cpp",
+          "profile": "webgpu-wasm32-jspi",
+          "variant": "both"
+        },
+        {
+          "key": "ab560bcd631fd378b3c06fa0f7bc7fcb50699c151aec9c7dc0de71a54809bb69",
+          "sha256": "444e05163c64e2eb1c15d5f45d3013233f82b433095e042b531b1d64f761bc3e",
+          "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+          "runtime": "llama-cpp",
+          "profile": "webgpu-wasm64-jspi",
+          "variant": "test"
+        },
+        {
+          "key": "d443a5cf55c29eeb0ac4a74113996061717c07dfb3606c8ea23561e94d23082a",
+          "sha256": "df9e6a3f75d8fec1d2f65de125181e12fdd7187a7de693cc2fa6f2dad421899d",
+          "builtFrom": "20ad95c85def865f5b7a12276ec6e985afbc5926",
+          "runtime": "stable-diffusion-cpp",
+          "profile": "webgpu-wasm64-jspi",
+          "variant": "both"
         }
       ]
     }
