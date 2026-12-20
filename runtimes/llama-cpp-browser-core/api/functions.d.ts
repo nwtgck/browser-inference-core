@@ -179,6 +179,7 @@ export type CLlamaBicoreMemoryPlacementV1 = CRecord<"llama_bicore_memory_placeme
 export type CLlamaBicoreMemoryPlacementV2 = CRecord<"llama_bicore_memory_placement_v2">;
 export type CLlamaBicoreMemoryPolicy = CEnum<"llama_bicore_memory_policy">;
 export type CLlamaBicorePlePlacement = CEnum<"llama_bicore_ple_placement">;
+export type CLlamaBicoreQwen4RowsStatusV1 = CEnum<"llama_bicore_qwen4_rows_status_v1">;
 export type CLlamaBicoreSequenceRemovalV1 = CEnum<"llama_bicore_sequence_removal_v1">;
 export type CLlamaChatMessage = CRecord<"llama_chat_message">;
 export type CLlamaContext = CRecord<"llama_context">;
@@ -1014,6 +1015,7 @@ export interface LowLevelFunctions {
   llama_batch_free(batch: NonNullPointerArgument<CQualified<CLlamaBatch, "const">>): Promise<void>;
   llama_batch_get_one(out: NonNullPointerArgument<CLlamaBatch>, tokens: PointerArgument<CInt>, n_tokens: CNumber<number>): Promise<void>;
   llama_batch_init(out: NonNullPointerArgument<CLlamaBatch>, n_tokens: CNumber<number>, embd: CNumber<number>, n_seq_max: CNumber<number>): Promise<void>;
+  llama_bicore_qwen4_prepare_rows_v1(ctx: PointerArgument<CLlamaContext>, sampler: PointerArgument<CQualified<CLlamaSampler, "const">>): Promise<CNumber<number>>;
   llama_bicore_qwen4_ranked_window_capacity(ctx: PointerArgument<CQualified<CLlamaContext, "const">>, sampler: PointerArgument<CQualified<CLlamaSampler, "const">>): Promise<CNumber<number>>;
   llama_bicore_qwen4_window_capacity(ctx: PointerArgument<CQualified<CLlamaContext, "const">>, sampler: PointerArgument<CQualified<CLlamaSampler, "const">>): Promise<CNumber<number>>;
   llama_chat_apply_template(tmpl: PointerArgument<CQualified<CChar, "const">>, chat: PointerArgument<CQualified<CLlamaChatMessage, "const">>, n_msg: CNumber<bigint>, add_ass: CNumber<0 | 1>, buf: PointerArgument<CChar>, length: CNumber<number>): Promise<CNumber<number>>;
@@ -1665,6 +1667,7 @@ interface NativeRecords {
       "samplers": { read: NullablePtr<CLlamaSamplerSeqConfig>; write: PointerArgument<CLlamaSamplerSeqConfig>; address: Ptr<CPointer<CLlamaSamplerSeqConfig>>; readonlyAddress: Ptr<CQualified<CPointer<CLlamaSamplerSeqConfig>, "const">> };
       "n_samplers": { read: CNumber<bigint>; write: CNumber<bigint>; address: Ptr<CULong>; readonlyAddress: Ptr<CQualified<CULong, "const">> };
       "ctx_other": { read: NullablePtr<CLlamaContext>; write: PointerArgument<CLlamaContext>; address: Ptr<CPointer<CLlamaContext>>; readonlyAddress: Ptr<CQualified<CPointer<CLlamaContext>, "const">> };
+      "bicore_qwen4_defer_rows": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
     };
   };
   "llama_embd": {
@@ -2526,6 +2529,13 @@ interface NativeConstants {
   "LLAMA_BICORE_PLE_PLACEMENT_FILE_BACKED": CEnumValue<CLlamaBicorePlePlacement>;
   "LLAMA_BICORE_PLE_PLACEMENT_GPU_RESIDENT": CEnumValue<CLlamaBicorePlePlacement>;
   "LLAMA_BICORE_PLE_PLACEMENT_UNCHANGED": CEnumValue<CLlamaBicorePlePlacement>;
+  "LLAMA_BICORE_QWEN4_ROWS_BUSY_V1": CEnumValue<CLlamaBicoreQwen4RowsStatusV1>;
+  "LLAMA_BICORE_QWEN4_ROWS_CANCELLED_V1": CEnumValue<CLlamaBicoreQwen4RowsStatusV1>;
+  "LLAMA_BICORE_QWEN4_ROWS_DEFERRED_V1": CEnumValue<CLlamaBicoreQwen4RowsStatusV1>;
+  "LLAMA_BICORE_QWEN4_ROWS_FAILED_V1": CEnumValue<CLlamaBicoreQwen4RowsStatusV1>;
+  "LLAMA_BICORE_QWEN4_ROWS_READY_V1": CEnumValue<CLlamaBicoreQwen4RowsStatusV1>;
+  "LLAMA_BICORE_QWEN4_ROWS_UNAVAILABLE_V1": CEnumValue<CLlamaBicoreQwen4RowsStatusV1>;
+  "LLAMA_BICORE_QWEN4_ROWS_UNSUPPORTED_SAMPLER_V1": CEnumValue<CLlamaBicoreQwen4RowsStatusV1>;
   "LLAMA_BICORE_REMOVAL_FULL_ONLY_V1": CEnumValue<CLlamaBicoreSequenceRemovalV1>;
   "LLAMA_BICORE_REMOVAL_PARTIAL_V1": CEnumValue<CLlamaBicoreSequenceRemovalV1>;
   "LLAMA_BICORE_REMOVAL_UNKNOWN_V1": CEnumValue<CLlamaBicoreSequenceRemovalV1>;

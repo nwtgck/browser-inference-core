@@ -715,6 +715,7 @@ export function createLowLevelFunctions({ invoker }) {
     "llama_batch_free": (arg0) => invoker.void({ name: "llama_batch_free", args: [arg0] }),
     "llama_batch_get_one": (out, arg0, arg1) => invoker.void({ name: "llama_batch_get_one", args: [out, arg0, arg1] }),
     "llama_batch_init": (out, arg0, arg1, arg2) => invoker.void({ name: "llama_batch_init", args: [out, arg0, arg1, arg2] }),
+    "llama_bicore_qwen4_prepare_rows_v1": (arg0, arg1) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["llama_bicore_qwen4_prepare_rows_v1"]>} */ (invoker.number({ name: "llama_bicore_qwen4_prepare_rows_v1", args: [arg0, arg1] })),
     "llama_bicore_qwen4_ranked_window_capacity": (arg0, arg1) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["llama_bicore_qwen4_ranked_window_capacity"]>} */ (invoker.number({ name: "llama_bicore_qwen4_ranked_window_capacity", args: [arg0, arg1] })),
     "llama_bicore_qwen4_window_capacity": (arg0, arg1) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["llama_bicore_qwen4_window_capacity"]>} */ (invoker.number({ name: "llama_bicore_qwen4_window_capacity", args: [arg0, arg1] })),
     "llama_chat_apply_template": (arg0, arg1, arg2, arg3, arg4, arg5) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["llama_chat_apply_template"]>} */ (invoker.number({ name: "llama_chat_apply_template", args: [arg0, arg1, arg2, arg3, arg4, arg5] })),

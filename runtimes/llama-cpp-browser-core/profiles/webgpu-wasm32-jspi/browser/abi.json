@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "dd8a23949e736a1be5f79f1602c6b4097073922b1f7f3caa055b668b12ca44bd",
+  "schemaSha256": "9646f63e0f05e29c3cfad745a7ef35c2a1962ea85632122de18b25dce8b611ee",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -27086,6 +27086,38 @@
       "bridge": true
     },
     {
+      "name": "llama_bicore_qwen4_prepare_rows_v1",
+      "export": "_llama_bicore_qwen4_prepare_rows_v1",
+      "returnType": "int32_t",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "ctx",
+          "cType": "struct llama_context *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "sampler",
+          "cType": "const struct llama_sampler *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
       "name": "llama_bicore_qwen4_ranked_window_capacity",
       "export": "_llama_bicore_qwen4_ranked_window_capacity",
       "returnType": "uint32_t",
@@ -40174,7 +40206,7 @@
       "name": "llama_context_params",
       "cType": "struct llama_context_params",
       "id": 24,
-      "size": 136,
+      "size": 140,
       "alignment": 4,
       "fields": [
         {
@@ -40686,6 +40718,19 @@
           "abiType": {
             "kind": "pointer",
             "bits": 32
+          }
+        },
+        {
+          "name": "bicore_qwen4_defer_rows",
+          "cType": "bool",
+          "id": 40,
+          "offset": 136,
+          "size": 1,
+          "kind": "boolean",
+          "abiType": {
+            "kind": "integer",
+            "bits": 8,
+            "signed": false
           }
         }
       ]
@@ -46204,6 +46249,13 @@
     "LLAMA_BICORE_PLE_PLACEMENT_FILE_BACKED",
     "LLAMA_BICORE_PLE_PLACEMENT_GPU_RESIDENT",
     "LLAMA_BICORE_PLE_PLACEMENT_UNCHANGED",
+    "LLAMA_BICORE_QWEN4_ROWS_BUSY_V1",
+    "LLAMA_BICORE_QWEN4_ROWS_CANCELLED_V1",
+    "LLAMA_BICORE_QWEN4_ROWS_DEFERRED_V1",
+    "LLAMA_BICORE_QWEN4_ROWS_FAILED_V1",
+    "LLAMA_BICORE_QWEN4_ROWS_READY_V1",
+    "LLAMA_BICORE_QWEN4_ROWS_UNAVAILABLE_V1",
+    "LLAMA_BICORE_QWEN4_ROWS_UNSUPPORTED_SAMPLER_V1",
     "LLAMA_BICORE_REMOVAL_FULL_ONLY_V1",
     "LLAMA_BICORE_REMOVAL_PARTIAL_V1",
     "LLAMA_BICORE_REMOVAL_UNKNOWN_V1",
@@ -46761,6 +46813,13 @@
     "LLAMA_BICORE_PLE_PLACEMENT_FILE_BACKED": "1",
     "LLAMA_BICORE_PLE_PLACEMENT_GPU_RESIDENT": "2",
     "LLAMA_BICORE_PLE_PLACEMENT_UNCHANGED": "0",
+    "LLAMA_BICORE_QWEN4_ROWS_BUSY_V1": "4",
+    "LLAMA_BICORE_QWEN4_ROWS_CANCELLED_V1": "3",
+    "LLAMA_BICORE_QWEN4_ROWS_DEFERRED_V1": "1",
+    "LLAMA_BICORE_QWEN4_ROWS_FAILED_V1": "-1",
+    "LLAMA_BICORE_QWEN4_ROWS_READY_V1": "2",
+    "LLAMA_BICORE_QWEN4_ROWS_UNAVAILABLE_V1": "0",
+    "LLAMA_BICORE_QWEN4_ROWS_UNSUPPORTED_SAMPLER_V1": "5",
     "LLAMA_BICORE_REMOVAL_FULL_ONLY_V1": "2",
     "LLAMA_BICORE_REMOVAL_PARTIAL_V1": "1",
     "LLAMA_BICORE_REMOVAL_UNKNOWN_V1": "0",
@@ -47781,6 +47840,7 @@
     "_llama_batch_ext_set_output_embd",
     "_llama_batch_ext_set_output_logits",
     "_llama_batch_ext_set_pos",
+    "_llama_bicore_qwen4_prepare_rows_v1",
     "_llama_bicore_qwen4_ranked_window_capacity",
     "_llama_bicore_qwen4_window_capacity",
     "_llama_chat_apply_template",
@@ -48838,6 +48898,7 @@
     "llama_batch_ext_set_output_embd",
     "llama_batch_ext_set_output_logits",
     "llama_batch_ext_set_pos",
+    "llama_bicore_qwen4_prepare_rows_v1",
     "llama_chat_apply_template",
     "llama_chat_builtin_templates",
     "llama_decode_bicore_qwen4_pair",
@@ -75249,6 +75310,40 @@
           ]
         }
       },
+      "llama_bicore_qwen4_prepare_rows_v1": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "builtin",
+            "name": "int"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "record",
+                "name": "llama_context"
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "kind": "record",
+                  "name": "llama_sampler"
+                }
+              }
+            }
+          ]
+        }
+      },
       "llama_bicore_qwen4_ranked_window_capacity": {
         "declaration": {
           "kind": "function",
@@ -89420,6 +89515,10 @@
               "kind": "record",
               "name": "llama_context"
             }
+          },
+          "bicore_qwen4_defer_rows": {
+            "kind": "builtin",
+            "name": "bool"
           }
         }
       },
@@ -94142,6 +94241,34 @@
       "LLAMA_CONTEXT_INIT_WEBGPU_ALLOCATION_FAILED": {
         "kind": "enum",
         "name": "llama_context_init_status"
+      },
+      "LLAMA_BICORE_QWEN4_ROWS_FAILED_V1": {
+        "kind": "enum",
+        "name": "llama_bicore_qwen4_rows_status_v1"
+      },
+      "LLAMA_BICORE_QWEN4_ROWS_UNAVAILABLE_V1": {
+        "kind": "enum",
+        "name": "llama_bicore_qwen4_rows_status_v1"
+      },
+      "LLAMA_BICORE_QWEN4_ROWS_DEFERRED_V1": {
+        "kind": "enum",
+        "name": "llama_bicore_qwen4_rows_status_v1"
+      },
+      "LLAMA_BICORE_QWEN4_ROWS_READY_V1": {
+        "kind": "enum",
+        "name": "llama_bicore_qwen4_rows_status_v1"
+      },
+      "LLAMA_BICORE_QWEN4_ROWS_CANCELLED_V1": {
+        "kind": "enum",
+        "name": "llama_bicore_qwen4_rows_status_v1"
+      },
+      "LLAMA_BICORE_QWEN4_ROWS_BUSY_V1": {
+        "kind": "enum",
+        "name": "llama_bicore_qwen4_rows_status_v1"
+      },
+      "LLAMA_BICORE_QWEN4_ROWS_UNSUPPORTED_SAMPLER_V1": {
+        "kind": "enum",
+        "name": "llama_bicore_qwen4_rows_status_v1"
       },
       "LLAMA_BICORE_REMOVAL_UNKNOWN_V1": {
         "kind": "enum",
