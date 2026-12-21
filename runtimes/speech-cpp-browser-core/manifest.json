@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "speech-cpp",
   "abiVersion": 3,
-  "sourceCommit": "195f3f86ceaf0354c33a52e625d7eabafbc394db",
+  "sourceCommit": "06e83c4ed993474d05f02511e0fcfb66b57a6da8",
   "schemaSha256": "c4a99fe13eb0e515e0ec295c1dd6665ec68cd8167d3ae5de5e90497bf55103a4",
   "upstreams": {
     "speech": {
@@ -496,7 +496,7 @@
           "runtime": "speech-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "195f3f86ceaf0354c33a52e625d7eabafbc394db",
+          "sourceCommit": "06e83c4ed993474d05f02511e0fcfb66b57a6da8",
           "sourceDirty": false,
           "upstreams": {
             "speech": {
@@ -644,7 +644,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "195f3f86ceaf0354c33a52e625d7eabafbc394db",
+            "sourceCommit": "06e83c4ed993474d05f02511e0fcfb66b57a6da8",
             "files": {
               "runtimes/speech-cpp/CMakeLists.txt": {
                 "bytes": 8650,
@@ -2420,12 +2420,12 @@
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "74c0d275d62f0d081a0d1d4c2f9f4039",
+            "identity": "c83f67b4b21bfabf7445eca1d2ec412d",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "7f4b5b835dfd65988fee7914f55e9b65694951d363614f3e32095808ff0b823d",
-              "sha256": "0be57f35335838d3f08adcd815d702ab4b2818d1d53f2a7f475afafac2a2f418",
-              "builtFrom": "195f3f86ceaf0354c33a52e625d7eabafbc394db",
+              "key": "6fb82b6c1ce788891de1470cc35f68f3f848557e026b15bd9afe0f6fb058ec73",
+              "sha256": "afe19f1468833eedf2d72b87a9c4e2c5e914c9d1a1cee4350b45b822b90cbe74",
+              "builtFrom": "06e83c4ed993474d05f02511e0fcfb66b57a6da8",
               "runtime": "speech-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"
@@ -2442,7 +2442,7 @@
           "runtime": "speech-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "195f3f86ceaf0354c33a52e625d7eabafbc394db",
+          "sourceCommit": "06e83c4ed993474d05f02511e0fcfb66b57a6da8",
           "sourceDirty": false,
           "upstreams": {
             "speech": {
@@ -2590,7 +2590,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "195f3f86ceaf0354c33a52e625d7eabafbc394db",
+            "sourceCommit": "06e83c4ed993474d05f02511e0fcfb66b57a6da8",
             "files": {
               "runtimes/speech-cpp/CMakeLists.txt": {
                 "bytes": 8650,
@@ -4382,12 +4382,12 @@
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "74c0d275d62f0d081a0d1d4c2f9f4039",
+            "identity": "c83f67b4b21bfabf7445eca1d2ec412d",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "7f4b5b835dfd65988fee7914f55e9b65694951d363614f3e32095808ff0b823d",
-              "sha256": "0be57f35335838d3f08adcd815d702ab4b2818d1d53f2a7f475afafac2a2f418",
-              "builtFrom": "195f3f86ceaf0354c33a52e625d7eabafbc394db",
+              "key": "6fb82b6c1ce788891de1470cc35f68f3f848557e026b15bd9afe0f6fb058ec73",
+              "sha256": "afe19f1468833eedf2d72b87a9c4e2c5e914c9d1a1cee4350b45b822b90cbe74",
+              "builtFrom": "06e83c4ed993474d05f02511e0fcfb66b57a6da8",
               "runtime": "speech-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"
