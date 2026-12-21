@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "stable-diffusion-cpp",
   "abiVersion": 3,
-  "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+  "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
   "schemaSha256": "586a1bbb597ca91d5543ccee7905a2c84ec12bcc22311dfa6863e8a462a9c450",
   "upstreams": {
     "stable-diffusion": {
@@ -691,7 +691,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "browser",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -1602,7 +1602,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 10022,
@@ -1827,6 +1827,10 @@
               "tests/fixtures/dawn-native-api/include/webgpu/webgpu_enum_class_bitmasks.h": {
                 "bytes": 6167,
                 "sha256": "fd436dc17d050e156ac073b6148d90d388e2585de924ae0274b6aed3067c2a96"
+              },
+              "tests/runtimes/owned-buffer-observer.cpp": {
+                "bytes": 1546,
+                "sha256": "82d80ff19d3096003174f8830e9699cfc1b736360ab7838ab5e6a7b4ef44c579"
               },
               "tests/runtimes/stable-diffusion-cpp/native/CMakeLists.txt": {
                 "bytes": 10294,
@@ -4069,9 +4073,9 @@
             "identity": "21757e77bff84f83e129ee2128db0873",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "a454de8daeece25b03620f458aec4431356ef2dff93c0e184a7c64645491fe6a",
-              "sha256": "0f0cfac5ef94ba4a1340087b8e54467a5399911165a156bcc69de2c41aaa2efd",
-              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+              "key": "8e1347a2db8b4fc3ddd55b3e35ba7c2caead543047f9f4f61f9600ff5c47282b",
+              "sha256": "89aa9098a7aa7c7031e51883e46f2971ec517e54fb5154b30f82343ef7bad8c2",
+              "builtFrom": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm32-asyncify",
               "variant": "browser"
@@ -4092,7 +4096,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "test",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -5003,7 +5007,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 10022,
@@ -5228,6 +5232,10 @@
               "tests/fixtures/dawn-native-api/include/webgpu/webgpu_enum_class_bitmasks.h": {
                 "bytes": 6167,
                 "sha256": "fd436dc17d050e156ac073b6148d90d388e2585de924ae0274b6aed3067c2a96"
+              },
+              "tests/runtimes/owned-buffer-observer.cpp": {
+                "bytes": 1546,
+                "sha256": "82d80ff19d3096003174f8830e9699cfc1b736360ab7838ab5e6a7b4ef44c579"
               },
               "tests/runtimes/stable-diffusion-cpp/native/CMakeLists.txt": {
                 "bytes": 10294,
@@ -7518,9 +7526,9 @@
             "identity": "276100528f1ac26ec9ed9052807832c0",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "88e01c03236b0a35e1f36a894f7c2d28d375d7fe096abc6d4a60e9913f1210cd",
-              "sha256": "46ef48bc76f6fa5a1510705be6bbec19ad420ccf2d69d67944abafd615cbcdb3",
-              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+              "key": "e8a71dfca42a5c400162ceef34eb092b6dcafc4997f6f1b06dedf95b125f158c",
+              "sha256": "e37a51efc01f33105e3368a4195844fff15ea44d0a9984da8241cbe30b57b4fc",
+              "builtFrom": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm32-asyncify",
               "variant": "test"
@@ -7540,7 +7548,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -8451,7 +8459,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 10022,
@@ -8676,6 +8684,10 @@
               "tests/fixtures/dawn-native-api/include/webgpu/webgpu_enum_class_bitmasks.h": {
                 "bytes": 6167,
                 "sha256": "fd436dc17d050e156ac073b6148d90d388e2585de924ae0274b6aed3067c2a96"
+              },
+              "tests/runtimes/owned-buffer-observer.cpp": {
+                "bytes": 1546,
+                "sha256": "82d80ff19d3096003174f8830e9699cfc1b736360ab7838ab5e6a7b4ef44c579"
               },
               "tests/runtimes/stable-diffusion-cpp/native/CMakeLists.txt": {
                 "bytes": 10294,
@@ -10918,9 +10930,9 @@
             "identity": "3c5e85d36195882e2e1a70a314df547d",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "b716a18f7ce4ea2f78dd5b9073ef2b71fc0753949dbf21e79731367ddf3ec3f6",
-              "sha256": "b97d4ee7c37548b8e41afe1ea67bf400e556e7bb832383fad93095946e289208",
-              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+              "key": "feaf5b73476880f367925f3994b49a1b3b6d481584788db0b321fcf90e08f1b8",
+              "sha256": "253a8a517dcf54787cb98905ebdb1ff2a43dfebda8d0912110bb18fa6a17545c",
+              "builtFrom": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"
@@ -10941,7 +10953,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -11852,7 +11864,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 10022,
@@ -12077,6 +12089,10 @@
               "tests/fixtures/dawn-native-api/include/webgpu/webgpu_enum_class_bitmasks.h": {
                 "bytes": 6167,
                 "sha256": "fd436dc17d050e156ac073b6148d90d388e2585de924ae0274b6aed3067c2a96"
+              },
+              "tests/runtimes/owned-buffer-observer.cpp": {
+                "bytes": 1546,
+                "sha256": "82d80ff19d3096003174f8830e9699cfc1b736360ab7838ab5e6a7b4ef44c579"
               },
               "tests/runtimes/stable-diffusion-cpp/native/CMakeLists.txt": {
                 "bytes": 10294,
@@ -14367,9 +14383,9 @@
             "identity": "3c5e85d36195882e2e1a70a314df547d",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "b716a18f7ce4ea2f78dd5b9073ef2b71fc0753949dbf21e79731367ddf3ec3f6",
-              "sha256": "b97d4ee7c37548b8e41afe1ea67bf400e556e7bb832383fad93095946e289208",
-              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+              "key": "feaf5b73476880f367925f3994b49a1b3b6d481584788db0b321fcf90e08f1b8",
+              "sha256": "253a8a517dcf54787cb98905ebdb1ff2a43dfebda8d0912110bb18fa6a17545c",
+              "builtFrom": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"
@@ -14389,7 +14405,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "browser",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -15300,7 +15316,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 10022,
@@ -15525,6 +15541,10 @@
               "tests/fixtures/dawn-native-api/include/webgpu/webgpu_enum_class_bitmasks.h": {
                 "bytes": 6167,
                 "sha256": "fd436dc17d050e156ac073b6148d90d388e2585de924ae0274b6aed3067c2a96"
+              },
+              "tests/runtimes/owned-buffer-observer.cpp": {
+                "bytes": 1546,
+                "sha256": "82d80ff19d3096003174f8830e9699cfc1b736360ab7838ab5e6a7b4ef44c579"
               },
               "tests/runtimes/stable-diffusion-cpp/native/CMakeLists.txt": {
                 "bytes": 10294,
@@ -17767,9 +17787,9 @@
             "identity": "c6189c022c1e01fc4ec6b5effd3e9b50",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "68b2c382682eb9e46af24268df18a9ccc198c20c9fddc91351ab7fc65d39f1b9",
-              "sha256": "91bbcc0c801aa0a9733f3041c04c977fb9ebf63fbfdb2ac29368157b31a8d4b2",
-              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+              "key": "fd8c9278ea089724ff6d580045f7f1acae49e13afd015af2c43717972cc02098",
+              "sha256": "48ee3df217a09e1f5f840e5e9578aeb702ae3e34aa6148ed7bb7d4942352d7c1",
+              "builtFrom": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm64-jspi",
               "variant": "both"
@@ -17790,7 +17810,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "test",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -18701,7 +18721,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 10022,
@@ -18926,6 +18946,10 @@
               "tests/fixtures/dawn-native-api/include/webgpu/webgpu_enum_class_bitmasks.h": {
                 "bytes": 6167,
                 "sha256": "fd436dc17d050e156ac073b6148d90d388e2585de924ae0274b6aed3067c2a96"
+              },
+              "tests/runtimes/owned-buffer-observer.cpp": {
+                "bytes": 1546,
+                "sha256": "82d80ff19d3096003174f8830e9699cfc1b736360ab7838ab5e6a7b4ef44c579"
               },
               "tests/runtimes/stable-diffusion-cpp/native/CMakeLists.txt": {
                 "bytes": 10294,
@@ -21216,9 +21240,9 @@
             "identity": "c6189c022c1e01fc4ec6b5effd3e9b50",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "68b2c382682eb9e46af24268df18a9ccc198c20c9fddc91351ab7fc65d39f1b9",
-              "sha256": "91bbcc0c801aa0a9733f3041c04c977fb9ebf63fbfdb2ac29368157b31a8d4b2",
-              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+              "key": "fd8c9278ea089724ff6d580045f7f1acae49e13afd015af2c43717972cc02098",
+              "sha256": "48ee3df217a09e1f5f840e5e9578aeb702ae3e34aa6148ed7bb7d4942352d7c1",
+              "builtFrom": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm64-jspi",
               "variant": "both"

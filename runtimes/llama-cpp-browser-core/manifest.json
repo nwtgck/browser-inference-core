@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "llama-cpp",
   "abiVersion": 3,
-  "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+  "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
   "schemaSha256": "b5f5eda632fedc0e614b4ddbe690ec8a52ac57e15d78312e3057c5f988d549ab",
   "llamaCommit": "79513e8fbb9d1d668b5d5f085789576aa077b061",
   "licenseRoots": [
@@ -2014,7 +2014,7 @@
           "runtime": "llama-cpp",
           "profile": "cpu-wasm32",
           "variant": "browser",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -2058,7 +2058,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 20388,
@@ -49794,7 +49794,8 @@
               "runtime": "llama-cpp",
               "profile": "cpu-wasm32",
               "variant": "both"
-            }
+            },
+            "verifiedAgainst": "b85b266f2ab0f319151aadc2189408bc9ccc4781782da835017c67ee4def52f6"
           },
           "visionBf16Storage": {
             "version": 1,
@@ -49833,7 +49834,7 @@
           "runtime": "llama-cpp",
           "profile": "cpu-wasm32",
           "variant": "test",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -49877,7 +49878,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 20388,
@@ -97613,7 +97614,8 @@
               "runtime": "llama-cpp",
               "profile": "cpu-wasm32",
               "variant": "both"
-            }
+            },
+            "verifiedAgainst": "b85b266f2ab0f319151aadc2189408bc9ccc4781782da835017c67ee4def52f6"
           },
           "visionBf16Storage": {
             "version": 1,
@@ -97637,7 +97639,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "browser",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -97685,7 +97687,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 20388,
@@ -154629,7 +154631,8 @@
               "runtime": "llama-cpp",
               "profile": "webgpu-wasm32-asyncify",
               "variant": "browser"
-            }
+            },
+            "verifiedAgainst": "b85b266f2ab0f319151aadc2189408bc9ccc4781782da835017c67ee4def52f6"
           },
           "visionBf16Storage": {
             "version": 1,
@@ -154673,7 +154676,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "test",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -154721,7 +154724,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 20388,
@@ -211665,7 +211668,8 @@
               "runtime": "llama-cpp",
               "profile": "webgpu-wasm32-asyncify",
               "variant": "test"
-            }
+            },
+            "verifiedAgainst": "b85b266f2ab0f319151aadc2189408bc9ccc4781782da835017c67ee4def52f6"
           },
           "visionBf16Storage": {
             "version": 1,
@@ -211689,7 +211693,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -211737,7 +211741,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 20388,
@@ -268681,7 +268685,8 @@
               "runtime": "llama-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"
-            }
+            },
+            "verifiedAgainst": "b85b266f2ab0f319151aadc2189408bc9ccc4781782da835017c67ee4def52f6"
           },
           "visionBf16Storage": {
             "version": 1,
@@ -268725,7 +268730,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "configuration": {
             "memory64": false,
@@ -268773,7 +268778,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 20388,
@@ -325717,7 +325722,8 @@
               "runtime": "llama-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"
-            }
+            },
+            "verifiedAgainst": "b85b266f2ab0f319151aadc2189408bc9ccc4781782da835017c67ee4def52f6"
           },
           "visionBf16Storage": {
             "version": 1,
@@ -325741,7 +325747,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "browser",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -325789,7 +325795,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 20388,
@@ -383430,7 +383436,8 @@
               "runtime": "llama-cpp",
               "profile": "webgpu-wasm64-jspi",
               "variant": "both"
-            }
+            },
+            "verifiedAgainst": "b85b266f2ab0f319151aadc2189408bc9ccc4781782da835017c67ee4def52f6"
           },
           "visionBf16Storage": {
             "version": 1,
@@ -383474,7 +383481,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "test",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -383522,7 +383529,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 20388,
@@ -441163,7 +441170,8 @@
               "runtime": "llama-cpp",
               "profile": "webgpu-wasm64-jspi",
               "variant": "both"
-            }
+            },
+            "verifiedAgainst": "b85b266f2ab0f319151aadc2189408bc9ccc4781782da835017c67ee4def52f6"
           },
           "visionBf16Storage": {
             "version": 1,
@@ -441187,7 +441195,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi-gpu-profile",
           "variant": "browser",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -441236,7 +441244,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 20388,
@@ -499187,7 +499195,8 @@
               "runtime": "llama-cpp",
               "profile": "webgpu-wasm64-jspi-gpu-profile",
               "variant": "both"
-            }
+            },
+            "verifiedAgainst": "b85b266f2ab0f319151aadc2189408bc9ccc4781782da835017c67ee4def52f6"
           },
           "visionBf16Storage": {
             "version": 1,
@@ -499231,7 +499240,7 @@
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm64-jspi-gpu-profile",
           "variant": "test",
-          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+          "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
           "sourceDirty": false,
           "configuration": {
             "memory64": true,
@@ -499280,7 +499289,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+            "sourceCommit": "afb0e4e5aaff6ea7b9d5691ef7481071e09916f0",
             "files": {
               "runtimes/llama-cpp/CMakeLists.txt": {
                 "bytes": 20388,
@@ -557231,7 +557240,8 @@
               "runtime": "llama-cpp",
               "profile": "webgpu-wasm64-jspi-gpu-profile",
               "variant": "both"
-            }
+            },
+            "verifiedAgainst": "b85b266f2ab0f319151aadc2189408bc9ccc4781782da835017c67ee4def52f6"
           },
           "visionBf16Storage": {
             "version": 1,
