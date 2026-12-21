@@ -40,3 +40,21 @@ exceeds 4 GiB without allocating or reading that payload.
 When updating the speech.cpp gitlink, match the independent ggml pin to the
 new revision's `ggml` gitlink. Recheck the public API, the compiled families
 and the runtime contracts against the prepared sources.
+
+## 0005-owned-buffer-observer.patch
+
+The prepared ggml tree at `2e0321200c448d94b3528ff69e432125967a8430` gains
+`include/ggml-bicore-buffers.h` and hooks in `src/ggml-backend.cpp`.
+Install `speech_bicore_set_buffer_callback_v1` once before loading in a
+single-owner Wasm instance. Its synchronous callback receives device and
+host totals in bytes as two unsigned 64-bit integers. It must never call
+back into the runtime or throw. Clear it only after releasing all buffers
+or discard the instance and its table together.
+
+The totals count owned, nonempty ggml leaf buffers on the calling thread.
+Borrowed storage and wrappers around multiple buffers are excluded. Driver
+overhead, allocations outside ggml and physical memory residency are
+unknown. The `speech-owned-buffers` native test combines a real CPU allocation
+with synthetic device buffers exceeding 4 GiB, then checks teardown.
+Remove the patch when upstream exposes equivalent live totals for both
+memory classes during loading and inference.

@@ -209,17 +209,35 @@ int main(int argc, char ** argv) {
         for (const auto & item : shards)
             shard_paths.push_back(item.c_str());
         std::vector<std::pair<llama_model_ptr, llama_context_ptr>> sessions;
+        static uint64_t planned_host_bytes;
+        uint64_t resident_bytes = 0;
         for (int scenario = 0; scenario < 5; ++scenario) {
             const auto lazy = scenario == 0 ? LLAMA_LAZY_MODE_OFF : LLAMA_LAZY_MODE_ON;
             auto mp = llama_model_default_params();
             mp.n_gpu_layers = 0;
             mp.load_mode = LLAMA_LOAD_MODE_NONE;
             mp.lazy_mode = lazy;
+            planned_host_bytes = 0;
+            mp.bicore_weight_plan_callback = [](uint64_t gpu, uint64_t host) {
+                planned_host_bytes = host;
+                return gpu == 0;
+            };
             auto & input_paths = scenario == 4 ? reordered_paths : scenario == 3 ? replacement_paths : shard_paths;
             llama_model_ptr model(scenario >= 2
                                       ? llama_model_load_from_splits(input_paths.data(), input_paths.size(), mp)
                                       : llama_model_load_from_file(path.c_str(), mp));
             require(bool(model), "model load");
+            uint64_t allocated = 0;
+            for (const auto & [buft, bytes] : model->memory_breakdown()) {
+                if (ggml_backend_buft_is_host(buft))
+                    allocated += bytes;
+            }
+            require(planned_host_bytes && planned_host_bytes == allocated, "plan matches allocated host buffers");
+            if (scenario == 0)
+                resident_bytes = allocated;
+            else
+                require(allocated < resident_bytes, "file-backed PLE must consume less memory for the same GGUF");
+            std::cout << "scenario=" << scenario << " planned and loaded weights=" << allocated << '\n';
             if (!sessions.empty()) {
                 require(llama_model_size(model.get()) == llama_model_size(sessions[0].first.get()),
                         "logical model bytes must include the backing table");

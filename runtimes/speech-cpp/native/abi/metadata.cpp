@@ -1,3 +1,4 @@
+#include "ggml-bicore-buffers.h"
 #include "speech.h"
 #ifdef SPCB_VARIANT_TEST
 #include "wasm-probes.h"

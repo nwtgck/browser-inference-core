@@ -1,3 +1,4 @@
+#include "ggml-bicore-buffers.h"
 #include "stable-diffusion.h"
 #include "ggml.h"
 #include "ggml-alloc.h"

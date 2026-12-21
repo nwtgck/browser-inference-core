@@ -378,5 +378,9 @@ export const patches = [
       "src/pipeline/diffusion_engine.cpp",
       "src/stable-diffusion.cpp"
     ],
-  }
-] as const satisfies readonly Patch[];
+  }, {
+    file: '0040-owned-buffer-observer.patch',
+    target: 'ggml',
+    reason: 'Report live owned GGML buffer bytes during loading and execution without GPU synchronization.',
+    files: ['ggml/include/ggml-bicore-buffers.h', 'ggml/src/ggml-backend.cpp'],
+  }] as const satisfies readonly Patch[];

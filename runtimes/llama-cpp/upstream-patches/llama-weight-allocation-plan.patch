@@ -1,0 +1,70 @@
+diff --git a/include/llama.h b/include/llama.h
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -366,6 +366,11 @@
+         uint64_t resident_embedding_bytes;
+     };
+ 
++    // Called before allocating non-mapped weights. Returning false cancels
++    // this attempt before any weights are uploaded. Never reenter the loader.
++    // A different placement on retry may produce a different plan.
++    typedef bool (*llama_bicore_weight_plan_callback)(uint64_t webgpu_bytes, uint64_t host_bytes);
++
+     struct llama_model_params {
+         // NULL-terminated list of devices to use for offloading (if NULL, all available devices are used)
+         ggml_backend_dev_t * devices;
+@@ -399,6 +404,7 @@
+         uint32_t bicore_arch_optimizations; // LLAMA_BICORE_ARCH_OPTIMIZATION_* flags
+         uint32_t bicore_memory_policy;     // LLAMA_BICORE_MEMORY_POLICY_* ID
+ 
++        llama_bicore_weight_plan_callback bicore_weight_plan_callback;
+         // Keep the booleans together to avoid misalignment during copy-by-value.
+         bool vocab_only;      // only load the vocabulary, no weights
+         bool check_tensors;   // validate model tensor data
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2074,6 +2074,35 @@
+ 
+     load_prec_policy(ml);
+ 
++    // Use the same tensor layout and buffer packing as the actual allocation.
++    // Skip lazy/file-backed ranges, mapped loads and no-alloc fitting passes.
++    if (params.bicore_weight_plan_callback && !ml.no_alloc && !ml.use_mmap) {
++        uint64_t webgpu = 0;
++        uint64_t host = 0;
++        for (const auto & [key, context] : ml.ctx_map) {
++            if (key.lazy || !key.buft || !ggml_get_first_tensor(context.get())) {
++                continue;
++            }
++            const bool is_host = ggml_backend_buft_is_host(key.buft);
++            if (!is_host) {
++                const auto dev = ggml_backend_buft_get_device(key.buft);
++                const auto reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
++                const auto name = reg ? ggml_backend_reg_name(reg) : nullptr;
++                if (!name || std::strcmp(name, "WebGPU") != 0) {
++                    continue;
++                }
++            }
++            auto & total = is_host ? host : webgpu;
++            const size_t size = ggml_backend_alloc_ctx_tensors_from_buft_size(context.get(), key.buft);
++            if (size <= UINT64_MAX - total) {
++                total += size;
++            }
++        }
++        if (!params.bicore_weight_plan_callback(webgpu, host)) {
++            return false;
++        }
++    }
++
+     // WebGPU uses one non-lazy context per device buffer type and cannot map
+     // host ranges as GPU weights. Resolve its optional allocation before
+     // mappings, CPU buffers, or uploads can grow the failed attempt's footprint.
+@@ -3809,6 +3838,7 @@
+         /*.kv_overrides                =*/ nullptr,
+         /*.bicore_arch_optimizations  =*/ 0,
+         /*.bicore_memory_policy         =*/ LLAMA_BICORE_MEMORY_POLICY_BALANCED,
++        /*.bicore_weight_plan_callback  =*/ nullptr,
+         /*.vocab_only                  =*/ false,
+         /*.check_tensors               =*/ false,
+         /*.use_extra_bufts             =*/ true,

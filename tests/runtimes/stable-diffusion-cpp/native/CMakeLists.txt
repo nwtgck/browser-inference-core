@@ -144,3 +144,9 @@ foreach(case normal null-instance null-adapter no-f16 no-subgroups device-failur
     add_test(NAME webgpu-registry-${case}-contract COMMAND webgpu-backend-batched-contract "${case}")
     add_test(NAME webgpu-native-registry-${case}-contract COMMAND webgpu-backend-native-contract "${case}")
 endforeach()
+
+add_executable(sd-owned-buffers "${SDCB_COMPILE_ROOT}/tests/runtimes/owned-buffer-observer.cpp")
+target_include_directories(sd-owned-buffers PRIVATE "${SDCB_GGML_SOURCE}/include" "${SDCB_GGML_SOURCE}/src")
+target_compile_definitions(sd-owned-buffers PRIVATE BICORE_SET_BUFFER_CALLBACK=sd_bicore_set_buffer_callback_v1)
+target_link_libraries(sd-owned-buffers PRIVATE ggml-cpu)
+add_test(NAME sd-owned-buffers COMMAND sd-owned-buffers)

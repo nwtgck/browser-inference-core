@@ -544,6 +544,12 @@ export async function prepareSources({ inputs, output, options, python }: { inpu
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.qwen4GuardedBindGroups }));
       }
       patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.modelMemoryPlacement }));
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.modelWeightPlan }));
+      await copyCompanion({
+        source: join(owned, 'native/abi/llama-context-progress.h'),
+        destination: join(root, 'src/llama-context-progress.h'),
+      });
+      patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.contextProgress }));
       if (fileRows) {
         patches.push(await applyPatch({ sourceRoot: root, patchRoot, patch: modelPatches.reportFileRows }));
       }

@@ -539,6 +539,8 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
 
     // These immutable weights have no GPU producer. Check allocations before
     // staging any bytes, and bound the pending uploads independently of shard size.
+    if (source.progress)
+        source.progress(0, bytes + embedding.bytes);
     GGML_WEBGPU_PLE_TRACE(allocate, bytes + embedding.bytes);
     auto allocation = ggml_webgpu_checked_create(global, [&]() -> std::shared_ptr<ggml_webgpu_qwen4_resident_ple> {
         auto resident = std::make_shared<ggml_webgpu_qwen4_resident_ple>();
@@ -646,6 +648,8 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
         })) {
             return {setup::upload_failure, {}};
         }
+        if (source.progress)
+            source.progress(first * row_bytes, bytes + embedding.bytes);
     }
     // Borrow immutable model-owned bytes for the tail, without copying them
     // through the file-backed staging buffer or holding extra queued windows.
@@ -670,6 +674,8 @@ static ggml_webgpu_qwen4_ple_upload ggml_webgpu_qwen4_upload_ple(
         })) {
             return {setup::upload_failure, {}};
         }
+        if (source.progress)
+            source.progress(bytes + offset, bytes + embedding.bytes);
     }
     if (cancelled()) {
         GGML_WEBGPU_PLE_TRACE(cancelled, 0);

@@ -130,7 +130,7 @@ else()
         "-sINCOMING_MODULE_JS_API=['wasmBinary','instantiateWasm','locateFile','print','printErr','onAbort']"
         -sJSPI=1 "-sJSPI_EXPORTS=@${SPCB_GENERATED}/jspi-exports.json")
 endif()
-target_include_directories(core PRIVATE "${SPCB_SOURCE}/include")
+target_include_directories(core PRIVATE "${SPCB_SOURCE}/include" "${SPCB_GGML_SOURCE}/include")
 if(SPCB_NATIVE_CHECK)
     # The native ABI check library must retain the same public API that the Wasm
     # export list retains, including entry points unused by the owned metadata.

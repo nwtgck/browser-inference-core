@@ -246,6 +246,47 @@ test('WebGPU memory report retains the synchronous 64-bit allocation ABI', { ski
   }
 });
 
+test('context progress is a synchronous observer with per-attempt 64-bit byte counts', { skip: llamaSchema === undefined }, async () => {
+  assert.ok(llamaSchema);
+  const schema = await readJson({ path: llamaSchema, decode: decodeAbiSchema });
+  const observer = schema.functions.find(entry => entry.name === 'bicore_llama_set_context_progress_v1');
+  assert.ok(observer);
+  assert.equal(observer.bridge, false);
+  assert.equal(observer.export, '_bicore_llama_set_context_progress_v1');
+  assert.ok(schema.exports.includes(observer.export));
+  assert.ok(!schema.suspendingExports.includes(observer.name));
+  assert.equal(observer.parameters[0]?.abiType.callback, 'llama_bicore_context_progress_callback_v1');
+  const callback = schema.callbacks.find(entry => entry.name === 'llama_bicore_context_progress_callback_v1');
+  assert.ok(callback);
+  assert.equal(callback.returnKind, 'void');
+  assert.deepEqual(callback.parameters.map(parameter => parameter.kind), ['unsigned', 'u64', 'u64']);
+  assert.deepEqual(callback.parameters.map(parameter => parameter.abiType.bits), [32, 64, 64]);
+});
+
+test('weight plan and synchronous host accounting retain 64-bit byte counts', { skip: llamaSchema === undefined }, async () => {
+  assert.ok(llamaSchema);
+  const schema = await readJson({ path: llamaSchema, decode: decodeAbiSchema });
+  const callback = schema.callbacks.find(entry => entry.name === 'llama_bicore_weight_plan_callback');
+  assert.ok(callback);
+  assert.equal(callback.returnKind, 'boolean');
+  assert.deepEqual(callback.parameters.map(parameter => parameter.kind), ['u64', 'u64']);
+  assert.ok(callback.parameters.every(parameter => parameter.abiType.bits === 64));
+  const params = schema.records.find(record => record.name === 'llama_model_params');
+  const field = params?.fields.find(entry => entry.name === 'bicore_weight_plan_callback');
+  assert.ok(field);
+  assert.equal(field.kind, 'pointer');
+  assert.equal(field.size, schema.pointerBytes);
+  assert.equal(field.abiType.callback, callback.name);
+  const name = 'bicore_llama_get_host_memory_v1';
+  const query = schema.functions.find(fn => fn.name === name);
+  assert.ok(query);
+  assert.equal(query.returnKind, 'signed');
+  assert.deepEqual(query.parameters.map(parameter => parameter.kind), ['pointer', 'pointer', 'pointer']);
+  assert.ok(schema.exports.includes(query.export));
+  assert.ok(!schema.suspendingExports.includes(name));
+  assert.ok(schema.callbackMetadata.getters.some(getter => getter.name === name && getter.export === query.export));
+});
+
 test('actual image metadata preserves generation results, progress width and public GGML records', { skip: imageSchema === undefined }, async () => {
   assert.ok(imageSchema);
   const schema = await readJson({ path: imageSchema, decode: decodeAbiSchema });
@@ -255,6 +296,13 @@ test('actual image metadata preserves generation results, progress width and pub
   for (const name of ['generate_image', 'generate_video', 'free_sd_image_generation_result', 'free_sd_video_generation_result', 'sd_browser_bf16_retention_version', 'sd_ctx_get_runtime_info', 'sd_ctx_get_memory_info', 'sd_set_generation_progress_callback', 'ggml_new_tensor_2d', 'ggml_graph_plan', 'ggml_backend_cpu_set_abort_callback', 'gguf_init_from_callback']) {
     assert.ok(functions.has(name), name);
   }
+  const observer = functions.get('sd_bicore_set_buffer_callback_v1');
+  assert.equal(observer?.bridge, false);
+  assert.equal(observer?.export, '_sd_bicore_set_buffer_callback_v1');
+  assert.equal(observer?.parameters[0]?.abiType.callback, 'sd_bicore_buffer_callback_v1');
+  const buffers = schema.callbacks.find(item => item.name === 'sd_bicore_buffer_callback_v1');
+  assert.equal(buffers?.returnKind, 'void');
+  assert.deepEqual(buffers?.parameters.map(parameter => parameter.kind), ['u64', 'u64']);
   assert.equal(functions.get('generate_image')?.parameters.length, 3);
   assert.equal(functions.get('generate_image')?.returnKind, 'boolean');
   assert.equal(functions.get('sd_get_preview_info')?.returnKind, 'record');

@@ -1,0 +1,76 @@
+diff --git a/include/ggml-bicore-buffers.h b/include/ggml-bicore-buffers.h
+new file mode 100644
+--- /dev/null
++++ b/include/ggml-bicore-buffers.h
+@@ -0,0 +1,15 @@
++#pragma once
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++// Install once before loading, clear after release. Called synchronously on
++// the owning thread. Never reenter the runtime or throw from the callback.
++typedef void (*speech_bicore_buffer_callback_v1)(uint64_t device_bytes, uint64_t host_bytes);
++void speech_bicore_set_buffer_callback_v1(speech_bicore_buffer_callback_v1 callback);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/src/ggml-backend.cpp b/src/ggml-backend.cpp
+--- a/src/ggml-backend.cpp
++++ b/src/ggml-backend.cpp
+@@ -233,6 +233,36 @@
+ 
+ // backend buffer
+ 
++#include "ggml-bicore-buffers.h"
++
++// A browser instance owns one GGML runtime on one thread. Account for
++// owned leaf buffers only. Multi-buffers wrap already accounted children.
++static thread_local speech_bicore_buffer_callback_v1 bicore_on_buffers;
++static thread_local uint64_t bicore_host_bytes;
++static thread_local uint64_t bicore_device_bytes;
++
++void speech_bicore_set_buffer_callback_v1(speech_bicore_buffer_callback_v1 callback) {
++    bicore_on_buffers = callback;
++    bicore_host_bytes = bicore_device_bytes = 0;
++}
++
++static void bicore_buffer_changed(ggml_backend_buffer_t buffer, bool allocated) {
++    if (!bicore_on_buffers || !buffer->size || !buffer->iface.free_buffer ||
++            ggml_backend_buffer_is_multi_buffer(buffer)) {
++        return;
++    }
++    const auto device = ggml_backend_buft_get_device(buffer->buft);
++    const bool host = ggml_backend_buft_is_host(buffer->buft) ||
++        (device && ggml_backend_dev_type(device) == GGML_BACKEND_DEVICE_TYPE_CPU);
++    auto & bytes = host ? bicore_host_bytes : bicore_device_bytes;
++    if (allocated) {
++        bytes += buffer->size;
++    } else {
++        bytes -= buffer->size;
++    }
++    bicore_on_buffers(bicore_device_bytes, bicore_host_bytes);
++}
++
+ ggml_backend_buffer_t ggml_backend_buffer_init(
+                ggml_backend_buffer_type_t buft,
+         struct ggml_backend_buffer_i      iface,
+@@ -246,6 +276,7 @@
+         /* .usage     = */ GGML_BACKEND_BUFFER_USAGE_ANY
+     };
+ 
++    bicore_buffer_changed(buffer, true);
+     return buffer;
+ }
+ 
+@@ -258,6 +289,7 @@
+         return;
+     }
+ 
++    bicore_buffer_changed(buffer, false);
+     if (buffer->iface.free_buffer != NULL) {
+         buffer->iface.free_buffer(buffer);
+     }

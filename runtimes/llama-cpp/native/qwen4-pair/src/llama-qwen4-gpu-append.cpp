@@ -1,5 +1,6 @@
 #include "ggml-backend.h"
 #include "llama-context.h"
+#include "llama-context-progress.h"
 #include "llama-memory-hybrid-idx.h"
 #include "llama-model.h"
 #include "llama-qwen4-device-t1.h"
@@ -344,6 +345,11 @@ bool llama_context::prepare_qwen4_gpu_rows() {
                 abort_callback_data,
                 packed == storage::f32 ? ggml_webgpu_qwen4_embedding_source{} : model_embedding_source(model),
             };
+            if (bicore_context_progress::observer) {
+                source.progress = [](uint64_t completed, uint64_t total) {
+                    bicore_context_progress::report(BICORE_LLAMA_CONTEXT_QWEN4_UPLOAD_V1, completed, total);
+                };
+            }
             setup status;
             for (;;) {
                 auto upload = exact_output.api->upload_ple(exact_output.state, this, config, packed, source);

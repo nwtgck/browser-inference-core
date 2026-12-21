@@ -29,6 +29,13 @@ test('actual speech metadata preserves streaming recognition, Haru dialogue call
     assert.equal(fn.bridge, false, name);
   }
   assert.ok(schema.functions.every(fn => fn.name.startsWith('speech_')));
+  const observer = functions.get('speech_bicore_set_buffer_callback_v1');
+  assert.equal(observer?.bridge, false);
+  assert.equal(observer?.export, '_speech_bicore_set_buffer_callback_v1');
+  assert.equal(observer?.parameters[0]?.abiType.callback, 'speech_bicore_buffer_callback_v1');
+  const buffers = schema.callbacks.find(item => item.name === 'speech_bicore_buffer_callback_v1');
+  assert.equal(buffers?.returnKind, 'void');
+  assert.deepEqual(buffers?.parameters.map(parameter => parameter.kind), ['u64', 'u64']);
   const dialogue = functions.get('speech_dialogue_start');
   assert.equal(dialogue?.parameters[0]?.kind, 'pointer');
   assert.equal(dialogue?.parameters[2]?.abiType.callback, 'speech_dialogue_callback');

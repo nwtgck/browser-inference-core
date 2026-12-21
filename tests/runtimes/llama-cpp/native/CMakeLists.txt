@@ -84,15 +84,19 @@ if(LCB_NATIVE_CPU_CONTRACTS)
     add_subdirectory(cpu)
     add_subdirectory("${LCB_COMPILE_ROOT}/tests/runtimes/llama_cpp/inkling-output" inkling-output)
 
-    add_executable(sequence-removal sequence-removal.cpp
-        "${LCB_COMPILE_ROOT}/runtimes/llama-cpp/native/abi/sequence-removal.cpp")
-    target_include_directories(sequence-removal PRIVATE "${LCB_COMPILE_ROOT}/runtimes/llama-cpp/native/abi"
-        "${LCB_PREPARED_SOURCE}" "${LCB_PREPARED_SOURCE}/src" "${LCB_PREPARED_SOURCE}/common"
-        "${LCB_PREPARED_SOURCE}/tests")
-    target_compile_options(sequence-removal PRIVATE -ffunction-sections -fdata-sections)
-    target_link_options(sequence-removal PRIVATE -Wl,--gc-sections)
-    target_link_libraries(sequence-removal PRIVATE llama ggml-cpu)
-    add_test(NAME sequence-removal COMMAND sequence-removal)
+    function(model_contract target implementation)
+        add_executable(${target} "${target}.cpp"
+            "${LCB_COMPILE_ROOT}/runtimes/llama-cpp/native/abi/${implementation}.cpp")
+        target_include_directories(${target} PRIVATE "${LCB_COMPILE_ROOT}/runtimes/llama-cpp/native/abi"
+            "${LCB_PREPARED_SOURCE}" "${LCB_PREPARED_SOURCE}/src" "${LCB_PREPARED_SOURCE}/common"
+            "${LCB_PREPARED_SOURCE}/tests")
+        target_compile_options(${target} PRIVATE -ffunction-sections -fdata-sections)
+        target_link_options(${target} PRIVATE -Wl,--gc-sections)
+        target_link_libraries(${target} PRIVATE llama ggml-cpu)
+        add_test(NAME ${target} COMMAND ${target} ${ARGN})
+    endfunction()
+    model_contract(sequence-removal sequence-removal)
+    model_contract(weight-plan webgpu-memory "${CMAKE_CURRENT_BINARY_DIR}/weight-plan.gguf")
 
     add_executable(sampler-grammar-greedy sampler-grammar-greedy.cpp)
     # The fixture supplies the vocabulary-only model and context outputs. Keep the real

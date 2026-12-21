@@ -79,6 +79,21 @@ to WebGPU. Driver allocation, overall device capacity, and GPU residency are
 outside the report. Test for the optional function and record together before
 calling, since older packages have neither.
 
+The synchronous `bicore_llama_get_host_memory_v1` query takes the same idle
+model and optional context, plus an aligned caller-owned `uint64_t` cell.
+It returns 1 after writing the sum of host GGML weight, state and compute
+buffer sizes in bytes. Failure returns 0 and leaves the cell untouched.
+This excludes untracked allocations such as metadata and the file cache.
+
+For a non-mapped load, set the optional `bicore_weight_plan_callback` field
+of `llama_model_params` to receive planned WebGPU and host weight bytes as
+two unsigned 64-bit integers in that order. The default is null. The callback
+runs synchronously before weight allocation. Return true to continue or
+false to cancel this attempt. Avoid reentry and keep the callback alive
+until the load returns. Only then may a caller release other models or retry.
+Lazy ranges, context buffers and backend overhead are outside the plan.
+Placement can change on retry. Use live queries to measure the result.
+
 A structure's allocation and its pointed-to resources have separate lifetimes. Keep callbacks, model overrides, sampler arrays, and other referenced data alive for as long as the native owner can use them. Consult the pinned upstream header for ownership transfers.
 
 `bytes` returns a borrowed view of the current Wasm memory. Memory growth can invalidate earlier views. Reacquire the view after a native or asynchronous call that may grow memory. The helpers themselves reacquire `HEAPU8` on each access.
@@ -88,6 +103,28 @@ A structure's allocation and its pointed-to resources have separate lifetimes. K
 `module.addFunction`, `removeFunction`, and table growth are exposed. A callback must use the upstream C signature for the selected build's ABI, including the correct pointer width. Do not remove a function-table entry while native code can still reference it.
 
 Callbacks do not have a generic asynchronous suspension contract. Treat logging, progress, and cancellation callbacks as synchronous. Raw exports are an escape hatch, not permission to ignore signatures, reentrancy, or lifetime rules.
+
+### Context initialization progress
+
+Install the optional `bicore_llama_set_context_progress_v1` observer on the
+calling thread around one serialized context creation. Use an Emscripten
+`vijj` callback for `(stage, completed, total)` on both pointer widths.
+Keep the observer alive through any suspension, avoid reentry, and clear
+the observer with a null pointer in a finally block before removing the
+function-table entry.
+
+| Stage | Operation | Counts |
+| --- | --- | --- |
+| 1 | Reserve graph outputs | Zero on entry |
+| 2 | Initialize model memory, including attention or recurrent caches | Zero on entry |
+| 3 | Reserve compute graphs | Zero on entry |
+| 4 | Upload Qwen4 resident per-layer and optional token embeddings | Completed and total bytes in this attempt |
+
+A zero total means duration is unknown. Stages may be skipped or repeated.
+An upload starts at zero and reports accepted windows after their queue
+drain. If placement falls back to a smaller upload, its counts restart.
+Reusing resident tables requires no upload. Wait for the context creation
+result to determine readiness even when the last byte count equals the total.
 
 ## Files
 
