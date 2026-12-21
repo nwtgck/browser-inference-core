@@ -647,6 +647,7 @@
   "_new_video_upscaler_ctx",
   "_save_imatrix",
   "_sd_add_rpc_servers",
+  "_sd_bicore_set_buffer_callback_v1",
   "_sd_browser_bf16_retention_version",
   "_sd_cache_params_init",
   "_sd_cancel_generation",

@@ -6238,6 +6238,8 @@ var _free = Module["_free"] = makeInvalidEarlyAccess("_free");
 
 var _malloc = Module["_malloc"] = makeInvalidEarlyAccess("_malloc");
 
+var _speech_bicore_set_buffer_callback_v1 = Module["_speech_bicore_set_buffer_callback_v1"] = makeInvalidEarlyAccess("_speech_bicore_set_buffer_callback_v1");
+
 var _strerror = makeInvalidEarlyAccess("_strerror");
 
 var _emwgpuCreateBindGroup = makeInvalidEarlyAccess("_emwgpuCreateBindGroup");
@@ -6497,6 +6499,7 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["fflush"] != "undefined", "missing Wasm export: fflush");
   assert(typeof wasmExports["free"] != "undefined", "missing Wasm export: free");
   assert(typeof wasmExports["malloc"] != "undefined", "missing Wasm export: malloc");
+  assert(typeof wasmExports["speech_bicore_set_buffer_callback_v1"] != "undefined", "missing Wasm export: speech_bicore_set_buffer_callback_v1");
   assert(typeof wasmExports["strerror"] != "undefined", "missing Wasm export: strerror");
   assert(typeof wasmExports["emwgpuCreateBindGroup"] != "undefined", "missing Wasm export: emwgpuCreateBindGroup");
   assert(typeof wasmExports["emwgpuCreateBindGroupLayout"] != "undefined", "missing Wasm export: emwgpuCreateBindGroupLayout");
@@ -6702,6 +6705,7 @@ function assignWasmExports(wasmExports) {
   _fflush = createExportWrapper("fflush", wasmExports["fflush"], 1);
   _free = Module["_free"] = createExportWrapper("free", wasmExports["free"], 1);
   _malloc = Module["_malloc"] = createExportWrapper("malloc", wasmExports["malloc"], 1);
+  _speech_bicore_set_buffer_callback_v1 = Module["_speech_bicore_set_buffer_callback_v1"] = createExportWrapper("speech_bicore_set_buffer_callback_v1", wasmExports["speech_bicore_set_buffer_callback_v1"], 1);
   _strerror = createExportWrapper("strerror", wasmExports["strerror"], 1);
   _emwgpuCreateBindGroup = createExportWrapper("emwgpuCreateBindGroup", wasmExports["emwgpuCreateBindGroup"], 1);
   _emwgpuCreateBindGroupLayout = createExportWrapper("emwgpuCreateBindGroupLayout", wasmExports["emwgpuCreateBindGroupLayout"], 1);

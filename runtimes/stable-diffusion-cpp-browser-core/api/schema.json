@@ -3,7 +3,7 @@
   "runtime": "stable-diffusion-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "5dbd61cc33911c2d66ebbc0bc928341e6193544fc44190dbdbf03bf43cb41fff",
+  "schemaSha256": "586a1bbb597ca91d5543ccee7905a2c84ec12bcc22311dfa6863e8a462a9c450",
   "functions": [
     {
       "name": "adetail_image",
@@ -24503,6 +24503,28 @@
       "bridge": false
     },
     {
+      "name": "sd_bicore_set_buffer_callback_v1",
+      "export": "_sd_bicore_set_buffer_callback_v1",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "callback",
+          "cType": "sd_bicore_buffer_callback_v1",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32,
+            "callback": "sd_bicore_buffer_callback_v1"
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
       "name": "sd_browser_bf16_retention_version",
       "export": "_sd_browser_bf16_retention_version",
       "returnType": "uint32_t",
@@ -31422,6 +31444,37 @@
       ]
     },
     {
+      "name": "sd_bicore_buffer_callback_v1",
+      "cType": "void (*)(uint64_t, uint64_t)",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "arg0",
+          "cType": "uint64_t",
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 64,
+            "signed": false
+          }
+        },
+        {
+          "name": "arg1",
+          "cType": "uint64_t",
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 64,
+            "signed": false
+          }
+        }
+      ]
+    },
+    {
       "name": "sd_generation_progress_cb_t",
       "cType": "void (*)(const sd_generation_progress_t *, void *)",
       "returnType": "void",
@@ -33240,6 +33293,7 @@
     "_new_video_upscaler_ctx",
     "_save_imatrix",
     "_sd_add_rpc_servers",
+    "_sd_bicore_set_buffer_callback_v1",
     "_sd_browser_bf16_retention_version",
     "_sd_cache_params_init",
     "_sd_cancel_generation",
@@ -33994,6 +34048,10 @@
   "callbackMetadata": {
     "version": 2,
     "getters": [
+      {
+        "name": "sd_bicore_set_buffer_callback_v1",
+        "export": "_sd_bicore_set_buffer_callback_v1"
+      },
       {
         "name": "sd_set_preview_callback",
         "export": "_sd_set_preview_callback"
@@ -56861,6 +56919,43 @@
           ]
         }
       },
+      "sd_bicore_set_buffer_callback_v1": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "void",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "function",
+                "convention": "cdecl",
+                "variadic": false,
+                "prototype": true,
+                "result": {
+                  "name": "void",
+                  "kind": "builtin"
+                },
+                "parameters": [
+                  {
+                    "name": "unsigned long long",
+                    "kind": "builtin"
+                  },
+                  {
+                    "name": "unsigned long long",
+                    "kind": "builtin"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
       "sd_browser_bf16_retention_version": {
         "declaration": {
           "kind": "function",
@@ -62004,6 +62099,29 @@
           ]
         }
       },
+      "sd_bicore_buffer_callback_v1": {
+        "kind": "pointer",
+        "target": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "void",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "name": "unsigned long long",
+              "kind": "builtin"
+            },
+            {
+              "name": "unsigned long long",
+              "kind": "builtin"
+            }
+          ]
+        }
+      },
       "sd_generation_progress_cb_t": {
         "kind": "pointer",
         "target": {
@@ -62186,10 +62304,6 @@
           ]
         }
       },
-      "size_t": {
-        "name": "unsigned long",
-        "kind": "builtin"
-      },
       "int8_t": {
         "name": "signed char",
         "kind": "builtin"
@@ -62220,6 +62334,10 @@
       },
       "uint64_t": {
         "name": "unsigned long long",
+        "kind": "builtin"
+      },
+      "size_t": {
+        "name": "unsigned long",
         "kind": "builtin"
       },
       "sd_tiling_params_t": {
@@ -64132,12 +64250,12 @@
     }
   },
   "targets": {
-    "02e8f4abd905f94272a2062bf7f72e48ed217b5a6727af3d84e44f1b85f7816a": {
+    "6381b7760e1595e91da3855c8363769b71c3f0b144063dd06c6aad188cbca908": {
       "abiVersion": 3,
       "runtime": "stable-diffusion-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 4,
-      "schemaSha256": "02e8f4abd905f94272a2062bf7f72e48ed217b5a6727af3d84e44f1b85f7816a",
+      "schemaSha256": "6381b7760e1595e91da3855c8363769b71c3f0b144063dd06c6aad188cbca908",
       "functions": [
         {
           "name": "adetail_image",
@@ -88631,6 +88749,28 @@
               "abiType": {
                 "kind": "pointer",
                 "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "sd_bicore_set_buffer_callback_v1",
+          "export": "_sd_bicore_set_buffer_callback_v1",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "callback",
+              "cType": "sd_bicore_buffer_callback_v1",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32,
+                "callback": "sd_bicore_buffer_callback_v1"
               }
             }
           ],
@@ -95556,6 +95696,37 @@
           ]
         },
         {
+          "name": "sd_bicore_buffer_callback_v1",
+          "cType": "void (*)(uint64_t, uint64_t)",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "arg0",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
+              }
+            },
+            {
+              "name": "arg1",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
+              }
+            }
+          ]
+        },
+        {
           "name": "sd_generation_progress_cb_t",
           "cType": "void (*)(const sd_generation_progress_t *, void *)",
           "returnType": "void",
@@ -97374,6 +97545,7 @@
         "_new_video_upscaler_ctx",
         "_save_imatrix",
         "_sd_add_rpc_servers",
+        "_sd_bicore_set_buffer_callback_v1",
         "_sd_browser_bf16_retention_version",
         "_sd_cache_params_init",
         "_sd_cancel_generation",
@@ -98128,6 +98300,10 @@
       "callbackMetadata": {
         "version": 2,
         "getters": [
+          {
+            "name": "sd_bicore_set_buffer_callback_v1",
+            "export": "_sd_bicore_set_buffer_callback_v1"
+          },
           {
             "name": "sd_set_preview_callback",
             "export": "_sd_set_preview_callback"
@@ -120995,6 +121171,43 @@
               ]
             }
           },
+          "sd_bicore_set_buffer_callback_v1": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "function",
+                    "convention": "cdecl",
+                    "variadic": false,
+                    "prototype": true,
+                    "result": {
+                      "name": "void",
+                      "kind": "builtin"
+                    },
+                    "parameters": [
+                      {
+                        "name": "unsigned long long",
+                        "kind": "builtin"
+                      },
+                      {
+                        "name": "unsigned long long",
+                        "kind": "builtin"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
           "sd_browser_bf16_retention_version": {
             "declaration": {
               "kind": "function",
@@ -126138,6 +126351,29 @@
               ]
             }
           },
+          "sd_bicore_buffer_callback_v1": {
+            "kind": "pointer",
+            "target": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                }
+              ]
+            }
+          },
           "sd_generation_progress_cb_t": {
             "kind": "pointer",
             "target": {
@@ -126320,10 +126556,6 @@
               ]
             }
           },
-          "size_t": {
-            "name": "unsigned long",
-            "kind": "builtin"
-          },
           "int8_t": {
             "name": "signed char",
             "kind": "builtin"
@@ -126354,6 +126586,10 @@
           },
           "uint64_t": {
             "name": "unsigned long long",
+            "kind": "builtin"
+          },
+          "size_t": {
+            "name": "unsigned long",
             "kind": "builtin"
           },
           "sd_tiling_params_t": {
@@ -128266,12 +128502,12 @@
         }
       }
     },
-    "04f476692a64ad093f84ddc50d92e5362e99823442d515d465a3074835a72226": {
+    "6bfc5226cc15a79d500da3fdd12bad3d71b890189044cbc065c993ce9c6f5c09": {
       "abiVersion": 3,
       "runtime": "stable-diffusion-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 4,
-      "schemaSha256": "04f476692a64ad093f84ddc50d92e5362e99823442d515d465a3074835a72226",
+      "schemaSha256": "6bfc5226cc15a79d500da3fdd12bad3d71b890189044cbc065c993ce9c6f5c09",
       "functions": [
         {
           "name": "adetail_image",
@@ -152765,6 +153001,28 @@
               "abiType": {
                 "kind": "pointer",
                 "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "sd_bicore_set_buffer_callback_v1",
+          "export": "_sd_bicore_set_buffer_callback_v1",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "callback",
+              "cType": "sd_bicore_buffer_callback_v1",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32,
+                "callback": "sd_bicore_buffer_callback_v1"
               }
             }
           ],
@@ -159690,6 +159948,37 @@
           ]
         },
         {
+          "name": "sd_bicore_buffer_callback_v1",
+          "cType": "void (*)(uint64_t, uint64_t)",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "arg0",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
+              }
+            },
+            {
+              "name": "arg1",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
+              }
+            }
+          ]
+        },
+        {
           "name": "sd_generation_progress_cb_t",
           "cType": "void (*)(const sd_generation_progress_t *, void *)",
           "returnType": "void",
@@ -161806,6 +162095,7 @@
         "_new_video_upscaler_ctx",
         "_save_imatrix",
         "_sd_add_rpc_servers",
+        "_sd_bicore_set_buffer_callback_v1",
         "_sd_browser_bf16_retention_version",
         "_sd_cache_params_init",
         "_sd_cancel_generation",
@@ -162577,6 +162867,10 @@
       "callbackMetadata": {
         "version": 2,
         "getters": [
+          {
+            "name": "sd_bicore_set_buffer_callback_v1",
+            "export": "_sd_bicore_set_buffer_callback_v1"
+          },
           {
             "name": "sd_set_preview_callback",
             "export": "_sd_set_preview_callback"
@@ -185444,6 +185738,43 @@
               ]
             }
           },
+          "sd_bicore_set_buffer_callback_v1": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "function",
+                    "convention": "cdecl",
+                    "variadic": false,
+                    "prototype": true,
+                    "result": {
+                      "name": "void",
+                      "kind": "builtin"
+                    },
+                    "parameters": [
+                      {
+                        "name": "unsigned long long",
+                        "kind": "builtin"
+                      },
+                      {
+                        "name": "unsigned long long",
+                        "kind": "builtin"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
           "sd_browser_bf16_retention_version": {
             "declaration": {
               "kind": "function",
@@ -190587,6 +190918,29 @@
               ]
             }
           },
+          "sd_bicore_buffer_callback_v1": {
+            "kind": "pointer",
+            "target": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                }
+              ]
+            }
+          },
           "sd_generation_progress_cb_t": {
             "kind": "pointer",
             "target": {
@@ -190769,10 +191123,6 @@
               ]
             }
           },
-          "size_t": {
-            "name": "unsigned long",
-            "kind": "builtin"
-          },
           "int8_t": {
             "name": "signed char",
             "kind": "builtin"
@@ -190803,6 +191153,10 @@
           },
           "uint64_t": {
             "name": "unsigned long long",
+            "kind": "builtin"
+          },
+          "size_t": {
+            "name": "unsigned long",
             "kind": "builtin"
           },
           "sd_tiling_params_t": {
@@ -192715,12 +193069,12 @@
         }
       }
     },
-    "b44426a1953a993db0a527b39cb3d7ccbdbe94107a143ed5a6b2cfa99339a0ad": {
+    "e04ec5065a69e41193cb777cf2bb0a408650e67ed8a7aeb053802db1876ae2f3": {
       "abiVersion": 3,
       "runtime": "stable-diffusion-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "b44426a1953a993db0a527b39cb3d7ccbdbe94107a143ed5a6b2cfa99339a0ad",
+      "schemaSha256": "e04ec5065a69e41193cb777cf2bb0a408650e67ed8a7aeb053802db1876ae2f3",
       "functions": [
         {
           "name": "adetail_image",
@@ -217220,6 +217574,28 @@
           "bridge": false
         },
         {
+          "name": "sd_bicore_set_buffer_callback_v1",
+          "export": "_sd_bicore_set_buffer_callback_v1",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "callback",
+              "cType": "sd_bicore_buffer_callback_v1",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64,
+                "callback": "sd_bicore_buffer_callback_v1"
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
           "name": "sd_browser_bf16_retention_version",
           "export": "_sd_browser_bf16_retention_version",
           "returnType": "uint32_t",
@@ -224134,6 +224510,37 @@
                 "bits": 64,
                 "signed": false,
                 "pointerSized": true
+              }
+            }
+          ]
+        },
+        {
+          "name": "sd_bicore_buffer_callback_v1",
+          "cType": "void (*)(uint64_t, uint64_t)",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "arg0",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
+              }
+            },
+            {
+              "name": "arg1",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
               }
             }
           ]
@@ -225957,6 +226364,7 @@
         "_new_video_upscaler_ctx",
         "_save_imatrix",
         "_sd_add_rpc_servers",
+        "_sd_bicore_set_buffer_callback_v1",
         "_sd_browser_bf16_retention_version",
         "_sd_cache_params_init",
         "_sd_cancel_generation",
@@ -226711,6 +227119,10 @@
       "callbackMetadata": {
         "version": 2,
         "getters": [
+          {
+            "name": "sd_bicore_set_buffer_callback_v1",
+            "export": "_sd_bicore_set_buffer_callback_v1"
+          },
           {
             "name": "sd_set_preview_callback",
             "export": "_sd_set_preview_callback"
@@ -249578,6 +249990,43 @@
               ]
             }
           },
+          "sd_bicore_set_buffer_callback_v1": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "function",
+                    "convention": "cdecl",
+                    "variadic": false,
+                    "prototype": true,
+                    "result": {
+                      "name": "void",
+                      "kind": "builtin"
+                    },
+                    "parameters": [
+                      {
+                        "name": "unsigned long long",
+                        "kind": "builtin"
+                      },
+                      {
+                        "name": "unsigned long long",
+                        "kind": "builtin"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
           "sd_browser_bf16_retention_version": {
             "declaration": {
               "kind": "function",
@@ -254721,6 +255170,29 @@
               ]
             }
           },
+          "sd_bicore_buffer_callback_v1": {
+            "kind": "pointer",
+            "target": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                }
+              ]
+            }
+          },
           "sd_generation_progress_cb_t": {
             "kind": "pointer",
             "target": {
@@ -254903,10 +255375,6 @@
               ]
             }
           },
-          "size_t": {
-            "name": "unsigned long",
-            "kind": "builtin"
-          },
           "int8_t": {
             "name": "signed char",
             "kind": "builtin"
@@ -254937,6 +255405,10 @@
           },
           "uint64_t": {
             "name": "unsigned long long",
+            "kind": "builtin"
+          },
+          "size_t": {
+            "name": "unsigned long",
             "kind": "builtin"
           },
           "sd_tiling_params_t": {
@@ -256849,12 +257321,12 @@
         }
       }
     },
-    "33ffd94f88b16162253c540e67863b94ab7c5a9bf9bcc4fd5a2eb95ba094e93e": {
+    "a2cef9f0e42caa61981c3670b78acfddfa5ab9ca997f98cb8c48a6ae0f6903cc": {
       "abiVersion": 3,
       "runtime": "stable-diffusion-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "33ffd94f88b16162253c540e67863b94ab7c5a9bf9bcc4fd5a2eb95ba094e93e",
+      "schemaSha256": "a2cef9f0e42caa61981c3670b78acfddfa5ab9ca997f98cb8c48a6ae0f6903cc",
       "functions": [
         {
           "name": "adetail_image",
@@ -281354,6 +281826,28 @@
           "bridge": false
         },
         {
+          "name": "sd_bicore_set_buffer_callback_v1",
+          "export": "_sd_bicore_set_buffer_callback_v1",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "callback",
+              "cType": "sd_bicore_buffer_callback_v1",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64,
+                "callback": "sd_bicore_buffer_callback_v1"
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
           "name": "sd_browser_bf16_retention_version",
           "export": "_sd_browser_bf16_retention_version",
           "returnType": "uint32_t",
@@ -288268,6 +288762,37 @@
                 "bits": 64,
                 "signed": false,
                 "pointerSized": true
+              }
+            }
+          ]
+        },
+        {
+          "name": "sd_bicore_buffer_callback_v1",
+          "cType": "void (*)(uint64_t, uint64_t)",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "arg0",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
+              }
+            },
+            {
+              "name": "arg1",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
               }
             }
           ]
@@ -290389,6 +290914,7 @@
         "_new_video_upscaler_ctx",
         "_save_imatrix",
         "_sd_add_rpc_servers",
+        "_sd_bicore_set_buffer_callback_v1",
         "_sd_browser_bf16_retention_version",
         "_sd_cache_params_init",
         "_sd_cancel_generation",
@@ -291160,6 +291686,10 @@
       "callbackMetadata": {
         "version": 2,
         "getters": [
+          {
+            "name": "sd_bicore_set_buffer_callback_v1",
+            "export": "_sd_bicore_set_buffer_callback_v1"
+          },
           {
             "name": "sd_set_preview_callback",
             "export": "_sd_set_preview_callback"
@@ -314027,6 +314557,43 @@
               ]
             }
           },
+          "sd_bicore_set_buffer_callback_v1": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "function",
+                    "convention": "cdecl",
+                    "variadic": false,
+                    "prototype": true,
+                    "result": {
+                      "name": "void",
+                      "kind": "builtin"
+                    },
+                    "parameters": [
+                      {
+                        "name": "unsigned long long",
+                        "kind": "builtin"
+                      },
+                      {
+                        "name": "unsigned long long",
+                        "kind": "builtin"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
           "sd_browser_bf16_retention_version": {
             "declaration": {
               "kind": "function",
@@ -319170,6 +319737,29 @@
               ]
             }
           },
+          "sd_bicore_buffer_callback_v1": {
+            "kind": "pointer",
+            "target": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                }
+              ]
+            }
+          },
           "sd_generation_progress_cb_t": {
             "kind": "pointer",
             "target": {
@@ -319352,10 +319942,6 @@
               ]
             }
           },
-          "size_t": {
-            "name": "unsigned long",
-            "kind": "builtin"
-          },
           "int8_t": {
             "name": "signed char",
             "kind": "builtin"
@@ -319386,6 +319972,10 @@
           },
           "uint64_t": {
             "name": "unsigned long long",
+            "kind": "builtin"
+          },
+          "size_t": {
+            "name": "unsigned long",
             "kind": "builtin"
           },
           "sd_tiling_params_t": {

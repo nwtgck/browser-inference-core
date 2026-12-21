@@ -348,6 +348,9 @@ interface WasmModule {
   _bicore_file_backed_rows_version(): number;
   _bicore_model_file_backed_shard(_0: number): number;
   _malloc(_0: number): number;
+  _bicore_llama_get_host_memory_v1(_0: number, _1: number, _2: number): number;
+  _llama_get_model(_0: number): number;
+  _ggml_backend_buft_is_host(_0: number): number;
   _bicore_llama_get_webgpu_memory_v1(_0: number, _1: number, _2: number, _3: number): number;
   _bicore_llama_sequence_removal_v1(_0: number): number;
   _llama_model_has_encoder(_0: number): number;
@@ -388,7 +391,6 @@ interface WasmModule {
   _ggml_backend_dev_name(_0: number): number;
   _ggml_backend_dev_description(_0: number): number;
   _llama_print_system_info(): number;
-  _llama_get_model(_0: number): number;
   _llama_model_meta_val_str(_0: number, _1: number, _2: number, _3: number): number;
   _gguf_get_val_u32(_0: number, _1: bigint): number;
   _ggml_backend_dev_type(_0: number): number;
@@ -459,7 +461,6 @@ interface WasmModule {
   _llama_log_get(_0: number, _1: number): void;
   _llama_model_n_ctx_train(_0: number): number;
   _ggml_backend_buft_name(_0: number): number;
-  _ggml_backend_buft_is_host(_0: number): number;
   _ggml_backend_buft_get_device(_0: number): number;
   _llama_model_n_layer_nextn(_0: number): number;
   _llama_time_us(): bigint;
@@ -863,6 +864,7 @@ interface WasmModule {
   _llama_adapter_get_alora_invocation_tokens(_0: number): number;
   _llama_batch_ext_add(_0: number, _1: number): number;
   _llama_chat_builtin_templates(_0: number, _1: number): number;
+  _bicore_llama_set_context_progress_v1(_0: number): void;
   _ggml_is_quantized(_0: number): number;
   _ggml_backend_dev_host_buffer_type(_0: number): number;
   _llama_set_abort_callback(_0: number, _1: number, _2: number): void;

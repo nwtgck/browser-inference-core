@@ -69,6 +69,7 @@ export type CSChar = CBuiltin<"signed char">;
 export type CShort = CBuiltin<"short">;
 export type CSizeT = CULong;
 export type CSpeechAudioCallback = CPointer<CFunction<[CPointer<CQualified<CFloat, "const">>, CULong, CPointer<CVoid>], CInt, "cdecl", false, true, undefined>>;
+export type CSpeechBicoreBufferCallbackV1 = CPointer<CFunction<[CULongLong, CULongLong], CVoid, "cdecl", false, true, undefined>>;
 export type CSpeechDetection = CRecord<"speech_detection">;
 export type CSpeechDeviceKind = CEnum<"speech_device_kind">;
 export type CSpeechDialogue = CRecord<"speech_dialogue">;
@@ -103,6 +104,7 @@ export type CVoid = CBuiltin<"void">;
 export interface LowLevelFunctions {
   speech_api_version_major(): Promise<CNumber<number>>;
   speech_api_version_minor(): Promise<CNumber<number>>;
+  speech_bicore_set_buffer_callback_v1(callback: NullableFnPtr<CFunction<[CULongLong, CULongLong], CVoid, "cdecl", false, true, undefined>>): Promise<void>;
   speech_detect(request: PointerArgument<CSpeechRequest>): Promise<CEnumValue<CSpeechStatus>>;
   speech_detection_end(detection: PointerArgument<CSpeechDetection>): Promise<CEnumValue<CSpeechStatus>>;
   speech_detection_ending(detection: PointerArgument<CQualified<CSpeechDetection, "const">>, end: PointerArgument<CDouble>): Promise<CNumber<number>>;
@@ -448,11 +450,12 @@ export interface NativeMemory<Buffer extends ArrayBufferLike = ArrayBufferLike> 
 }
 export interface NativeCallbackRegistry {
   addCallback(name: "speech_audio_callback", handler: (arg0: NullablePtr<CQualified<CFloat, "const">>, arg1: CNumber<bigint>, arg2: NullablePtr<CVoid>) => CNumber<number>): RegisteredFnPtr<CFunction<[CPointer<CQualified<CFloat, "const">>, CULong, CPointer<CVoid>], CInt, "cdecl", false, true, undefined>>;
+  addCallback(name: "speech_bicore_buffer_callback_v1", handler: (arg0: CNumber<bigint>, arg1: CNumber<bigint>) => undefined): RegisteredFnPtr<CFunction<[CULongLong, CULongLong], CVoid, "cdecl", false, true, undefined>>;
   addCallback(name: "speech_dialogue_callback", handler: (arg0: NullablePtr<CQualified<CFloat, "const">>, arg1: CNumber<bigint>, arg2: NullablePtr<CQualified<CChar, "const">>, arg3: NullablePtr<CVoid>) => CNumber<number>): RegisteredFnPtr<CFunction<[CPointer<CQualified<CFloat, "const">>, CULong, CPointer<CQualified<CChar, "const">>, CPointer<CVoid>], CInt, "cdecl", false, true, undefined>>;
   addCallback(name: "speech_log_callback", handler: (arg0: CEnumValue<CSpeechLogLevel>, arg1: NullablePtr<CQualified<CChar, "const">>, arg2: NullablePtr<CVoid>) => undefined): RegisteredFnPtr<CFunction<[CSpeechLogLevel, CPointer<CQualified<CChar, "const">>, CPointer<CVoid>], CVoid, "cdecl", false, true, undefined>>;
   addCallback(name: "speech_progress_callback", handler: (arg0: CNumber<number>, arg1: NullablePtr<CVoid>) => CNumber<number>): RegisteredFnPtr<CFunction<[CDouble, CPointer<CVoid>], CInt, "cdecl", false, true, undefined>>;
   removeCallback(pointer: RegisteredCallback): void;
 }
 
-export type NativeCallbackName = "speech_audio_callback" | "speech_dialogue_callback" | "speech_log_callback" | "speech_progress_callback";
+export type NativeCallbackName = "speech_audio_callback" | "speech_bicore_buffer_callback_v1" | "speech_dialogue_callback" | "speech_log_callback" | "speech_progress_callback";
 export const callbackNames: readonly NativeCallbackName[];

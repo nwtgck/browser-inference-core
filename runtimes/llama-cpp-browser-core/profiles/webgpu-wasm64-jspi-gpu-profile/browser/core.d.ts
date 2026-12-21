@@ -345,9 +345,10 @@ interface WasmModule {
   _bicore_file_backed_rows_version(): number;
   _bicore_model_file_backed_shard(_0: bigint): number;
   _malloc(_0: number): number;
-  _bicore_llama_get_webgpu_memory_v1(_0: bigint, _1: bigint, _2: bigint, _3: number): number;
+  _bicore_llama_get_host_memory_v1(_0: bigint, _1: bigint, _2: bigint): number;
   _llama_get_model(_0: bigint): Promise<bigint>;
   _ggml_backend_buft_is_host(_0: bigint): Promise<number>;
+  _bicore_llama_get_webgpu_memory_v1(_0: bigint, _1: bigint, _2: bigint, _3: number): number;
   _ggml_backend_buft_get_device(_0: bigint): Promise<bigint>;
   _ggml_backend_dev_backend_reg(_0: bigint): Promise<bigint>;
   _ggml_backend_reg_name(_0: bigint): Promise<bigint>;
@@ -898,6 +899,7 @@ interface WasmModule {
   _llama_adapter_get_alora_invocation_tokens(_0: bigint): Promise<bigint>;
   _llama_batch_ext_add(_0: bigint, _1: number): Promise<number>;
   _llama_chat_builtin_templates(_0: bigint, _1: bigint): Promise<number>;
+  _bicore_llama_set_context_progress_v1(_0: bigint): void;
   _ggml_backend_dev_host_buffer_type(_0: bigint): Promise<bigint>;
   _llama_set_abort_callback(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_backend_buft_alloc_buffer(_0: bigint, _1: bigint): Promise<bigint>;

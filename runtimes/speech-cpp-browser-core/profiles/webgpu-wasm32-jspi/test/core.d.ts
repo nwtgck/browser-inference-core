@@ -17,6 +17,7 @@ export interface SpeechModule {
   _free(pointer: number): void;
   _speech_api_version_major(): number | Promise<number>;
   _speech_api_version_minor(): number | Promise<number>;
+  _speech_bicore_set_buffer_callback_v1(arg0: number): void;
   _speech_detect(arg0: number): number | Promise<number>;
   _speech_detection_end(arg0: number): number | Promise<number>;
   _speech_detection_ending(arg0: number, arg1: number): number | Promise<number>;

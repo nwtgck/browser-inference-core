@@ -3,7 +3,7 @@
   "runtime": "speech-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "c4a99fe13eb0e515e0ec295c1dd6665ec68cd8167d3ae5de5e90497bf55103a4",
+  "schemaSha256": "8ce81049159b080627a72da97de3392e6d2a63278770e721d52c5195e712b8cb",
   "functions": [
     {
       "name": "speech_api_version_major",
@@ -29,6 +29,28 @@
         "signed": true
       },
       "parameters": [],
+      "bridge": false
+    },
+    {
+      "name": "speech_bicore_set_buffer_callback_v1",
+      "export": "_speech_bicore_set_buffer_callback_v1",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "callback",
+          "cType": "speech_bicore_buffer_callback_v1",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32,
+            "callback": "speech_bicore_buffer_callback_v1"
+          }
+        }
+      ],
       "bridge": false
     },
     {
@@ -4541,6 +4563,37 @@
       ]
     },
     {
+      "name": "speech_bicore_buffer_callback_v1",
+      "cType": "void (*)(uint64_t, uint64_t)",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "arg0",
+          "cType": "uint64_t",
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 64,
+            "signed": false
+          }
+        },
+        {
+          "name": "arg1",
+          "cType": "uint64_t",
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 64,
+            "signed": false
+          }
+        }
+      ]
+    },
+    {
       "name": "speech_dialogue_callback",
       "cType": "int (*)(const float *, size_t, const char *, void *)",
       "returnType": "int",
@@ -4932,6 +4985,7 @@
     "_malloc",
     "_speech_api_version_major",
     "_speech_api_version_minor",
+    "_speech_bicore_set_buffer_callback_v1",
     "_speech_detect",
     "_speech_detection_end",
     "_speech_detection_ending",
@@ -5228,6 +5282,10 @@
     "version": 2,
     "getters": [
       {
+        "name": "speech_bicore_set_buffer_callback_v1",
+        "export": "_speech_bicore_set_buffer_callback_v1"
+      },
+      {
         "name": "speech_request_cancel",
         "export": "_speech_request_cancel"
       },
@@ -5275,6 +5333,43 @@
             "kind": "builtin"
           },
           "parameters": []
+        }
+      },
+      "speech_bicore_set_buffer_callback_v1": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "void",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "function",
+                "convention": "cdecl",
+                "variadic": false,
+                "prototype": true,
+                "result": {
+                  "name": "void",
+                  "kind": "builtin"
+                },
+                "parameters": [
+                  {
+                    "name": "unsigned long long",
+                    "kind": "builtin"
+                  },
+                  {
+                    "name": "unsigned long long",
+                    "kind": "builtin"
+                  }
+                ]
+              }
+            }
+          ]
         }
       },
       "speech_detect": {
@@ -10256,6 +10351,29 @@
           ]
         }
       },
+      "speech_bicore_buffer_callback_v1": {
+        "kind": "pointer",
+        "target": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "void",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "name": "unsigned long long",
+              "kind": "builtin"
+            },
+            {
+              "name": "unsigned long long",
+              "kind": "builtin"
+            }
+          ]
+        }
+      },
       "speech_dialogue_callback": {
         "kind": "pointer",
         "target": {
@@ -10373,10 +10491,6 @@
           ]
         }
       },
-      "size_t": {
-        "name": "unsigned long",
-        "kind": "builtin"
-      },
       "int64_t": {
         "name": "long long",
         "kind": "builtin"
@@ -10387,6 +10501,10 @@
       },
       "uint64_t": {
         "name": "unsigned long long",
+        "kind": "builtin"
+      },
+      "size_t": {
+        "name": "unsigned long",
         "kind": "builtin"
       },
       "speech_status": {
@@ -10934,12 +11052,12 @@
     }
   },
   "targets": {
-    "737955554b049c80f3b958095d3596daa6e24cb814db8559750c166944f3faf5": {
+    "ccc1a16da26258249d682afe79d35f3e48dde19719c1bc70a2b5035f822dba77": {
       "abiVersion": 3,
       "runtime": "speech-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 4,
-      "schemaSha256": "737955554b049c80f3b958095d3596daa6e24cb814db8559750c166944f3faf5",
+      "schemaSha256": "ccc1a16da26258249d682afe79d35f3e48dde19719c1bc70a2b5035f822dba77",
       "functions": [
         {
           "name": "speech_api_version_major",
@@ -10965,6 +11083,28 @@
             "signed": true
           },
           "parameters": [],
+          "bridge": false
+        },
+        {
+          "name": "speech_bicore_set_buffer_callback_v1",
+          "export": "_speech_bicore_set_buffer_callback_v1",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "callback",
+              "cType": "speech_bicore_buffer_callback_v1",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32,
+                "callback": "speech_bicore_buffer_callback_v1"
+              }
+            }
+          ],
           "bridge": false
         },
         {
@@ -15477,6 +15617,37 @@
           ]
         },
         {
+          "name": "speech_bicore_buffer_callback_v1",
+          "cType": "void (*)(uint64_t, uint64_t)",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "arg0",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
+              }
+            },
+            {
+              "name": "arg1",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
+              }
+            }
+          ]
+        },
+        {
           "name": "speech_dialogue_callback",
           "cType": "int (*)(const float *, size_t, const char *, void *)",
           "returnType": "int",
@@ -15868,6 +16039,7 @@
         "_malloc",
         "_speech_api_version_major",
         "_speech_api_version_minor",
+        "_speech_bicore_set_buffer_callback_v1",
         "_speech_detect",
         "_speech_detection_end",
         "_speech_detection_ending",
@@ -16164,6 +16336,10 @@
         "version": 2,
         "getters": [
           {
+            "name": "speech_bicore_set_buffer_callback_v1",
+            "export": "_speech_bicore_set_buffer_callback_v1"
+          },
+          {
             "name": "speech_request_cancel",
             "export": "_speech_request_cancel"
           },
@@ -16211,6 +16387,43 @@
                 "kind": "builtin"
               },
               "parameters": []
+            }
+          },
+          "speech_bicore_set_buffer_callback_v1": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "function",
+                    "convention": "cdecl",
+                    "variadic": false,
+                    "prototype": true,
+                    "result": {
+                      "name": "void",
+                      "kind": "builtin"
+                    },
+                    "parameters": [
+                      {
+                        "name": "unsigned long long",
+                        "kind": "builtin"
+                      },
+                      {
+                        "name": "unsigned long long",
+                        "kind": "builtin"
+                      }
+                    ]
+                  }
+                }
+              ]
             }
           },
           "speech_detect": {
@@ -21192,6 +21405,29 @@
               ]
             }
           },
+          "speech_bicore_buffer_callback_v1": {
+            "kind": "pointer",
+            "target": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                }
+              ]
+            }
+          },
           "speech_dialogue_callback": {
             "kind": "pointer",
             "target": {
@@ -21309,10 +21545,6 @@
               ]
             }
           },
-          "size_t": {
-            "name": "unsigned long",
-            "kind": "builtin"
-          },
           "int64_t": {
             "name": "long long",
             "kind": "builtin"
@@ -21323,6 +21555,10 @@
           },
           "uint64_t": {
             "name": "unsigned long long",
+            "kind": "builtin"
+          },
+          "size_t": {
+            "name": "unsigned long",
             "kind": "builtin"
           },
           "speech_status": {
@@ -21870,12 +22106,12 @@
         }
       }
     },
-    "502b48f4c1163eaf5f3eb5dc53517032e312bf45b9e53227d1d69e33ead0e5f2": {
+    "b83ebddfd929841874fca8febf7675567a2599ae40ec7006181e7f82abbb8c8b": {
       "abiVersion": 3,
       "runtime": "speech-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 4,
-      "schemaSha256": "502b48f4c1163eaf5f3eb5dc53517032e312bf45b9e53227d1d69e33ead0e5f2",
+      "schemaSha256": "b83ebddfd929841874fca8febf7675567a2599ae40ec7006181e7f82abbb8c8b",
       "functions": [
         {
           "name": "speech_api_version_major",
@@ -21901,6 +22137,28 @@
             "signed": true
           },
           "parameters": [],
+          "bridge": false
+        },
+        {
+          "name": "speech_bicore_set_buffer_callback_v1",
+          "export": "_speech_bicore_set_buffer_callback_v1",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "callback",
+              "cType": "speech_bicore_buffer_callback_v1",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32,
+                "callback": "speech_bicore_buffer_callback_v1"
+              }
+            }
+          ],
           "bridge": false
         },
         {
@@ -26413,6 +26671,37 @@
           ]
         },
         {
+          "name": "speech_bicore_buffer_callback_v1",
+          "cType": "void (*)(uint64_t, uint64_t)",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "arg0",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
+              }
+            },
+            {
+              "name": "arg1",
+              "cType": "uint64_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false
+              }
+            }
+          ]
+        },
+        {
           "name": "speech_dialogue_callback",
           "cType": "int (*)(const float *, size_t, const char *, void *)",
           "returnType": "int",
@@ -26832,6 +27121,7 @@
         "_spc_test_gguf_large_file",
         "_speech_api_version_major",
         "_speech_api_version_minor",
+        "_speech_bicore_set_buffer_callback_v1",
         "_speech_detect",
         "_speech_detection_end",
         "_speech_detection_ending",
@@ -27128,6 +27418,10 @@
         "version": 2,
         "getters": [
           {
+            "name": "speech_bicore_set_buffer_callback_v1",
+            "export": "_speech_bicore_set_buffer_callback_v1"
+          },
+          {
             "name": "speech_request_cancel",
             "export": "_speech_request_cancel"
           },
@@ -27175,6 +27469,43 @@
                 "kind": "builtin"
               },
               "parameters": []
+            }
+          },
+          "speech_bicore_set_buffer_callback_v1": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "function",
+                    "convention": "cdecl",
+                    "variadic": false,
+                    "prototype": true,
+                    "result": {
+                      "name": "void",
+                      "kind": "builtin"
+                    },
+                    "parameters": [
+                      {
+                        "name": "unsigned long long",
+                        "kind": "builtin"
+                      },
+                      {
+                        "name": "unsigned long long",
+                        "kind": "builtin"
+                      }
+                    ]
+                  }
+                }
+              ]
             }
           },
           "speech_detect": {
@@ -32156,6 +32487,29 @@
               ]
             }
           },
+          "speech_bicore_buffer_callback_v1": {
+            "kind": "pointer",
+            "target": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "unsigned long long",
+                  "kind": "builtin"
+                }
+              ]
+            }
+          },
           "speech_dialogue_callback": {
             "kind": "pointer",
             "target": {
@@ -32273,10 +32627,6 @@
               ]
             }
           },
-          "size_t": {
-            "name": "unsigned long",
-            "kind": "builtin"
-          },
           "int64_t": {
             "name": "long long",
             "kind": "builtin"
@@ -32287,6 +32637,10 @@
           },
           "uint64_t": {
             "name": "unsigned long long",
+            "kind": "builtin"
+          },
+          "size_t": {
+            "name": "unsigned long",
             "kind": "builtin"
           },
           "speech_status": {

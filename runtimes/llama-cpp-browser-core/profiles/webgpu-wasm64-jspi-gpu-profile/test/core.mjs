@@ -10351,9 +10351,10 @@ var _lcb_webgpu_q8_diagnostic_schema_hash = Module['_lcb_webgpu_q8_diagnostic_sc
 var _bicore_file_backed_rows_version = Module['_bicore_file_backed_rows_version'] = makeInvalidEarlyAccess('_bicore_file_backed_rows_version');
 var _bicore_model_file_backed_shard = Module['_bicore_model_file_backed_shard'] = makeInvalidEarlyAccess('_bicore_model_file_backed_shard');
 var _malloc = Module['_malloc'] = makeInvalidEarlyAccess('_malloc');
-var _bicore_llama_get_webgpu_memory_v1 = Module['_bicore_llama_get_webgpu_memory_v1'] = makeInvalidEarlyAccess('_bicore_llama_get_webgpu_memory_v1');
+var _bicore_llama_get_host_memory_v1 = Module['_bicore_llama_get_host_memory_v1'] = makeInvalidEarlyAccess('_bicore_llama_get_host_memory_v1');
 var _llama_get_model = Module['_llama_get_model'] = makeInvalidEarlyAccess('_llama_get_model');
 var _ggml_backend_buft_is_host = Module['_ggml_backend_buft_is_host'] = makeInvalidEarlyAccess('_ggml_backend_buft_is_host');
+var _bicore_llama_get_webgpu_memory_v1 = Module['_bicore_llama_get_webgpu_memory_v1'] = makeInvalidEarlyAccess('_bicore_llama_get_webgpu_memory_v1');
 var _ggml_backend_buft_get_device = Module['_ggml_backend_buft_get_device'] = makeInvalidEarlyAccess('_ggml_backend_buft_get_device');
 var _ggml_backend_dev_backend_reg = Module['_ggml_backend_dev_backend_reg'] = makeInvalidEarlyAccess('_ggml_backend_dev_backend_reg');
 var _ggml_backend_reg_name = Module['_ggml_backend_reg_name'] = makeInvalidEarlyAccess('_ggml_backend_reg_name');
@@ -10906,6 +10907,7 @@ var _llama_adapter_get_alora_n_invocation_tokens = Module['_llama_adapter_get_al
 var _llama_adapter_get_alora_invocation_tokens = Module['_llama_adapter_get_alora_invocation_tokens'] = makeInvalidEarlyAccess('_llama_adapter_get_alora_invocation_tokens');
 var _llama_batch_ext_add = Module['_llama_batch_ext_add'] = makeInvalidEarlyAccess('_llama_batch_ext_add');
 var _llama_chat_builtin_templates = Module['_llama_chat_builtin_templates'] = makeInvalidEarlyAccess('_llama_chat_builtin_templates');
+var _bicore_llama_set_context_progress_v1 = Module['_bicore_llama_set_context_progress_v1'] = makeInvalidEarlyAccess('_bicore_llama_set_context_progress_v1');
 var _ggml_backend_dev_host_buffer_type = Module['_ggml_backend_dev_host_buffer_type'] = makeInvalidEarlyAccess('_ggml_backend_dev_host_buffer_type');
 var _llama_set_abort_callback = Module['_llama_set_abort_callback'] = makeInvalidEarlyAccess('_llama_set_abort_callback');
 var _ggml_backend_buft_alloc_buffer = Module['_ggml_backend_buft_alloc_buffer'] = makeInvalidEarlyAccess('_ggml_backend_buft_alloc_buffer');
@@ -11490,9 +11492,10 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports['bicore_file_backed_rows_version'] != 'undefined', 'missing Wasm export: bicore_file_backed_rows_version');
   assert(typeof wasmExports['bicore_model_file_backed_shard'] != 'undefined', 'missing Wasm export: bicore_model_file_backed_shard');
   assert(typeof wasmExports['malloc'] != 'undefined', 'missing Wasm export: malloc');
-  assert(typeof wasmExports['bicore_llama_get_webgpu_memory_v1'] != 'undefined', 'missing Wasm export: bicore_llama_get_webgpu_memory_v1');
+  assert(typeof wasmExports['bicore_llama_get_host_memory_v1'] != 'undefined', 'missing Wasm export: bicore_llama_get_host_memory_v1');
   assert(typeof wasmExports['llama_get_model'] != 'undefined', 'missing Wasm export: llama_get_model');
   assert(typeof wasmExports['ggml_backend_buft_is_host'] != 'undefined', 'missing Wasm export: ggml_backend_buft_is_host');
+  assert(typeof wasmExports['bicore_llama_get_webgpu_memory_v1'] != 'undefined', 'missing Wasm export: bicore_llama_get_webgpu_memory_v1');
   assert(typeof wasmExports['ggml_backend_buft_get_device'] != 'undefined', 'missing Wasm export: ggml_backend_buft_get_device');
   assert(typeof wasmExports['ggml_backend_dev_backend_reg'] != 'undefined', 'missing Wasm export: ggml_backend_dev_backend_reg');
   assert(typeof wasmExports['ggml_backend_reg_name'] != 'undefined', 'missing Wasm export: ggml_backend_reg_name');
@@ -12045,6 +12048,7 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports['llama_adapter_get_alora_invocation_tokens'] != 'undefined', 'missing Wasm export: llama_adapter_get_alora_invocation_tokens');
   assert(typeof wasmExports['llama_batch_ext_add'] != 'undefined', 'missing Wasm export: llama_batch_ext_add');
   assert(typeof wasmExports['llama_chat_builtin_templates'] != 'undefined', 'missing Wasm export: llama_chat_builtin_templates');
+  assert(typeof wasmExports['bicore_llama_set_context_progress_v1'] != 'undefined', 'missing Wasm export: bicore_llama_set_context_progress_v1');
   assert(typeof wasmExports['ggml_backend_dev_host_buffer_type'] != 'undefined', 'missing Wasm export: ggml_backend_dev_host_buffer_type');
   assert(typeof wasmExports['llama_set_abort_callback'] != 'undefined', 'missing Wasm export: llama_set_abort_callback');
   assert(typeof wasmExports['ggml_backend_buft_alloc_buffer'] != 'undefined', 'missing Wasm export: ggml_backend_buft_alloc_buffer');
@@ -12625,9 +12629,10 @@ function assignWasmExports(wasmExports) {
   _bicore_file_backed_rows_version = Module['_bicore_file_backed_rows_version'] = createExportWrapper('bicore_file_backed_rows_version', wasmExports['bicore_file_backed_rows_version'], 0);
   _bicore_model_file_backed_shard = Module['_bicore_model_file_backed_shard'] = createExportWrapper('bicore_model_file_backed_shard', wasmExports['bicore_model_file_backed_shard'], 1);
   _malloc = Module['_malloc'] = createExportWrapper('malloc', wasmExports['malloc'], 1);
-  _bicore_llama_get_webgpu_memory_v1 = Module['_bicore_llama_get_webgpu_memory_v1'] = createExportWrapper('bicore_llama_get_webgpu_memory_v1', wasmExports['bicore_llama_get_webgpu_memory_v1'], 4);
+  _bicore_llama_get_host_memory_v1 = Module['_bicore_llama_get_host_memory_v1'] = createExportWrapper('bicore_llama_get_host_memory_v1', wasmExports['bicore_llama_get_host_memory_v1'], 3);
   _llama_get_model = Module['_llama_get_model'] = createExportWrapper('llama_get_model', wasmExports['llama_get_model'], 1);
   _ggml_backend_buft_is_host = Module['_ggml_backend_buft_is_host'] = createExportWrapper('ggml_backend_buft_is_host', wasmExports['ggml_backend_buft_is_host'], 1);
+  _bicore_llama_get_webgpu_memory_v1 = Module['_bicore_llama_get_webgpu_memory_v1'] = createExportWrapper('bicore_llama_get_webgpu_memory_v1', wasmExports['bicore_llama_get_webgpu_memory_v1'], 4);
   _ggml_backend_buft_get_device = Module['_ggml_backend_buft_get_device'] = createExportWrapper('ggml_backend_buft_get_device', wasmExports['ggml_backend_buft_get_device'], 1);
   _ggml_backend_dev_backend_reg = Module['_ggml_backend_dev_backend_reg'] = createExportWrapper('ggml_backend_dev_backend_reg', wasmExports['ggml_backend_dev_backend_reg'], 1);
   _ggml_backend_reg_name = Module['_ggml_backend_reg_name'] = createExportWrapper('ggml_backend_reg_name', wasmExports['ggml_backend_reg_name'], 1);
@@ -13180,6 +13185,7 @@ function assignWasmExports(wasmExports) {
   _llama_adapter_get_alora_invocation_tokens = Module['_llama_adapter_get_alora_invocation_tokens'] = createExportWrapper('llama_adapter_get_alora_invocation_tokens', wasmExports['llama_adapter_get_alora_invocation_tokens'], 1);
   _llama_batch_ext_add = Module['_llama_batch_ext_add'] = createExportWrapper('llama_batch_ext_add', wasmExports['llama_batch_ext_add'], 2);
   _llama_chat_builtin_templates = Module['_llama_chat_builtin_templates'] = createExportWrapper('llama_chat_builtin_templates', wasmExports['llama_chat_builtin_templates'], 2);
+  _bicore_llama_set_context_progress_v1 = Module['_bicore_llama_set_context_progress_v1'] = createExportWrapper('bicore_llama_set_context_progress_v1', wasmExports['bicore_llama_set_context_progress_v1'], 1);
   _ggml_backend_dev_host_buffer_type = Module['_ggml_backend_dev_host_buffer_type'] = createExportWrapper('ggml_backend_dev_host_buffer_type', wasmExports['ggml_backend_dev_host_buffer_type'], 1);
   _llama_set_abort_callback = Module['_llama_set_abort_callback'] = createExportWrapper('llama_set_abort_callback', wasmExports['llama_set_abort_callback'], 3);
   _ggml_backend_buft_alloc_buffer = Module['_ggml_backend_buft_alloc_buffer'] = createExportWrapper('ggml_backend_buft_alloc_buffer', wasmExports['ggml_backend_buft_alloc_buffer'], 2);

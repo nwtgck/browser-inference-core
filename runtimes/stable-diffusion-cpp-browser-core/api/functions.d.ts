@@ -161,6 +161,7 @@ export type CSampleMethodT = CEnum<"sample_method_t">;
 export type CSchedulerT = CEnum<"scheduler_t">;
 export type CSdAdetailerParamsT = CRecord<"sd_adetailer_params_t">;
 export type CSdAudioT = CRecord<"sd_audio_t">;
+export type CSdBicoreBufferCallbackV1 = CPointer<CFunction<[CULongLong, CULongLong], CVoid, "cdecl", false, true, undefined>>;
 export type CSdCacheModeT = CEnum<"sd_cache_mode_t">;
 export type CSdCacheParamsT = CRecord<"sd_cache_params_t">;
 export type CSdCancelModeT = CEnum<"sd_cancel_mode_t">;
@@ -857,6 +858,7 @@ export interface LowLevelFunctions {
   preprocess_canny(image: NonNullPointerArgument<CQualified<CSdImageT, "const">>, high_threshold: CNumber<number>, low_threshold: CNumber<number>, weak: CNumber<number>, strong: CNumber<number>, inverse: CNumber<0 | 1>): Promise<CNumber<0 | 1>>;
   save_imatrix(imatrix_path: PointerArgument<CQualified<CChar, "const">>): Promise<void>;
   sd_add_rpc_servers(servers: PointerArgument<CQualified<CChar, "const">>): Promise<CNumber<0 | 1>>;
+  sd_bicore_set_buffer_callback_v1(callback: NullableFnPtr<CFunction<[CULongLong, CULongLong], CVoid, "cdecl", false, true, undefined>>): Promise<void>;
   sd_browser_bf16_retention_version(): Promise<CNumber<number>>;
   sd_cache_params_init(cache_params: PointerArgument<CSdCacheParamsT>): Promise<void>;
   sd_cancel_generation(sd_ctx: PointerArgument<CSdCtxT>, mode: CEnumValue<CSdCancelModeT>): Promise<void>;
@@ -2027,6 +2029,7 @@ export interface NativeCallbackRegistry {
   addCallback(name: "ggml_to_float_t", handler: (arg0: NullablePtr<CQualified<CVoid, "const">>, arg1: NullablePtr<CFloat>, arg2: CNumber<bigint>) => undefined): RegisteredFnPtr<CFunction<[CPointer<CQualified<CVoid, "const">>, CPointer<CFloat>, CLongLong], CVoid, "cdecl", false, true, undefined>>;
   addCallback(name: "ggml_vec_dot_t", handler: (arg0: CNumber<number>, arg1: NullablePtr<CFloat>, arg2: CNumber<bigint>, arg3: NullablePtr<CQualified<CVoid, "const">>, arg4: CNumber<bigint>, arg5: NullablePtr<CQualified<CVoid, "const">>, arg6: CNumber<bigint>, arg7: CNumber<number>) => undefined): RegisteredFnPtr<CFunction<[CInt, CPointer<CFloat>, CULong, CPointer<CQualified<CVoid, "const">>, CULong, CPointer<CQualified<CVoid, "const">>, CULong, CInt], CVoid, "cdecl", false, true, undefined>>;
   addCallback(name: "gguf_reader_callback_t", handler: (arg0: NullablePtr<CVoid>, arg1: NullablePtr<CVoid>, arg2: CNumber<bigint>, arg3: CNumber<bigint>) => CNumber<bigint>): RegisteredFnPtr<CFunction<[CPointer<CVoid>, CPointer<CVoid>, CULongLong, CULong], CULong, "cdecl", false, true, undefined>>;
+  addCallback(name: "sd_bicore_buffer_callback_v1", handler: (arg0: CNumber<bigint>, arg1: CNumber<bigint>) => undefined): RegisteredFnPtr<CFunction<[CULongLong, CULongLong], CVoid, "cdecl", false, true, undefined>>;
   addCallback(name: "sd_generation_progress_cb_t", handler: (arg0: NullablePtr<CQualified<CSdGenerationProgressT, "const">>, arg1: NullablePtr<CVoid>) => undefined): RegisteredFnPtr<CFunction<[CPointer<CQualified<CSdGenerationProgressT, "const">>, CPointer<CVoid>], CVoid, "cdecl", false, true, undefined>>;
   addCallback(name: "sd_graph_eval_callback_t", handler: (arg0: NullablePtr<CGgmlTensor>, arg1: CNumber<0 | 1>, arg2: NullablePtr<CVoid>) => CNumber<0 | 1>): RegisteredFnPtr<CFunction<[CPointer<CGgmlTensor>, CBool, CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>;
   addCallback(name: "sd_log_cb_t", handler: (arg0: CEnumValue<CSdLogLevelT>, arg1: NullablePtr<CQualified<CChar, "const">>, arg2: NullablePtr<CVoid>) => undefined): RegisteredFnPtr<CFunction<[CSdLogLevelT, CPointer<CQualified<CChar, "const">>, CPointer<CVoid>], CVoid, "cdecl", false, true, undefined>>;
@@ -2035,5 +2038,5 @@ export interface NativeCallbackRegistry {
   removeCallback(pointer: RegisteredCallback): void;
 }
 
-export type NativeCallbackName = "ggml_abort_callback" | "ggml_abort_callback_t" | "ggml_backend_comm_allreduce_tensor_t" | "ggml_backend_comm_free_t" | "ggml_backend_comm_init_t" | "ggml_backend_dev_get_extra_bufts_t" | "ggml_backend_eval_callback" | "ggml_backend_get_features_t" | "ggml_backend_sched_eval_callback" | "ggml_backend_set_abort_callback_t" | "ggml_backend_set_n_threads_t" | "ggml_backend_split_buffer_type_t" | "ggml_custom_op_t" | "ggml_custom1_op_t" | "ggml_custom2_op_t" | "ggml_custom3_op_t" | "ggml_from_float_t" | "ggml_log_callback" | "ggml_to_float_t" | "ggml_vec_dot_t" | "gguf_reader_callback_t" | "sd_generation_progress_cb_t" | "sd_graph_eval_callback_t" | "sd_log_cb_t" | "sd_preview_cb_t" | "sd_progress_cb_t";
+export type NativeCallbackName = "ggml_abort_callback" | "ggml_abort_callback_t" | "ggml_backend_comm_allreduce_tensor_t" | "ggml_backend_comm_free_t" | "ggml_backend_comm_init_t" | "ggml_backend_dev_get_extra_bufts_t" | "ggml_backend_eval_callback" | "ggml_backend_get_features_t" | "ggml_backend_sched_eval_callback" | "ggml_backend_set_abort_callback_t" | "ggml_backend_set_n_threads_t" | "ggml_backend_split_buffer_type_t" | "ggml_custom_op_t" | "ggml_custom1_op_t" | "ggml_custom2_op_t" | "ggml_custom3_op_t" | "ggml_from_float_t" | "ggml_log_callback" | "ggml_to_float_t" | "ggml_vec_dot_t" | "gguf_reader_callback_t" | "sd_bicore_buffer_callback_v1" | "sd_generation_progress_cb_t" | "sd_graph_eval_callback_t" | "sd_log_cb_t" | "sd_preview_cb_t" | "sd_progress_cb_t";
 export const callbackNames: readonly NativeCallbackName[];

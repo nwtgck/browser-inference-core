@@ -174,6 +174,7 @@ export type CLlamaAdapterLora = CRecord<"llama_adapter_lora">;
 export type CLlamaAttentionType = CEnum<"llama_attention_type">;
 export type CLlamaBatch = CRecord<"llama_batch">;
 export type CLlamaBatchExt = CRecord<"llama_batch_ext">;
+export type CLlamaBicoreContextProgressCallbackV1 = CPointer<CFunction<[CUInt, CULongLong, CULongLong], CVoid, "cdecl", false, true, undefined>>;
 export type CLlamaBicoreMemoryPlacementReason = CEnum<"llama_bicore_memory_placement_reason">;
 export type CLlamaBicoreMemoryPlacementV1 = CRecord<"llama_bicore_memory_placement_v1">;
 export type CLlamaBicoreMemoryPlacementV2 = CRecord<"llama_bicore_memory_placement_v2">;
@@ -181,6 +182,7 @@ export type CLlamaBicoreMemoryPolicy = CEnum<"llama_bicore_memory_policy">;
 export type CLlamaBicorePlePlacement = CEnum<"llama_bicore_ple_placement">;
 export type CLlamaBicoreQwen4RowsStatusV1 = CEnum<"llama_bicore_qwen4_rows_status_v1">;
 export type CLlamaBicoreSequenceRemovalV1 = CEnum<"llama_bicore_sequence_removal_v1">;
+export type CLlamaBicoreWeightPlanCallback = CPointer<CFunction<[CULongLong, CULongLong], CBool, "cdecl", false, true, undefined>>;
 export type CLlamaChatMessage = CRecord<"llama_chat_message">;
 export type CLlamaContext = CRecord<"llama_context">;
 export type CLlamaContextInitStatus = CEnum<"llama_context_init_status">;
@@ -305,8 +307,10 @@ export type CVoid = CBuiltin<"void">;
 /** Public C API. Pointers and pointer-sized integers are normalized to bigint. */
 export interface LowLevelFunctions {
   bicore_file_backed_rows_version(): Promise<CNumber<number>>;
+  bicore_llama_get_host_memory_v1(model: PointerArgument<CQualified<CLlamaModel, "const">>, context: PointerArgument<CQualified<CLlamaContext, "const">>, arg2: PointerArgument<CULongLong>): Promise<CNumber<number>>;
   bicore_llama_get_webgpu_memory_v1(model: PointerArgument<CQualified<CLlamaModel, "const">>, context: PointerArgument<CQualified<CLlamaContext, "const">>, arg2: PointerArgument<CLlamaWebgpuMemoryV1>, out_size: CNumber<number>): Promise<CNumber<number>>;
   bicore_llama_sequence_removal_v1(context: PointerArgument<CQualified<CLlamaContext, "const">>): Promise<CNumber<number>>;
+  bicore_llama_set_context_progress_v1(callback: NullableFnPtr<CFunction<[CUInt, CULongLong, CULongLong], CVoid, "cdecl", false, true, undefined>>): Promise<void>;
   bicore_model_file_backed_shard(model: PointerArgument<CQualified<CLlamaModel, "const">>): Promise<CNumber<number>>;
   ggml_abs(ctx: PointerArgument<CGgmlContext>, a: PointerArgument<CGgmlTensor>): Promise<NullablePtr<CGgmlTensor>>;
   ggml_abs_inplace(ctx: PointerArgument<CGgmlContext>, a: PointerArgument<CGgmlTensor>): Promise<NullablePtr<CGgmlTensor>>;
@@ -1725,6 +1729,7 @@ interface NativeRecords {
       "kv_overrides": { read: NullablePtr<CQualified<CLlamaModelKvOverride, "const">>; write: PointerArgument<CQualified<CLlamaModelKvOverride, "const">>; address: Ptr<CPointer<CQualified<CLlamaModelKvOverride, "const">>>; readonlyAddress: Ptr<CQualified<CPointer<CQualified<CLlamaModelKvOverride, "const">>, "const">> };
       "bicore_arch_optimizations": { read: CNumber<number>; write: CNumber<number>; address: Ptr<CUInt>; readonlyAddress: Ptr<CQualified<CUInt, "const">> };
       "bicore_memory_policy": { read: CNumber<number>; write: CNumber<number>; address: Ptr<CUInt>; readonlyAddress: Ptr<CQualified<CUInt, "const">> };
+      "bicore_weight_plan_callback": { read: NullableFnPtr<CFunction<[CULongLong, CULongLong], CBool, "cdecl", false, true, undefined>>; write: NullableFnPtr<CFunction<[CULongLong, CULongLong], CBool, "cdecl", false, true, undefined>>; address: Ptr<CPointer<CFunction<[CULongLong, CULongLong], CBool, "cdecl", false, true, undefined>>>; readonlyAddress: Ptr<CQualified<CPointer<CFunction<[CULongLong, CULongLong], CBool, "cdecl", false, true, undefined>>, "const">> };
       "vocab_only": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
       "check_tensors": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
       "use_extra_bufts": { read: CNumber<number>; write: CNumber<0 | 1>; address: Ptr<CBool>; readonlyAddress: Ptr<CQualified<CBool, "const">> };
@@ -2835,6 +2840,8 @@ export interface NativeCallbackRegistry {
   addCallback(name: "ggml_to_float_t", handler: (arg0: NullablePtr<CQualified<CVoid, "const">>, arg1: NullablePtr<CFloat>, arg2: CNumber<bigint>) => undefined): RegisteredFnPtr<CFunction<[CPointer<CQualified<CVoid, "const">>, CPointer<CFloat>, CLongLong], CVoid, "cdecl", false, true, undefined>>;
   addCallback(name: "ggml_vec_dot_t", handler: (arg0: CNumber<number>, arg1: NullablePtr<CFloat>, arg2: CNumber<bigint>, arg3: NullablePtr<CQualified<CVoid, "const">>, arg4: CNumber<bigint>, arg5: NullablePtr<CQualified<CVoid, "const">>, arg6: CNumber<bigint>, arg7: CNumber<number>) => undefined): RegisteredFnPtr<CFunction<[CInt, CPointer<CFloat>, CULong, CPointer<CQualified<CVoid, "const">>, CULong, CPointer<CQualified<CVoid, "const">>, CULong, CInt], CVoid, "cdecl", false, true, undefined>>;
   addCallback(name: "gguf_reader_callback_t", handler: (arg0: NullablePtr<CVoid>, arg1: NullablePtr<CVoid>, arg2: CNumber<bigint>, arg3: CNumber<bigint>) => CNumber<bigint>): RegisteredFnPtr<CFunction<[CPointer<CVoid>, CPointer<CVoid>, CULongLong, CULong], CULong, "cdecl", false, true, undefined>>;
+  addCallback(name: "llama_bicore_context_progress_callback_v1", handler: (arg0: CNumber<number>, arg1: CNumber<bigint>, arg2: CNumber<bigint>) => undefined): RegisteredFnPtr<CFunction<[CUInt, CULongLong, CULongLong], CVoid, "cdecl", false, true, undefined>>;
+  addCallback(name: "llama_bicore_weight_plan_callback", handler: (arg0: CNumber<bigint>, arg1: CNumber<bigint>) => CNumber<0 | 1>): RegisteredFnPtr<CFunction<[CULongLong, CULongLong], CBool, "cdecl", false, true, undefined>>;
   addCallback(name: "llama_model_set_tensor_data_t", handler: (arg0: NullablePtr<CGgmlTensor>, arg1: NullablePtr<CVoid>) => undefined): RegisteredFnPtr<CFunction<[CPointer<CGgmlTensor>, CPointer<CVoid>], CVoid, "cdecl", false, true, undefined>>;
   addCallback(name: "llama_opt_param_filter", handler: (arg0: NullablePtr<CQualified<CGgmlTensor, "const">>, arg1: NullablePtr<CVoid>) => CNumber<0 | 1>): RegisteredFnPtr<CFunction<[CPointer<CQualified<CGgmlTensor, "const">>, CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>;
   addCallback(name: "llama_progress_callback", handler: (arg0: CNumber<number>, arg1: NullablePtr<CVoid>) => CNumber<0 | 1>): RegisteredFnPtr<CFunction<[CFloat, CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>;
@@ -2844,5 +2851,5 @@ export interface NativeCallbackRegistry {
   removeCallback(pointer: RegisteredCallback): void;
 }
 
-export type NativeCallbackName = "ggml_abort_callback" | "ggml_abort_callback_t" | "ggml_backend_comm_allreduce_tensor_t" | "ggml_backend_comm_bootstrap_callback" | "ggml_backend_comm_free_t" | "ggml_backend_comm_init_rank_t" | "ggml_backend_comm_init_t" | "ggml_backend_dev_get_extra_bufts_t" | "ggml_backend_dev_graph_preprocess_t" | "ggml_backend_eval_callback" | "ggml_backend_get_features_t" | "ggml_backend_sched_copy_callback" | "ggml_backend_sched_eval_callback" | "ggml_backend_sched_realloc_callback" | "ggml_backend_set_abort_callback_t" | "ggml_backend_set_n_threads_t" | "ggml_backend_split_buffer_type_t" | "ggml_custom_op_t" | "ggml_custom1_op_t" | "ggml_custom2_op_t" | "ggml_custom3_op_t" | "ggml_from_float_t" | "ggml_log_callback" | "ggml_opt_epoch_callback" | "ggml_to_float_t" | "ggml_vec_dot_t" | "gguf_reader_callback_t" | "llama_model_set_tensor_data_t" | "llama_opt_param_filter" | "llama_progress_callback" | "mtmd_bitmap_lazy_callback" | "mtmd_helper_post_decode_callback" | "mtmd_progress_callback";
+export type NativeCallbackName = "ggml_abort_callback" | "ggml_abort_callback_t" | "ggml_backend_comm_allreduce_tensor_t" | "ggml_backend_comm_bootstrap_callback" | "ggml_backend_comm_free_t" | "ggml_backend_comm_init_rank_t" | "ggml_backend_comm_init_t" | "ggml_backend_dev_get_extra_bufts_t" | "ggml_backend_dev_graph_preprocess_t" | "ggml_backend_eval_callback" | "ggml_backend_get_features_t" | "ggml_backend_sched_copy_callback" | "ggml_backend_sched_eval_callback" | "ggml_backend_sched_realloc_callback" | "ggml_backend_set_abort_callback_t" | "ggml_backend_set_n_threads_t" | "ggml_backend_split_buffer_type_t" | "ggml_custom_op_t" | "ggml_custom1_op_t" | "ggml_custom2_op_t" | "ggml_custom3_op_t" | "ggml_from_float_t" | "ggml_log_callback" | "ggml_opt_epoch_callback" | "ggml_to_float_t" | "ggml_vec_dot_t" | "gguf_reader_callback_t" | "llama_bicore_context_progress_callback_v1" | "llama_bicore_weight_plan_callback" | "llama_model_set_tensor_data_t" | "llama_opt_param_filter" | "llama_progress_callback" | "mtmd_bitmap_lazy_callback" | "mtmd_helper_post_decode_callback" | "mtmd_progress_callback";
 export const callbackNames: readonly NativeCallbackName[];

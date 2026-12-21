@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 8,
-  "schemaSha256": "b4e52aeb737c72924d511df505badf981d231dbcfe984c5a12a8f5be9e5b2238",
+  "schemaSha256": "a73eef85808276d8bc8e7b81573e89f0d57e8c8db82c477119f7b4e6d71ba8ed",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -16,6 +16,47 @@
         "signed": false
       },
       "parameters": [],
+      "bridge": false
+    },
+    {
+      "name": "bicore_llama_get_host_memory_v1",
+      "export": "_bicore_llama_get_host_memory_v1",
+      "returnType": "int32_t",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "model",
+          "cType": "const struct llama_model *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 64
+          }
+        },
+        {
+          "name": "context",
+          "cType": "const struct llama_context *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 64
+          }
+        },
+        {
+          "name": "out",
+          "cType": "uint64_t *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 64
+          }
+        }
+      ],
       "bridge": false
     },
     {
@@ -87,6 +128,28 @@
           "abiType": {
             "kind": "pointer",
             "bits": 64
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "bicore_llama_set_context_progress_v1",
+      "export": "_bicore_llama_set_context_progress_v1",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "callback",
+          "cType": "llama_bicore_context_progress_callback_v1",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 64,
+            "callback": "llama_bicore_context_progress_callback_v1"
           }
         }
       ],
@@ -40973,7 +41036,7 @@
       "name": "llama_model_params",
       "cType": "struct llama_model_params",
       "id": 29,
-      "size": 88,
+      "size": 96,
       "alignment": 8,
       "fields": [
         {
@@ -41141,10 +41204,23 @@
           }
         },
         {
-          "name": "vocab_only",
-          "cType": "bool",
+          "name": "bicore_weight_plan_callback",
+          "cType": "llama_bicore_weight_plan_callback",
           "id": 13,
           "offset": 80,
+          "size": 8,
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 64,
+            "callback": "llama_bicore_weight_plan_callback"
+          }
+        },
+        {
+          "name": "vocab_only",
+          "cType": "bool",
+          "id": 14,
+          "offset": 88,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -41156,8 +41232,8 @@
         {
           "name": "check_tensors",
           "cType": "bool",
-          "id": 14,
-          "offset": 81,
+          "id": 15,
+          "offset": 89,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -41169,8 +41245,8 @@
         {
           "name": "use_extra_bufts",
           "cType": "bool",
-          "id": 15,
-          "offset": 82,
+          "id": 16,
+          "offset": 90,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -41182,8 +41258,8 @@
         {
           "name": "no_host",
           "cType": "bool",
-          "id": 16,
-          "offset": 83,
+          "id": 17,
+          "offset": 91,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -41195,8 +41271,8 @@
         {
           "name": "no_alloc",
           "cType": "bool",
-          "id": 17,
-          "offset": 84,
+          "id": 18,
+          "offset": 92,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -41208,8 +41284,8 @@
         {
           "name": "load_mtp",
           "cType": "bool",
-          "id": 18,
-          "offset": 85,
+          "id": 19,
+          "offset": 93,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -45706,6 +45782,80 @@
       ]
     },
     {
+      "name": "llama_bicore_context_progress_callback_v1",
+      "cType": "void (*)(uint32_t, uint64_t, uint64_t)",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "arg0",
+          "cType": "uint32_t",
+          "kind": "unsigned",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
+          }
+        },
+        {
+          "name": "arg1",
+          "cType": "uint64_t",
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 64,
+            "signed": false
+          }
+        },
+        {
+          "name": "arg2",
+          "cType": "uint64_t",
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 64,
+            "signed": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "llama_bicore_weight_plan_callback",
+      "cType": "bool (*)(uint64_t, uint64_t)",
+      "returnType": "bool",
+      "returnKind": "boolean",
+      "abiType": {
+        "kind": "integer",
+        "bits": 8,
+        "signed": false
+      },
+      "parameters": [
+        {
+          "name": "arg0",
+          "cType": "uint64_t",
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 64,
+            "signed": false
+          }
+        },
+        {
+          "name": "arg1",
+          "cType": "uint64_t",
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 64,
+            "signed": false
+          }
+        }
+      ]
+    },
+    {
       "name": "llama_model_set_tensor_data_t",
       "cType": "void (*)(struct ggml_tensor *, void *)",
       "returnType": "void",
@@ -47104,6 +47254,7 @@
     "_bicore_llama_context_default_params",
     "_bicore_llama_decode",
     "_bicore_llama_encode",
+    "_bicore_llama_get_host_memory_v1",
     "_bicore_llama_get_webgpu_memory_v1",
     "_bicore_llama_init_from_model",
     "_bicore_llama_model_default_params",
@@ -47118,6 +47269,7 @@
     "_bicore_llama_sampler_chain_default_params",
     "_bicore_llama_sampler_chain_init",
     "_bicore_llama_sequence_removal_v1",
+    "_bicore_llama_set_context_progress_v1",
     "_bicore_model_file_backed_shard",
     "_bicore_mtmd_audio_stream_init",
     "_bicore_mtmd_audio_stream_params_default",
@@ -49254,6 +49406,14 @@
         "export": "_bicore_llama_get_webgpu_memory_v1"
       },
       {
+        "name": "bicore_llama_get_host_memory_v1",
+        "export": "_bicore_llama_get_host_memory_v1"
+      },
+      {
+        "name": "bicore_llama_set_context_progress_v1",
+        "export": "_bicore_llama_set_context_progress_v1"
+      },
+      {
         "name": "llama_model_bicore_arch_optimizations",
         "export": "_llama_model_bicore_arch_optimizations"
       },
@@ -49871,6 +50031,53 @@
           "parameters": []
         }
       },
+      "bicore_llama_get_host_memory_v1": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "builtin",
+            "name": "int"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "kind": "record",
+                  "name": "llama_model"
+                }
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "kind": "record",
+                  "name": "llama_context"
+                }
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "builtin",
+                "name": "unsigned long long"
+              }
+            }
+          ]
+        }
+      },
       "bicore_llama_get_webgpu_memory_v1": {
         "declaration": {
           "kind": "function",
@@ -49944,6 +50151,47 @@
                   "kind": "record",
                   "name": "llama_context"
                 }
+              }
+            }
+          ]
+        }
+      },
+      "bicore_llama_set_context_progress_v1": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "builtin",
+            "name": "void"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "function",
+                "convention": "cdecl",
+                "variadic": false,
+                "prototype": true,
+                "result": {
+                  "kind": "builtin",
+                  "name": "void"
+                },
+                "parameters": [
+                  {
+                    "kind": "builtin",
+                    "name": "unsigned int"
+                  },
+                  {
+                    "kind": "builtin",
+                    "name": "unsigned long long"
+                  },
+                  {
+                    "kind": "builtin",
+                    "name": "unsigned long long"
+                  }
+                ]
               }
             }
           ]
@@ -89761,6 +90009,29 @@
             "kind": "builtin",
             "name": "unsigned int"
           },
+          "bicore_weight_plan_callback": {
+            "kind": "pointer",
+            "target": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "kind": "builtin",
+                "name": "bool"
+              },
+              "parameters": [
+                {
+                  "kind": "builtin",
+                  "name": "unsigned long long"
+                },
+                {
+                  "kind": "builtin",
+                  "name": "unsigned long long"
+                }
+              ]
+            }
+          },
           "vocab_only": {
             "kind": "builtin",
             "name": "bool"
@@ -93191,6 +93462,56 @@
             {
               "kind": "builtin",
               "name": "unsigned long"
+            }
+          ]
+        }
+      },
+      "llama_bicore_context_progress_callback_v1": {
+        "kind": "pointer",
+        "target": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "builtin",
+            "name": "void"
+          },
+          "parameters": [
+            {
+              "kind": "builtin",
+              "name": "unsigned int"
+            },
+            {
+              "kind": "builtin",
+              "name": "unsigned long long"
+            },
+            {
+              "kind": "builtin",
+              "name": "unsigned long long"
+            }
+          ]
+        }
+      },
+      "llama_bicore_weight_plan_callback": {
+        "kind": "pointer",
+        "target": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "kind": "builtin",
+            "name": "bool"
+          },
+          "parameters": [
+            {
+              "kind": "builtin",
+              "name": "unsigned long long"
+            },
+            {
+              "kind": "builtin",
+              "name": "unsigned long long"
             }
           ]
         }

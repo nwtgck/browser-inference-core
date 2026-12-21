@@ -2,8 +2,8 @@
   "formatVersion": 2,
   "runtime": "stable-diffusion-cpp",
   "abiVersion": 3,
-  "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
-  "schemaSha256": "5dbd61cc33911c2d66ebbc0bc928341e6193544fc44190dbdbf03bf43cb41fff",
+  "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+  "schemaSha256": "586a1bbb597ca91d5543ccee7905a2c84ec12bcc22311dfa6863e8a462a9c450",
   "upstreams": {
     "stable-diffusion": {
       "path": "vendor/stable-diffusion.cpp",
@@ -39,18 +39,18 @@
       "path": "README.md"
     },
     {
-      "bytes": 18203,
-      "sha256": "64569c20967bf671469258f3f2a98d464223fac767dfc193471b026919084999",
+      "bytes": 18242,
+      "sha256": "acf9e0b8769fb7073cee388e4cb5dbea46a102322d8b2e992bdc91c95d878d39",
       "path": "api/exports.json"
     },
     {
-      "bytes": 219356,
-      "sha256": "b4b744fa960e3c6ecbfd3b1a44f9399f1e3570850c8c6a6db602a9c2b1d18aab",
+      "bytes": 219886,
+      "sha256": "293c9bf0bca737b872fb5cec366bf0fb4d8f07e32693cfa77393dbb893cf81e3",
       "path": "api/functions.d.ts"
     },
     {
-      "bytes": 135535,
-      "sha256": "d99383a2b9454d7fa1226835c82debae1788630e79c704d58b1e7e310674fd77",
+      "bytes": 135690,
+      "sha256": "59ed8f93b658076d495153d30839a1ab5f86767bece010b104ed5acf2082cfa7",
       "path": "api/functions.mjs"
     },
     {
@@ -59,13 +59,13 @@
       "path": "api/schema.d.ts"
     },
     {
-      "bytes": 8630357,
-      "sha256": "96c0a5f2628ef50cb9d81c47527d05b099824720b95798cc135ea08dfee1fddd",
+      "bytes": 8647135,
+      "sha256": "81a28c5d5c30a28063aacd7c60983bcd93ad44807c803ec39e429516852189d1",
       "path": "api/schema.json"
     },
     {
-      "bytes": 2165450,
-      "sha256": "4dce7c24481d51dc4c6694002e14f45de8e96caa313d972099a945d25ceb03eb",
+      "bytes": 2169605,
+      "sha256": "21febac101ea051e0bba0d1db750651e6829d956e442be7f16d99b90de86ae7b",
       "path": "api/schema.mjs"
     },
     {
@@ -534,23 +534,23 @@
       "path": "package.json"
     },
     {
-      "bytes": 1517394,
-      "sha256": "66c2fc31a8b2006873ed00a107acebf95533d52f74b1cf4084b3a912b297ad79",
+      "bytes": 1520372,
+      "sha256": "bedeed57cbde3a29c1ee608c3f28a0bdf594488f9ee676f600ad24810fa77a51",
       "path": "profiles/webgpu-wasm32-asyncify/browser/abi.json"
     },
     {
-      "bytes": 60622,
-      "sha256": "597cb930170556804a1479c8f6bbe97e45fd73bb0df5507d02b7c8b86c6b13a5",
+      "bytes": 60679,
+      "sha256": "1b938287383fb64fa161a1ff01a7758e7a465da17b75710ba713b91699936499",
       "path": "profiles/webgpu-wasm32-asyncify/browser/core.d.ts"
     },
     {
-      "bytes": 253750,
-      "sha256": "f8c263bcd0e7d185d38729e1b04de78ce76011bb03ba4c3975f50d6bec40b083",
+      "bytes": 253880,
+      "sha256": "24ccb0eab64f984a68cbc272c44c88f004dde320662fee59ba456a794034ffa3",
       "path": "profiles/webgpu-wasm32-asyncify/browser/core.mjs"
     },
     {
-      "bytes": 46250156,
-      "sha256": "e0f8c4004a24d9a839d53f64ceb8c02e5b96499d7e965d76bfd0e84592fa59fd",
+      "bytes": 46251355,
+      "sha256": "36d47973cdbea944951bfea199c45f3a3495ad4a175f8a3266ea49696dcd6bb4",
       "path": "profiles/webgpu-wasm32-asyncify/browser/core.wasm"
     },
     {
@@ -559,23 +559,23 @@
       "path": "profiles/webgpu-wasm32-asyncify/browser/module-options.d.ts"
     },
     {
-      "bytes": 1524560,
-      "sha256": "5f082fa89c0b37085ab34c0fcc1daa1b1b9432bccb35bfdced2544d492b180e7",
+      "bytes": 1527538,
+      "sha256": "b34faf9469064e858e05470fcc8e67dd3324eb7f2eff586e78a65fd6ecc8a041",
       "path": "profiles/webgpu-wasm32-asyncify/test/abi.json"
     },
     {
-      "bytes": 61347,
-      "sha256": "0dcef1a75ba3f8d9a890b95f2b304a6aae4284a2768582444a77a1ae68bb4114",
+      "bytes": 61404,
+      "sha256": "8fea3fa98243566728ed83ba70a6f1625c3f68bd85f47226739fdea5a41a4ade",
       "path": "profiles/webgpu-wasm32-asyncify/test/core.d.ts"
     },
     {
-      "bytes": 529431,
-      "sha256": "393f5e43c184ba5de76b8473147491cafa8e9651a6049b27e8b6e3f9319ffd13",
+      "bytes": 529889,
+      "sha256": "5badd117df075ee097de94afbe1186dd9f48e7675dfc311546911cda97bb02e7",
       "path": "profiles/webgpu-wasm32-asyncify/test/core.mjs"
     },
     {
-      "bytes": 46736942,
-      "sha256": "f5de69ed21494373466f7b6b07181809f1ca7c7c7a970902a4488db22c89988f",
+      "bytes": 46738177,
+      "sha256": "8851eb01b6ebde5d8d490913541fc1ff7faa33c339a43075b9b8da48a9b0e5ad",
       "path": "profiles/webgpu-wasm32-asyncify/test/core.wasm"
     },
     {
@@ -584,23 +584,23 @@
       "path": "profiles/webgpu-wasm32-asyncify/test/module-options.d.ts"
     },
     {
-      "bytes": 1517394,
-      "sha256": "66c2fc31a8b2006873ed00a107acebf95533d52f74b1cf4084b3a912b297ad79",
+      "bytes": 1520372,
+      "sha256": "bedeed57cbde3a29c1ee608c3f28a0bdf594488f9ee676f600ad24810fa77a51",
       "path": "profiles/webgpu-wasm32-jspi/browser/abi.json"
     },
     {
-      "bytes": 60622,
-      "sha256": "597cb930170556804a1479c8f6bbe97e45fd73bb0df5507d02b7c8b86c6b13a5",
+      "bytes": 60679,
+      "sha256": "1b938287383fb64fa161a1ff01a7758e7a465da17b75710ba713b91699936499",
       "path": "profiles/webgpu-wasm32-jspi/browser/core.d.ts"
     },
     {
-      "bytes": 203918,
-      "sha256": "1ef483d447da341a1effc02d73269b6778d56cf344196e1c3e28cbd92a526f7c",
+      "bytes": 204078,
+      "sha256": "93c981143e6303739d53886a59b95f7d4ca2b261d6e841a6b917f79e59fdd04d",
       "path": "profiles/webgpu-wasm32-jspi/browser/core.mjs"
     },
     {
-      "bytes": 39084314,
-      "sha256": "c80daf5968a12e16a6a29075f3beb584b900d27445ba3ca9a0207ac86bbe0ac0",
+      "bytes": 39084904,
+      "sha256": "ae66530b6e8f6100f98d5f7d0389f1ce0378edf874819eb005dc74614993450c",
       "path": "profiles/webgpu-wasm32-jspi/browser/core.wasm"
     },
     {
@@ -609,23 +609,23 @@
       "path": "profiles/webgpu-wasm32-jspi/browser/module-options.d.ts"
     },
     {
-      "bytes": 1524560,
-      "sha256": "5f082fa89c0b37085ab34c0fcc1daa1b1b9432bccb35bfdced2544d492b180e7",
+      "bytes": 1527538,
+      "sha256": "b34faf9469064e858e05470fcc8e67dd3324eb7f2eff586e78a65fd6ecc8a041",
       "path": "profiles/webgpu-wasm32-jspi/test/abi.json"
     },
     {
-      "bytes": 61347,
-      "sha256": "0dcef1a75ba3f8d9a890b95f2b304a6aae4284a2768582444a77a1ae68bb4114",
+      "bytes": 61404,
+      "sha256": "8fea3fa98243566728ed83ba70a6f1625c3f68bd85f47226739fdea5a41a4ade",
       "path": "profiles/webgpu-wasm32-jspi/test/core.d.ts"
     },
     {
-      "bytes": 517403,
-      "sha256": "4ea75348edb006e33ad94abaeefb4b8b06ba118b22290bcabd7200bd61ab5e9f",
+      "bytes": 517882,
+      "sha256": "a76f13a28eb7c3356f76347b5eb2242939d2ca4c7772331cc4a0654934eb7175",
       "path": "profiles/webgpu-wasm32-jspi/test/core.mjs"
     },
     {
-      "bytes": 41241976,
-      "sha256": "df91de2f2ab7eef0eef84c0ebfe37298596b1510c744ba6da272775408ef7b67",
+      "bytes": 41242991,
+      "sha256": "81825232d903cf935f7b3f8f6ee8c6507169953c71213ee94fc7a154fa32b1ad",
       "path": "profiles/webgpu-wasm32-jspi/test/core.wasm"
     },
     {
@@ -634,23 +634,23 @@
       "path": "profiles/webgpu-wasm32-jspi/test/module-options.d.ts"
     },
     {
-      "bytes": 1517442,
-      "sha256": "7e2aed2e5206ce1d95f21baed05bb90de2c69588f75a43b9408dc5bf17ba512d",
+      "bytes": 1520420,
+      "sha256": "07bbb89ed671d0d2af7019aca4377fc457a73b59dd6d4c11d91a734babd3c2de",
       "path": "profiles/webgpu-wasm64-jspi/browser/abi.json"
     },
     {
-      "bytes": 60622,
-      "sha256": "0956d320dc2752d126773eb375cbdf629befd60d8cd4a6b3224c86ffbea8a018",
+      "bytes": 60679,
+      "sha256": "c867e87ae37792ab6160b8d7905d09f46e627404ace983a181bb719faa0efc79",
       "path": "profiles/webgpu-wasm64-jspi/browser/core.d.ts"
     },
     {
-      "bytes": 206718,
-      "sha256": "5e2cb21238fb1fe934e5a440851477ab81a9d13164fcc9ab6f312cdd6bd027dc",
+      "bytes": 206878,
+      "sha256": "8952d94ee3dc282da10071da802c5fb77e25115400a5348db3ba018728131ab0",
       "path": "profiles/webgpu-wasm64-jspi/browser/core.mjs"
     },
     {
-      "bytes": 39463366,
-      "sha256": "9aa89e62a944873956e510757fa72552a39f438ceacf5105cfb95916d63d88eb",
+      "bytes": 39463935,
+      "sha256": "1e29a737dc6b9a130772ab8100fb906ced47bed054aa24ba86a44dcf8702fdaf",
       "path": "profiles/webgpu-wasm64-jspi/browser/core.wasm"
     },
     {
@@ -659,23 +659,23 @@
       "path": "profiles/webgpu-wasm64-jspi/browser/module-options.d.ts"
     },
     {
-      "bytes": 1524608,
-      "sha256": "5f4209c47cdc5f109ca62393b35b0e609ef27474e31153fe0f0fc313c8a357d9",
+      "bytes": 1527586,
+      "sha256": "61dd8c65f485b675f8af449585dd02edcdbb9d9476322e71852baa12c0413ebe",
       "path": "profiles/webgpu-wasm64-jspi/test/abi.json"
     },
     {
-      "bytes": 61347,
-      "sha256": "2b8e248e077e02bec4e795397929dc7c9d6ea7976649ed8fe4f313c9fc72370e",
+      "bytes": 61404,
+      "sha256": "8087c438bdb998138a67811d7f512f9f775737659438487bfe3389f89e7bd296",
       "path": "profiles/webgpu-wasm64-jspi/test/core.d.ts"
     },
     {
-      "bytes": 542671,
-      "sha256": "9747d5a89190534f1cdf8146095f4984c0dc62790b5d9e96768981bb0955a409",
+      "bytes": 543149,
+      "sha256": "3061bc046111591f53efae86004656cbb6f7c46f5c8ff5cb9bad25e310db8190",
       "path": "profiles/webgpu-wasm64-jspi/test/core.mjs"
     },
     {
-      "bytes": 41864761,
-      "sha256": "8374b5c903f826e194e7dd4fb17f48b4b427b7917089bc164c0d5780dc136c1d",
+      "bytes": 41865968,
+      "sha256": "cec6b53b66d807b1aa358a98d9b6bdb1182edf71debdf9cf7d1fd4ee7577544a",
       "path": "profiles/webgpu-wasm64-jspi/test/core.wasm"
     },
     {
@@ -691,7 +691,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "browser",
-          "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -1577,6 +1577,24 @@
                     "afterSha256": "8eaf7b48097555c19d9cad8183732aeb75771fda81b17dbd78e6feb32e04b66a"
                   }
                 ]
+              },
+              {
+                "file": "0040-owned-buffer-observer.patch",
+                "target": "ggml",
+                "reason": "Report live owned GGML buffer bytes during loading and execution without GPU synchronization.",
+                "mode": "apply",
+                "sha256": "9a12fd71c9910931c1a7ad1c1218eb2b8ec36f0188f4e339ddbd76939f9ee285",
+                "files": [
+                  {
+                    "path": "ggml/include/ggml-bicore-buffers.h",
+                    "afterSha256": "c8a9238d26f1d5ee15f407cb1722d74ffe789ea4a89111a1aa6fd10d77bdabe8"
+                  },
+                  {
+                    "path": "ggml/src/ggml-backend.cpp",
+                    "beforeSha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041",
+                    "afterSha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
+                  }
+                ]
               }
             ],
             "vendorCheckoutModified": false
@@ -1584,7 +1602,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 10022,
@@ -1603,8 +1621,8 @@
                 "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
               },
               "runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                "bytes": 4163,
-                "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                "bytes": 4196,
+                "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
               },
               "runtimes/stable-diffusion-cpp/upstream-patches/0001-single-thread-model-reader.patch": {
                 "bytes": 998,
@@ -1762,13 +1780,17 @@
                 "bytes": 30591,
                 "sha256": "962e0390bc434bb63ab41c17c646a2ecd79ff9d3a486b63cb208770e17cf5e3a"
               },
+              "runtimes/stable-diffusion-cpp/upstream-patches/0040-owned-buffer-observer.patch": {
+                "bytes": 2465,
+                "sha256": "9a12fd71c9910931c1a7ad1c1218eb2b8ec36f0188f4e339ddbd76939f9ee285"
+              },
               "runtimes/stable-diffusion-cpp/upstream-patches/AGENTS.md": {
                 "bytes": 597,
                 "sha256": "46841be80f4b7f374bc6c7ba7fb8f4f1b60ae6c600876f9b1e1c88ba1ec385d9"
               },
               "runtimes/stable-diffusion-cpp/upstream-patches/README.md": {
-                "bytes": 29556,
-                "sha256": "8c5c7e2f33c16dccbd0978c03581d59a8a4d4da9929f52f020c4b3717fe7b651"
+                "bytes": 30553,
+                "sha256": "0a7e6898b875671ea6748c14be8d09082ca826ac3c9ce437afda5fb9f7208f13"
               },
               "tests/fixtures/dawn-native-api/LICENSE": {
                 "bytes": 11829,
@@ -1807,8 +1829,8 @@
                 "sha256": "fd436dc17d050e156ac073b6148d90d388e2585de924ae0274b6aed3067c2a96"
               },
               "tests/runtimes/stable-diffusion-cpp/native/CMakeLists.txt": {
-                "bytes": 9860,
-                "sha256": "0349e43e214dea9678bac93b16449f352092cfd54b2f8554285a0337cb2499d0"
+                "bytes": 10294,
+                "sha256": "0541a05307a805bbfe58d0fb3497d861077c5faec017d9461f0efa5426c350ac"
               },
               "tests/runtimes/stable-diffusion-cpp/native/backend.cpp": {
                 "bytes": 25568,
@@ -2021,8 +2043,8 @@
             }
           },
           "preparedSources": {
-            "files": 1861,
-            "sha256": "55489b3e431c3d80bdd01f1168919783afaccdba7782fd51c23ef0a5209d4a9a"
+            "files": 1862,
+            "sha256": "71b2d349d14e623ac6ce43b268f28cf798a306f5916d233b9a932f36db22535b"
           },
           "compiledInputs": {
             "translationUnits": {
@@ -2031,8 +2053,8 @@
                 "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
               },
               "compile/runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                "bytes": 4163,
-                "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                "bytes": 4196,
+                "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
               },
               "prepared/stable-diffusion/src/conditioning/wan_audio.cpp": {
                 "bytes": 5113,
@@ -2471,8 +2493,8 @@
                 "sha256": "213b48d6ef6d6ffef55c438db837116105de72cdae3dd152673035e61508d384"
               },
               "prepared/ggml/ggml/src/ggml-backend.cpp": {
-                "bytes": 99199,
-                "sha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041"
+                "bytes": 100485,
+                "sha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
               },
               "prepared/ggml/ggml/src/ggml-backend-meta.cpp": {
                 "bytes": 118653,
@@ -2634,8 +2656,8 @@
                   "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
                 },
                 "compile/runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                  "bytes": 4163,
-                  "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                  "bytes": 4196,
+                  "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
                 }
               },
               "ggml-base": {
@@ -2676,8 +2698,8 @@
                   "sha256": "213b48d6ef6d6ffef55c438db837116105de72cdae3dd152673035e61508d384"
                 },
                 "prepared/ggml/ggml/src/ggml-backend.cpp": {
-                  "bytes": 99199,
-                  "sha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041"
+                  "bytes": 100485,
+                  "sha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
                 },
                 "prepared/ggml/ggml/src/ggml-backend-meta.cpp": {
                   "bytes": 118653,
@@ -4047,9 +4069,9 @@
             "identity": "21757e77bff84f83e129ee2128db0873",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "e0a2fba4e054ca4c0ed6ce73540b953bbeee3d3b491f59ce5344262e49fcbc7d",
-              "sha256": "df3633282fddd5ffe6f939ded1cf9585c62a37d71d7ad79932284b0dd6cd4ad9",
-              "builtFrom": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+              "key": "a454de8daeece25b03620f458aec4431356ef2dff93c0e184a7c64645491fe6a",
+              "sha256": "0f0cfac5ef94ba4a1340087b8e54467a5399911165a156bcc69de2c41aaa2efd",
+              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm32-asyncify",
               "variant": "browser"
@@ -4070,7 +4092,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "test",
-          "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -4956,6 +4978,24 @@
                     "afterSha256": "8eaf7b48097555c19d9cad8183732aeb75771fda81b17dbd78e6feb32e04b66a"
                   }
                 ]
+              },
+              {
+                "file": "0040-owned-buffer-observer.patch",
+                "target": "ggml",
+                "reason": "Report live owned GGML buffer bytes during loading and execution without GPU synchronization.",
+                "mode": "apply",
+                "sha256": "9a12fd71c9910931c1a7ad1c1218eb2b8ec36f0188f4e339ddbd76939f9ee285",
+                "files": [
+                  {
+                    "path": "ggml/include/ggml-bicore-buffers.h",
+                    "afterSha256": "c8a9238d26f1d5ee15f407cb1722d74ffe789ea4a89111a1aa6fd10d77bdabe8"
+                  },
+                  {
+                    "path": "ggml/src/ggml-backend.cpp",
+                    "beforeSha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041",
+                    "afterSha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
+                  }
+                ]
               }
             ],
             "vendorCheckoutModified": false
@@ -4963,7 +5003,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 10022,
@@ -4982,8 +5022,8 @@
                 "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
               },
               "runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                "bytes": 4163,
-                "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                "bytes": 4196,
+                "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
               },
               "runtimes/stable-diffusion-cpp/upstream-patches/0001-single-thread-model-reader.patch": {
                 "bytes": 998,
@@ -5141,13 +5181,17 @@
                 "bytes": 30591,
                 "sha256": "962e0390bc434bb63ab41c17c646a2ecd79ff9d3a486b63cb208770e17cf5e3a"
               },
+              "runtimes/stable-diffusion-cpp/upstream-patches/0040-owned-buffer-observer.patch": {
+                "bytes": 2465,
+                "sha256": "9a12fd71c9910931c1a7ad1c1218eb2b8ec36f0188f4e339ddbd76939f9ee285"
+              },
               "runtimes/stable-diffusion-cpp/upstream-patches/AGENTS.md": {
                 "bytes": 597,
                 "sha256": "46841be80f4b7f374bc6c7ba7fb8f4f1b60ae6c600876f9b1e1c88ba1ec385d9"
               },
               "runtimes/stable-diffusion-cpp/upstream-patches/README.md": {
-                "bytes": 29556,
-                "sha256": "8c5c7e2f33c16dccbd0978c03581d59a8a4d4da9929f52f020c4b3717fe7b651"
+                "bytes": 30553,
+                "sha256": "0a7e6898b875671ea6748c14be8d09082ca826ac3c9ce437afda5fb9f7208f13"
               },
               "tests/fixtures/dawn-native-api/LICENSE": {
                 "bytes": 11829,
@@ -5186,8 +5230,8 @@
                 "sha256": "fd436dc17d050e156ac073b6148d90d388e2585de924ae0274b6aed3067c2a96"
               },
               "tests/runtimes/stable-diffusion-cpp/native/CMakeLists.txt": {
-                "bytes": 9860,
-                "sha256": "0349e43e214dea9678bac93b16449f352092cfd54b2f8554285a0337cb2499d0"
+                "bytes": 10294,
+                "sha256": "0541a05307a805bbfe58d0fb3497d861077c5faec017d9461f0efa5426c350ac"
               },
               "tests/runtimes/stable-diffusion-cpp/native/backend.cpp": {
                 "bytes": 25568,
@@ -5400,8 +5444,8 @@
             }
           },
           "preparedSources": {
-            "files": 1861,
-            "sha256": "55489b3e431c3d80bdd01f1168919783afaccdba7782fd51c23ef0a5209d4a9a"
+            "files": 1862,
+            "sha256": "71b2d349d14e623ac6ce43b268f28cf798a306f5916d233b9a932f36db22535b"
           },
           "compiledInputs": {
             "translationUnits": {
@@ -5410,8 +5454,8 @@
                 "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
               },
               "compile/runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                "bytes": 4163,
-                "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                "bytes": 4196,
+                "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
               },
               "compile/tests/runtimes/stable_diffusion_cpp/wasm-probes.cpp": {
                 "bytes": 5987,
@@ -5874,8 +5918,8 @@
                 "sha256": "213b48d6ef6d6ffef55c438db837116105de72cdae3dd152673035e61508d384"
               },
               "prepared/ggml/ggml/src/ggml-backend.cpp": {
-                "bytes": 99199,
-                "sha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041"
+                "bytes": 100485,
+                "sha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
               },
               "prepared/ggml/ggml/src/ggml-backend-meta.cpp": {
                 "bytes": 118653,
@@ -6037,8 +6081,8 @@
                   "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
                 },
                 "compile/runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                  "bytes": 4163,
-                  "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                  "bytes": 4196,
+                  "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
                 },
                 "compile/tests/runtimes/stable_diffusion_cpp/wasm-probes.cpp": {
                   "bytes": 5987,
@@ -6103,8 +6147,8 @@
                   "sha256": "213b48d6ef6d6ffef55c438db837116105de72cdae3dd152673035e61508d384"
                 },
                 "prepared/ggml/ggml/src/ggml-backend.cpp": {
-                  "bytes": 99199,
-                  "sha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041"
+                  "bytes": 100485,
+                  "sha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
                 },
                 "prepared/ggml/ggml/src/ggml-backend-meta.cpp": {
                   "bytes": 118653,
@@ -7474,9 +7518,9 @@
             "identity": "276100528f1ac26ec9ed9052807832c0",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "8a670b51da9f97a2effe0b0d9e68072c7765dab8589792670b014e1f3b6fbd6e",
-              "sha256": "f292a5a854f5c799cc59a8109690c6f6a2a05dc711ffa81f8aef702ada741042",
-              "builtFrom": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+              "key": "88e01c03236b0a35e1f36a894f7c2d28d375d7fe096abc6d4a60e9913f1210cd",
+              "sha256": "46ef48bc76f6fa5a1510705be6bbec19ad420ccf2d69d67944abafd615cbcdb3",
+              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm32-asyncify",
               "variant": "test"
@@ -7496,7 +7540,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -8382,6 +8426,24 @@
                     "afterSha256": "8eaf7b48097555c19d9cad8183732aeb75771fda81b17dbd78e6feb32e04b66a"
                   }
                 ]
+              },
+              {
+                "file": "0040-owned-buffer-observer.patch",
+                "target": "ggml",
+                "reason": "Report live owned GGML buffer bytes during loading and execution without GPU synchronization.",
+                "mode": "apply",
+                "sha256": "9a12fd71c9910931c1a7ad1c1218eb2b8ec36f0188f4e339ddbd76939f9ee285",
+                "files": [
+                  {
+                    "path": "ggml/include/ggml-bicore-buffers.h",
+                    "afterSha256": "c8a9238d26f1d5ee15f407cb1722d74ffe789ea4a89111a1aa6fd10d77bdabe8"
+                  },
+                  {
+                    "path": "ggml/src/ggml-backend.cpp",
+                    "beforeSha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041",
+                    "afterSha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
+                  }
+                ]
               }
             ],
             "vendorCheckoutModified": false
@@ -8389,7 +8451,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 10022,
@@ -8408,8 +8470,8 @@
                 "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
               },
               "runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                "bytes": 4163,
-                "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                "bytes": 4196,
+                "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
               },
               "runtimes/stable-diffusion-cpp/upstream-patches/0001-single-thread-model-reader.patch": {
                 "bytes": 998,
@@ -8567,13 +8629,17 @@
                 "bytes": 30591,
                 "sha256": "962e0390bc434bb63ab41c17c646a2ecd79ff9d3a486b63cb208770e17cf5e3a"
               },
+              "runtimes/stable-diffusion-cpp/upstream-patches/0040-owned-buffer-observer.patch": {
+                "bytes": 2465,
+                "sha256": "9a12fd71c9910931c1a7ad1c1218eb2b8ec36f0188f4e339ddbd76939f9ee285"
+              },
               "runtimes/stable-diffusion-cpp/upstream-patches/AGENTS.md": {
                 "bytes": 597,
                 "sha256": "46841be80f4b7f374bc6c7ba7fb8f4f1b60ae6c600876f9b1e1c88ba1ec385d9"
               },
               "runtimes/stable-diffusion-cpp/upstream-patches/README.md": {
-                "bytes": 29556,
-                "sha256": "8c5c7e2f33c16dccbd0978c03581d59a8a4d4da9929f52f020c4b3717fe7b651"
+                "bytes": 30553,
+                "sha256": "0a7e6898b875671ea6748c14be8d09082ca826ac3c9ce437afda5fb9f7208f13"
               },
               "tests/fixtures/dawn-native-api/LICENSE": {
                 "bytes": 11829,
@@ -8612,8 +8678,8 @@
                 "sha256": "fd436dc17d050e156ac073b6148d90d388e2585de924ae0274b6aed3067c2a96"
               },
               "tests/runtimes/stable-diffusion-cpp/native/CMakeLists.txt": {
-                "bytes": 9860,
-                "sha256": "0349e43e214dea9678bac93b16449f352092cfd54b2f8554285a0337cb2499d0"
+                "bytes": 10294,
+                "sha256": "0541a05307a805bbfe58d0fb3497d861077c5faec017d9461f0efa5426c350ac"
               },
               "tests/runtimes/stable-diffusion-cpp/native/backend.cpp": {
                 "bytes": 25568,
@@ -8826,8 +8892,8 @@
             }
           },
           "preparedSources": {
-            "files": 1861,
-            "sha256": "55489b3e431c3d80bdd01f1168919783afaccdba7782fd51c23ef0a5209d4a9a"
+            "files": 1862,
+            "sha256": "71b2d349d14e623ac6ce43b268f28cf798a306f5916d233b9a932f36db22535b"
           },
           "compiledInputs": {
             "translationUnits": {
@@ -8836,8 +8902,8 @@
                 "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
               },
               "compile/runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                "bytes": 4163,
-                "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                "bytes": 4196,
+                "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
               },
               "prepared/stable-diffusion/src/conditioning/wan_audio.cpp": {
                 "bytes": 5113,
@@ -9276,8 +9342,8 @@
                 "sha256": "213b48d6ef6d6ffef55c438db837116105de72cdae3dd152673035e61508d384"
               },
               "prepared/ggml/ggml/src/ggml-backend.cpp": {
-                "bytes": 99199,
-                "sha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041"
+                "bytes": 100485,
+                "sha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
               },
               "prepared/ggml/ggml/src/ggml-backend-meta.cpp": {
                 "bytes": 118653,
@@ -9439,8 +9505,8 @@
                   "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
                 },
                 "compile/runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                  "bytes": 4163,
-                  "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                  "bytes": 4196,
+                  "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
                 }
               },
               "ggml-base": {
@@ -9481,8 +9547,8 @@
                   "sha256": "213b48d6ef6d6ffef55c438db837116105de72cdae3dd152673035e61508d384"
                 },
                 "prepared/ggml/ggml/src/ggml-backend.cpp": {
-                  "bytes": 99199,
-                  "sha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041"
+                  "bytes": 100485,
+                  "sha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
                 },
                 "prepared/ggml/ggml/src/ggml-backend-meta.cpp": {
                   "bytes": 118653,
@@ -10852,9 +10918,9 @@
             "identity": "3c5e85d36195882e2e1a70a314df547d",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "3285f06c1e0e07db3e36054ac350a11741813ab1e2ec576570cb1a820b69e76c",
-              "sha256": "e100e0205c7a6c1a030869ca67e74ada90f49baa970359b1540e01f2195f5c15",
-              "builtFrom": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+              "key": "b716a18f7ce4ea2f78dd5b9073ef2b71fc0753949dbf21e79731367ddf3ec3f6",
+              "sha256": "b97d4ee7c37548b8e41afe1ea67bf400e556e7bb832383fad93095946e289208",
+              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"
@@ -10875,7 +10941,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -11761,6 +11827,24 @@
                     "afterSha256": "8eaf7b48097555c19d9cad8183732aeb75771fda81b17dbd78e6feb32e04b66a"
                   }
                 ]
+              },
+              {
+                "file": "0040-owned-buffer-observer.patch",
+                "target": "ggml",
+                "reason": "Report live owned GGML buffer bytes during loading and execution without GPU synchronization.",
+                "mode": "apply",
+                "sha256": "9a12fd71c9910931c1a7ad1c1218eb2b8ec36f0188f4e339ddbd76939f9ee285",
+                "files": [
+                  {
+                    "path": "ggml/include/ggml-bicore-buffers.h",
+                    "afterSha256": "c8a9238d26f1d5ee15f407cb1722d74ffe789ea4a89111a1aa6fd10d77bdabe8"
+                  },
+                  {
+                    "path": "ggml/src/ggml-backend.cpp",
+                    "beforeSha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041",
+                    "afterSha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
+                  }
+                ]
               }
             ],
             "vendorCheckoutModified": false
@@ -11768,7 +11852,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 10022,
@@ -11787,8 +11871,8 @@
                 "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
               },
               "runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                "bytes": 4163,
-                "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                "bytes": 4196,
+                "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
               },
               "runtimes/stable-diffusion-cpp/upstream-patches/0001-single-thread-model-reader.patch": {
                 "bytes": 998,
@@ -11946,13 +12030,17 @@
                 "bytes": 30591,
                 "sha256": "962e0390bc434bb63ab41c17c646a2ecd79ff9d3a486b63cb208770e17cf5e3a"
               },
+              "runtimes/stable-diffusion-cpp/upstream-patches/0040-owned-buffer-observer.patch": {
+                "bytes": 2465,
+                "sha256": "9a12fd71c9910931c1a7ad1c1218eb2b8ec36f0188f4e339ddbd76939f9ee285"
+              },
               "runtimes/stable-diffusion-cpp/upstream-patches/AGENTS.md": {
                 "bytes": 597,
                 "sha256": "46841be80f4b7f374bc6c7ba7fb8f4f1b60ae6c600876f9b1e1c88ba1ec385d9"
               },
               "runtimes/stable-diffusion-cpp/upstream-patches/README.md": {
-                "bytes": 29556,
-                "sha256": "8c5c7e2f33c16dccbd0978c03581d59a8a4d4da9929f52f020c4b3717fe7b651"
+                "bytes": 30553,
+                "sha256": "0a7e6898b875671ea6748c14be8d09082ca826ac3c9ce437afda5fb9f7208f13"
               },
               "tests/fixtures/dawn-native-api/LICENSE": {
                 "bytes": 11829,
@@ -11991,8 +12079,8 @@
                 "sha256": "fd436dc17d050e156ac073b6148d90d388e2585de924ae0274b6aed3067c2a96"
               },
               "tests/runtimes/stable-diffusion-cpp/native/CMakeLists.txt": {
-                "bytes": 9860,
-                "sha256": "0349e43e214dea9678bac93b16449f352092cfd54b2f8554285a0337cb2499d0"
+                "bytes": 10294,
+                "sha256": "0541a05307a805bbfe58d0fb3497d861077c5faec017d9461f0efa5426c350ac"
               },
               "tests/runtimes/stable-diffusion-cpp/native/backend.cpp": {
                 "bytes": 25568,
@@ -12205,8 +12293,8 @@
             }
           },
           "preparedSources": {
-            "files": 1861,
-            "sha256": "55489b3e431c3d80bdd01f1168919783afaccdba7782fd51c23ef0a5209d4a9a"
+            "files": 1862,
+            "sha256": "71b2d349d14e623ac6ce43b268f28cf798a306f5916d233b9a932f36db22535b"
           },
           "compiledInputs": {
             "translationUnits": {
@@ -12215,8 +12303,8 @@
                 "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
               },
               "compile/runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                "bytes": 4163,
-                "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                "bytes": 4196,
+                "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
               },
               "compile/tests/runtimes/stable_diffusion_cpp/wasm-probes.cpp": {
                 "bytes": 5987,
@@ -12679,8 +12767,8 @@
                 "sha256": "213b48d6ef6d6ffef55c438db837116105de72cdae3dd152673035e61508d384"
               },
               "prepared/ggml/ggml/src/ggml-backend.cpp": {
-                "bytes": 99199,
-                "sha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041"
+                "bytes": 100485,
+                "sha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
               },
               "prepared/ggml/ggml/src/ggml-backend-meta.cpp": {
                 "bytes": 118653,
@@ -12842,8 +12930,8 @@
                   "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
                 },
                 "compile/runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                  "bytes": 4163,
-                  "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                  "bytes": 4196,
+                  "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
                 },
                 "compile/tests/runtimes/stable_diffusion_cpp/wasm-probes.cpp": {
                   "bytes": 5987,
@@ -12908,8 +12996,8 @@
                   "sha256": "213b48d6ef6d6ffef55c438db837116105de72cdae3dd152673035e61508d384"
                 },
                 "prepared/ggml/ggml/src/ggml-backend.cpp": {
-                  "bytes": 99199,
-                  "sha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041"
+                  "bytes": 100485,
+                  "sha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
                 },
                 "prepared/ggml/ggml/src/ggml-backend-meta.cpp": {
                   "bytes": 118653,
@@ -14279,9 +14367,9 @@
             "identity": "3c5e85d36195882e2e1a70a314df547d",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "3285f06c1e0e07db3e36054ac350a11741813ab1e2ec576570cb1a820b69e76c",
-              "sha256": "e100e0205c7a6c1a030869ca67e74ada90f49baa970359b1540e01f2195f5c15",
-              "builtFrom": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+              "key": "b716a18f7ce4ea2f78dd5b9073ef2b71fc0753949dbf21e79731367ddf3ec3f6",
+              "sha256": "b97d4ee7c37548b8e41afe1ea67bf400e556e7bb832383fad93095946e289208",
+              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"
@@ -14301,7 +14389,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "browser",
-          "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -15187,6 +15275,24 @@
                     "afterSha256": "8eaf7b48097555c19d9cad8183732aeb75771fda81b17dbd78e6feb32e04b66a"
                   }
                 ]
+              },
+              {
+                "file": "0040-owned-buffer-observer.patch",
+                "target": "ggml",
+                "reason": "Report live owned GGML buffer bytes during loading and execution without GPU synchronization.",
+                "mode": "apply",
+                "sha256": "9a12fd71c9910931c1a7ad1c1218eb2b8ec36f0188f4e339ddbd76939f9ee285",
+                "files": [
+                  {
+                    "path": "ggml/include/ggml-bicore-buffers.h",
+                    "afterSha256": "c8a9238d26f1d5ee15f407cb1722d74ffe789ea4a89111a1aa6fd10d77bdabe8"
+                  },
+                  {
+                    "path": "ggml/src/ggml-backend.cpp",
+                    "beforeSha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041",
+                    "afterSha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
+                  }
+                ]
               }
             ],
             "vendorCheckoutModified": false
@@ -15194,7 +15300,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 10022,
@@ -15213,8 +15319,8 @@
                 "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
               },
               "runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                "bytes": 4163,
-                "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                "bytes": 4196,
+                "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
               },
               "runtimes/stable-diffusion-cpp/upstream-patches/0001-single-thread-model-reader.patch": {
                 "bytes": 998,
@@ -15372,13 +15478,17 @@
                 "bytes": 30591,
                 "sha256": "962e0390bc434bb63ab41c17c646a2ecd79ff9d3a486b63cb208770e17cf5e3a"
               },
+              "runtimes/stable-diffusion-cpp/upstream-patches/0040-owned-buffer-observer.patch": {
+                "bytes": 2465,
+                "sha256": "9a12fd71c9910931c1a7ad1c1218eb2b8ec36f0188f4e339ddbd76939f9ee285"
+              },
               "runtimes/stable-diffusion-cpp/upstream-patches/AGENTS.md": {
                 "bytes": 597,
                 "sha256": "46841be80f4b7f374bc6c7ba7fb8f4f1b60ae6c600876f9b1e1c88ba1ec385d9"
               },
               "runtimes/stable-diffusion-cpp/upstream-patches/README.md": {
-                "bytes": 29556,
-                "sha256": "8c5c7e2f33c16dccbd0978c03581d59a8a4d4da9929f52f020c4b3717fe7b651"
+                "bytes": 30553,
+                "sha256": "0a7e6898b875671ea6748c14be8d09082ca826ac3c9ce437afda5fb9f7208f13"
               },
               "tests/fixtures/dawn-native-api/LICENSE": {
                 "bytes": 11829,
@@ -15417,8 +15527,8 @@
                 "sha256": "fd436dc17d050e156ac073b6148d90d388e2585de924ae0274b6aed3067c2a96"
               },
               "tests/runtimes/stable-diffusion-cpp/native/CMakeLists.txt": {
-                "bytes": 9860,
-                "sha256": "0349e43e214dea9678bac93b16449f352092cfd54b2f8554285a0337cb2499d0"
+                "bytes": 10294,
+                "sha256": "0541a05307a805bbfe58d0fb3497d861077c5faec017d9461f0efa5426c350ac"
               },
               "tests/runtimes/stable-diffusion-cpp/native/backend.cpp": {
                 "bytes": 25568,
@@ -15631,8 +15741,8 @@
             }
           },
           "preparedSources": {
-            "files": 1861,
-            "sha256": "55489b3e431c3d80bdd01f1168919783afaccdba7782fd51c23ef0a5209d4a9a"
+            "files": 1862,
+            "sha256": "71b2d349d14e623ac6ce43b268f28cf798a306f5916d233b9a932f36db22535b"
           },
           "compiledInputs": {
             "translationUnits": {
@@ -15641,8 +15751,8 @@
                 "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
               },
               "compile/runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                "bytes": 4163,
-                "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                "bytes": 4196,
+                "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
               },
               "prepared/stable-diffusion/src/conditioning/wan_audio.cpp": {
                 "bytes": 5113,
@@ -16081,8 +16191,8 @@
                 "sha256": "213b48d6ef6d6ffef55c438db837116105de72cdae3dd152673035e61508d384"
               },
               "prepared/ggml/ggml/src/ggml-backend.cpp": {
-                "bytes": 99199,
-                "sha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041"
+                "bytes": 100485,
+                "sha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
               },
               "prepared/ggml/ggml/src/ggml-backend-meta.cpp": {
                 "bytes": 118653,
@@ -16244,8 +16354,8 @@
                   "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
                 },
                 "compile/runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                  "bytes": 4163,
-                  "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                  "bytes": 4196,
+                  "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
                 }
               },
               "ggml-base": {
@@ -16286,8 +16396,8 @@
                   "sha256": "213b48d6ef6d6ffef55c438db837116105de72cdae3dd152673035e61508d384"
                 },
                 "prepared/ggml/ggml/src/ggml-backend.cpp": {
-                  "bytes": 99199,
-                  "sha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041"
+                  "bytes": 100485,
+                  "sha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
                 },
                 "prepared/ggml/ggml/src/ggml-backend-meta.cpp": {
                   "bytes": 118653,
@@ -17657,9 +17767,9 @@
             "identity": "c6189c022c1e01fc4ec6b5effd3e9b50",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "cc1b79cab95aa2a27ebbe1e6c6d80286b216857bde27312317350656da96b699",
-              "sha256": "cda9ec36ead3607bf8963108f21d28d5374c784cd87565fd97a8cf45f2124abf",
-              "builtFrom": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+              "key": "68b2c382682eb9e46af24268df18a9ccc198c20c9fddc91351ab7fc65d39f1b9",
+              "sha256": "91bbcc0c801aa0a9733f3041c04c977fb9ebf63fbfdb2ac29368157b31a8d4b2",
+              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm64-jspi",
               "variant": "both"
@@ -17680,7 +17790,7 @@
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm64-jspi",
           "variant": "test",
-          "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
           "sourceDirty": false,
           "upstreams": {
             "stable-diffusion": {
@@ -18566,6 +18676,24 @@
                     "afterSha256": "8eaf7b48097555c19d9cad8183732aeb75771fda81b17dbd78e6feb32e04b66a"
                   }
                 ]
+              },
+              {
+                "file": "0040-owned-buffer-observer.patch",
+                "target": "ggml",
+                "reason": "Report live owned GGML buffer bytes during loading and execution without GPU synchronization.",
+                "mode": "apply",
+                "sha256": "9a12fd71c9910931c1a7ad1c1218eb2b8ec36f0188f4e339ddbd76939f9ee285",
+                "files": [
+                  {
+                    "path": "ggml/include/ggml-bicore-buffers.h",
+                    "afterSha256": "c8a9238d26f1d5ee15f407cb1722d74ffe789ea4a89111a1aa6fd10d77bdabe8"
+                  },
+                  {
+                    "path": "ggml/src/ggml-backend.cpp",
+                    "beforeSha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041",
+                    "afterSha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
+                  }
+                ]
               }
             ],
             "vendorCheckoutModified": false
@@ -18573,7 +18701,7 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
             "files": {
               "runtimes/stable-diffusion-cpp/CMakeLists.txt": {
                 "bytes": 10022,
@@ -18592,8 +18720,8 @@
                 "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
               },
               "runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                "bytes": 4163,
-                "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                "bytes": 4196,
+                "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
               },
               "runtimes/stable-diffusion-cpp/upstream-patches/0001-single-thread-model-reader.patch": {
                 "bytes": 998,
@@ -18751,13 +18879,17 @@
                 "bytes": 30591,
                 "sha256": "962e0390bc434bb63ab41c17c646a2ecd79ff9d3a486b63cb208770e17cf5e3a"
               },
+              "runtimes/stable-diffusion-cpp/upstream-patches/0040-owned-buffer-observer.patch": {
+                "bytes": 2465,
+                "sha256": "9a12fd71c9910931c1a7ad1c1218eb2b8ec36f0188f4e339ddbd76939f9ee285"
+              },
               "runtimes/stable-diffusion-cpp/upstream-patches/AGENTS.md": {
                 "bytes": 597,
                 "sha256": "46841be80f4b7f374bc6c7ba7fb8f4f1b60ae6c600876f9b1e1c88ba1ec385d9"
               },
               "runtimes/stable-diffusion-cpp/upstream-patches/README.md": {
-                "bytes": 29556,
-                "sha256": "8c5c7e2f33c16dccbd0978c03581d59a8a4d4da9929f52f020c4b3717fe7b651"
+                "bytes": 30553,
+                "sha256": "0a7e6898b875671ea6748c14be8d09082ca826ac3c9ce437afda5fb9f7208f13"
               },
               "tests/fixtures/dawn-native-api/LICENSE": {
                 "bytes": 11829,
@@ -18796,8 +18928,8 @@
                 "sha256": "fd436dc17d050e156ac073b6148d90d388e2585de924ae0274b6aed3067c2a96"
               },
               "tests/runtimes/stable-diffusion-cpp/native/CMakeLists.txt": {
-                "bytes": 9860,
-                "sha256": "0349e43e214dea9678bac93b16449f352092cfd54b2f8554285a0337cb2499d0"
+                "bytes": 10294,
+                "sha256": "0541a05307a805bbfe58d0fb3497d861077c5faec017d9461f0efa5426c350ac"
               },
               "tests/runtimes/stable-diffusion-cpp/native/backend.cpp": {
                 "bytes": 25568,
@@ -19010,8 +19142,8 @@
             }
           },
           "preparedSources": {
-            "files": 1861,
-            "sha256": "55489b3e431c3d80bdd01f1168919783afaccdba7782fd51c23ef0a5209d4a9a"
+            "files": 1862,
+            "sha256": "71b2d349d14e623ac6ce43b268f28cf798a306f5916d233b9a932f36db22535b"
           },
           "compiledInputs": {
             "translationUnits": {
@@ -19020,8 +19152,8 @@
                 "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
               },
               "compile/runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                "bytes": 4163,
-                "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                "bytes": 4196,
+                "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
               },
               "compile/tests/runtimes/stable_diffusion_cpp/wasm-probes.cpp": {
                 "bytes": 5987,
@@ -19484,8 +19616,8 @@
                 "sha256": "213b48d6ef6d6ffef55c438db837116105de72cdae3dd152673035e61508d384"
               },
               "prepared/ggml/ggml/src/ggml-backend.cpp": {
-                "bytes": 99199,
-                "sha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041"
+                "bytes": 100485,
+                "sha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
               },
               "prepared/ggml/ggml/src/ggml-backend-meta.cpp": {
                 "bytes": 118653,
@@ -19647,8 +19779,8 @@
                   "sha256": "a9aaf7f2480f605174fbba1f334e071a9bcb02aac04a08f1921e9cccf7a3ee0b"
                 },
                 "compile/runtimes/stable-diffusion-cpp/native/abi/metadata.cpp": {
-                  "bytes": 4163,
-                  "sha256": "364e4609cef12bf4c770fffb2e9d8e085f012a75c331bec6b8f71763900ada23"
+                  "bytes": 4196,
+                  "sha256": "8b5d68b36b4c4486ef6868b7bb30cbae61ff5caac97731a2931f3dedb43a6f85"
                 },
                 "compile/tests/runtimes/stable_diffusion_cpp/wasm-probes.cpp": {
                   "bytes": 5987,
@@ -19713,8 +19845,8 @@
                   "sha256": "213b48d6ef6d6ffef55c438db837116105de72cdae3dd152673035e61508d384"
                 },
                 "prepared/ggml/ggml/src/ggml-backend.cpp": {
-                  "bytes": 99199,
-                  "sha256": "a39c4fe81b043c7e8616ebe57afb75d727c692fe3b26c3e9bc2ddde3c6991041"
+                  "bytes": 100485,
+                  "sha256": "474c7fb35db0bf0eac48e21a9dc92d4d3a4f51effb9971e5d4f949f8f49a20a0"
                 },
                 "prepared/ggml/ggml/src/ggml-backend-meta.cpp": {
                   "bytes": 118653,
@@ -21084,9 +21216,9 @@
             "identity": "c6189c022c1e01fc4ec6b5effd3e9b50",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "cc1b79cab95aa2a27ebbe1e6c6d80286b216857bde27312317350656da96b699",
-              "sha256": "cda9ec36ead3607bf8963108f21d28d5374c784cd87565fd97a8cf45f2124abf",
-              "builtFrom": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+              "key": "68b2c382682eb9e46af24268df18a9ccc198c20c9fddc91351ab7fc65d39f1b9",
+              "sha256": "91bbcc0c801aa0a9733f3041c04c977fb9ebf63fbfdb2ac29368157b31a8d4b2",
+              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
               "runtime": "stable-diffusion-cpp",
               "profile": "webgpu-wasm64-jspi",
               "variant": "both"

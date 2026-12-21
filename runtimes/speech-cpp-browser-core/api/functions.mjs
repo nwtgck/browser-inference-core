@@ -1,11 +1,12 @@
 /** @type {readonly import("./functions.js").NativeCallbackName[]} */
-export const callbackNames = Object.freeze(["speech_audio_callback","speech_dialogue_callback","speech_log_callback","speech_progress_callback"]);
+export const callbackNames = Object.freeze(["speech_audio_callback","speech_bicore_buffer_callback_v1","speech_dialogue_callback","speech_log_callback","speech_progress_callback"]);
 
 /** @param {{ invoker: import("./functions.js").NativeInvoker }} options @returns {import("./functions.js").LowLevelFunctions} */
 export function createLowLevelFunctions({ invoker }) {
   return {
     "speech_api_version_major": () => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["speech_api_version_major"]>} */ (invoker.number({ name: "speech_api_version_major", args: [] })),
     "speech_api_version_minor": () => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["speech_api_version_minor"]>} */ (invoker.number({ name: "speech_api_version_minor", args: [] })),
+    "speech_bicore_set_buffer_callback_v1": (arg0) => invoker.void({ name: "speech_bicore_set_buffer_callback_v1", args: [arg0] }),
     "speech_detect": (arg0) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["speech_detect"]>} */ (invoker.number({ name: "speech_detect", args: [arg0] })),
     "speech_detection_end": (arg0) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["speech_detection_end"]>} */ (invoker.number({ name: "speech_detection_end", args: [arg0] })),
     "speech_detection_ending": (arg0, arg1) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["speech_detection_ending"]>} */ (invoker.number({ name: "speech_detection_ending", args: [arg0, arg1] })),

@@ -7793,6 +7793,7 @@ var _ggml_backend_buffer_reset = Module['_ggml_backend_buffer_reset'] = makeInva
 var _ggml_backend_view_init = Module['_ggml_backend_view_init'] = makeInvalidEarlyAccess('_ggml_backend_view_init');
 var _ggml_gallocr_get_buffer_size = Module['_ggml_gallocr_get_buffer_size'] = makeInvalidEarlyAccess('_ggml_gallocr_get_buffer_size');
 var _ggml_backend_alloc_ctx_tensors_from_buft_size = Module['_ggml_backend_alloc_ctx_tensors_from_buft_size'] = makeInvalidEarlyAccess('_ggml_backend_alloc_ctx_tensors_from_buft_size');
+var _sd_bicore_set_buffer_callback_v1 = Module['_sd_bicore_set_buffer_callback_v1'] = makeInvalidEarlyAccess('_sd_bicore_set_buffer_callback_v1');
 var _ggml_backend_buffer_name = Module['_ggml_backend_buffer_name'] = makeInvalidEarlyAccess('_ggml_backend_buffer_name');
 var _ggml_backend_buffer_init_tensor = Module['_ggml_backend_buffer_init_tensor'] = makeInvalidEarlyAccess('_ggml_backend_buffer_init_tensor');
 var _ggml_backend_buffer_clear = Module['_ggml_backend_buffer_clear'] = makeInvalidEarlyAccess('_ggml_backend_buffer_clear');
@@ -8563,6 +8564,7 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports['ggml_backend_view_init'] != 'undefined', 'missing Wasm export: ggml_backend_view_init');
   assert(typeof wasmExports['ggml_gallocr_get_buffer_size'] != 'undefined', 'missing Wasm export: ggml_gallocr_get_buffer_size');
   assert(typeof wasmExports['ggml_backend_alloc_ctx_tensors_from_buft_size'] != 'undefined', 'missing Wasm export: ggml_backend_alloc_ctx_tensors_from_buft_size');
+  assert(typeof wasmExports['sd_bicore_set_buffer_callback_v1'] != 'undefined', 'missing Wasm export: sd_bicore_set_buffer_callback_v1');
   assert(typeof wasmExports['ggml_backend_buffer_name'] != 'undefined', 'missing Wasm export: ggml_backend_buffer_name');
   assert(typeof wasmExports['ggml_backend_buffer_init_tensor'] != 'undefined', 'missing Wasm export: ggml_backend_buffer_init_tensor');
   assert(typeof wasmExports['ggml_backend_buffer_clear'] != 'undefined', 'missing Wasm export: ggml_backend_buffer_clear');
@@ -9329,6 +9331,7 @@ function assignWasmExports(wasmExports) {
   _ggml_backend_view_init = Module['_ggml_backend_view_init'] = createExportWrapper('ggml_backend_view_init', wasmExports['ggml_backend_view_init'], 1);
   _ggml_gallocr_get_buffer_size = Module['_ggml_gallocr_get_buffer_size'] = createExportWrapper('ggml_gallocr_get_buffer_size', wasmExports['ggml_gallocr_get_buffer_size'], 2);
   _ggml_backend_alloc_ctx_tensors_from_buft_size = Module['_ggml_backend_alloc_ctx_tensors_from_buft_size'] = createExportWrapper('ggml_backend_alloc_ctx_tensors_from_buft_size', wasmExports['ggml_backend_alloc_ctx_tensors_from_buft_size'], 2);
+  _sd_bicore_set_buffer_callback_v1 = Module['_sd_bicore_set_buffer_callback_v1'] = createExportWrapper('sd_bicore_set_buffer_callback_v1', wasmExports['sd_bicore_set_buffer_callback_v1'], 1);
   _ggml_backend_buffer_name = Module['_ggml_backend_buffer_name'] = createExportWrapper('ggml_backend_buffer_name', wasmExports['ggml_backend_buffer_name'], 1);
   _ggml_backend_buffer_init_tensor = Module['_ggml_backend_buffer_init_tensor'] = createExportWrapper('ggml_backend_buffer_init_tensor', wasmExports['ggml_backend_buffer_init_tensor'], 2);
   _ggml_backend_buffer_clear = Module['_ggml_backend_buffer_clear'] = createExportWrapper('ggml_backend_buffer_clear', wasmExports['ggml_backend_buffer_clear'], 2);

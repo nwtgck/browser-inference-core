@@ -2,8 +2,8 @@
   "formatVersion": 2,
   "runtime": "speech-cpp",
   "abiVersion": 3,
-  "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
-  "schemaSha256": "c4a99fe13eb0e515e0ec295c1dd6665ec68cd8167d3ae5de5e90497bf55103a4",
+  "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
+  "schemaSha256": "8ce81049159b080627a72da97de3392e6d2a63278770e721d52c5195e712b8cb",
   "upstreams": {
     "speech": {
       "path": "vendor/speech.cpp",
@@ -34,18 +34,18 @@
       "path": "README.md"
     },
     {
-      "bytes": 4803,
-      "sha256": "5001cda713c1a656f62d0807fd31c2d7d47b9b41cbd626232e8dca0482d9d728",
+      "bytes": 4846,
+      "sha256": "5bd17c816d0e962761fcbfa68e034c9be8c65903aabbb58ef8bb3687a254cad1",
       "path": "api/exports.json"
     },
     {
-      "bytes": 41711,
-      "sha256": "88b305e92743537a7dd38dd2bde0f8f3c9688e62a963ba57f82be7befeb5c19d",
+      "bytes": 42257,
+      "sha256": "9b631b18a44dfca1ee294de0b997e7cc16111c99c5067d1cbb113638c349eb31",
       "path": "api/functions.d.ts"
     },
     {
-      "bytes": 31880,
-      "sha256": "e939a524524c46e55492472ac06317b8fc01a6e6fcd00c5b9575b664ef9647b0",
+      "bytes": 32047,
+      "sha256": "82fcdfd421351102c056bc1e0efaeabe68d46ce3420f2e7ab0eb668804fa2dbe",
       "path": "api/functions.mjs"
     },
     {
@@ -54,13 +54,13 @@
       "path": "api/schema.d.ts"
     },
     {
-      "bytes": 894811,
-      "sha256": "cbba465d4b31c7a6c0beb7be73605b8d5adbeb1e6bcd0f862b84447c232a6838",
+      "bytes": 904809,
+      "sha256": "0e3edd5448f4cd9ddc65eea57f5c135fd12f3fff033699b5d493441a0bd7ea77",
       "path": "api/schema.json"
     },
     {
-      "bytes": 228463,
-      "sha256": "bafa43e45f6e5d68b964ba82bd30d54911051fdb9087983a324f78899340d46b",
+      "bytes": 231052,
+      "sha256": "6ee6e2aa839d88246486e77df446a3eb0209272f7957ea9977e5e5e42619d2c7",
       "path": "api/schema.mjs"
     },
     {
@@ -439,23 +439,23 @@
       "path": "package.json"
     },
     {
-      "bytes": 268810,
-      "sha256": "f74636a50c3455e576a3b5356d38cb5e0173f81df6c639d9a283699f9ec7bb7c",
+      "bytes": 271828,
+      "sha256": "8616f2bc2eceea55db0374c723549e76007520188294af23e8cf91ab275dc175",
       "path": "profiles/webgpu-wasm32-jspi/browser/abi.json"
     },
     {
-      "bytes": 12795,
-      "sha256": "3394ffeaee29c8514b8e80af8e8f6f0f313965752caf6421e153d6616008a828",
+      "bytes": 12856,
+      "sha256": "6edbbc05d3e73394a3238234ef0b4d57cc6111285d1e78b88e60c5d6ebc3bd68",
       "path": "profiles/webgpu-wasm32-jspi/browser/core.d.ts"
     },
     {
-      "bytes": 132233,
-      "sha256": "931e3a11f1624f19c324e9e37a3518d6176fabfd3ca1dfbe658529d9024efe38",
+      "bytes": 132409,
+      "sha256": "3b40a2e5dd5f75521b310d3904e37032511f2e2dd2725ed73bf195aed22a1945",
       "path": "profiles/webgpu-wasm32-jspi/browser/core.mjs"
     },
     {
-      "bytes": 5434263,
-      "sha256": "3b8bef4be762a87332d94bc1273eb7f3f6baa5b655e93193dd2b9f6b9570acb0",
+      "bytes": 5435072,
+      "sha256": "4d362dcf92ef48d4f3c02df8c4cd11859f61d142924f9156854c25bef910dc2a",
       "path": "profiles/webgpu-wasm32-jspi/browser/core.wasm"
     },
     {
@@ -464,23 +464,23 @@
       "path": "profiles/webgpu-wasm32-jspi/browser/module-options.d.ts"
     },
     {
-      "bytes": 269434,
-      "sha256": "c1d229a84eabb256e8f922fc1ec13f7401011792b0916d94e200b7d24048a653",
+      "bytes": 272452,
+      "sha256": "caf30e21ff2313997a502e01067f31d12b06ec35db7affa30cf5d4f019153964",
       "path": "profiles/webgpu-wasm32-jspi/test/abi.json"
     },
     {
-      "bytes": 12864,
-      "sha256": "314d5df0e4515c461709224a654d9319f26aba627606f72efcf54328e56c30ce",
+      "bytes": 12925,
+      "sha256": "128229b84d4d2b2d3f828df8ae45185b1c273f1c74e3c1fc54f67ba103218c55",
       "path": "profiles/webgpu-wasm32-jspi/test/core.d.ts"
     },
     {
-      "bytes": 303360,
-      "sha256": "013f33213a1256ca83434649c7e18d0505907451b97d1e1a197381cc47847fc4",
+      "bytes": 303875,
+      "sha256": "dba1fe3f6b192a15bee5f040ee1076be6d5c5c437620956c08d16b17aa8aec2e",
       "path": "profiles/webgpu-wasm32-jspi/test/core.mjs"
     },
     {
-      "bytes": 6550091,
-      "sha256": "3bb50331559bf485a43f1e425809553f908a8fb7507ff49178736418b67fd7bc",
+      "bytes": 6551447,
+      "sha256": "b9b86060d88f1033ad415875ed5eebb49b88c703b1d81e62b18e8672da856ebe",
       "path": "profiles/webgpu-wasm32-jspi/test/core.wasm"
     },
     {
@@ -496,7 +496,7 @@
           "runtime": "speech-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
           "sourceDirty": false,
           "upstreams": {
             "speech": {
@@ -637,6 +637,24 @@
                     "afterSha256": "3995d90cd2ad579e32663369625d9ac559093274576ef095b04d9536cc6ff61e"
                   }
                 ]
+              },
+              {
+                "file": "0005-owned-buffer-observer.patch",
+                "target": "ggml",
+                "reason": "Report live owned GGML buffer bytes during loading and execution without GPU synchronization.",
+                "mode": "apply",
+                "sha256": "e825e90baab2dc7cc490664b2eba4fbd2d8e43b416872eb0ae9b64330fd68fa7",
+                "files": [
+                  {
+                    "path": "include/ggml-bicore-buffers.h",
+                    "afterSha256": "857305a67a7f745a3661b5ad77c5182feada29cc5305e780ee2c4c460f2a209a"
+                  },
+                  {
+                    "path": "src/ggml-backend.cpp",
+                    "beforeSha256": "6d6c5fbbe1785430df9bca7f2653d5e2275874547df3bb7b0c802a36a4f53eda",
+                    "afterSha256": "efade530ff5749383c1a18c953bfafb3382bcb094f5c333351b509954b04eab9"
+                  }
+                ]
               }
             ],
             "vendorCheckoutModified": false
@@ -644,11 +662,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
             "files": {
               "runtimes/speech-cpp/CMakeLists.txt": {
-                "bytes": 8650,
-                "sha256": "1ee8400d4dd75af6786bf4e9a1fe3075ab8805b364611c6719b626da60554883"
+                "bytes": 8680,
+                "sha256": "6fe581d33f63c40686c1c2fb7332f9fde6dbbf9cde8062fb7f652d1d30bf9808"
               },
               "runtimes/speech-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -663,8 +681,8 @@
                 "sha256": "0d386cb51dab97f038e9e9d4895c78d22ff8a280f0f2bd2b3a47dbf506f85264"
               },
               "runtimes/speech-cpp/native/abi/metadata.cpp": {
-                "bytes": 1638,
-                "sha256": "921089a35bcb18301329d4e3e52be408d3657daecc609bbe4f62b8f4308df7bc"
+                "bytes": 1671,
+                "sha256": "90d3f90a4ed6b3cad3655b4bec655a7e0054281866907f2b9b5657d18a1bfd6c"
               },
               "runtimes/speech-cpp/upstream-patches/0001-external-ggml-source.patch": {
                 "bytes": 1732,
@@ -682,13 +700,17 @@
                 "bytes": 6564,
                 "sha256": "4dc72f650ecdbdc83b60adaf8f7296ac6bf7a8c51ec840a92d23ce2a7f47a3ce"
               },
+              "runtimes/speech-cpp/upstream-patches/0005-owned-buffer-observer.patch": {
+                "bytes": 2503,
+                "sha256": "e825e90baab2dc7cc490664b2eba4fbd2d8e43b416872eb0ae9b64330fd68fa7"
+              },
               "runtimes/speech-cpp/upstream-patches/README.md": {
-                "bytes": 2566,
-                "sha256": "c78ea4657b70ced24ec7a6978d86a29c6c575d36c93606b85d2321bfccd969d6"
+                "bytes": 3571,
+                "sha256": "6ee07955e76535cfc52a54eaab007de2331702c122a5b21e610baecb0753703d"
               },
               "tests/runtimes/speech-cpp/native/CMakeLists.txt": {
-                "bytes": 1490,
-                "sha256": "8eeb170a417539d1056776f29bdcc899b5f4400a766ecaca26edb33fbbccd1c8"
+                "bytes": 1952,
+                "sha256": "5c7dc39d4fd59121986a1ee160ca00463e02c10dad4f7658765013908b2b2626"
               },
               "tests/runtimes/speech-cpp/native/api-contract.cpp": {
                 "bytes": 6212,
@@ -733,8 +755,8 @@
             }
           },
           "preparedSources": {
-            "files": 1777,
-            "sha256": "6c484f0ae5d4b46d0375b943d424ffef86a1f85b70a20471572b7ac90cb169a0"
+            "files": 1778,
+            "sha256": "d78549f68be2651ef527dcb049884b5cb7b1b24682e8d7f765c3f5f4620d70b5"
           },
           "compiledInputs": {
             "translationUnits": {
@@ -743,8 +765,8 @@
                 "sha256": "0d386cb51dab97f038e9e9d4895c78d22ff8a280f0f2bd2b3a47dbf506f85264"
               },
               "compile/runtimes/speech-cpp/native/abi/metadata.cpp": {
-                "bytes": 1638,
-                "sha256": "921089a35bcb18301329d4e3e52be408d3657daecc609bbe4f62b8f4308df7bc"
+                "bytes": 1671,
+                "sha256": "90d3f90a4ed6b3cad3655b4bec655a7e0054281866907f2b9b5657d18a1bfd6c"
               },
               "prepared/speech/src/common/model-file.cpp": {
                 "bytes": 30303,
@@ -1403,8 +1425,8 @@
                 "sha256": "60543483093ab72e5867f72a90ca37dbe83b35a2b8e372323825e6d9c303faa6"
               },
               "prepared/ggml/src/ggml-backend.cpp": {
-                "bytes": 102706,
-                "sha256": "6d6c5fbbe1785430df9bca7f2653d5e2275874547df3bb7b0c802a36a4f53eda"
+                "bytes": 104004,
+                "sha256": "efade530ff5749383c1a18c953bfafb3382bcb094f5c333351b509954b04eab9"
               },
               "prepared/ggml/src/ggml-backend-meta.cpp": {
                 "bytes": 120529,
@@ -1548,8 +1570,8 @@
                   "sha256": "0d386cb51dab97f038e9e9d4895c78d22ff8a280f0f2bd2b3a47dbf506f85264"
                 },
                 "compile/runtimes/speech-cpp/native/abi/metadata.cpp": {
-                  "bytes": 1638,
-                  "sha256": "921089a35bcb18301329d4e3e52be408d3657daecc609bbe4f62b8f4308df7bc"
+                  "bytes": 1671,
+                  "sha256": "90d3f90a4ed6b3cad3655b4bec655a7e0054281866907f2b9b5657d18a1bfd6c"
                 }
               },
               "drama3": {
@@ -1726,8 +1748,8 @@
                   "sha256": "60543483093ab72e5867f72a90ca37dbe83b35a2b8e372323825e6d9c303faa6"
                 },
                 "prepared/ggml/src/ggml-backend.cpp": {
-                  "bytes": 102706,
-                  "sha256": "6d6c5fbbe1785430df9bca7f2653d5e2275874547df3bb7b0c802a36a4f53eda"
+                  "bytes": 104004,
+                  "sha256": "efade530ff5749383c1a18c953bfafb3382bcb094f5c333351b509954b04eab9"
                 },
                 "prepared/ggml/src/ggml-backend-meta.cpp": {
                   "bytes": 120529,
@@ -2423,9 +2445,9 @@
             "identity": "c83f67b4b21bfabf7445eca1d2ec412d",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "29e336c1dc63de6084358d990c1a06ff2d583051df44e5f88781fa60aed4c5ff",
-              "sha256": "db9da7b8fd0ea4f8a2c9a0d6a76ae1c81c6800756ff0789c0ada3069c1b1a473",
-              "builtFrom": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+              "key": "1fd0abf63e2f3df00ae84aa18bfbdc3ced8707b886c86f901c88d1b3959299bb",
+              "sha256": "cdf69ee381dbf376036140e0840607088b46bd026d62836378524f96eae6678e",
+              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
               "runtime": "speech-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"
@@ -2442,7 +2464,7 @@
           "runtime": "speech-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+          "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
           "sourceDirty": false,
           "upstreams": {
             "speech": {
@@ -2583,6 +2605,24 @@
                     "afterSha256": "3995d90cd2ad579e32663369625d9ac559093274576ef095b04d9536cc6ff61e"
                   }
                 ]
+              },
+              {
+                "file": "0005-owned-buffer-observer.patch",
+                "target": "ggml",
+                "reason": "Report live owned GGML buffer bytes during loading and execution without GPU synchronization.",
+                "mode": "apply",
+                "sha256": "e825e90baab2dc7cc490664b2eba4fbd2d8e43b416872eb0ae9b64330fd68fa7",
+                "files": [
+                  {
+                    "path": "include/ggml-bicore-buffers.h",
+                    "afterSha256": "857305a67a7f745a3661b5ad77c5182feada29cc5305e780ee2c4c460f2a209a"
+                  },
+                  {
+                    "path": "src/ggml-backend.cpp",
+                    "beforeSha256": "6d6c5fbbe1785430df9bca7f2653d5e2275874547df3bb7b0c802a36a4f53eda",
+                    "afterSha256": "efade530ff5749383c1a18c953bfafb3382bcb094f5c333351b509954b04eab9"
+                  }
+                ]
               }
             ],
             "vendorCheckoutModified": false
@@ -2590,11 +2630,11 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+            "sourceCommit": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
             "files": {
               "runtimes/speech-cpp/CMakeLists.txt": {
-                "bytes": 8650,
-                "sha256": "1ee8400d4dd75af6786bf4e9a1fe3075ab8805b364611c6719b626da60554883"
+                "bytes": 8680,
+                "sha256": "6fe581d33f63c40686c1c2fb7332f9fde6dbbf9cde8062fb7f652d1d30bf9808"
               },
               "runtimes/speech-cpp/bindings/module-options.d.ts": {
                 "bytes": 499,
@@ -2609,8 +2649,8 @@
                 "sha256": "0d386cb51dab97f038e9e9d4895c78d22ff8a280f0f2bd2b3a47dbf506f85264"
               },
               "runtimes/speech-cpp/native/abi/metadata.cpp": {
-                "bytes": 1638,
-                "sha256": "921089a35bcb18301329d4e3e52be408d3657daecc609bbe4f62b8f4308df7bc"
+                "bytes": 1671,
+                "sha256": "90d3f90a4ed6b3cad3655b4bec655a7e0054281866907f2b9b5657d18a1bfd6c"
               },
               "runtimes/speech-cpp/upstream-patches/0001-external-ggml-source.patch": {
                 "bytes": 1732,
@@ -2628,13 +2668,17 @@
                 "bytes": 6564,
                 "sha256": "4dc72f650ecdbdc83b60adaf8f7296ac6bf7a8c51ec840a92d23ce2a7f47a3ce"
               },
+              "runtimes/speech-cpp/upstream-patches/0005-owned-buffer-observer.patch": {
+                "bytes": 2503,
+                "sha256": "e825e90baab2dc7cc490664b2eba4fbd2d8e43b416872eb0ae9b64330fd68fa7"
+              },
               "runtimes/speech-cpp/upstream-patches/README.md": {
-                "bytes": 2566,
-                "sha256": "c78ea4657b70ced24ec7a6978d86a29c6c575d36c93606b85d2321bfccd969d6"
+                "bytes": 3571,
+                "sha256": "6ee07955e76535cfc52a54eaab007de2331702c122a5b21e610baecb0753703d"
               },
               "tests/runtimes/speech-cpp/native/CMakeLists.txt": {
-                "bytes": 1490,
-                "sha256": "8eeb170a417539d1056776f29bdcc899b5f4400a766ecaca26edb33fbbccd1c8"
+                "bytes": 1952,
+                "sha256": "5c7dc39d4fd59121986a1ee160ca00463e02c10dad4f7658765013908b2b2626"
               },
               "tests/runtimes/speech-cpp/native/api-contract.cpp": {
                 "bytes": 6212,
@@ -2679,8 +2723,8 @@
             }
           },
           "preparedSources": {
-            "files": 1777,
-            "sha256": "6c484f0ae5d4b46d0375b943d424ffef86a1f85b70a20471572b7ac90cb169a0"
+            "files": 1778,
+            "sha256": "d78549f68be2651ef527dcb049884b5cb7b1b24682e8d7f765c3f5f4620d70b5"
           },
           "compiledInputs": {
             "translationUnits": {
@@ -2689,8 +2733,8 @@
                 "sha256": "0d386cb51dab97f038e9e9d4895c78d22ff8a280f0f2bd2b3a47dbf506f85264"
               },
               "compile/runtimes/speech-cpp/native/abi/metadata.cpp": {
-                "bytes": 1638,
-                "sha256": "921089a35bcb18301329d4e3e52be408d3657daecc609bbe4f62b8f4308df7bc"
+                "bytes": 1671,
+                "sha256": "90d3f90a4ed6b3cad3655b4bec655a7e0054281866907f2b9b5657d18a1bfd6c"
               },
               "compile/tests/runtimes/speech-cpp/native/wasm-probes.cpp": {
                 "bytes": 145,
@@ -3357,8 +3401,8 @@
                 "sha256": "60543483093ab72e5867f72a90ca37dbe83b35a2b8e372323825e6d9c303faa6"
               },
               "prepared/ggml/src/ggml-backend.cpp": {
-                "bytes": 102706,
-                "sha256": "6d6c5fbbe1785430df9bca7f2653d5e2275874547df3bb7b0c802a36a4f53eda"
+                "bytes": 104004,
+                "sha256": "efade530ff5749383c1a18c953bfafb3382bcb094f5c333351b509954b04eab9"
               },
               "prepared/ggml/src/ggml-backend-meta.cpp": {
                 "bytes": 120529,
@@ -3502,8 +3546,8 @@
                   "sha256": "0d386cb51dab97f038e9e9d4895c78d22ff8a280f0f2bd2b3a47dbf506f85264"
                 },
                 "compile/runtimes/speech-cpp/native/abi/metadata.cpp": {
-                  "bytes": 1638,
-                  "sha256": "921089a35bcb18301329d4e3e52be408d3657daecc609bbe4f62b8f4308df7bc"
+                  "bytes": 1671,
+                  "sha256": "90d3f90a4ed6b3cad3655b4bec655a7e0054281866907f2b9b5657d18a1bfd6c"
                 },
                 "compile/tests/runtimes/speech-cpp/native/wasm-probes.cpp": {
                   "bytes": 145,
@@ -3688,8 +3732,8 @@
                   "sha256": "60543483093ab72e5867f72a90ca37dbe83b35a2b8e372323825e6d9c303faa6"
                 },
                 "prepared/ggml/src/ggml-backend.cpp": {
-                  "bytes": 102706,
-                  "sha256": "6d6c5fbbe1785430df9bca7f2653d5e2275874547df3bb7b0c802a36a4f53eda"
+                  "bytes": 104004,
+                  "sha256": "efade530ff5749383c1a18c953bfafb3382bcb094f5c333351b509954b04eab9"
                 },
                 "prepared/ggml/src/ggml-backend-meta.cpp": {
                   "bytes": 120529,
@@ -4385,9 +4429,9 @@
             "identity": "c83f67b4b21bfabf7445eca1d2ec412d",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "29e336c1dc63de6084358d990c1a06ff2d583051df44e5f88781fa60aed4c5ff",
-              "sha256": "db9da7b8fd0ea4f8a2c9a0d6a76ae1c81c6800756ff0789c0ada3069c1b1a473",
-              "builtFrom": "c591c8244a7670890122b0394fc3d00048d4bd5f",
+              "key": "1fd0abf63e2f3df00ae84aa18bfbdc3ced8707b886c86f901c88d1b3959299bb",
+              "sha256": "cdf69ee381dbf376036140e0840607088b46bd026d62836378524f96eae6678e",
+              "builtFrom": "6e05662a70d88f67241539d3ae4c2eb15d39184a",
               "runtime": "speech-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"

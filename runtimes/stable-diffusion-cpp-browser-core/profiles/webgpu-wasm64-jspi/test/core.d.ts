@@ -655,6 +655,7 @@ export interface StableDiffusionModule {
   _bicore_preprocess_canny(arg0: bigint, arg1: number, arg2: number, arg3: number, arg4: number, arg5: number): number | Promise<number>;
   _save_imatrix(arg0: bigint): void | Promise<void>;
   _sd_add_rpc_servers(arg0: bigint): number | Promise<number>;
+  _sd_bicore_set_buffer_callback_v1(arg0: bigint): void;
   _sd_browser_bf16_retention_version(): number | Promise<number>;
   _sd_cache_params_init(arg0: bigint): void | Promise<void>;
   _sd_cancel_generation(arg0: bigint, arg1: number): void;

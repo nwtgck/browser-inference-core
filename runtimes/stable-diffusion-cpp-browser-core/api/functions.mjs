@@ -1,5 +1,5 @@
 /** @type {readonly import("./functions.js").NativeCallbackName[]} */
-export const callbackNames = Object.freeze(["ggml_abort_callback","ggml_abort_callback_t","ggml_backend_comm_allreduce_tensor_t","ggml_backend_comm_free_t","ggml_backend_comm_init_t","ggml_backend_dev_get_extra_bufts_t","ggml_backend_eval_callback","ggml_backend_get_features_t","ggml_backend_sched_eval_callback","ggml_backend_set_abort_callback_t","ggml_backend_set_n_threads_t","ggml_backend_split_buffer_type_t","ggml_custom_op_t","ggml_custom1_op_t","ggml_custom2_op_t","ggml_custom3_op_t","ggml_from_float_t","ggml_log_callback","ggml_to_float_t","ggml_vec_dot_t","gguf_reader_callback_t","sd_generation_progress_cb_t","sd_graph_eval_callback_t","sd_log_cb_t","sd_preview_cb_t","sd_progress_cb_t"]);
+export const callbackNames = Object.freeze(["ggml_abort_callback","ggml_abort_callback_t","ggml_backend_comm_allreduce_tensor_t","ggml_backend_comm_free_t","ggml_backend_comm_init_t","ggml_backend_dev_get_extra_bufts_t","ggml_backend_eval_callback","ggml_backend_get_features_t","ggml_backend_sched_eval_callback","ggml_backend_set_abort_callback_t","ggml_backend_set_n_threads_t","ggml_backend_split_buffer_type_t","ggml_custom_op_t","ggml_custom1_op_t","ggml_custom2_op_t","ggml_custom3_op_t","ggml_from_float_t","ggml_log_callback","ggml_to_float_t","ggml_vec_dot_t","gguf_reader_callback_t","sd_bicore_buffer_callback_v1","sd_generation_progress_cb_t","sd_graph_eval_callback_t","sd_log_cb_t","sd_preview_cb_t","sd_progress_cb_t"]);
 
 /** @param {{ invoker: import("./functions.js").NativeInvoker }} options @returns {import("./functions.js").LowLevelFunctions} */
 export function createLowLevelFunctions({ invoker }) {
@@ -644,6 +644,7 @@ export function createLowLevelFunctions({ invoker }) {
     "preprocess_canny": (arg0, arg1, arg2, arg3, arg4, arg5) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["preprocess_canny"]>} */ (invoker.number({ name: "preprocess_canny", args: [arg0, arg1, arg2, arg3, arg4, arg5] })),
     "save_imatrix": (arg0) => invoker.void({ name: "save_imatrix", args: [arg0] }),
     "sd_add_rpc_servers": (arg0) => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["sd_add_rpc_servers"]>} */ (invoker.number({ name: "sd_add_rpc_servers", args: [arg0] })),
+    "sd_bicore_set_buffer_callback_v1": (arg0) => invoker.void({ name: "sd_bicore_set_buffer_callback_v1", args: [arg0] }),
     "sd_browser_bf16_retention_version": () => /** @type {ReturnType<import("./functions.js").LowLevelFunctions["sd_browser_bf16_retention_version"]>} */ (invoker.number({ name: "sd_browser_bf16_retention_version", args: [] })),
     "sd_cache_params_init": (arg0) => invoker.void({ name: "sd_cache_params_init", args: [arg0] }),
     "sd_cancel_generation": (arg0, arg1) => invoker.void({ name: "sd_cancel_generation", args: [arg0, arg1] }),
