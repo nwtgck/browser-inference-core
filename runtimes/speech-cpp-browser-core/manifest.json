@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "runtime": "speech-cpp",
   "abiVersion": 3,
-  "sourceCommit": "f1fe5bcb1928128f014731eda544b806962bb6d6",
+  "sourceCommit": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
   "schemaSha256": "8ce81049159b080627a72da97de3392e6d2a63278770e721d52c5195e712b8cb",
   "upstreams": {
     "speech": {
@@ -64,8 +64,8 @@
       "path": "api/schema.mjs"
     },
     {
-      "bytes": 6786,
-      "sha256": "ecdd9eeef2a30c4a54b2279a42cfcaf0d0e8bf9f9504725b9a46a4ecd53fa369",
+      "bytes": 7244,
+      "sha256": "2902f625b6d562d090f668a25a92d3044e78e6a06cba14fd3fd0cf17b999184f",
       "path": "host/README.md"
     },
     {
@@ -449,8 +449,8 @@
       "path": "profiles/webgpu-wasm32-jspi/browser/core.d.ts"
     },
     {
-      "bytes": 132409,
-      "sha256": "3b40a2e5dd5f75521b310d3904e37032511f2e2dd2725ed73bf195aed22a1945",
+      "bytes": 132469,
+      "sha256": "1ae313ac3c90e2cb2801db3bcbd61673bf08369c2c693182431b7576b319a3a9",
       "path": "profiles/webgpu-wasm32-jspi/browser/core.mjs"
     },
     {
@@ -459,8 +459,8 @@
       "path": "profiles/webgpu-wasm32-jspi/browser/core.wasm"
     },
     {
-      "bytes": 499,
-      "sha256": "bbd8ab6d86dae83e5872ac97089860e38b3c2bb283cb95087862dfe17a117043",
+      "bytes": 620,
+      "sha256": "23d3efbae1ff5189c223d8a4713fd03c4fc156a6bcb0da676c443d3f4a177d85",
       "path": "profiles/webgpu-wasm32-jspi/browser/module-options.d.ts"
     },
     {
@@ -474,8 +474,8 @@
       "path": "profiles/webgpu-wasm32-jspi/test/core.d.ts"
     },
     {
-      "bytes": 303875,
-      "sha256": "dba1fe3f6b192a15bee5f040ee1076be6d5c5c437620956c08d16b17aa8aec2e",
+      "bytes": 304384,
+      "sha256": "1687281b5e71e879735170115404d0beff7068dfef94a7eac4f734f9e6c43c7b",
       "path": "profiles/webgpu-wasm32-jspi/test/core.mjs"
     },
     {
@@ -484,8 +484,8 @@
       "path": "profiles/webgpu-wasm32-jspi/test/core.wasm"
     },
     {
-      "bytes": 499,
-      "sha256": "bbd8ab6d86dae83e5872ac97089860e38b3c2bb283cb95087862dfe17a117043",
+      "bytes": 620,
+      "sha256": "23d3efbae1ff5189c223d8a4713fd03c4fc156a6bcb0da676c443d3f4a177d85",
       "path": "profiles/webgpu-wasm32-jspi/test/module-options.d.ts"
     }
   ],
@@ -496,7 +496,7 @@
           "runtime": "speech-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "browser",
-          "sourceCommit": "f1fe5bcb1928128f014731eda544b806962bb6d6",
+          "sourceCommit": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
           "sourceDirty": false,
           "upstreams": {
             "speech": {
@@ -662,15 +662,19 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "f1fe5bcb1928128f014731eda544b806962bb6d6",
+            "sourceCommit": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
             "files": {
               "runtimes/speech-cpp/CMakeLists.txt": {
-                "bytes": 8680,
-                "sha256": "6fe581d33f63c40686c1c2fb7332f9fde6dbbf9cde8062fb7f652d1d30bf9808"
+                "bytes": 8896,
+                "sha256": "6c31af86343c6bd280fdf7184dad1211c4f88675bcb9b095261c873f575746b2"
+              },
+              "runtimes/speech-cpp/bindings/host-navigator-pre.js": {
+                "bytes": 144,
+                "sha256": "9bc985adad7d0b11f8d854aefd225bb909b388e0dabb3aa4d8f0c7eed3e53d49"
               },
               "runtimes/speech-cpp/bindings/module-options.d.ts": {
-                "bytes": 499,
-                "sha256": "bbd8ab6d86dae83e5872ac97089860e38b3c2bb283cb95087862dfe17a117043"
+                "bytes": 620,
+                "sha256": "23d3efbae1ff5189c223d8a4713fd03c4fc156a6bcb0da676c443d3f4a177d85"
               },
               "runtimes/speech-cpp/config/variants.json": {
                 "bytes": 151,
@@ -2446,12 +2450,12 @@
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "c83f67b4b21bfabf7445eca1d2ec412d",
+            "identity": "6b20c40cc424ac870363465a46ee8bd9",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "709a4cbf43696d43f02478cd8568607c9ecc3be370f01f53e1c9f8c230fb4010",
-              "sha256": "fd48240097cedf48d957368ff9dc7f0d7b506592412c144100a25232156a7488",
-              "builtFrom": "f1fe5bcb1928128f014731eda544b806962bb6d6",
+              "key": "80118c13fa9d894b17a30eb198583c4085fd2cdbcbeb6d05b89cd8d7efb840f5",
+              "sha256": "8e18d63b2fda37c4060483dcc0826aeadd37f749593ca652027b59f7ca44da17",
+              "builtFrom": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
               "runtime": "speech-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"
@@ -2468,7 +2472,7 @@
           "runtime": "speech-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "test",
-          "sourceCommit": "f1fe5bcb1928128f014731eda544b806962bb6d6",
+          "sourceCommit": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
           "sourceDirty": false,
           "upstreams": {
             "speech": {
@@ -2634,15 +2638,19 @@
           "sourceInputs": {
             "mode": "release",
             "publishable": true,
-            "sourceCommit": "f1fe5bcb1928128f014731eda544b806962bb6d6",
+            "sourceCommit": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
             "files": {
               "runtimes/speech-cpp/CMakeLists.txt": {
-                "bytes": 8680,
-                "sha256": "6fe581d33f63c40686c1c2fb7332f9fde6dbbf9cde8062fb7f652d1d30bf9808"
+                "bytes": 8896,
+                "sha256": "6c31af86343c6bd280fdf7184dad1211c4f88675bcb9b095261c873f575746b2"
+              },
+              "runtimes/speech-cpp/bindings/host-navigator-pre.js": {
+                "bytes": 144,
+                "sha256": "9bc985adad7d0b11f8d854aefd225bb909b388e0dabb3aa4d8f0c7eed3e53d49"
               },
               "runtimes/speech-cpp/bindings/module-options.d.ts": {
-                "bytes": 499,
-                "sha256": "bbd8ab6d86dae83e5872ac97089860e38b3c2bb283cb95087862dfe17a117043"
+                "bytes": 620,
+                "sha256": "23d3efbae1ff5189c223d8a4713fd03c4fc156a6bcb0da676c443d3f4a177d85"
               },
               "runtimes/speech-cpp/config/variants.json": {
                 "bytes": 151,
@@ -4434,12 +4442,12 @@
           },
           "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.9 (4e4223852a0835923411059a3929907d7df1232e)",
           "buildCache": {
-            "identity": "c83f67b4b21bfabf7445eca1d2ec412d",
+            "identity": "6b20c40cc424ac870363465a46ee8bd9",
             "compilerWrapper": "ccache",
             "wasmResult": {
-              "key": "709a4cbf43696d43f02478cd8568607c9ecc3be370f01f53e1c9f8c230fb4010",
-              "sha256": "fd48240097cedf48d957368ff9dc7f0d7b506592412c144100a25232156a7488",
-              "builtFrom": "f1fe5bcb1928128f014731eda544b806962bb6d6",
+              "key": "80118c13fa9d894b17a30eb198583c4085fd2cdbcbeb6d05b89cd8d7efb840f5",
+              "sha256": "8e18d63b2fda37c4060483dcc0826aeadd37f749593ca652027b59f7ca44da17",
+              "builtFrom": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
               "runtime": "speech-cpp",
               "profile": "webgpu-wasm32-jspi",
               "variant": "both"

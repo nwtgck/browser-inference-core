@@ -11,6 +11,13 @@ Type-only `CoreFactory` and `FactoryByProfile` exports derive from the packaged
 module factories, so dynamic loaders can use their actual option and result
 types without importing a particular profile path.
 
+Pass an optional `hostNavigator` to a module factory to supply its WebGPU
+interface. Each invocation captures its own navigator for later device requests.
+Omitting this option uses `globalThis.navigator`. A host running multiple models
+in one worker can use separate forwarding facades to track the devices acquired
+by each instance. Preserve native receivers, options and descriptors, and
+destroy a device only after its owner has finished native cleanup.
+
 The generated API exposes the pinned `speech.h` C functions directly. Handles,
 pointer out-parameters, pointer-sized counts, and 64-bit integers use bigint in
 the public host API. Raw Wasm32 pointer/size_t exports and callbacks use Number,

@@ -84,6 +84,11 @@ if (ENVIRONMENT_IS_NODE) {
 
 // --pre-jses are emitted after the Module integration code, so that they can
 // refer to Module (if they choose; they can also define Module)
+// include: /home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/source-inputs/runtimes/speech-cpp/bindings/host-navigator-pre.js
+// Keep WebGPU acquisition local to this factory, including later model loads.
+var navigator = Module["hostNavigator"] ?? globalThis.navigator;
+
+// end include: /home/runner/work/browser-inference-core/browser-inference-core/build/runtimes/speech-cpp/ci-workspace/source-inputs/runtimes/speech-cpp/bindings/host-navigator-pre.js
 var programArgs = [];
 
 var thisProgram = "./this.program";
