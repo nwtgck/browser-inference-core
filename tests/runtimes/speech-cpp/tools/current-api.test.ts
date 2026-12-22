@@ -87,10 +87,11 @@ test('a consumer compiles against the actual generated speech C API declarations
   const consumer = join(temporary.root, 'consumer.ts');
   await writeFile(consumer, `\
 import type { CFloat, CSpeechDialogue, CSpeechRequest, CSpeechTranscription, LowLevelFunctions, NativeCallbackRegistry, NativeMemory, Ptr } from '${fromPackage ? `${packageName}/api/functions` : './functions.js'}';
-import type { SpeechModule } from '${fromPackage ? `${packageName}/${profileDirectory}/core.mjs` : './core.js'}';
+import createSpeechCore, { type SpeechModule } from '${fromPackage ? `${packageName}/${profileDirectory}/core.mjs` : './core.js'}';
 import { createAbiCaller, type AbiSchema } from '${fromPackage ? `${packageName}/host/abi` : './host-abi.js'}';
 declare const api: LowLevelFunctions;
 declare const module: SpeechModule;
+const scopedModule: Promise<SpeechModule> = createSpeechCore({ hostNavigator: { gpu: {} } });
 declare const schema: AbiSchema;
 declare const memory: NativeMemory & NativeCallbackRegistry;
 declare const request: Ptr<CSpeechRequest>;
@@ -145,7 +146,7 @@ api.speech_dialogue_start(request, 24000, 2n, 0n, output);
 module.addFunction((_value: { sample: bigint }) => 0, 'ip');
 // @ts-expect-error Native callbacks cannot return a Promise.
 module.addFunction(() => Promise.resolve(0), 'i');
-void [start, push, version, cancel, seed, frameCallback, rawStart, logCallback, rawCancel, rawPush, syncCancel];
+void [scopedModule, start, push, version, cancel, seed, frameCallback, rawStart, logCallback, rawCancel, rawPush, syncCancel];
 `);
   const program = ts.createProgram([consumer], { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, strict: true, noEmit: true, skipLibCheck: false, types: [], lib: ['lib.es2023.d.ts', 'lib.dom.d.ts'] });
   const diagnostics = ts.getPreEmitDiagnostics(program);

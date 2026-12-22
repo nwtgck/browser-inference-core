@@ -114,7 +114,10 @@ else()
             target_link_options(core PRIVATE "$<$<CONFIG:Release>:-O1>")
         endif()
     endif()
+    set(SPCB_HOST_NAVIGATOR_PRE_JS "${CMAKE_CURRENT_SOURCE_DIR}/bindings/host-navigator-pre.js")
+    target_link_options(core PRIVATE --pre-js "${SPCB_HOST_NAVIGATOR_PRE_JS}")
     set_property(TARGET core APPEND PROPERTY LINK_DEPENDS
+        "${SPCB_HOST_NAVIGATOR_PRE_JS}"
         "${SPCB_GENERATED}/exports.json" "${SPCB_GENERATED}/jspi-exports.json"
         "${EMSCRIPTEN_ROOT_PATH}/src/lib/libasync.js")
     set(dawn_link_input "${CMAKE_CURRENT_BINARY_DIR}/emdawnwebgpu-library-link-input.js")

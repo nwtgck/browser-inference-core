@@ -1,4 +1,4 @@
-// Real packaged Wasm interop checks. No browser, device queries or model weights.
+// Packaged Wasm interop with a mocked adapter. No browser, real GPU or model weights.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -29,6 +29,35 @@ const module = await createModule({ wasmBinary });
 const core = attachCore(module, schema, { suspension: 'jspi' });
 const startup = await checkSpeechStartup({ core, pointerBytes: 4 });
 const checks = ['packaged module, schema fingerprint, wasm32 pointers and upstream API version'];
+
+// Initialize both factories before either enumerates devices. A global
+// navigator override would send the first request to the second owner.
+{
+  const browserRoot = path.join(root, 'profiles/webgpu-wasm32-jspi/browser');
+  const { default: createBrowserModule } = await import(pathToFileURL(path.join(browserRoot, 'core.mjs')).href);
+  const binary = new Uint8Array(await readFile(path.join(browserRoot, 'core.wasm')));
+  const requests = new Set();
+  const open = async ({ owner }) => {
+    const hostNavigator = {
+      gpu: {
+        async requestAdapter() {
+          requests.add(owner);
+          return null;
+        },
+      },
+    };
+    const instance = await createBrowserModule({ wasmBinary: binary, hostNavigator, printErr() {} });
+    return attachCore(instance, schema, { suspension: 'jspi' });
+  };
+  const first = await open({ owner: 'first' });
+  const second = await open({ owner: 'second' });
+  await first.api.speech_device_count();
+  assert.deepEqual([...requests], ['first']);
+  requests.clear();
+  await second.api.speech_device_count();
+  assert.deepEqual([...requests], ['second']);
+  checks.push('independent WebGPU acquisition for concurrent speech modules with mocked adapters');
+}
 
 const output = core.allocPointer();
 let params = 0n;
