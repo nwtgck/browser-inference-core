@@ -1,0 +1,36 @@
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -6,4 +6,5 @@
+ #include "llama-impl.h"
+ #include "llama-batch.h"
++#include "llama-context-progress.h"
+ #include "llama-io.h"
+ #include "llama-memory.h"
+@@ -170,4 +171,8 @@
+     /*.n_tokens_per_seq =*/ 1,
+ };
++
++void bicore_llama_set_context_progress_v1(llama_bicore_context_progress_callback_v1 callback) {
++    bicore_context_progress::observer = callback;
++}
+ 
+ llama_context::llama_context(
+@@ -569,4 +574,5 @@
+         // graph outputs buffer
+         {
++            bicore_context_progress::report(BICORE_LLAMA_CONTEXT_OUTPUT_V1);
+             if (output_reserve(params.n_seq_max) < params.n_seq_max) {
+                 throw std::runtime_error("failed to reserve initial output buffer");
+@@ -581,4 +587,5 @@
+     // init the memory module
+     if (!hparams.vocab_only) {
++        bicore_context_progress::report(BICORE_LLAMA_CONTEXT_CACHE_V1);
+         llama_memory_params params_mem = {
+             /*.type_k    =*/ params.type_k,
+@@ -676,4 +683,5 @@
+             storage->out_of_memory = false;
+         }
++        bicore_context_progress::report(BICORE_LLAMA_CONTEXT_GRAPH_V1);
+         sched_reserve(storage);
+ 

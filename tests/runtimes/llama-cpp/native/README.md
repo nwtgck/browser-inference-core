@@ -16,6 +16,7 @@ the numerical result of a shader.
 
 | Fixture | Meaningful assertions | Explicit boundary |
 | --- | --- | --- |
+| `weight-plan.cpp` | Decline before weight progress, retry, equality of planned and allocated weight bytes, context growth, progress stage ordering and observer removal, exclusion of dry runs | Real CPU loader with a synthetic GGUF, no hardware GPU measurements |
 | `provider.cpp` | Q8/Q4/Q6 selection and fallback, factory/cache identity, emitted WGSL, actual matmul grid, binding cache keys and lifetime, 164 warm allocation/pass/order/upload/borrowed-input cases, profile timestamp pairs and 14 query-budget shapes in both pass modes | Recorded WebGPU C API; metadata-only storage bindings; query cases replace only node encoding through the production typed callback |
 | `readback.cpp` | Actual public ggml/provider getters, 272 alignment cases per platform arm, blocking output lifetime, same-queue wait elimination, fallback waits, map/read errors, checkpoint batching and staging cap | Deferred C API queue; native pointer and Emscripten direct-copy branches compiled as native executables |
 | `transfer.cpp` | Registry capability caching, real scheduler input snapshots and fallback waits, copied-input lifetime, prefetch before host storage reuse, cancellation and reuse after caller synchronization, event-prefix completion; Scale/SiLU and RMS/Scale fusion admission and warm reuse | Complete `ggml-backend.cpp` and provider, public scheduler/backend APIs, real GGML graph/gallocr; controlled external host backend and recorded WebGPU C API |

@@ -34,6 +34,7 @@ const compileInputDirectories = [
   'tools/abi/Bindings.cmake', 'tools/abi/ConfigureFingerprint.cmake', 'tools/abi/fingerprint.h.in',
   'tools/shared/TargetSources.cmake',
   'tests/runtimes/stable_diffusion_cpp', 'tests/runtimes/stable-diffusion-cpp/native',
+  'tests/runtimes/owned-buffer-observer.cpp',
   'tests/fixtures/dawn-native-api',
 ] as const;
 

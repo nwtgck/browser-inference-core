@@ -1,6 +1,5 @@
 #include "metadata.h"
 
-#if SIZE_MAX == UINT64_MAX
 #include "ggml-backend.h"
 #include "llama.h"
 #include "src/llama-ext.h"
@@ -12,6 +11,15 @@
 #include <typeinfo>
 
 namespace {
+bool add(uint64_t & total, uint64_t bytes) {
+    if (bytes > UINT64_MAX - total) {
+        return false;
+    }
+    total += bytes;
+    return true;
+}
+
+#if SIZE_MAX == UINT64_MAX
 enum class buffer_device { webgpu, other, unknown };
 
 buffer_device classify(ggml_backend_buffer_type_t buft) {
@@ -28,14 +36,6 @@ buffer_device classify(ggml_backend_buffer_type_t buft) {
         return buffer_device::unknown;
     }
     return std::strcmp(name, "WebGPU") == 0 ? buffer_device::webgpu : buffer_device::other;
-}
-
-bool add(uint64_t & total, uint64_t bytes) {
-    if (bytes > UINT64_MAX - total) {
-        return false;
-    }
-    total += bytes;
-    return true;
 }
 
 bool read_buffer_sizes(const std::map<ggml_backend_buffer_type_t, size_t> & sizes, uint64_t & total, uint32_t & flags) {
@@ -88,8 +88,39 @@ bool read_context(const llama_context * context, llama_webgpu_memory_v1 & report
     }
     return true;
 }
-} // namespace
 #endif
+} // namespace
+
+extern "C" int32_t bicore_llama_get_host_memory_v1(const llama_model * model, const llama_context * context,
+                                                   uint64_t * out) {
+    if (!model || !out || model->no_alloc() || (context && llama_get_model(context) != model)) {
+        return 0;
+    }
+
+    // On Wasm32 actual host allocations have to fit in one linear memory.
+    // Never add device buffer totals or count the KV cache twice.
+    uint64_t total = 0;
+    try {
+        if (context) {
+            for (const auto & [buft, size] : llama_get_memory_breakdown(context)) {
+                if (buft && ggml_backend_buft_is_host(buft) &&
+                    (!add(total, size.model) || !add(total, size.context) || !add(total, size.compute))) {
+                    return 0;
+                }
+            }
+        } else {
+            for (const auto & [buft, bytes] : model->memory_breakdown()) {
+                if (buft && ggml_backend_buft_is_host(buft) && !add(total, bytes)) {
+                    return 0;
+                }
+            }
+        }
+    } catch (const std::exception &) {
+        return 0;
+    }
+    *out = total;
+    return 1;
+}
 
 extern "C" int32_t bicore_llama_get_webgpu_memory_v1(const llama_model * model, const llama_context * context,
                                                      llama_webgpu_memory_v1 * out, uint32_t out_size) {

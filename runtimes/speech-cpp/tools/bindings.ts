@@ -10,7 +10,7 @@ export const bindingPolicy: BindingPolicy = {
   exclusions: {},
   acceptedDeprecated: [],
   // Cancellation must remain callable while a JSPI computation is suspended.
-  synchronous: ['speech_request_cancel', 'speech_last_error', 'speech_last_error_option'],
+  synchronous: ['speech_bicore_set_buffer_callback_v1', 'speech_request_cancel', 'speech_last_error', 'speech_last_error_option'],
 };
 
 export function generateRuntimeBindings({ request }: { request: Omit<Parameters<typeof generateBindings>[0], 'policy'> }) {

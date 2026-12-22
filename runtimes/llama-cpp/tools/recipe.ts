@@ -3884,6 +3884,18 @@ export const modelPatches = {
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
     ],
   },
+  contextProgress: {
+    file: 'llama-context-initialization-progress.patch',
+    target: 'llama',
+    reason: 'Expose the output, memory and scheduler reservation boundaries during context creation.',
+    files: ['src/llama-context.cpp'],
+  },
+  modelWeightPlan: {
+    file: 'llama-weight-allocation-plan.patch',
+    target: 'llama',
+    reason: 'Offer the actual non-mapped weight layout for admission before checked or ordinary buffers are allocated.',
+    files: ['include/llama.h', 'src/llama-model.cpp'],
+  },
   modelExpertStorageRetry: {
     file: 'llama-model-expert-storage-retry.patch',
     target: 'llama',

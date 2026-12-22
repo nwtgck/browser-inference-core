@@ -14,7 +14,7 @@ export const bindingPolicy: BindingPolicy = {
     gguf_init_from_file_ptr: 'FILE ownership is outside the browser core',
   },
   acceptedDeprecated: [],
-  synchronous: ['sd_set_preview_callback', 'sd_cancel_generation'],
+  synchronous: ['sd_bicore_set_buffer_callback_v1', 'sd_set_preview_callback', 'sd_cancel_generation'],
 };
 
 export function generateRuntimeBindings({ request }: { request: Omit<Parameters<typeof generateBindings>[0], 'policy'> }) {

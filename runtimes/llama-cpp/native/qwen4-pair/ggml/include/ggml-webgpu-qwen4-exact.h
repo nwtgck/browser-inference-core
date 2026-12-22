@@ -45,6 +45,7 @@ struct ggml_webgpu_qwen4_ple_source {
     ggml_abort_callback abort;
     void * abort_data;
     ggml_webgpu_qwen4_embedding_source embedding;
+    void (*progress)(uint64_t completed, uint64_t total) = nullptr;
 };
 
 struct ggml_webgpu_qwen4_ple_upload {

@@ -33,4 +33,9 @@ export const patches: readonly Patch[] = [{
   target: 'ggml',
   reason: 'Keep GGUF logical data sizes and file offsets uint64_t while retaining native bounds for actual tensor and blob allocations.',
   files: ['include/gguf.h', 'src/gguf.cpp'],
+}, {
+  file: '0005-owned-buffer-observer.patch',
+  target: 'ggml',
+  reason: 'Report live owned GGML buffer bytes during loading and execution without GPU synchronization.',
+  files: ['include/ggml-bicore-buffers.h', 'src/ggml-backend.cpp'],
 }];

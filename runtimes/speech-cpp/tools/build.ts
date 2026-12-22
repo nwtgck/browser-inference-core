@@ -33,6 +33,7 @@ const compileInputDirectories = [
   `${runtimeDirectory}/config/variants.json`, `${runtimeDirectory}/upstream-patches`,
   'tools/abi/Bindings.cmake', 'tools/abi/ConfigureFingerprint.cmake', 'tools/abi/fingerprint.h.in',
   'tools/shared/TargetSources.cmake', 'tests/runtimes/speech-cpp/native',
+  'tests/runtimes/owned-buffer-observer.cpp',
 ] as const;
 
 /** Compiler inputs only: executable tooling/configuration remain in the checkout. */

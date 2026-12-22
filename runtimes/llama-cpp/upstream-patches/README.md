@@ -316,6 +316,61 @@ shared SwiGLU matcher, four-value staging and optional pipeline cache.
 - **Removal.** Replace the private reads when a stable upstream API reports
   the owned allocation breakdown with checked widths.
 
+## Context initialization progress
+
+- **Scope.** `llama-context-initialization-progress.patch` reports entry into
+  the initial output, model memory and scheduler reservations. The optional
+  thread-local observer also receives completed byte counts from the owned
+  Qwen4 WebGPU provider when uploading resident per-layer and token embeddings.
+  Each attempt uses its own total. The provider reuses the existing checked
+  queue drains, including in builds without profiling.
+- **Alternative.** Upstream weight progress ends before context creation.
+  Callers can simply indicate activity until initialization returns if they
+  have no need for individual stages.
+- **Coupling.** At llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061`,
+  recheck constructor order, the shared context-progress header in prepared
+  sources, serialized callback lifetime across suspension and Qwen4 upload
+  window acceptance, fallback and cancellation. The callback is synchronous.
+  The return from context creation determines success.
+- **Validation.** The native `weight-plan` fixture checks stage ordering and
+  observer removal with a synthetic CPU model. ABI tests check the synchronous
+  export and unsigned 64-bit counters. WebGPU device timing, physical transfer
+  and throughput require separate validation.
+- **Removal.** Retire the constructor hooks, observer and related bindings
+  when upstream exposes equivalent initialization and upload progress.
+
+## Weight allocation plan and host buffer accounting
+
+- **Scope.** `llama-weight-allocation-plan.patch` adds an opt-in synchronous
+  callback to `llama_model_params`. The non-mapped loader reports the selected
+  WebGPU and host weight buffer sizes after placement and before checked or
+  ordinary allocation. Declining follows the loader's existing cancellation
+  path. The caller can free resources after the call returns and start a new
+  attempt. The core owns no eviction policy. The separate host query in
+  `native/abi/webgpu-memory.cpp` measures live host-backed GGML buffers.
+- **Alternative.** Without the patch a caller can defer decisions until the
+  model is loaded. Ordinary load progress starts after weight allocation.
+  File size includes tensors that may be read lazily and gives no placement.
+- **Coupling.** At `79513e8fbb9d1d668b5d5f085789576aa077b061`, recheck
+  the parameter layout and defaults, the ordering in `load_tensors`,
+  `ctx_map` lazy flags, GGML buffer packing, the WebGPU registry name,
+  and the private model and context breakdowns on each update. The callback
+  adds a tensor metadata traversal when enabled. A new attempt repeats
+  metadata processing and can choose a different placement. The plan
+  excludes mapped loads, fitting passes, lazy ranges, state and scratch.
+  Backend size calculations use `size_t`. Device totals on Wasm32 may be
+  incomplete. Host buffers must fit in linear memory.
+- **Validation.** The `weight-plan` native contract uses a synthetic CPU
+  GGUF to check cancellation before progress, retry, agreement with the
+  allocated weight size, context growth and dry runs. The file-backed rows
+  fixture also checks that the reported and allocated bytes both decrease
+  for lazy Qwen4Exp tables, including split GGUF inputs. The current ABI tests
+  cover the callback and synchronous getter on both pointer widths.
+  Physical WebGPU residency and load latency require separate measurement.
+- **Removal.** Replace the hook and private reads when upstream provides
+  equivalent pre-allocation notification and live per-backend accounting,
+  or remove them with their callers if those capabilities are dropped.
+
 ## Fresh decoder sequence removal
 
 - **Scope.** `native/abi/sequence-removal.cpp` exports the ordinary

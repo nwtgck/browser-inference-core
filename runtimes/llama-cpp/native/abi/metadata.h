@@ -1,5 +1,6 @@
 #pragma once
 
+#include "llama-context-progress.h"
 #include <stdint.h>
 
 struct llama_model;
@@ -23,6 +24,12 @@ enum llama_bicore_sequence_removal_v1 {
 // zero would succeed. UNKNOWN requires the caller's usual probe. This checks neither
 // buffer contents nor prior use and makes no guarantee that decoding will succeed.
 int32_t bicore_llama_sequence_removal_v1(const struct llama_context * context);
+
+// Sum host-backed GGML weights, state and scratch buffers only. Borrow the
+// idle model and optional context for this call. A zero return leaves out
+// unchanged. The caller owns an aligned uint64_t output cell.
+int32_t bicore_llama_get_host_memory_v1(const struct llama_model * model, const struct llama_context * context,
+                                        uint64_t * out);
 
 enum llama_webgpu_memory_fields_v1 {
     LLAMA_WEBGPU_MEMORY_WEIGHTS_V1 = 1,
