@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "b5f5eda632fedc0e614b4ddbe690ec8a52ac57e15d78312e3057c5f988d549ab",
+  "schemaSha256": "24a2c4891fa0a4486114e48e98002474502806d49471c2b986f0bb1a0a221319",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -35038,6 +35038,27 @@
       "bridge": false
     },
     {
+      "name": "mtmd_batch_clear",
+      "export": "_mtmd_batch_clear",
+      "returnType": "void",
+      "returnKind": "void",
+      "abiType": {
+        "kind": "void"
+      },
+      "parameters": [
+        {
+          "name": "batch",
+          "cType": "mtmd_batch *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
       "name": "mtmd_batch_encode",
       "export": "_mtmd_batch_encode",
       "returnType": "int32_t",
@@ -35129,6 +35150,87 @@
           "abiType": {
             "kind": "pointer",
             "bits": 32
+          }
+        }
+      ],
+      "bridge": false
+    },
+    {
+      "name": "mtmd_batch_transfer_output",
+      "export": "_mtmd_batch_transfer_output",
+      "returnType": "int32_t",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "batch",
+          "cType": "mtmd_batch *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "chunk",
+          "cType": "const mtmd_input_chunk *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "dst",
+          "cType": "struct llama_batch_ext *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "seq_id",
+          "cType": "llama_seq_id",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          }
+        },
+        {
+          "name": "pos",
+          "cType": "llama_pos",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          }
+        },
+        {
+          "name": "offset",
+          "cType": "int32_t",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          }
+        },
+        {
+          "name": "n_tokens",
+          "cType": "int32_t",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
           }
         }
       ],
@@ -36438,6 +36540,114 @@
         }
       ],
       "bridge": true
+    },
+    {
+      "name": "mtmd_helper_decode_batch_chunk",
+      "export": "_mtmd_helper_decode_batch_chunk",
+      "returnType": "int32_t",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "ctx",
+          "cType": "mtmd_context *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "lctx",
+          "cType": "struct llama_context *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "chunk",
+          "cType": "const mtmd_input_chunk *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "batch",
+          "cType": "mtmd_batch *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "n_past",
+          "cType": "llama_pos",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          }
+        },
+        {
+          "name": "seq_id",
+          "cType": "llama_seq_id",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          }
+        },
+        {
+          "name": "n_batch",
+          "cType": "int32_t",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          }
+        },
+        {
+          "name": "new_n_past",
+          "cType": "llama_pos *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        },
+        {
+          "name": "callback",
+          "cType": "mtmd_helper_post_decode_range_callback",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32,
+            "callback": "mtmd_helper_post_decode_range_callback"
+          }
+        },
+        {
+          "name": "user_data",
+          "cType": "void *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ],
+      "bridge": false
     },
     {
       "name": "mtmd_helper_decode_image_chunk",
@@ -40269,7 +40479,7 @@
       "name": "llama_context_params",
       "cType": "struct llama_context_params",
       "id": 24,
-      "size": 140,
+      "size": 144,
       "alignment": 4,
       "fields": [
         {
@@ -40617,6 +40827,18 @@
           "size": 4
         },
         {
+          "name": "kv_offload_dir",
+          "cType": "const char *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          },
+          "id": 27,
+          "offset": 108,
+          "size": 4
+        },
+        {
           "name": "abort_callback",
           "cType": "ggml_abort_callback",
           "kind": "pointer",
@@ -40625,8 +40847,8 @@
             "bits": 32,
             "callback": "ggml_abort_callback"
           },
-          "id": 27,
-          "offset": 108,
+          "id": 28,
+          "offset": 112,
           "size": 4
         },
         {
@@ -40637,8 +40859,8 @@
             "kind": "pointer",
             "bits": 32
           },
-          "id": 28,
-          "offset": 112,
+          "id": 29,
+          "offset": 116,
           "size": 4
         },
         {
@@ -40650,8 +40872,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 29,
-          "offset": 116,
+          "id": 30,
+          "offset": 120,
           "size": 1
         },
         {
@@ -40663,8 +40885,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 30,
-          "offset": 117,
+          "id": 31,
+          "offset": 121,
           "size": 1
         },
         {
@@ -40676,8 +40898,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 31,
-          "offset": 118,
+          "id": 32,
+          "offset": 122,
           "size": 1
         },
         {
@@ -40689,8 +40911,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 32,
-          "offset": 119,
+          "id": 33,
+          "offset": 123,
           "size": 1
         },
         {
@@ -40702,8 +40924,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 33,
-          "offset": 120,
+          "id": 34,
+          "offset": 124,
           "size": 1
         },
         {
@@ -40715,8 +40937,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 34,
-          "offset": 121,
+          "id": 35,
+          "offset": 125,
           "size": 1
         },
         {
@@ -40728,8 +40950,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 35,
-          "offset": 122,
+          "id": 36,
+          "offset": 126,
           "size": 1
         },
         {
@@ -40741,8 +40963,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 36,
-          "offset": 123,
+          "id": 37,
+          "offset": 127,
           "size": 1
         },
         {
@@ -40753,8 +40975,8 @@
             "kind": "pointer",
             "bits": 32
           },
-          "id": 37,
-          "offset": 124,
+          "id": 38,
+          "offset": 128,
           "size": 4
         },
         {
@@ -40767,8 +40989,8 @@
             "signed": false,
             "pointerSized": true
           },
-          "id": 38,
-          "offset": 128,
+          "id": 39,
+          "offset": 132,
           "size": 4
         },
         {
@@ -40779,8 +41001,8 @@
             "kind": "pointer",
             "bits": 32
           },
-          "id": 39,
-          "offset": 132,
+          "id": 40,
+          "offset": 136,
           "size": 4
         },
         {
@@ -40792,8 +41014,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 40,
-          "offset": 136,
+          "id": 41,
+          "offset": 140,
           "size": 1
         }
       ]
@@ -46029,6 +46251,48 @@
       ]
     },
     {
+      "name": "mtmd_helper_post_decode_range_callback",
+      "cType": "int32_t (*)(int32_t, int32_t, void *)",
+      "returnType": "int32_t",
+      "returnKind": "signed",
+      "abiType": {
+        "kind": "integer",
+        "bits": 32,
+        "signed": true
+      },
+      "parameters": [
+        {
+          "name": "arg0",
+          "cType": "int32_t",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          }
+        },
+        {
+          "name": "arg1",
+          "cType": "int32_t",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          }
+        },
+        {
+          "name": "arg2",
+          "cType": "void *",
+          "kind": "pointer",
+          "abiType": {
+            "kind": "pointer",
+            "bits": 32
+          }
+        }
+      ]
+    },
+    {
       "name": "mtmd_progress_callback",
       "cType": "bool (*)(float, void *)",
       "returnType": "bool",
@@ -48218,10 +48482,12 @@
     "_mtmd_audio_stream_push",
     "_mtmd_audio_stream_step",
     "_mtmd_batch_add_chunk",
+    "_mtmd_batch_clear",
     "_mtmd_batch_encode",
     "_mtmd_batch_free",
     "_mtmd_batch_get_output_embd",
     "_mtmd_batch_init",
+    "_mtmd_batch_transfer_output",
     "_mtmd_bitmap_free",
     "_mtmd_bitmap_get_data",
     "_mtmd_bitmap_get_id",
@@ -48256,6 +48522,7 @@
     "_mtmd_get_marker",
     "_mtmd_get_output_embd",
     "_mtmd_helper_audio_stream_get_logit_bias",
+    "_mtmd_helper_decode_batch_chunk",
     "_mtmd_helper_decode_image_chunk",
     "_mtmd_helper_eval_chunk_single",
     "_mtmd_helper_eval_chunks",
@@ -49270,10 +49537,12 @@
     "mtmd_audio_stream_push",
     "mtmd_audio_stream_step",
     "mtmd_batch_add_chunk",
+    "mtmd_batch_clear",
     "mtmd_batch_encode",
     "mtmd_batch_free",
     "mtmd_batch_get_output_embd",
     "mtmd_batch_init",
+    "mtmd_batch_transfer_output",
     "mtmd_bitmap_free",
     "mtmd_bitmap_get_data",
     "mtmd_bitmap_get_id",
@@ -49308,6 +49577,7 @@
     "mtmd_get_marker",
     "mtmd_get_output_embd",
     "mtmd_helper_audio_stream_get_logit_bias",
+    "mtmd_helper_decode_batch_chunk",
     "mtmd_helper_decode_image_chunk",
     "mtmd_helper_eval_chunk_single",
     "mtmd_helper_eval_chunks",
@@ -83794,6 +84064,27 @@
           ]
         }
       },
+      "mtmd_batch_clear": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "void",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "mtmd_batch",
+                "kind": "record"
+              }
+            }
+          ]
+        }
+      },
       "mtmd_batch_encode": {
         "declaration": {
           "kind": "function",
@@ -83893,6 +84184,63 @@
                 "name": "mtmd_context",
                 "kind": "record"
               }
+            }
+          ]
+        }
+      },
+      "mtmd_batch_transfer_output": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "int",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "mtmd_batch",
+                "kind": "record"
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "name": "mtmd_input_chunk",
+                  "kind": "record"
+                }
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "llama_batch_ext",
+                "kind": "record"
+              }
+            },
+            {
+              "name": "int",
+              "kind": "builtin"
+            },
+            {
+              "name": "int",
+              "kind": "builtin"
+            },
+            {
+              "name": "int",
+              "kind": "builtin"
+            },
+            {
+              "name": "int",
+              "kind": "builtin"
             }
           ]
         }
@@ -85678,6 +86026,110 @@
                   "name": "mtmd_helper_init_opt",
                   "kind": "record"
                 }
+              }
+            }
+          ]
+        }
+      },
+      "mtmd_helper_decode_batch_chunk": {
+        "declaration": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "int",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "mtmd_context",
+                "kind": "record"
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "llama_context",
+                "kind": "record"
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "qualified",
+                "qualifiers": [
+                  "const"
+                ],
+                "target": {
+                  "name": "mtmd_input_chunk",
+                  "kind": "record"
+                }
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "mtmd_batch",
+                "kind": "record"
+              }
+            },
+            {
+              "name": "int",
+              "kind": "builtin"
+            },
+            {
+              "name": "int",
+              "kind": "builtin"
+            },
+            {
+              "name": "int",
+              "kind": "builtin"
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "int",
+                "kind": "builtin"
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "kind": "function",
+                "convention": "cdecl",
+                "variadic": false,
+                "prototype": true,
+                "result": {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                "parameters": [
+                  {
+                    "name": "int",
+                    "kind": "builtin"
+                  },
+                  {
+                    "name": "int",
+                    "kind": "builtin"
+                  },
+                  {
+                    "kind": "pointer",
+                    "target": {
+                      "name": "void",
+                      "kind": "builtin"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "void",
+                "kind": "builtin"
               }
             }
           ]
@@ -89685,6 +90137,19 @@
             "name": "float",
             "kind": "builtin"
           },
+          "kv_offload_dir": {
+            "kind": "pointer",
+            "target": {
+              "kind": "qualified",
+              "qualifiers": [
+                "const"
+              ],
+              "target": {
+                "name": "char",
+                "kind": "builtin"
+              }
+            }
+          },
           "abort_callback": {
             "kind": "pointer",
             "target": {
@@ -93687,6 +94152,36 @@
           ]
         }
       },
+      "mtmd_helper_post_decode_range_callback": {
+        "kind": "pointer",
+        "target": {
+          "kind": "function",
+          "convention": "cdecl",
+          "variadic": false,
+          "prototype": true,
+          "result": {
+            "name": "int",
+            "kind": "builtin"
+          },
+          "parameters": [
+            {
+              "name": "int",
+              "kind": "builtin"
+            },
+            {
+              "name": "int",
+              "kind": "builtin"
+            },
+            {
+              "kind": "pointer",
+              "target": {
+                "name": "void",
+                "kind": "builtin"
+              }
+            }
+          ]
+        }
+      },
       "mtmd_progress_callback": {
         "kind": "pointer",
         "target": {
@@ -96038,12 +96533,12 @@
     }
   },
   "targets": {
-    "2784788582766c0c5dc81814ba25eeb45714598358cfe60020e44eb9f48bb28c": {
+    "bb64575ea7bea69539b1f47ae2df581522b4b8609675323cc972303efc391e00": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 4,
-      "schemaSha256": "2784788582766c0c5dc81814ba25eeb45714598358cfe60020e44eb9f48bb28c",
+      "schemaSha256": "bb64575ea7bea69539b1f47ae2df581522b4b8609675323cc972303efc391e00",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -131078,6 +131573,27 @@
           "bridge": false
         },
         {
+          "name": "mtmd_batch_clear",
+          "export": "_mtmd_batch_clear",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "batch",
+              "cType": "mtmd_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
           "name": "mtmd_batch_encode",
           "export": "_mtmd_batch_encode",
           "returnType": "int32_t",
@@ -131169,6 +131685,87 @@
               "abiType": {
                 "kind": "pointer",
                 "bits": 32
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "mtmd_batch_transfer_output",
+          "export": "_mtmd_batch_transfer_output",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "batch",
+              "cType": "mtmd_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "chunk",
+              "cType": "const mtmd_input_chunk *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "dst",
+              "cType": "struct llama_batch_ext *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "seq_id",
+              "cType": "llama_seq_id",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "pos",
+              "cType": "llama_pos",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "offset",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "n_tokens",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
               }
             }
           ],
@@ -132478,6 +133075,114 @@
             }
           ],
           "bridge": true
+        },
+        {
+          "name": "mtmd_helper_decode_batch_chunk",
+          "export": "_mtmd_helper_decode_batch_chunk",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "ctx",
+              "cType": "mtmd_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "lctx",
+              "cType": "struct llama_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "chunk",
+              "cType": "const mtmd_input_chunk *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "batch",
+              "cType": "mtmd_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "n_past",
+              "cType": "llama_pos",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "seq_id",
+              "cType": "llama_seq_id",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "n_batch",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "new_n_past",
+              "cType": "llama_pos *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            },
+            {
+              "name": "callback",
+              "cType": "mtmd_helper_post_decode_range_callback",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32,
+                "callback": "mtmd_helper_post_decode_range_callback"
+              }
+            },
+            {
+              "name": "user_data",
+              "cType": "void *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ],
+          "bridge": false
         },
         {
           "name": "mtmd_helper_decode_image_chunk",
@@ -136309,7 +137014,7 @@
           "name": "llama_context_params",
           "cType": "struct llama_context_params",
           "id": 24,
-          "size": 140,
+          "size": 144,
           "alignment": 4,
           "fields": [
             {
@@ -136657,6 +137362,18 @@
               "size": 4
             },
             {
+              "name": "kv_offload_dir",
+              "cType": "const char *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              },
+              "id": 27,
+              "offset": 108,
+              "size": 4
+            },
+            {
               "name": "abort_callback",
               "cType": "ggml_abort_callback",
               "kind": "pointer",
@@ -136665,8 +137382,8 @@
                 "bits": 32,
                 "callback": "ggml_abort_callback"
               },
-              "id": 27,
-              "offset": 108,
+              "id": 28,
+              "offset": 112,
               "size": 4
             },
             {
@@ -136677,8 +137394,8 @@
                 "kind": "pointer",
                 "bits": 32
               },
-              "id": 28,
-              "offset": 112,
+              "id": 29,
+              "offset": 116,
               "size": 4
             },
             {
@@ -136690,8 +137407,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 29,
-              "offset": 116,
+              "id": 30,
+              "offset": 120,
               "size": 1
             },
             {
@@ -136703,8 +137420,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 30,
-              "offset": 117,
+              "id": 31,
+              "offset": 121,
               "size": 1
             },
             {
@@ -136716,8 +137433,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 31,
-              "offset": 118,
+              "id": 32,
+              "offset": 122,
               "size": 1
             },
             {
@@ -136729,8 +137446,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 32,
-              "offset": 119,
+              "id": 33,
+              "offset": 123,
               "size": 1
             },
             {
@@ -136742,8 +137459,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 33,
-              "offset": 120,
+              "id": 34,
+              "offset": 124,
               "size": 1
             },
             {
@@ -136755,8 +137472,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 34,
-              "offset": 121,
+              "id": 35,
+              "offset": 125,
               "size": 1
             },
             {
@@ -136768,8 +137485,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 35,
-              "offset": 122,
+              "id": 36,
+              "offset": 126,
               "size": 1
             },
             {
@@ -136781,8 +137498,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 36,
-              "offset": 123,
+              "id": 37,
+              "offset": 127,
               "size": 1
             },
             {
@@ -136793,8 +137510,8 @@
                 "kind": "pointer",
                 "bits": 32
               },
-              "id": 37,
-              "offset": 124,
+              "id": 38,
+              "offset": 128,
               "size": 4
             },
             {
@@ -136807,8 +137524,8 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 38,
-              "offset": 128,
+              "id": 39,
+              "offset": 132,
               "size": 4
             },
             {
@@ -136819,8 +137536,8 @@
                 "kind": "pointer",
                 "bits": 32
               },
-              "id": 39,
-              "offset": 132,
+              "id": 40,
+              "offset": 136,
               "size": 4
             },
             {
@@ -136832,8 +137549,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 40,
-              "offset": 136,
+              "id": 41,
+              "offset": 140,
               "size": 1
             }
           ]
@@ -142069,6 +142786,48 @@
           ]
         },
         {
+          "name": "mtmd_helper_post_decode_range_callback",
+          "cType": "int32_t (*)(int32_t, int32_t, void *)",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "arg0",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "arg1",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "arg2",
+              "cType": "void *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 32
+              }
+            }
+          ]
+        },
+        {
           "name": "mtmd_progress_callback",
           "cType": "bool (*)(float, void *)",
           "returnType": "bool",
@@ -144258,10 +145017,12 @@
         "_mtmd_audio_stream_push",
         "_mtmd_audio_stream_step",
         "_mtmd_batch_add_chunk",
+        "_mtmd_batch_clear",
         "_mtmd_batch_encode",
         "_mtmd_batch_free",
         "_mtmd_batch_get_output_embd",
         "_mtmd_batch_init",
+        "_mtmd_batch_transfer_output",
         "_mtmd_bitmap_free",
         "_mtmd_bitmap_get_data",
         "_mtmd_bitmap_get_id",
@@ -144296,6 +145057,7 @@
         "_mtmd_get_marker",
         "_mtmd_get_output_embd",
         "_mtmd_helper_audio_stream_get_logit_bias",
+        "_mtmd_helper_decode_batch_chunk",
         "_mtmd_helper_decode_image_chunk",
         "_mtmd_helper_eval_chunk_single",
         "_mtmd_helper_eval_chunks",
@@ -145310,10 +146072,12 @@
         "mtmd_audio_stream_push",
         "mtmd_audio_stream_step",
         "mtmd_batch_add_chunk",
+        "mtmd_batch_clear",
         "mtmd_batch_encode",
         "mtmd_batch_free",
         "mtmd_batch_get_output_embd",
         "mtmd_batch_init",
+        "mtmd_batch_transfer_output",
         "mtmd_bitmap_free",
         "mtmd_bitmap_get_data",
         "mtmd_bitmap_get_id",
@@ -145348,6 +146112,7 @@
         "mtmd_get_marker",
         "mtmd_get_output_embd",
         "mtmd_helper_audio_stream_get_logit_bias",
+        "mtmd_helper_decode_batch_chunk",
         "mtmd_helper_decode_image_chunk",
         "mtmd_helper_eval_chunk_single",
         "mtmd_helper_eval_chunks",
@@ -179834,6 +180599,27 @@
               ]
             }
           },
+          "mtmd_batch_clear": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "mtmd_batch",
+                    "kind": "record"
+                  }
+                }
+              ]
+            }
+          },
           "mtmd_batch_encode": {
             "declaration": {
               "kind": "function",
@@ -179933,6 +180719,63 @@
                     "name": "mtmd_context",
                     "kind": "record"
                   }
+                }
+              ]
+            }
+          },
+          "mtmd_batch_transfer_output": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "mtmd_batch",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "mtmd_input_chunk",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_batch_ext",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
                 }
               ]
             }
@@ -181718,6 +182561,110 @@
                       "name": "mtmd_helper_init_opt",
                       "kind": "record"
                     }
+                  }
+                }
+              ]
+            }
+          },
+          "mtmd_helper_decode_batch_chunk": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "mtmd_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "mtmd_input_chunk",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "mtmd_batch",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "int",
+                    "kind": "builtin"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "function",
+                    "convention": "cdecl",
+                    "variadic": false,
+                    "prototype": true,
+                    "result": {
+                      "name": "int",
+                      "kind": "builtin"
+                    },
+                    "parameters": [
+                      {
+                        "name": "int",
+                        "kind": "builtin"
+                      },
+                      {
+                        "name": "int",
+                        "kind": "builtin"
+                      },
+                      {
+                        "kind": "pointer",
+                        "target": {
+                          "name": "void",
+                          "kind": "builtin"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "void",
+                    "kind": "builtin"
                   }
                 }
               ]
@@ -185725,6 +186672,19 @@
                 "name": "float",
                 "kind": "builtin"
               },
+              "kv_offload_dir": {
+                "kind": "pointer",
+                "target": {
+                  "kind": "qualified",
+                  "qualifiers": [
+                    "const"
+                  ],
+                  "target": {
+                    "name": "char",
+                    "kind": "builtin"
+                  }
+                }
+              },
               "abort_callback": {
                 "kind": "pointer",
                 "target": {
@@ -189727,6 +190687,36 @@
               ]
             }
           },
+          "mtmd_helper_post_decode_range_callback": {
+            "kind": "pointer",
+            "target": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "void",
+                    "kind": "builtin"
+                  }
+                }
+              ]
+            }
+          },
           "mtmd_progress_callback": {
             "kind": "pointer",
             "target": {
@@ -192078,12 +193068,12 @@
         }
       }
     },
-    "a73eef85808276d8bc8e7b81573e89f0d57e8c8db82c477119f7b4e6d71ba8ed": {
+    "7306b9d7fe2550c64f39690e8a17094fb05902e7b917078b9e3e3717bd1da2cf": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "a73eef85808276d8bc8e7b81573e89f0d57e8c8db82c477119f7b4e6d71ba8ed",
+      "schemaSha256": "7306b9d7fe2550c64f39690e8a17094fb05902e7b917078b9e3e3717bd1da2cf",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -227118,6 +228108,27 @@
           "bridge": false
         },
         {
+          "name": "mtmd_batch_clear",
+          "export": "_mtmd_batch_clear",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "batch",
+              "cType": "mtmd_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
           "name": "mtmd_batch_encode",
           "export": "_mtmd_batch_encode",
           "returnType": "int32_t",
@@ -227209,6 +228220,87 @@
               "abiType": {
                 "kind": "pointer",
                 "bits": 64
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "mtmd_batch_transfer_output",
+          "export": "_mtmd_batch_transfer_output",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "batch",
+              "cType": "mtmd_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "chunk",
+              "cType": "const mtmd_input_chunk *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "dst",
+              "cType": "struct llama_batch_ext *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "seq_id",
+              "cType": "llama_seq_id",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "pos",
+              "cType": "llama_pos",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "offset",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "n_tokens",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
               }
             }
           ],
@@ -228518,6 +229610,114 @@
             }
           ],
           "bridge": true
+        },
+        {
+          "name": "mtmd_helper_decode_batch_chunk",
+          "export": "_mtmd_helper_decode_batch_chunk",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "ctx",
+              "cType": "mtmd_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "lctx",
+              "cType": "struct llama_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "chunk",
+              "cType": "const mtmd_input_chunk *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "batch",
+              "cType": "mtmd_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "n_past",
+              "cType": "llama_pos",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "seq_id",
+              "cType": "llama_seq_id",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "n_batch",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "new_n_past",
+              "cType": "llama_pos *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "callback",
+              "cType": "mtmd_helper_post_decode_range_callback",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64,
+                "callback": "mtmd_helper_post_decode_range_callback"
+              }
+            },
+            {
+              "name": "user_data",
+              "cType": "void *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ],
+          "bridge": false
         },
         {
           "name": "mtmd_helper_decode_image_chunk",
@@ -232349,7 +233549,7 @@
           "name": "llama_context_params",
           "cType": "struct llama_context_params",
           "id": 24,
-          "size": 184,
+          "size": 192,
           "alignment": 8,
           "fields": [
             {
@@ -232697,6 +233897,18 @@
               "size": 4
             },
             {
+              "name": "kv_offload_dir",
+              "cType": "const char *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              },
+              "id": 27,
+              "offset": 128,
+              "size": 8
+            },
+            {
               "name": "abort_callback",
               "cType": "ggml_abort_callback",
               "kind": "pointer",
@@ -232705,8 +233917,8 @@
                 "bits": 64,
                 "callback": "ggml_abort_callback"
               },
-              "id": 27,
-              "offset": 128,
+              "id": 28,
+              "offset": 136,
               "size": 8
             },
             {
@@ -232717,8 +233929,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 28,
-              "offset": 136,
+              "id": 29,
+              "offset": 144,
               "size": 8
             },
             {
@@ -232730,8 +233942,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 29,
-              "offset": 144,
+              "id": 30,
+              "offset": 152,
               "size": 1
             },
             {
@@ -232743,8 +233955,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 30,
-              "offset": 145,
+              "id": 31,
+              "offset": 153,
               "size": 1
             },
             {
@@ -232756,8 +233968,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 31,
-              "offset": 146,
+              "id": 32,
+              "offset": 154,
               "size": 1
             },
             {
@@ -232769,8 +233981,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 32,
-              "offset": 147,
+              "id": 33,
+              "offset": 155,
               "size": 1
             },
             {
@@ -232782,8 +233994,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 33,
-              "offset": 148,
+              "id": 34,
+              "offset": 156,
               "size": 1
             },
             {
@@ -232795,8 +234007,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 34,
-              "offset": 149,
+              "id": 35,
+              "offset": 157,
               "size": 1
             },
             {
@@ -232808,8 +234020,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 35,
-              "offset": 150,
+              "id": 36,
+              "offset": 158,
               "size": 1
             },
             {
@@ -232821,8 +234033,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 36,
-              "offset": 151,
+              "id": 37,
+              "offset": 159,
               "size": 1
             },
             {
@@ -232833,8 +234045,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 37,
-              "offset": 152,
+              "id": 38,
+              "offset": 160,
               "size": 8
             },
             {
@@ -232847,8 +234059,8 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 38,
-              "offset": 160,
+              "id": 39,
+              "offset": 168,
               "size": 8
             },
             {
@@ -232859,8 +234071,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 39,
-              "offset": 168,
+              "id": 40,
+              "offset": 176,
               "size": 8
             },
             {
@@ -232872,8 +234084,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 40,
-              "offset": 176,
+              "id": 41,
+              "offset": 184,
               "size": 1
             }
           ]
@@ -238099,6 +239311,48 @@
             },
             {
               "name": "arg1",
+              "cType": "void *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ]
+        },
+        {
+          "name": "mtmd_helper_post_decode_range_callback",
+          "cType": "int32_t (*)(int32_t, int32_t, void *)",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "arg0",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "arg1",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "arg2",
               "cType": "void *",
               "kind": "pointer",
               "abiType": {
@@ -240298,10 +241552,12 @@
         "_mtmd_audio_stream_push",
         "_mtmd_audio_stream_step",
         "_mtmd_batch_add_chunk",
+        "_mtmd_batch_clear",
         "_mtmd_batch_encode",
         "_mtmd_batch_free",
         "_mtmd_batch_get_output_embd",
         "_mtmd_batch_init",
+        "_mtmd_batch_transfer_output",
         "_mtmd_bitmap_free",
         "_mtmd_bitmap_get_data",
         "_mtmd_bitmap_get_id",
@@ -240336,6 +241592,7 @@
         "_mtmd_get_marker",
         "_mtmd_get_output_embd",
         "_mtmd_helper_audio_stream_get_logit_bias",
+        "_mtmd_helper_decode_batch_chunk",
         "_mtmd_helper_decode_image_chunk",
         "_mtmd_helper_eval_chunk_single",
         "_mtmd_helper_eval_chunks",
@@ -241350,10 +242607,12 @@
         "mtmd_audio_stream_push",
         "mtmd_audio_stream_step",
         "mtmd_batch_add_chunk",
+        "mtmd_batch_clear",
         "mtmd_batch_encode",
         "mtmd_batch_free",
         "mtmd_batch_get_output_embd",
         "mtmd_batch_init",
+        "mtmd_batch_transfer_output",
         "mtmd_bitmap_free",
         "mtmd_bitmap_get_data",
         "mtmd_bitmap_get_id",
@@ -241388,6 +242647,7 @@
         "mtmd_get_marker",
         "mtmd_get_output_embd",
         "mtmd_helper_audio_stream_get_logit_bias",
+        "mtmd_helper_decode_batch_chunk",
         "mtmd_helper_decode_image_chunk",
         "mtmd_helper_eval_chunk_single",
         "mtmd_helper_eval_chunks",
@@ -275874,6 +277134,27 @@
               ]
             }
           },
+          "mtmd_batch_clear": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "mtmd_batch",
+                    "kind": "record"
+                  }
+                }
+              ]
+            }
+          },
           "mtmd_batch_encode": {
             "declaration": {
               "kind": "function",
@@ -275973,6 +277254,63 @@
                     "name": "mtmd_context",
                     "kind": "record"
                   }
+                }
+              ]
+            }
+          },
+          "mtmd_batch_transfer_output": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "mtmd_batch",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "mtmd_input_chunk",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_batch_ext",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
                 }
               ]
             }
@@ -277758,6 +279096,110 @@
                       "name": "mtmd_helper_init_opt",
                       "kind": "record"
                     }
+                  }
+                }
+              ]
+            }
+          },
+          "mtmd_helper_decode_batch_chunk": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "mtmd_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "mtmd_input_chunk",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "mtmd_batch",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "int",
+                    "kind": "builtin"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "function",
+                    "convention": "cdecl",
+                    "variadic": false,
+                    "prototype": true,
+                    "result": {
+                      "name": "int",
+                      "kind": "builtin"
+                    },
+                    "parameters": [
+                      {
+                        "name": "int",
+                        "kind": "builtin"
+                      },
+                      {
+                        "name": "int",
+                        "kind": "builtin"
+                      },
+                      {
+                        "kind": "pointer",
+                        "target": {
+                          "name": "void",
+                          "kind": "builtin"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "void",
+                    "kind": "builtin"
                   }
                 }
               ]
@@ -281765,6 +283207,19 @@
                 "name": "float",
                 "kind": "builtin"
               },
+              "kv_offload_dir": {
+                "kind": "pointer",
+                "target": {
+                  "kind": "qualified",
+                  "qualifiers": [
+                    "const"
+                  ],
+                  "target": {
+                    "name": "char",
+                    "kind": "builtin"
+                  }
+                }
+              },
               "abort_callback": {
                 "kind": "pointer",
                 "target": {
@@ -285767,6 +287222,36 @@
               ]
             }
           },
+          "mtmd_helper_post_decode_range_callback": {
+            "kind": "pointer",
+            "target": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "void",
+                    "kind": "builtin"
+                  }
+                }
+              ]
+            }
+          },
           "mtmd_progress_callback": {
             "kind": "pointer",
             "target": {
@@ -288118,12 +289603,12 @@
         }
       }
     },
-    "d820ce3f278ebdeec0fc705b14b71e60915b6c584539bbacfec0f46a8db135e1": {
+    "73d4409b84f2e1c7cd3bf09c15a92d064cce6441fba4d7493d568d73128dec1f": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "d820ce3f278ebdeec0fc705b14b71e60915b6c584539bbacfec0f46a8db135e1",
+      "schemaSha256": "73d4409b84f2e1c7cd3bf09c15a92d064cce6441fba4d7493d568d73128dec1f",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -323158,6 +324643,27 @@
           "bridge": false
         },
         {
+          "name": "mtmd_batch_clear",
+          "export": "_mtmd_batch_clear",
+          "returnType": "void",
+          "returnKind": "void",
+          "abiType": {
+            "kind": "void"
+          },
+          "parameters": [
+            {
+              "name": "batch",
+              "cType": "mtmd_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
           "name": "mtmd_batch_encode",
           "export": "_mtmd_batch_encode",
           "returnType": "int32_t",
@@ -323249,6 +324755,87 @@
               "abiType": {
                 "kind": "pointer",
                 "bits": 64
+              }
+            }
+          ],
+          "bridge": false
+        },
+        {
+          "name": "mtmd_batch_transfer_output",
+          "export": "_mtmd_batch_transfer_output",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "batch",
+              "cType": "mtmd_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "chunk",
+              "cType": "const mtmd_input_chunk *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "dst",
+              "cType": "struct llama_batch_ext *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "seq_id",
+              "cType": "llama_seq_id",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "pos",
+              "cType": "llama_pos",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "offset",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "n_tokens",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
               }
             }
           ],
@@ -324558,6 +326145,114 @@
             }
           ],
           "bridge": true
+        },
+        {
+          "name": "mtmd_helper_decode_batch_chunk",
+          "export": "_mtmd_helper_decode_batch_chunk",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "ctx",
+              "cType": "mtmd_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "lctx",
+              "cType": "struct llama_context *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "chunk",
+              "cType": "const mtmd_input_chunk *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "batch",
+              "cType": "mtmd_batch *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "n_past",
+              "cType": "llama_pos",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "seq_id",
+              "cType": "llama_seq_id",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "n_batch",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "new_n_past",
+              "cType": "llama_pos *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            },
+            {
+              "name": "callback",
+              "cType": "mtmd_helper_post_decode_range_callback",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64,
+                "callback": "mtmd_helper_post_decode_range_callback"
+              }
+            },
+            {
+              "name": "user_data",
+              "cType": "void *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ],
+          "bridge": false
         },
         {
           "name": "mtmd_helper_decode_image_chunk",
@@ -328389,7 +330084,7 @@
           "name": "llama_context_params",
           "cType": "struct llama_context_params",
           "id": 24,
-          "size": 184,
+          "size": 192,
           "alignment": 8,
           "fields": [
             {
@@ -328737,6 +330432,18 @@
               "size": 4
             },
             {
+              "name": "kv_offload_dir",
+              "cType": "const char *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              },
+              "id": 27,
+              "offset": 128,
+              "size": 8
+            },
+            {
               "name": "abort_callback",
               "cType": "ggml_abort_callback",
               "kind": "pointer",
@@ -328745,8 +330452,8 @@
                 "bits": 64,
                 "callback": "ggml_abort_callback"
               },
-              "id": 27,
-              "offset": 128,
+              "id": 28,
+              "offset": 136,
               "size": 8
             },
             {
@@ -328757,8 +330464,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 28,
-              "offset": 136,
+              "id": 29,
+              "offset": 144,
               "size": 8
             },
             {
@@ -328770,8 +330477,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 29,
-              "offset": 144,
+              "id": 30,
+              "offset": 152,
               "size": 1
             },
             {
@@ -328783,8 +330490,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 30,
-              "offset": 145,
+              "id": 31,
+              "offset": 153,
               "size": 1
             },
             {
@@ -328796,8 +330503,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 31,
-              "offset": 146,
+              "id": 32,
+              "offset": 154,
               "size": 1
             },
             {
@@ -328809,8 +330516,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 32,
-              "offset": 147,
+              "id": 33,
+              "offset": 155,
               "size": 1
             },
             {
@@ -328822,8 +330529,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 33,
-              "offset": 148,
+              "id": 34,
+              "offset": 156,
               "size": 1
             },
             {
@@ -328835,8 +330542,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 34,
-              "offset": 149,
+              "id": 35,
+              "offset": 157,
               "size": 1
             },
             {
@@ -328848,8 +330555,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 35,
-              "offset": 150,
+              "id": 36,
+              "offset": 158,
               "size": 1
             },
             {
@@ -328861,8 +330568,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 36,
-              "offset": 151,
+              "id": 37,
+              "offset": 159,
               "size": 1
             },
             {
@@ -328873,8 +330580,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 37,
-              "offset": 152,
+              "id": 38,
+              "offset": 160,
               "size": 8
             },
             {
@@ -328887,8 +330594,8 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 38,
-              "offset": 160,
+              "id": 39,
+              "offset": 168,
               "size": 8
             },
             {
@@ -328899,8 +330606,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 39,
-              "offset": 168,
+              "id": 40,
+              "offset": 176,
               "size": 8
             },
             {
@@ -328912,8 +330619,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 40,
-              "offset": 176,
+              "id": 41,
+              "offset": 184,
               "size": 1
             }
           ]
@@ -334139,6 +335846,48 @@
             },
             {
               "name": "arg1",
+              "cType": "void *",
+              "kind": "pointer",
+              "abiType": {
+                "kind": "pointer",
+                "bits": 64
+              }
+            }
+          ]
+        },
+        {
+          "name": "mtmd_helper_post_decode_range_callback",
+          "cType": "int32_t (*)(int32_t, int32_t, void *)",
+          "returnType": "int32_t",
+          "returnKind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": true
+          },
+          "parameters": [
+            {
+              "name": "arg0",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "arg1",
+              "cType": "int32_t",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": true
+              }
+            },
+            {
+              "name": "arg2",
               "cType": "void *",
               "kind": "pointer",
               "abiType": {
@@ -336341,10 +338090,12 @@
         "_mtmd_audio_stream_push",
         "_mtmd_audio_stream_step",
         "_mtmd_batch_add_chunk",
+        "_mtmd_batch_clear",
         "_mtmd_batch_encode",
         "_mtmd_batch_free",
         "_mtmd_batch_get_output_embd",
         "_mtmd_batch_init",
+        "_mtmd_batch_transfer_output",
         "_mtmd_bitmap_free",
         "_mtmd_bitmap_get_data",
         "_mtmd_bitmap_get_id",
@@ -336379,6 +338130,7 @@
         "_mtmd_get_marker",
         "_mtmd_get_output_embd",
         "_mtmd_helper_audio_stream_get_logit_bias",
+        "_mtmd_helper_decode_batch_chunk",
         "_mtmd_helper_decode_image_chunk",
         "_mtmd_helper_eval_chunk_single",
         "_mtmd_helper_eval_chunks",
@@ -337394,10 +339146,12 @@
         "mtmd_audio_stream_push",
         "mtmd_audio_stream_step",
         "mtmd_batch_add_chunk",
+        "mtmd_batch_clear",
         "mtmd_batch_encode",
         "mtmd_batch_free",
         "mtmd_batch_get_output_embd",
         "mtmd_batch_init",
+        "mtmd_batch_transfer_output",
         "mtmd_bitmap_free",
         "mtmd_bitmap_get_data",
         "mtmd_bitmap_get_id",
@@ -337432,6 +339186,7 @@
         "mtmd_get_marker",
         "mtmd_get_output_embd",
         "mtmd_helper_audio_stream_get_logit_bias",
+        "mtmd_helper_decode_batch_chunk",
         "mtmd_helper_decode_image_chunk",
         "mtmd_helper_eval_chunk_single",
         "mtmd_helper_eval_chunks",
@@ -372450,6 +374205,27 @@
               ]
             }
           },
+          "mtmd_batch_clear": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "void",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "mtmd_batch",
+                    "kind": "record"
+                  }
+                }
+              ]
+            }
+          },
           "mtmd_batch_encode": {
             "declaration": {
               "kind": "function",
@@ -372549,6 +374325,63 @@
                     "name": "mtmd_context",
                     "kind": "record"
                   }
+                }
+              ]
+            }
+          },
+          "mtmd_batch_transfer_output": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "mtmd_batch",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "mtmd_input_chunk",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_batch_ext",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
                 }
               ]
             }
@@ -374334,6 +376167,110 @@
                       "name": "mtmd_helper_init_opt",
                       "kind": "record"
                     }
+                  }
+                }
+              ]
+            }
+          },
+          "mtmd_helper_decode_batch_chunk": {
+            "declaration": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "mtmd_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "llama_context",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "qualified",
+                    "qualifiers": [
+                      "const"
+                    ],
+                    "target": {
+                      "name": "mtmd_input_chunk",
+                      "kind": "record"
+                    }
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "mtmd_batch",
+                    "kind": "record"
+                  }
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "int",
+                    "kind": "builtin"
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "kind": "function",
+                    "convention": "cdecl",
+                    "variadic": false,
+                    "prototype": true,
+                    "result": {
+                      "name": "int",
+                      "kind": "builtin"
+                    },
+                    "parameters": [
+                      {
+                        "name": "int",
+                        "kind": "builtin"
+                      },
+                      {
+                        "name": "int",
+                        "kind": "builtin"
+                      },
+                      {
+                        "kind": "pointer",
+                        "target": {
+                          "name": "void",
+                          "kind": "builtin"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "void",
+                    "kind": "builtin"
                   }
                 }
               ]
@@ -378341,6 +380278,19 @@
                 "name": "float",
                 "kind": "builtin"
               },
+              "kv_offload_dir": {
+                "kind": "pointer",
+                "target": {
+                  "kind": "qualified",
+                  "qualifiers": [
+                    "const"
+                  ],
+                  "target": {
+                    "name": "char",
+                    "kind": "builtin"
+                  }
+                }
+              },
               "abort_callback": {
                 "kind": "pointer",
                 "target": {
@@ -382332,6 +384282,36 @@
                       "kind": "record"
                     }
                   }
+                },
+                {
+                  "kind": "pointer",
+                  "target": {
+                    "name": "void",
+                    "kind": "builtin"
+                  }
+                }
+              ]
+            }
+          },
+          "mtmd_helper_post_decode_range_callback": {
+            "kind": "pointer",
+            "target": {
+              "kind": "function",
+              "convention": "cdecl",
+              "variadic": false,
+              "prototype": true,
+              "result": {
+                "name": "int",
+                "kind": "builtin"
+              },
+              "parameters": [
+                {
+                  "name": "int",
+                  "kind": "builtin"
+                },
+                {
+                  "name": "int",
+                  "kind": "builtin"
                 },
                 {
                   "kind": "pointer",

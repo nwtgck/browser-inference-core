@@ -30,6 +30,11 @@ parser-parameter, and PEG-arena types, plus their vectors, maps, and enums.
 `common_json.parse()` / `dump(-1)` and the upstream OpenAI-compatible helpers
 handle JSON. There is no lcore JSON field mapper or alternate message schema.
 Constructors retain upstream defaults, including empty message/tool vectors.
+`inputs.prompt_hints` defaults to `true`. With tools supplied and
+`COMMON_CHAT_TOOL_CHOICE_NONE`, Jinja can append a tool-use reminder to the
+last user message when rendering a generation prompt. Set `prompt_hints` to
+`false` to omit that reminder while retaining the tool choice.
+
 `chat_template_kwargs` is the upstream string map: its values are serialized JSON.
 Clock duration/time-point types expose `now` without a custom timestamp format;
 `system_clock_period_num()` / `system_clock_period_den()` return exact integer
@@ -41,6 +46,14 @@ resource. Its methods directly call upstream apply/source/capability/formatting
 operations. `delete()` invokes upstream cleanup. Supply every bound argument;
 C++ default arguments do not become JavaScript defaults. Its model argument is a checked
 `bigint` pointer from the C API; string overrides are ordinary JS strings.
+
+`templates.get_asr_prompt_with_language(language)` returns a preset with
+`assistant_prefix`. For Qwen3-ASR, a recognized language supplies the start of
+the assistant turn. To continue it, use the prefix as the final assistant
+message, set `continue_final_message` to `COMMON_CHAT_CONTINUATION_AUTO` and
+`add_generation_prompt` to `false`. Use `COMMON_REASONING_FORMAT_AUTO` to
+keep the language separate from the transcript. An empty prefix needs no
+assistant prefill.
 
 At the v0.8.0 pin, `templates.get_caps()` returns an owned `common_json`,
 including boolean capabilities and the `reasoning_effort_levels` string array.
@@ -94,6 +107,14 @@ Avoid assigning `text` and `tokens` independently unless their invariant is main
 This function parses special tokens as upstream specifies; it is not a replacement
 for segment-aware prompt tokenization. Index/size arguments follow native `size_t`
 width (number on Wasm32, bigint on Wasm64), not the fixed-width C pointer wrapper ABI.
+
+When the token pieces reconstruct different text, `common_chat_input_tokenize`
+keeps the original text and fills its token positions with the null sentinel.
+Prefixes that round-trip keep their token IDs. Single-threaded Wasm modules
+disable the `llama-common` logger at initialization because even a warning on
+this fallback would start a worker thread. This also suppresses error messages,
+so details reported only through this logger are unavailable. The separate
+llama.cpp log callback and exceptions from chat operations remain available.
 
 `common_chat_session` exposes the upstream incremental parser/continuation state.
 Its full constructor takes `(templates, vocabPointer, inputs, sessionParams)`;
@@ -179,8 +200,10 @@ A declaration or native type fixture alone does not establish Embind marshalling
 `tests/runtimes/llama_cpp/chat-surface.mjs` exercises the actual generated module:
 JSON grammar conversion with both boolean values, static JSON factories, const
 predicates, message methods, native parser reuse, segmented prompts, byte-indexed
-inputs and session value copies. The saved-package validation runner includes it
-in the actual runtime smoke boundary. `tests/runtimes/llama_cpp/chat-native`
+inputs and session value copies. The synthetic model's vocabulary exercises
+both matching and changed generation prefixes. The saved-package validation
+runner includes these checks in the runtime smoke test.
+`tests/runtimes/llama_cpp/chat-native`
 links the native chat library and uses the same pinned Qwen3 template without
 model weights or network access. Native parser behavior and Wasm marshalling are
 separate evidence; see [verification](../../../docs/verification.md).
@@ -196,6 +219,21 @@ Large media buffers remain in linear memory through C APIs. Follow the pinned
 headers for borrowed buffer sizes/lifetimes; chunk save/load preserves placeholder
 metadata, not encodable media data. OpenAI message helpers accept text/media markers,
 not image URLs or audio payloads; upstream serialization may concatenate media parts.
+
+An `mtmd_batch` borrows its media chunks. Keep them alive until you clear the
+batch with `mtmd_batch_clear` for reuse or release it with `mtmd_batch_free`.
+After `mtmd_batch_encode` succeeds, `mtmd_batch_transfer_output` appends a range
+of encoded rows and their positions to a `llama_batch_ext`. Pass the start
+position of the whole chunk even for a nonzero row offset. The result is the
+first destination index or a negative error. For host access,
+`mtmd_batch_get_output_embd` returns a borrowed pointer valid until the batch
+is modified or freed.
+
+To decode a whole encoded chunk, call `mtmd_helper_decode_batch_chunk` with
+a positive batch size. Its optional synchronous
+`mtmd_helper_post_decode_range_callback` receives the chunk-relative token
+offset, token count and user data after each successful decode step. Return
+zero to continue. A nonzero result stops decoding and is returned to the caller.
 
 Subprocess video APIs are excluded (`MTMD_VIDEO=OFF`); applications can supply RGB frames.
 Profiles remain single-threaded. The build-tree [audio threading overlay](audio-single-thread.md)

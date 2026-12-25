@@ -397,14 +397,14 @@ interface WasmModule {
   _llama_max_tensor_buft_overrides(): Promise<bigint>;
   _ggml_backend_cpu_buffer_type(): Promise<bigint>;
   _llama_load_mode_name(_0: number): Promise<bigint>;
-  _llama_max_devices(): Promise<bigint>;
+  _llama_free(_0: bigint): Promise<void>;
   _llama_model_free(_0: bigint): Promise<void>;
+  _llama_max_devices(): Promise<bigint>;
   _llama_adapter_lora_init(_0: bigint, _1: bigint): Promise<bigint>;
   _llama_adapter_lora_free(_0: bigint): Promise<void>;
   _llama_adapter_meta_val_str(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<number>;
   _llama_model_meta_key_str(_0: number): Promise<bigint>;
   _llama_vocab_n_tokens(_0: bigint): Promise<number>;
-  _llama_free(_0: bigint): Promise<void>;
   _llama_vocab_is_eog(_0: bigint, _1: number): Promise<number>;
   _llama_token_to_piece(_0: bigint, _1: number, _2: bigint, _3: number, _4: number, _5: number): Promise<number>;
   _ggml_backend_dev_by_type(_0: number): Promise<bigint>;
@@ -551,13 +551,17 @@ interface WasmModule {
   _mtmd_tokenize_from_parts(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: number): Promise<number>;
   _mtmd_encode_chunk(_0: bigint, _1: bigint): Promise<number>;
   _mtmd_get_output_embd(_0: bigint): Promise<bigint>;
+  _mtmd_batch_transfer_output(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: number, _5: number, _6: number): Promise<number>;
+  _ggml_tensor_overhead(): Promise<bigint>;
+  _ggml_new_tensor_2d(_0: bigint, _1: number, _2: bigint, _3: bigint): Promise<bigint>;
+  _mtmd_input_chunk_get_n_tokens(_0: bigint): Promise<bigint>;
+  _mtmd_decode_use_mrope(_0: bigint): Promise<number>;
   _mtmd_gen_audio_read_tensor(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<bigint>;
   _mtmd_gen_audio_g2p(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<number>;
   _ggml_im2col(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: number, _5: number, _6: number, _7: number, _8: number, _9: number, _10: number): Promise<bigint>;
   _ggml_reshape_2d(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<bigint>;
   _ggml_mul_mat(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
   _ggml_add(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
-  _ggml_new_tensor_2d(_0: bigint, _1: number, _2: bigint, _3: bigint): Promise<bigint>;
   _ggml_set_name(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_set_input(_0: bigint): Promise<void>;
   _ggml_transpose(_0: bigint, _1: bigint): Promise<bigint>;
@@ -629,13 +633,12 @@ interface WasmModule {
   _mtmd_gen_audio_process(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<number>;
   _mtmd_batch_init(_0: bigint): Promise<bigint>;
   _mtmd_batch_free(_0: bigint): Promise<void>;
+  _mtmd_batch_clear(_0: bigint): Promise<void>;
   _mtmd_batch_add_chunk(_0: bigint, _1: bigint): Promise<number>;
-  _mtmd_input_chunk_get_n_tokens(_0: bigint): Promise<bigint>;
   _mtmd_batch_encode(_0: bigint): Promise<number>;
   _mtmd_input_chunk_copy(_0: bigint): Promise<bigint>;
   _mtmd_batch_get_output_embd(_0: bigint, _1: bigint): Promise<bigint>;
   _mtmd_decode_use_non_causal(_0: bigint, _1: bigint): Promise<number>;
-  _mtmd_decode_use_mrope(_0: bigint): Promise<number>;
   _mtmd_support_vision(_0: bigint): Promise<number>;
   _mtmd_support_audio(_0: bigint): Promise<number>;
   _mtmd_get_audio_sample_rate(_0: bigint): Promise<number>;
@@ -672,6 +675,7 @@ interface WasmModule {
   _mtmd_image_tokens_get_id(_0: bigint): Promise<bigint>;
   _mtmd_test_create_input_chunks(): Promise<bigint>;
   _mtmd_log_set(_0: bigint, _1: bigint): Promise<void>;
+  _ggml_backend_get_device(_0: bigint): Promise<bigint>;
   _mtmd_support_audio_stream(_0: bigint): Promise<number>;
   _mtmd_audio_stream_free(_0: bigint): Promise<void>;
   _mtmd_audio_stream_push(_0: bigint, _1: bigint, _2: bigint): Promise<number>;
@@ -726,6 +730,7 @@ interface WasmModule {
   _mtmd_helper_get_n_pos(_0: bigint): Promise<number>;
   _mtmd_helper_image_get_decoder_pos(_0: bigint, _1: number, _2: bigint): Promise<void>;
   _mtmd_helper_decode_image_chunk(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: number, _5: number, _6: number, _7: bigint, _8: bigint, _9: bigint): Promise<number>;
+  _mtmd_helper_decode_batch_chunk(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: number, _5: number, _6: number, _7: bigint, _8: bigint, _9: bigint): Promise<number>;
   _mtmd_helper_eval_chunk_single(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: number, _5: number, _6: number, _7: bigint): Promise<number>;
   _mtmd_helper_eval_chunks(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: number, _5: number, _6: number, _7: bigint): Promise<number>;
   _mtmd_helper_resampler_init(_0: number, _1: number): Promise<bigint>;
@@ -760,7 +765,6 @@ interface WasmModule {
   _ggml_fp16_to_fp32(_0: number): Promise<number>;
   _gguf_get_val_i32(_0: bigint, _1: bigint): Promise<number>;
   _ggml_get_mem_size(_0: bigint): Promise<bigint>;
-  _ggml_tensor_overhead(): Promise<bigint>;
   _ggml_is_matrix(_0: bigint): Promise<number>;
   _ggml_get_first_tensor(_0: bigint): Promise<bigint>;
   _ggml_get_next_tensor(_0: bigint, _1: bigint): Promise<bigint>;
@@ -779,7 +783,6 @@ interface WasmModule {
   _gguf_get_tensor_size(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_is_contiguous(_0: bigint): Promise<number>;
   _ggml_backend_dev_init(_0: bigint, _1: bigint): Promise<bigint>;
-  _ggml_backend_get_device(_0: bigint): Promise<bigint>;
   _ggml_bf16_to_fp32_row(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_backend_init_by_type(_0: number, _1: bigint): Promise<bigint>;
   _ggml_backend_name(_0: bigint): Promise<bigint>;
@@ -792,8 +795,12 @@ interface WasmModule {
   _ggml_graph_node(_0: bigint, _1: number): Promise<bigint>;
   _ggml_backend_sched_reserve(_0: bigint, _1: bigint): Promise<number>;
   _ggml_backend_sched_alloc_graph(_0: bigint, _1: bigint): Promise<number>;
+  _ggml_backend_buft_get_alignment(_0: bigint): Promise<bigint>;
+  _ggml_backend_buft_get_max_size(_0: bigint): Promise<bigint>;
+  _ggml_backend_buft_alloc_buffer(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_graph_overhead_custom(_0: bigint, _1: number): Promise<bigint>;
   _ggml_op_name(_0: number): Promise<bigint>;
+  _ggml_backend_buft_get_alloc_size(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_backend_sched_get_n_splits(_0: bigint): Promise<number>;
   _ggml_backend_supports_op(_0: bigint, _1: bigint): Promise<number>;
   _ggml_backend_sched_set_tensor_backend(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
@@ -807,17 +814,22 @@ interface WasmModule {
   _ggml_backend_sched_graph_compute(_0: bigint, _1: bigint): Promise<number>;
   _ggml_hardswish(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_hardsigmoid(_0: bigint, _1: bigint): Promise<bigint>;
+  _ggml_backend_buffer_reset(_0: bigint): Promise<void>;
+  _ggml_reset(_0: bigint): Promise<void>;
+  _ggml_nrows(_0: bigint): Promise<bigint>;
+  _ggml_backend_buffer_get_size(_0: bigint): Promise<bigint>;
+  _ggml_tallocr_alloc(_0: bigint, _1: bigint): Promise<number>;
+  _ggml_backend_view_init(_0: bigint): Promise<number>;
+  _ggml_backend_tensor_copy(_0: bigint, _1: bigint): Promise<void>;
   _ggml_backend_sched_get_tensor_backend(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_graph_get_tensor(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_backend_alloc_ctx_tensors(_0: bigint, _1: bigint): Promise<bigint>;
-  _ggml_backend_buffer_get_size(_0: bigint): Promise<bigint>;
   _ggml_softplus(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_dup(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_abs(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_pool_1d(_0: bigint, _1: bigint, _2: number, _3: number, _4: number, _5: number): Promise<bigint>;
   _ggml_roll(_0: bigint, _1: bigint, _2: number, _3: number, _4: number, _5: number): Promise<bigint>;
   _ggml_fp32_to_fp16_row(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
-  _ggml_backend_tensor_copy(_0: bigint, _1: bigint): Promise<void>;
   _ggml_backend_tensor_memset(_0: bigint, _1: number, _2: bigint, _3: bigint): Promise<void>;
   _ggml_new_graph_custom(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
   _ggml_build_forward_order(_0: bigint, _1: bigint): Promise<void>;
@@ -841,8 +853,6 @@ interface WasmModule {
   _ggml_backend_dev_supports_buft(_0: bigint, _1: bigint): Promise<number>;
   _ggml_lightning_indexer(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint): Promise<bigint>;
   _ggml_backend_sched_get_buffer_type(_0: bigint, _1: bigint): Promise<bigint>;
-  _ggml_backend_buft_get_alloc_size(_0: bigint, _1: bigint): Promise<bigint>;
-  _ggml_backend_buft_get_max_size(_0: bigint): Promise<bigint>;
   _ggml_top_k_mask(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint): Promise<bigint>;
   _ggml_custom_4d(_0: bigint, _1: number, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint, _7: number, _8: bigint, _9: number, _10: bigint): Promise<bigint>;
   _ggml_neg(_0: bigint, _1: bigint): Promise<bigint>;
@@ -850,7 +860,6 @@ interface WasmModule {
   _ggml_diag(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_gated_linear_attn(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: number): Promise<bigint>;
   _ggml_rwkv_wkv6(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint): Promise<bigint>;
-  _ggml_rwkv_wkv7(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint, _7: bigint): Promise<bigint>;
   _ggml_get_type_traits(_0: number): Promise<bigint>;
   _ggml_backend_buffer_is_host(_0: bigint): number;
   _ggml_fp32_to_fp16(_0: number): Promise<number>;
@@ -899,7 +908,6 @@ interface WasmModule {
   _bicore_llama_set_context_progress_v1(_0: bigint): void;
   _ggml_backend_dev_host_buffer_type(_0: bigint): Promise<bigint>;
   _llama_set_abort_callback(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
-  _ggml_backend_buft_alloc_buffer(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_backend_buffer_get_base(_0: bigint): Promise<bigint>;
   _ggml_backend_sched_synchronize(_0: bigint): Promise<void>;
   _ggml_backend_sched_get_n_copies(_0: bigint): Promise<number>;
@@ -959,8 +967,6 @@ interface WasmModule {
   _llama_sample_bicore_qwen4_ranked_window(_0: bigint, _1: bigint, _2: bigint, _3: number): number;
   _llama_opt_param_filter_all(_0: bigint, _1: bigint): Promise<number>;
   _llama_opt_epoch(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint): Promise<void>;
-  _ggml_backend_view_init(_0: bigint): Promise<number>;
-  _ggml_tallocr_alloc(_0: bigint, _1: bigint): Promise<number>;
   _ggml_backend_tensor_copy_n(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
   _ggml_backend_buffer_get_usage(_0: bigint): Promise<number>;
   _llama_max_parallel_sequences(): Promise<bigint>;
@@ -983,21 +989,18 @@ interface WasmModule {
   _ggml_fill_inplace(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
   _ggml_get_no_alloc(_0: bigint): Promise<number>;
   _ggml_unary(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
-  _ggml_nrows(_0: bigint): Promise<bigint>;
   _ggml_log_get(_0: bigint, _1: bigint): Promise<void>;
   _ggml_log_set(_0: bigint, _1: bigint): Promise<void>;
   _gguf_get_arr_str(_0: bigint, _1: bigint, _2: bigint): Promise<bigint>;
   _gguf_get_val_data(_0: bigint, _1: bigint): Promise<bigint>;
+  _ggml_backend_cpu_buffer_from_ptr(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_quantize_chunk(_0: number, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint): Promise<bigint>;
   _ggml_rope_ext_inplace(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: number, _5: number, _6: number, _7: number, _8: number, _9: number, _10: number, _11: number, _12: number): Promise<bigint>;
   _ggml_backend_alloc_ctx_tensors_from_buft_size(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_backend_dev_offload_op(_0: bigint, _1: bigint): Promise<number>;
-  _ggml_backend_buft_get_alignment(_0: bigint): Promise<bigint>;
   _ggml_custom_inplace(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: bigint, _5: number, _6: bigint): Promise<bigint>;
   _ggml_backend_tensor_alloc(_0: bigint, _1: bigint, _2: bigint): Promise<number>;
-  _ggml_reset(_0: bigint): Promise<void>;
   _ggml_backend_tensor_copy_async(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<void>;
-  _ggml_backend_cpu_buffer_from_ptr(_0: bigint, _1: bigint): Promise<bigint>;
   _ggml_backend_graph_compute(_0: bigint, _1: bigint): Promise<number>;
   _llama_ftype_name(_0: number): Promise<bigint>;
   _gguf_get_val_u16(_0: bigint, _1: bigint): Promise<number>;
@@ -1028,10 +1031,11 @@ interface WasmModule {
   _llama_model_size(_0: bigint): Promise<bigint>;
   _llama_model_n_params(_0: bigint): Promise<bigint>;
   _ggml_fp16_to_fp32_row(_0: bigint, _1: bigint, _2: bigint): Promise<void>;
-  _ggml_conv_1d_dw_ph(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: number): Promise<bigint>;
+  _ggml_rwkv_wkv7(_0: bigint, _1: bigint, _2: bigint, _3: bigint, _4: bigint, _5: bigint, _6: bigint, _7: bigint): Promise<bigint>;
   _ggml_xielu(_0: bigint, _1: bigint, _2: number, _3: number, _4: number, _5: number): Promise<bigint>;
   _ggml_set_1d(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<bigint>;
   _ggml_is_empty(_0: bigint): Promise<number>;
+  _ggml_conv_1d_dw_ph(_0: bigint, _1: bigint, _2: bigint, _3: number, _4: number): Promise<bigint>;
   _llama_model_quantize(_0: bigint, _1: bigint, _2: bigint): Promise<number>;
   _gguf_set_kv(_0: bigint, _1: bigint): Promise<void>;
   _gguf_remove_key(_0: bigint, _1: bigint): Promise<bigint>;
@@ -1301,7 +1305,6 @@ interface WasmModule {
   _ggml_gallocr_reserve_n(_0: bigint, _1: bigint, _2: bigint, _3: bigint): Promise<number>;
   _ggml_gallocr_reserve(_0: bigint, _1: bigint): Promise<number>;
   _ggml_gallocr_alloc_graph(_0: bigint, _1: bigint): Promise<number>;
-  _ggml_backend_buffer_reset(_0: bigint): Promise<void>;
   _ggml_gallocr_get_buffer_size(_0: bigint, _1: number): Promise<bigint>;
   _ggml_backend_buft_alloc_buffer_n(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
   _ggml_backend_buft_get_alloc_size_n(_0: bigint, _1: bigint, _2: number): Promise<bigint>;
@@ -1652,6 +1655,7 @@ export interface common_chat_templates_inputs extends ClassHandle {
   use_jinja: boolean;
   tools: common_chat_tools;
   tool_choice: common_chat_tool_choice;
+  prompt_hints: boolean;
   parallel_tool_calls: boolean;
   reasoning_format: common_reasoning_format;
   enable_thinking: boolean;
@@ -1721,6 +1725,8 @@ export interface common_chat_prompt_preset extends ClassHandle {
   get user(): string;
   set user(value: EmbindString);
   has_language: boolean;
+  get assistant_prefix(): string;
+  set assistant_prefix(value: EmbindString);
 }
 
 export interface common_peg_arena extends ClassHandle {

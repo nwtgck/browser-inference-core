@@ -13,11 +13,11 @@ schema_version: 1
 kind: browser_inference_core_artifact_integrity
 source:
   repository: https://github.com/nwtgck/browser-inference-core
-  commit: c5dde6c2d9f0998af40fe1f24a4bac28b07e1745
+  commit: 424f04cf459400464aa53b41e274e255dc61eefc
   tree_fingerprint:
     algorithm: sha256
     scheme: git-committed-tree-sha256-v1
-    value: 9bd63a404b25e43c016991788ae57cadce33b4f46c1c75d3293ff81dc2cb9997
+    value: 502dc5fc2034a5a42a3b8e4dbdf489e523198a2eafa42c3d88d669198a4f91b1
     reproduce: |
       # Run with Bash from the repository root after initializing recursive submodules.
       # Hashes committed objects only; changed and untracked worktree files are excluded.
@@ -64,11 +64,11 @@ source:
 manifest:
   path: manifest.json
   size: 5288
-  sha256: 3b296345bcf9c3409421dacd2b61e802715ddab2c12a6486b945375bbe2d2e98
+  sha256: e10aacc7b84746a044cd58e1dd53c3279108c51284cbf2e42e9adbef8e495c49
   contents: |
     {
       "formatVersion": 6,
-      "sourceCommit": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
+      "sourceCommit": "424f04cf459400464aa53b41e274e255dc61eefc",
       "runtimes": {
         "llama-cpp": {
           "manifest": "runtimes/llama-cpp-browser-core/manifest.json",
@@ -101,106 +101,106 @@ manifest:
         },
         {
           "path": "runtimes/llama-cpp-browser-core/manifest.json",
-          "bytes": 29092653,
-          "sha256": "87941d7631b47cf9655894867bb27860de0d4df8af117bee9e47810ca7c24c66"
+          "bytes": 29316887,
+          "sha256": "8864c1dae844a7c2f0120db124844825eee60032e8921e3d5953780d89f924b8"
         },
         {
           "path": "runtimes/speech-cpp-browser-core/manifest.json",
           "bytes": 224745,
-          "sha256": "e6839653c6baf2068dda230ee5e98beaa3ca5381484463f8c1d8d065fd2c2c59"
+          "sha256": "c62988ffc7694f6412e99f377740ec3d42b2e4b02850846b4db2e08b2a4927d1"
         },
         {
           "path": "runtimes/stable-diffusion-cpp-browser-core/manifest.json",
           "bytes": 1180627,
-          "sha256": "af96e097bc90694901e9b75dfdec07ac562ea54acf985282aaf85ef6fb3e7abb"
+          "sha256": "e48d7678793f77c543e211fc26b18bed9bac1de57b86e881d3484011b078743c"
         }
       ],
       "wasmResults": [
         {
-          "key": "03aba892d4d87781c035e15ba9aaa3a963bd3b30a1696d4f13c0bbf20eacafc4",
-          "sha256": "5ef466afcede05bd077081a6c31fbda7a9c74d234f02fef1dc632e3e4c96ff74",
-          "builtFrom": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
+          "key": "02495334346c0a81eac9a600e81fe3f5022cdccb4d4d9276e16fd35b3db0dae9",
+          "sha256": "dd4d62d6d7d82a0a3a3efdf2a52fd841ed0945326fdbdc3bcd93ea3eb3e08917",
+          "builtFrom": "424f04cf459400464aa53b41e274e255dc61eefc",
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "test"
         },
         {
-          "key": "20e97c48f321142f51c23442ebc4971d04b739f11f24e33b9eb8f05629c36d68",
-          "sha256": "f6282ad08005b37a912fe4fe2c227373f916013a9d65c81ab103fe3106b032de",
-          "builtFrom": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
+          "key": "05c584b2ede8d6d62a15ca22f8f33e12b46ffc64aa5e7f5f30fdb8752fe55aaa",
+          "sha256": "cf241ee6b9dc37420ed917f2a53b57df440ea432748071bb1b02e251910ff3b5",
+          "builtFrom": "424f04cf459400464aa53b41e274e255dc61eefc",
+          "runtime": "llama-cpp",
+          "profile": "webgpu-wasm64-jspi",
+          "variant": "both"
+        },
+        {
+          "key": "0911bab0db65fec8acefb69cbd2f3ed5c2f7af98dce4d4388812e98fc4e51150",
+          "sha256": "eda8de350f22813f9f175a085fa6705cda5d70312972f97c9685bbdc11eb6ab6",
+          "builtFrom": "424f04cf459400464aa53b41e274e255dc61eefc",
           "runtime": "llama-cpp",
           "profile": "webgpu-wasm32-asyncify",
           "variant": "test"
         },
         {
-          "key": "2e1f9ce35b5fb4a910ca3053fadaa1572a824d726b75c155b549b34d2efe1eb2",
-          "sha256": "e5261d52c91526266601400437a0fc2047bf4cfeca2a05efe0cfdec121506ab5",
-          "builtFrom": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
-          "runtime": "stable-diffusion-cpp",
-          "profile": "webgpu-wasm64-jspi",
-          "variant": "both"
-        },
-        {
-          "key": "7637966d0e5bc1e98190df6869d6b9366ed45d8f1052cf924f68a6635cfaf989",
-          "sha256": "14ce7dd984fcbf8ff3d95480c3f7a5152c5fd72a082349e12e090b575661e9cc",
-          "builtFrom": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
-          "runtime": "llama-cpp",
-          "profile": "webgpu-wasm32-asyncify",
-          "variant": "browser"
-        },
-        {
-          "key": "7f8724eaa4ce56e612eb18b6d362afc0dd7ac495b83aadfdaaa841117b541af5",
-          "sha256": "428bdb0ef6fc95e07ad3834d87361e76ca4bf02706da27dc50934df9991fc6dd",
-          "builtFrom": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
-          "runtime": "llama-cpp",
-          "profile": "webgpu-wasm64-jspi",
-          "variant": "both"
-        },
-        {
-          "key": "80118c13fa9d894b17a30eb198583c4085fd2cdbcbeb6d05b89cd8d7efb840f5",
-          "sha256": "8e18d63b2fda37c4060483dcc0826aeadd37f749593ca652027b59f7ca44da17",
-          "builtFrom": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
-          "runtime": "speech-cpp",
-          "profile": "webgpu-wasm32-jspi",
-          "variant": "both"
-        },
-        {
-          "key": "8b853e9baedb3dde1ac93d7ad0369faa6e99645b424c4ef84b50ff03576f454a",
-          "sha256": "461ae3fdff70319b0699c900c7e17aed489d11d4303b886591ba1c4e0df2c939",
-          "builtFrom": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
+          "key": "1cd333d9545512e552aa10244acbc360562cdcc8ee56ea4df6c7f13e14d5c372",
+          "sha256": "8b00b6ce7e74b95b16d8bca941d6fecaab92b2fed8e84ef7dd8769ed4d2b3776",
+          "builtFrom": "424f04cf459400464aa53b41e274e255dc61eefc",
           "runtime": "llama-cpp",
           "profile": "cpu-wasm32",
           "variant": "both"
         },
         {
-          "key": "8d098e49b43b314d766f0e411a63113a265b922e2be68653717ea116d82877d2",
-          "sha256": "dc67b58b387d9563735e715cd88fdb8bfe64127c41f5dbb284882c9842afcca4",
-          "builtFrom": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
-          "runtime": "stable-diffusion-cpp",
-          "profile": "webgpu-wasm32-asyncify",
-          "variant": "browser"
-        },
-        {
-          "key": "917fe372ff2f35a5fec8823b8c3d4f54066b62c9b76dd60d6af00f8ab5c318cc",
-          "sha256": "d132399f39e157a133c3eff2996458d38b54f6255febaa39dec5a128109041bc",
-          "builtFrom": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
-          "runtime": "llama-cpp",
-          "profile": "webgpu-wasm64-jspi-gpu-profile",
-          "variant": "both"
-        },
-        {
-          "key": "f31357ab3eb85df76b95d600ab1c6ad19c44527b205ccd6bcca5365dcb04144b",
-          "sha256": "f5be756e98808f0b4b4bea2e2130197e725003ff73208db016a9510d0056777b",
-          "builtFrom": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
+          "key": "3350afff8069b11bd98c5edb47591443a9eabeac71c626375dab3957851570d7",
+          "sha256": "f88c7c18b250d4d9456daf9236a53c4374f330da2c3206516eece416990d78a5",
+          "builtFrom": "424f04cf459400464aa53b41e274e255dc61eefc",
           "runtime": "stable-diffusion-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "both"
         },
         {
-          "key": "f6417f1cb7cdbdc5211b966694d08e519e511ccf015eef2e3abb285047383200",
-          "sha256": "6759dc33072dd4ecf71f9cda33d8cd090e894fe22a7ae643db1e28d0f51fcb3b",
-          "builtFrom": "c5dde6c2d9f0998af40fe1f24a4bac28b07e1745",
+          "key": "537ab2a5f5d2e6283bdf8abe21a91394eb8fad0b9e6a46a1578d0ea79491e638",
+          "sha256": "bb3779687c8582ecabebe7f178e2cafba9d0ff4ee25b1312caa546876100e9e8",
+          "builtFrom": "424f04cf459400464aa53b41e274e255dc61eefc",
           "runtime": "llama-cpp",
+          "profile": "webgpu-wasm64-jspi-gpu-profile",
+          "variant": "both"
+        },
+        {
+          "key": "97ecec2255a7b0811921f20d5a94f4ad8e5d62e5bf362b090f165d5cbd5d77a9",
+          "sha256": "c8e255f43314dd63b55e64f8c56099fb41ddcefcd0f25de0ed0eeead3d3e20fc",
+          "builtFrom": "424f04cf459400464aa53b41e274e255dc61eefc",
+          "runtime": "stable-diffusion-cpp",
+          "profile": "webgpu-wasm32-asyncify",
+          "variant": "browser"
+        },
+        {
+          "key": "b208c179a34e2db1d11a6f2746b9286dbb2da629411d2f958696b1f35e9a288a",
+          "sha256": "c396c93881006faf6f92219add013f62e4a4f1a3782bc4521f10ba6567bd3f22",
+          "builtFrom": "424f04cf459400464aa53b41e274e255dc61eefc",
+          "runtime": "llama-cpp",
+          "profile": "webgpu-wasm32-asyncify",
+          "variant": "browser"
+        },
+        {
+          "key": "b83a372b2242618aa47082256f00a7b84b45c4101920a59d5fc6b6a9922cb53d",
+          "sha256": "80e34d804af9fa5fc58a501773a0827bc86668959e9411eb5434755e11072d8f",
+          "builtFrom": "424f04cf459400464aa53b41e274e255dc61eefc",
+          "runtime": "llama-cpp",
+          "profile": "webgpu-wasm32-jspi",
+          "variant": "both"
+        },
+        {
+          "key": "f2de37b0f90efed1e1342be8478cf0ef8534a2c6fc206b04dc76ea08670083e0",
+          "sha256": "e89f2a01eb7d6b88db1fc0b5e81db2082a15576ad1c65d7bc4788902905ff2e4",
+          "builtFrom": "424f04cf459400464aa53b41e274e255dc61eefc",
+          "runtime": "stable-diffusion-cpp",
+          "profile": "webgpu-wasm64-jspi",
+          "variant": "both"
+        },
+        {
+          "key": "f732516b0d73067061592a2c0c12c2b02fcdd1937fe3bd140c11501ce267b9e5",
+          "sha256": "e45d3ad73a99b52dd67b4f93aea3a7f378a2a02300a12982dfb4be5c19c6f623",
+          "builtFrom": "424f04cf459400464aa53b41e274e255dc61eefc",
+          "runtime": "speech-cpp",
           "profile": "webgpu-wasm32-jspi",
           "variant": "both"
         }
