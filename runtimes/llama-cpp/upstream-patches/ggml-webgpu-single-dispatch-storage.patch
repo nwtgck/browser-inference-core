@@ -1,23 +1,22 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-index 7ba1491..f88300f 100644
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -32,6 +32,7 @@
- 
- #include <webgpu/webgpu_cpp.h>
+@@ -40,6 +40,7 @@
+ #    include <dawn/native/DawnNative.h>
+ #endif
  
 +#include <array>
  #include <atomic>
  #include <cstdint>
- #include <cstring>
+ #include <cstdlib>
 @@ -45,6 +46,7 @@
  #include <mutex>
  #include <numeric>
  #include <optional>
 +#include <span>
  #include <string>
+ #include <string_view>
  #include <utility>
- #include <vector>
 @@ -254,7 +256,7 @@ struct webgpu_bind_group_cache {
      static wgpu::BindGroup create(wgpu::Device & device,
                                     const wgpu::ComputePipeline & pipeline,

@@ -1,9 +1,71 @@
 #define GGML_WEBGPU_TEST_IQ3S_PREFILL_ASYNC
+#include <cstddef>
+#include <string>
+#include "support/check.hpp"
 #include "support/webgpu-recorder.hpp"
+#include "ggml.h"
+#include "ggml-alloc.h"
 #include "ggml-backend.cpp"
 #include "ggml-webgpu.cpp"
+#include "ggml-webgpu-shader-lib.hpp"
 #include "support/provider-context.hpp"
 #include "support/transfer-backend.hpp"
+
+namespace split_glu_cases {
+enum class Preserve { none, gate, both };
+
+// GGML can reuse either split GLU input. Preserve a projection while allocating
+// if a synthetic reader will be added later. Reserve both projections for
+// cases that require a separate GLU destination, possibly reusing the activation.
+// Restore the flags before matching: output flags would independently veto fusion.
+static void allocate(ggml_gallocr_t allocator, ggml_cgraph * graph, ggml_tensor * gate, ggml_tensor * up,
+                     Preserve preserve) {
+    const auto gate_flags = gate->flags;
+    const auto up_flags = up->flags;
+    if (preserve != Preserve::none)
+        ggml_set_output(gate);
+    if (preserve == Preserve::both)
+        ggml_set_output(up);
+    BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator, graph));
+    gate->flags = gate_flags;
+    up->flags = up_flags;
+}
+
+// Check the exact fallback against the allocated tensors, including which
+// binding receives the result and whether a separate destination is required.
+static void check(webgpu_context & ctx, const webgpu_bind_group_cache::slot & slot, ggml_tensor * dst, bool swiglu) {
+    auto * gate = dst->src[0];
+    auto * up = dst->src[1];
+    const bool reuse_gate = dst->buffer == gate->buffer && dst->data == gate->data;
+    const bool reuse_up = dst->buffer == up->buffer && dst->data == up->data;
+    BICORE_CHECK(!ggml_webgpu_tensor_binding_overlap(ctx->global_ctx, gate, up));
+
+    ggml_webgpu_shader_lib_context input{};
+    input.src0 = gate;
+    input.src1 = up;
+    input.dst = dst;
+    input.max_wg_size = ctx->global_ctx->capabilities.limits.maxComputeInvocationsPerWorkgroup;
+    const auto selected = ctx->shader_lib->get_glu_pipeline(input, false);
+    BICORE_CHECK(selected.pipeline.Get() == slot.pipeline.Get() && selected.context);
+    const auto & d = *static_cast<const ggml_webgpu_glu_shader_decisions *>(selected.context.get());
+    BICORE_CHECK(!d.src_overlap && d.inplace == reuse_gate && d.overlap == reuse_up && d.wg_size == input.max_wg_size);
+    const std::string base = swiglu ? "glu_swiglu_f32_split" : "glu_geglu_f32_split";
+    BICORE_CHECK(selected.name == base + (reuse_gate ? "_inplace" : reuse_up ? "_overlap" : ""));
+
+    const size_t count = reuse_gate || reuse_up ? 2 : 3;
+    BICORE_CHECK(slot.bindings.size() == count + 1 && slot.bindings.back().binding_index == count);
+    const auto check_binding = [&](size_t i, const ggml_tensor * tensor) {
+        const auto & entry = slot.bindings[i];
+        BICORE_CHECK(entry.binding_index == i && entry.buffer.Get() == ggml_webgpu_tensor_buf(tensor).Get() &&
+                     entry.offset == ggml_webgpu_tensor_align_offset(ctx, tensor) &&
+                     entry.size == ggml_webgpu_tensor_binding_size(ctx, tensor));
+    };
+    check_binding(0, gate);
+    check_binding(1, up);
+    check_binding(reuse_gate ? 0 : reuse_up ? 1 : 2, dst);
+}
+} // namespace split_glu_cases
+
 #include "cases/paired-q6-storage.hpp"
 #include "cases/qwen4-hc-storage.hpp"
 #include "cases/scheduler.hpp"

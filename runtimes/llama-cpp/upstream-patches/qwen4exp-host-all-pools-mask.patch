@@ -81,7 +81,7 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
      // Row lists observe pick order. Only a dense mask can skip ranking, and
      // the scatter's F32 arithmetic must represent every dump row exactly.
      const bool all_pools = inp_kpool->n_group == 0 && n_pool <= hparams.indexer_top_k / kpool &&
-@@ -1106,6 +1149,33 @@
+@@ -1106,6 +1149,35 @@
              return inp_kpool->all_pool_selection;
          }
  
@@ -95,9 +95,11 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
 +            const auto * storage = pooled_write->view_src;
 +            const auto buft = storage && storage->buffer ? ggml_backend_buffer_get_type(storage->buffer) : nullptr;
 +            const auto device = buft ? ggml_backend_buft_get_device(buft) : nullptr;
-+            if (device && device == model.dev_layer(il) && ggml_backend_dev_type(device) == GGML_BACKEND_DEVICE_TYPE_GPU) {
++            if (device && device == model.dev_layer(il)) {
++                const auto type = ggml_backend_dev_type(device);
 +                const auto webgpu = ggml_backend_reg_by_name("WebGPU");
-+                webgpu_prefill = webgpu && ggml_backend_dev_backend_reg(device) == webgpu &&
++                webgpu_prefill = (type == GGML_BACKEND_DEVICE_TYPE_GPU || type == GGML_BACKEND_DEVICE_TYPE_IGPU) &&
++                    webgpu && ggml_backend_dev_backend_reg(device) == webgpu &&
 +                    ggml_backend_dev_supports_buft(device, buft);
 +            }
 +        }
@@ -115,7 +117,7 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
          return build_qsa_mask(inp_kpool, nullptr, cur, inp_pos, sel_rows, il);
      }
  
-@@ -1357,8 +1427,14 @@
+@@ -1357,8 +1429,14 @@
          // the selection replaces the kq_mask: split it into the streams of the K view
          const int64_t n_stream = k->ne[3];
          GGML_ASSERT(sel->ne[0] == k->ne[2] && sel->ne[1] % n_stream == 0);

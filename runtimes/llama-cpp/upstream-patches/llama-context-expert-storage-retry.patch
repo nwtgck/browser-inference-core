@@ -72,9 +72,9 @@
 +        ggml_webgpu_context_storage_status * storage) :
      model(model),
      cvec(std::make_unique<llama_adapter_cvec>()),
-@@ -579,4 +581,7 @@ llama_context::llama_context(
- 
-         memory.reset(model.create_memory(params_mem, cparams));
+@@ -605,4 +607,7 @@ llama_context::llama_context(
+             throw std::runtime_error(std::string("kv_offload_dir is not supported for ") + llm_arch_name(model.arch));
+         }
 +        if (storage) {
 +            storage->out_of_memory = false;
 +        }
@@ -105,7 +105,7 @@
 +                }
                  gf = graph_reserve(n_tokens, n_seqs, n_outputs_pp, mctx.get());
              }
-@@ -1081,4 +1092,7 @@ void llama_context::sched_reserve() {
+@@ -1138,4 +1149,7 @@ void llama_context::sched_reserve() {
              }
          }
 +        if (storage) {
@@ -113,7 +113,7 @@
 +        }
  
          n_splits_pp        = ggml_backend_sched_get_n_splits(sched.get());
-@@ -1110,4 +1124,7 @@ void llama_context::sched_reserve() {
+@@ -1173,4 +1187,7 @@ void llama_context::sched_reserve() {
              throw std::runtime_error("failed to allocate compute tg buffers");
          }
 +        if (storage) {
@@ -121,7 +121,7 @@
 +        }
  
          n_splits_tg        = ggml_backend_sched_get_n_splits(sched.get());
-@@ -1137,4 +1154,7 @@ void llama_context::sched_reserve() {
+@@ -1200,4 +1217,7 @@ void llama_context::sched_reserve() {
              throw std::runtime_error("failed to allocate compute pp buffers");
          }
 +        if (storage) {

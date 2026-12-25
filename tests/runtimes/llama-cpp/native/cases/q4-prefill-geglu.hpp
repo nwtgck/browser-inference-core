@@ -91,7 +91,9 @@ static void graph(Guard guard) {
     if (guard == Guard::raw_view) {
         append_reader();
     }
-    BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator.get(), layout));
+    using split_glu_cases::Preserve;
+    const bool late_reader = guard == Guard::late_view || guard == Guard::cold_view || guard == Guard::cold_consumer;
+    split_glu_cases::allocate(allocator.get(), layout, gate, up, late_reader ? Preserve::gate : Preserve::none);
     const auto first = std::find(layout->nodes, layout->nodes + stop, guard == Guard::reverse ? up : gate);
     BICORE_CHECK(first != layout->nodes + stop);
     auto slice = ggml_graph_view(layout, int(first - layout->nodes), stop);
@@ -213,7 +215,7 @@ struct PrefillGraph {
                        type == GGML_TYPE_Q4_K ? 19968 : 10240) {}
 
     PrefillGraph(transfer_cases::Backend & gpu, ggml_type type, int64_t columns, int64_t k, int64_t m,
-                 bool preserve_input = false)
+                 bool preserve_input = false, split_glu_cases::Preserve preserve = split_glu_cases::Preserve::none)
         : allocator(ggml_gallocr_new(&gpu.type), ggml_gallocr_free) {
         BICORE_CHECK(weights && memory && allocator);
         const bool swiglu = type == GGML_TYPE_Q4_K;
@@ -244,7 +246,7 @@ struct PrefillGraph {
             ggml_build_forward_expand(layout, up_weight);
         }
         ggml_build_forward_expand(layout, consumer);
-        BICORE_CHECK(ggml_gallocr_alloc_graph(allocator.get(), layout));
+        split_glu_cases::allocate(allocator.get(), layout, gate, up, preserve);
         const auto * end = layout->nodes + layout->n_nodes;
         const auto * first = std::find(layout->nodes, layout->nodes + layout->n_nodes, gate);
         BICORE_CHECK(first != end);
@@ -340,8 +342,9 @@ static void wide_q4_k_split() {
         BICORE_CHECK(first.pipeline.Get()->name == "mul_mat_reg_tile_q4_K_f32_half_pairs_m8_k4");
         BICORE_CHECK(calls[0].x == 1248 && calls[1].x == 1248 && calls[0].pipeline == calls[1].pipeline);
         const auto & slots = gpu.context->bind_group_cache.slots;
-        BICORE_CHECK(slots.size() == 4 && slots[2].pipeline.Get()->name == "glu_swiglu_f32_split" &&
-                     calls[2].x == 2496 && slots[2].bindings.size() == 4);
+        BICORE_CHECK(slots.size() == 4 && calls[2].x == 2496);
+        BICORE_CHECK(fixture.slice.nodes[2]->data == fixture.slice.nodes[0]->data);
+        split_glu_cases::check(gpu.context, slots[2], fixture.slice.nodes[2], true);
         // Each projection writes the existing intermediate consumed by SwiGLU.
         for (size_t i = 0; i < 2; ++i) {
             const auto & written = slots[i].bindings.at(2);

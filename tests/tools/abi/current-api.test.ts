@@ -142,10 +142,14 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   assert.equal(records.get('llama_context_params')?.fields.find(field => field.name === 'bicore_qwen4_pair')?.kind, 'boolean');
   const context = records.get('llama_context_params');
   assert.ok(context);
+  const offloadDir = context.fields.find(field => field.name === 'kv_offload_dir');
+  assert.equal(offloadDir?.cType, 'const char *');
+  assert.equal(offloadDir.size, schema.pointerBytes);
+  assert.equal(context.fields.find(field => field.name === 'abort_callback')?.offset, offloadDir.offset + offloadDir.size);
   const previous = context.fields.at(-2);
   const rows = context.fields.at(-1);
   assert.equal(previous?.name, 'ctx_other');
-  assert.equal(previous.offset, schema.pointerBytes === 8 ? 168 : 132);
+  assert.equal(previous.offset, schema.pointerBytes === 8 ? 176 : 136);
   assert.equal(previous.size, schema.pointerBytes);
   assert.equal(rows?.name, 'bicore_qwen4_defer_rows');
   assert.equal(rows.kind, 'boolean');
@@ -164,6 +168,23 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   assert.ok(records.get('mtmd_helper_gen_audio_inp')?.fields.some(field => field.name === 'temp' && field.cType === 'float'));
   assert.equal(records.get('mtmd_helper_init_opt')?.fields.find(field => field.name === 'audio_resample_sinc')?.kind, 'boolean');
   assert.equal(records.get('mtmd_helper_video_init_params')?.fields.find(field => field.name === 'no_pixel_aspect')?.kind, 'boolean');
+  for (const [name, result, parameters] of [
+    ['mtmd_batch_clear', 'void', ['pointer']],
+    ['mtmd_batch_transfer_output', 'signed', ['pointer', 'pointer', 'pointer', 'signed', 'signed', 'signed', 'signed']],
+    ['mtmd_helper_decode_batch_chunk', 'signed', ['pointer', 'pointer', 'pointer', 'pointer', 'signed', 'signed', 'signed', 'pointer', 'pointer', 'pointer']],
+  ] as const) {
+    const fn = functions.get(name);
+    assert.ok(fn, name);
+    assert.ok(schema.exports.includes(fn.export), name);
+    assert.equal(fn.returnKind, result, name);
+    assert.deepEqual(fn.parameters.map(parameter => parameter.kind), parameters, name);
+  }
+  const rangeCallback = schema.callbacks.find(callback => callback.name === 'mtmd_helper_post_decode_range_callback');
+  assert.ok(rangeCallback);
+  assert.equal(functions.get('mtmd_helper_decode_batch_chunk')?.parameters.at(-2)?.abiType.callback, rangeCallback.name);
+  assert.equal(rangeCallback.returnKind, 'signed');
+  assert.deepEqual(rangeCallback.parameters.map(parameter => parameter.kind), ['signed', 'signed', 'pointer']);
+  assert.deepEqual(rangeCallback.parameters.map(parameter => parameter.abiType.bits), [32, 32, schema.pointerBytes * 8]);
   for (const name of ['stored_width', 'stored_height']) {
     const field = records.get('mtmd_helper_video_stream_info')?.fields.find(value => value.name === name);
     assert.equal(field?.kind, 'unsigned', name);

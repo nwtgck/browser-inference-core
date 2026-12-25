@@ -15,6 +15,20 @@ IDs or offsets from an older artifact. The newly public embedding-row and
 context-state helpers are generated from the upstream public headers. Private
 helpers outside that header collection remain outside the generated surface.
 
+Leave `llama_context_params.kv_offload_dir` at its default null pointer (`0n`)
+in Wasm. This field is part of the upstream record layout. The experimental
+file mapping for sparse-attention KV storage requires Linux or macOS, and
+context creation rejects a nonempty directory on Wasm.
+
+## WebGPU device selection
+
+Await `core.api.llama_backend_init()` before querying devices. The WebGPU
+registry is named `WebGPU` and the browser adapter is named `WebGPU0`.
+Type-based lookup matches one device type at a time. If
+`ggml_backend_dev_by_type` returns `0n` for `GGML_BACKEND_DEVICE_TYPE_GPU`,
+also check `GGML_BACKEND_DEVICE_TYPE_IGPU`. Pass the selected device to
+`ggml_backend_dev_init` when creating a backend explicitly.
+
 ## Calling convention
 
 | Native type | Host representation and native call |

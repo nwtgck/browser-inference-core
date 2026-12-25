@@ -10,7 +10,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
      bool        supports_q2_paired_prefill = false;
      bool        supports_q2_paired_m128 = false;
 @@ -2043,6 +2044,7 @@
-     bool      src_overlap;
+     bool      shmem_f32;
      bool      packed_half;
      bool      packed_guarded_edges;
 +    bool      packed_wide_columns;

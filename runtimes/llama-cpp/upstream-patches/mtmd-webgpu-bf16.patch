@@ -229,10 +229,10 @@
  
  #include <algorithm>
  #include <cfloat>
-@@ -627,8 +629,16 @@
- 
- mtmd_subcontext::support_info_graph mtmd_subcontext::reserve_compute_meta(const mtmd_image_f32_batch & batch) {
-     ggml_cgraph * gf = mtmd_get_graph_builder(this, batch)->build();
+@@ -653,8 +655,16 @@
+             backends.output_size = std::max(backends.output_size, ggml_backend_buft_get_alloc_size(backends.bufts.front(), out));
+         }
+     }
 -    ggml_backend_sched_reserve(backends.sched.get(), gf);
 +    const bool retained = lcb_mtmd_retain_bf16(model.vision_bf16_storage) && model.modality == MTMD_MODALITY_VISION &&
 +                          lcb_mtmd_is_webgpu(backends.backend);
@@ -247,7 +247,7 @@
  
      const int n_splits = ggml_backend_sched_get_n_splits(backends.sched.get());
      const int n_nodes  = ggml_graph_n_nodes(gf);
-@@ -1157,7 +1167,17 @@
+@@ -1237,7 +1247,17 @@
  
      // if buffers are not allocated, we need to do a warmup run to allocate them
      if (!is_allocated) {
@@ -263,10 +263,10 @@
 +        } else {
 +            warmup(*params->imgs);
 +        }
+         backends.reserve_output();
      }
  
-     if (model.proj_type == PROJECTOR_TYPE_KOKORO && !params->kokoro) {
-@@ -1199,14 +1219,70 @@
+@@ -1280,14 +1300,70 @@
      // read it before scheduling: backends may reorder the nodes of graphs with several outputs (Metal)
      ggml_tensor * embeddings = nullptr;
      ggml_backend_sched_reset(backends.sched.get());

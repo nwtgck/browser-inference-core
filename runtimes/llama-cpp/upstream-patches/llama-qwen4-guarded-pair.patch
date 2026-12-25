@@ -74,19 +74,17 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +        bool reserve_qwen4_t1) :
      model(model),
      qwen4_t1_model_admitted(
-@@ -595,5 +601,11 @@ llama_context::llama_context(
+@@ -615,4 +621,10 @@ llama_context::llama_context(
          };
  
--        memory.reset(model.create_memory(params_mem, cparams));
 +        qwen4_t1_reserved = reserve_qwen4_t1 && params_mem.qsa_compact_pool &&
 +            model.arch == LLM_ARCH_QWEN4EXP && cparams.n_seq_max == 1 && !cparams.kv_unified &&
 +            cparams.n_rs_seq == 0 && cparams.flash_attn && cparams.causal_attn &&
 +            cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT && params.type_k == GGML_TYPE_F16 &&
 +            params.type_v == GGML_TYPE_F16 && !params_mem.no_alloc;
 +        params_mem.reserve_qwen4_t1 = qwen4_t1_reserved;
-+        memory.reset(model.create_memory(params_mem, cparams));
-         if (params_mem.qsa_compact_pool) {
-             const auto * indexer = dynamic_cast<const llama_memory_hybrid_idx *>(memory.get());
+         memory.reset(model.create_memory(params_mem, cparams));
+ 
 @@ -706,6 +717,12 @@ llama_context::llama_context(
  
  llama_context::~llama_context() {
@@ -781,7 +779,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    }
      if (batch_inp.tokens.empty()) {
          LLAMA_LOG_ERROR("%s: n_tokens == 0\n", __func__);
-@@ -2346,4 +2968,6 @@ int llama_context::encode(const llama_batch_ext & batch_inp) {
+@@ -2436,4 +3059,6 @@ int llama_context::encode(const llama_batch_ext & batch_inp) {
          GGML_ASSERT(logits.data != nullptr);
  
 +        exact_output.lazy = false;
@@ -829,7 +827,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +                exact_greedy != llama_qwen4_pick::ordinary ? &select_exact : nullptr, qwen4_inputs);
  
          if (!res) {
-@@ -2802,4 +3452,6 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+@@ -2897,4 +3548,6 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
          auto * t_embd_span = cparams.embeddings && ubatch.span ? res->get_embd_span() : nullptr;
  
 +        exact_output.lazy = false;
@@ -2244,8 +2242,8 @@ diff --git a/src/llama-memory-recurrent.h b/src/llama-memory-recurrent.h
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -2089,4 +2089,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
-         prefetch = total == 0 || ml.n_bytes - ml.lazy.n_bytes() <= total;
+@@ -2105,4 +2105,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+         prefetch = !has_host_exps && (total == 0 || ml.n_bytes - ml.lazy.n_bytes() <= total);
      }
 +#ifdef LCB_PRIVATE_PENDING_T1_NO_MODEL_PREFETCH
 +    // Keep the local real-GGUF CPU probe demand-paged.

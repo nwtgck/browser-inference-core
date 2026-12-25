@@ -183,6 +183,14 @@ struct Backend {
             };
         }
     }
+    // Storage cases use the provider's per-device allocator. Scheduler cases keep the counting allocator.
+    ggml_backend_buffer_type_t use_webgpu_buffer_type() {
+        BICORE_CHECK(kind == BackendKind::webgpu);
+        device_bridge.buffer_type = {ggml_backend_webgpu_buffer_type_i, &device, nullptr};
+        device.iface.get_buffer_type = ggml_backend_webgpu_device_get_buffer_type;
+        device.iface.supports_buft = ggml_backend_webgpu_device_supports_buft;
+        return ggml_backend_dev_buffer_type(&device);
+    }
     ~Backend() {
         if (context) {
             if (std::uncaught_exceptions())

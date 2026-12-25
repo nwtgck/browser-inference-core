@@ -166,6 +166,25 @@ static void select_dense_mask_for_test(llama_context * context, bool unfused_mas
     }
 }
 
+// Use the same tensor transfer as mtmd. The positions and sequence alone
+// qualify for a compact append, but the second entry is an embedding.
+static int32_t decode_mixed_tensor(llama_context * ctx, llama_pos pos) {
+    const int32_t width = llama_model_n_embd_inp(llama_get_model(ctx));
+    ggml_context_ptr data(ggml_init({ggml_tensor_overhead() + ggml_row_size(GGML_TYPE_F32, width), nullptr, false}));
+    require(bool(data), "allocate QSA embedding");
+    auto * row = ggml_new_tensor_2d(data.get(), GGML_TYPE_F32, width, 1);
+    ggml_set_zero(row);
+    llama_batch_ext_ptr batch(llama_batch_ext_init(ctx));
+    const llama_pos next[] = {pos + 1, pos + 1, pos + 1, 0};
+    require(llama_batch_ext_add_token(batch.get(), 0, 7) == 0 && llama_batch_ext_set_pos(batch.get(), 0, &pos),
+            "append QSA text token");
+    require(llama_batch_ext_add_embd_tensor(batch.get(), 0, row, 0, 1) == 1 &&
+                llama_batch_ext_set_pos(batch.get(), 1, next) &&
+                llama_batch_ext_set_output_logits(batch.get(), 1, true),
+            "append QSA tensor embedding");
+    return llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get());
+}
+
 static void check_compact_state(llama_model * model, llama_context * regular, llama_context_params params,
                                 bool expect_host_mask) {
     // Observe only the compact context here. Keep these checks out of the dense trace's node census.
@@ -242,7 +261,10 @@ static void check_compact_state(llama_model * model, llama_context * regular, ll
     for (int pos = prefix; pos < end; ++pos)
         compare(regular, compact.get(), pos);
     restore(compact.get(), regular);
+    require(decode_mixed_tensor(compact.get(), end) == -1, "compact QSA accepted mixed tensor input");
+    // The rejected append must leave the next token and its logits unchanged.
     compare(compact.get(), regular, end);
+    require(decode_mixed_tensor(regular, end + 1) == 0, "regular QSA rejected mixed tensor input");
 }
 
 static void trace(const std::string & path, const std::filesystem::path & directory, bool observe,

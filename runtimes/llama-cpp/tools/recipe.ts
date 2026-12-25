@@ -1427,7 +1427,7 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-depth-blend-staged.patch',
     target: 'llama-webgpu',
-    reason: 'Read the normalized depth stack directly in prefill and decode residual blends.',
+    reason: 'Share F32 probabilities and read normalized F32 depth states directly for residual blends.',
     files: [
       'ggml/src/ggml-webgpu/ggml-webgpu-depth-mix.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
@@ -2397,14 +2397,13 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-depth-score-blend.patch',
     target: 'llama-webgpu',
-    reason: 'Fuse closed single-query depth scores, softmax and the residual blend.',
+    reason: 'Fuse single-query scores, softmax and the blend by rereading the F32 states in one workgroup.',
     files: [
       'ggml/src/ggml-webgpu/ggml-webgpu-depth-mix.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
       'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
       'ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp',
       'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl',
-      'ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl',
     ],
     modes: ['normal', 'profile'],
   },
@@ -4025,7 +4024,7 @@ export const modelPatches = {
   inklingRowViews: {
     file: 'inkling-packed-row-views.patch',
     target: 'llama',
-    reason: 'Read packed loop messages and attention inputs through row views.',
+    reason: 'Order the fallback operands for F32 WebGPU depth blends on selected Inkling shapes.',
     files: ['src/models/inkling2.cpp'],
   },
   indexedHalfCpu: {

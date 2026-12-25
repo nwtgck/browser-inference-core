@@ -15,6 +15,30 @@ static void require(bool condition, const char * label) {
 static std::string serialized(const common_chat_msg & msg) {
     return msg.to_json_oaicompat(false).dump(-1);
 }
+static std::string read_template(const char * path) {
+    std::ifstream stream(path);
+    require(bool(stream), "open template");
+    return {std::istreambuf_iterator<char>(stream), {}};
+}
+static void check_asr_prefix(const std::string & source) {
+    const auto templates = common_chat_templates_init(nullptr, source, "", "");
+    require(common_chat_get_asr_prompt(templates.get()).assistant_prefix.empty(), "auto-detected ASR language");
+    const auto preset = common_chat_get_asr_prompt(templates.get(), "ja-JP");
+    require(preset.assistant_prefix == "language Japanese<asr_text>", "localized ASR prefix");
+
+    common_chat_templates_inputs inputs;
+    inputs.messages.emplace_back().role = "user";
+    inputs.messages.back().content = "<audio>";
+    inputs.messages.emplace_back().role = "assistant";
+    inputs.messages.back().content = preset.assistant_prefix;
+    inputs.add_generation_prompt = false;
+    inputs.continue_final_message = COMMON_CHAT_CONTINUATION_AUTO;
+    inputs.reasoning_format = COMMON_REASONING_FORMAT_AUTO;
+    common_chat_session session(templates.get(), nullptr, inputs, {});
+    const auto transcript = session.finish(common_chat_input(u8"こんにちは"));
+    require(transcript.content == u8"こんにちは" && transcript.reasoning_content == "language Japanese",
+            "continued ASR prefix stays separate from transcript");
+}
 static void check_media_markers() {
     const auto templates = common_chat_templates_init(nullptr, "chatml", "", "");
     for (const bool use_jinja : {false, true}) {
@@ -48,11 +72,10 @@ static void check_media_markers() {
 }
 int main(int argc, char ** argv) {
     try {
-        if (argc != 2)
-            throw std::runtime_error("supply the pinned Qwen3 template path");
-        std::ifstream stream(argv[1]);
-        require(bool(stream), "open template");
-        const std::string source{std::istreambuf_iterator<char>(stream), {}};
+        if (argc != 3)
+            throw std::runtime_error("supply the pinned Qwen3 and Qwen3-ASR template paths");
+        const auto source = read_template(argv[1]);
+        check_asr_prefix(read_template(argv[2]));
         check_media_markers();
         common_chat_prompt prompt("<start>");
         prompt.append("<start>", COMMON_CHAT_MARK_INPUT);
@@ -91,6 +114,15 @@ int main(int argc, char ** argv) {
             R"([{"type":"function","function":{"name":"lookup","description":"Find weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}])"));
         inputs.enable_thinking = false;
         auto templates = common_chat_templates_init(nullptr, source, "", "");
+        auto no_calls = inputs;
+        no_calls.tool_choice = COMMON_CHAT_TOOL_CHOICE_NONE;
+        const auto hint = no_calls.tool_choice.prompt_hint();
+        require(!hint.empty() &&
+                    common_chat_templates_apply(templates.get(), no_calls).prompt.str().find(hint) != std::string::npos,
+                "tool choice hint rendered by default");
+        no_calls.prompt_hints = false;
+        require(common_chat_templates_apply(templates.get(), no_calls).prompt.str().find(hint) == std::string::npos,
+                "tool choice hint disabled");
         auto applied = common_chat_templates_apply(templates.get(), inputs);
         require(applied.prompt.str().find("lookup") != std::string::npos, "tool prompt");
         require(applied.prompt.str().find("Weather in Tokyo?") != std::string::npos, "message prompt");

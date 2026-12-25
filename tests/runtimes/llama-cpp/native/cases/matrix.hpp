@@ -41,8 +41,8 @@ static unsigned mode(const Case & c) {
 
 static void exercise(const std::vector<Case> & inputs, const std::filesystem::path & output) {
     auto ctx = recording_context();
-    std::map<std::tuple<ggml_type, ggml_type, bool, bool, bool, unsigned, uint32_t, uint32_t, uint32_t, uint32_t, bool,
-                        bool, bool, bool>,
+    std::map<std::tuple<ggml_type, ggml_type, bool, bool, bool, bool, unsigned, uint32_t, uint32_t, uint32_t, uint32_t,
+                        bool, bool, bool, bool>,
              unsigned>
         cache;
     for (const auto & input : inputs) {
@@ -80,7 +80,16 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         BICORE_CHECK((pipeline.name.find("_half_pairs_m8") != std::string::npos) == (selected >= 2));
         const bool partial_columns = selected && !input.q4_shared_k4 && input.n % 32 != 0;
         BICORE_CHECK(pipeline.name.ends_with("_partial_n") == partial_columns);
-        BICORE_CHECK(d.use_subgroup_matrix == input.subgroup);
+        // Check the single-tile F32 variant's dispatch and cache identity.
+        // The recording device does not execute shader arithmetic.
+        const bool shmem_f32 = input.left == GGML_TYPE_F32 && input.right == GGML_TYPE_F32 && input.k <= 8;
+        const bool subgroup = input.subgroup && !shmem_f32;
+        BICORE_CHECK(d.use_subgroup_matrix == subgroup);
+        BICORE_CHECK((pipeline.name.find("_shmem_f32") != std::string::npos) == shmem_f32);
+        if (shmem_f32) {
+            BICORE_CHECK(d.tile_k == 8 && d.tile_m == 4 && d.tile_n == 4);
+            BICORE_CHECK(d.wg_size_m == 8 && d.wg_size_n == 8 && d.wg_size == 64);
+        }
         BICORE_CHECK(pipeline.name.ends_with("_packed_k64") ==
                      (input.packed_half && !input.packed_direct && !input.packed_wide_columns));
         BICORE_CHECK((pipeline.name.find("_guarded_edges_") != std::string::npos) == input.packed_guarded_edges);
@@ -145,20 +154,11 @@ static void exercise(const std::vector<Case> & inputs, const std::filesystem::pa
         }
         const bool vectorized = input.packed_half || (aligned && input.k % 4 == 0 && input.m % 4 == 0 &&
                                                       (input.left == GGML_TYPE_F32 || input.left == GGML_TYPE_F16));
-        const auto key = std::tuple{input.left,
-                                    input.right,
-                                    vectorized,
-                                    input.subgroup,
-                                    input.overlap,
-                                    selected,
-                                    d.tile_m,
-                                    d.tile_n,
-                                    d.tile_k,
-                                    d.wg_size,
-                                    input.packed_direct,
-                                    input.q4_shared_k4,
-                                    partial_columns,
-                                    input.packed_guarded_edges};
+        const auto key = std::tuple{input.left,         input.right,     vectorized,
+                                    subgroup,           shmem_f32,       input.overlap,
+                                    selected,           d.tile_m,        d.tile_n,
+                                    d.tile_k,           d.wg_size,       input.packed_direct,
+                                    input.q4_shared_k4, partial_columns, input.packed_guarded_edges};
         const auto [position, inserted] = cache.emplace(key, pipeline.pipeline.Get()->id);
         BICORE_CHECK(inserted || position->second == pipeline.pipeline.Get()->id);
         for (const auto & item : cache)
@@ -1569,6 +1569,13 @@ static void all(const std::filesystem::path & output) {
     cases.push_back(excluded);
     cases.push_back(q8(5120, 10240, 128, 2));
     supported_type_controls(cases);
+    // Both scalar and vectorized inputs straddle the K=8 threshold.
+    // Equivalent vectorized shapes must share their pipeline on each side.
+    for (const int64_t k : {4, 7, 8, 9, 12, 16}) {
+        for (const bool subgroup : {false, true}) {
+            cases.push_back({GGML_TYPE_F32, GGML_TYPE_F32, GGML_TYPE_F32, k, 64, 32, 1, 1, false, subgroup});
+        }
+    }
     for (const auto right : {GGML_TYPE_F32, GGML_TYPE_F16})
         for (const auto result : {GGML_TYPE_F32, GGML_TYPE_F16})
             cases.push_back({GGML_TYPE_Q6_K, right, result, 256, 512, 32});

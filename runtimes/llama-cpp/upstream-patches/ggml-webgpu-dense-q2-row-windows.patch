@@ -293,7 +293,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  
      bool operator==(const ggml_webgpu_mul_mat_pipeline_key & other) const {
 @@ -1926,5 +1928,6 @@
-                use_subgroup_matrix == other.use_subgroup_matrix && src_overlap == other.src_overlap &&
+                shmem_f32 == other.shmem_f32 &&
                 small_m_tile == other.small_m_tile && shared_mode == other.shared_mode &&
 -               packed_half == other.packed_half && packed_short_n == other.packed_short_n;
 +               packed_half == other.packed_half && packed_short_n == other.packed_short_n &&
@@ -309,8 +309,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
          ggml_webgpu_hash_combine(seed, key.src0_type);
          ggml_webgpu_hash_combine(seed, key.src1_type);
 @@ -3963,4 +3969,5 @@
-                                       0;
-         key.use_subgroup_matrix = context.supports_subgroup_matrix;
+                                   context.src0->ne[0] <= WEBGPU_MUL_MAT_REG_TILE_K_FLOAT;
+         key.use_subgroup_matrix = context.supports_subgroup_matrix && !key.shmem_f32;
 +        key.dense_row_windows = context.dense_row_windows;
          key.src_overlap         = src_overlap;
          // N<=4 retains the existing host matvec route. Reuse the pinned TK8

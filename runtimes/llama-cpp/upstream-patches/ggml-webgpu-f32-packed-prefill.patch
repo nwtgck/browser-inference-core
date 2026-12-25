@@ -1,14 +1,16 @@
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -1627,11 +1627,13 @@
+@@ -1627,13 +1627,15 @@
      int       vectorized;
      int       use_subgroup_matrix;
      bool      src_overlap;
+     bool      shmem_f32;
 +    bool      packed_half;
  
      bool operator==(const ggml_webgpu_mul_mat_pipeline_key & other) const {
          return src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
                 use_subgroup_matrix == other.use_subgroup_matrix && src_overlap == other.src_overlap &&
+                shmem_f32 == other.shmem_f32 &&
 -               small_m_tile == other.small_m_tile && shared_mode == other.shared_mode;
 +               small_m_tile == other.small_m_tile && shared_mode == other.shared_mode &&
 +               packed_half == other.packed_half;
@@ -156,7 +158,7 @@
 +#ifdef PACKED_F32_REG_TILE
 +var<workgroup> shmem: array<vec4<f16>, (TILE_SRC0_SHMEM + TILE_SRC1_SHMEM) / 4u>;
 +#else
- var<workgroup> shmem: array<f16, TILE_SRC0_SHMEM + TILE_SRC1_SHMEM>;
+ var<workgroup> shmem: array<SHMEM_ELEM_TYPE, TILE_SRC0_SHMEM + TILE_SRC1_SHMEM>;
 +#endif
  
  @compute @workgroup_size(TOTAL_WORKGROUP_SIZE)
@@ -229,7 +231,7 @@
 +        }
 +#else
          for (var k_inner = 0u; k_inner < k_end; k_inner++) {
-             var src0_tile: array<f16, TILE_M>;
+             var src0_tile: array<SHMEM_ELEM_TYPE, TILE_M>;
              for (var tm = 0u; tm < TILE_M; tm++) {
 @@ -138,12 +197,32 @@
                  }

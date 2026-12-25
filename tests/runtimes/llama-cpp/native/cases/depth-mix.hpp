@@ -172,6 +172,7 @@ enum class StagedBlendGuard {
     partial_row,
     copy_grid,
     exported_copy,
+    shared_copy,
     raw_view,
     storage_limit,
     subgroup_matrix
@@ -181,7 +182,10 @@ enum class StagedBlendPath { stock, direct, in_place, copy_back };
 static void staged_blend(int depth, int query_count, StagedBlendGuard guard, StagedBlendPath expected, int tokens = 1) {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     auto & caps = gpu.context->global_ctx->capabilities;
-    caps.limits.maxComputeWorkgroupStorageSize = guard == StagedBlendGuard::storage_limit ? 1327 : 1328;
+    // The blend shares only the F32 probabilities for at most five depths and four queries.
+    constexpr uint32_t probability_bytes = 5 * 4 * sizeof(float);
+    caps.limits.maxComputeWorkgroupStorageSize =
+        guard == StagedBlendGuard::storage_limit ? probability_bytes - 1 : probability_bytes;
     if (tokens > 1) {
         caps.limits.maxBufferSize = caps.limits.maxStorageBufferBindingSize = 128 * 1024 * 1024;
         gpu.type.iface.get_max_size = [](ggml_backend_buffer_type_t) -> size_t { return 64 * 1024 * 1024; };
@@ -207,19 +211,28 @@ static void staged_blend(int depth, int query_count, StagedBlendGuard guard, Sta
     for (int d = 1; d < depth; ++d) {
         states = ggml_concat(ctx, normalized(), states, 1);
     }
-    auto * query = input(ctx, query_count);
-    if (tokens > 1) {
-        query = ggml_repeat(ctx, query, ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 2304, query_count, tokens));
-    }
-    auto * scores = ggml_mul_mat(ctx, states, query);
-    auto * probabilities = ggml_soft_max_ext(ctx, scores, nullptr, 1.0f / std::sqrt(2304.0f), 0.0f);
+    auto probabilities = [&] {
+        auto * query = input(ctx, query_count);
+        if (tokens > 1) {
+            query = ggml_repeat(ctx, query, ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 2304, query_count, tokens));
+        }
+        auto * scores = ggml_mul_mat(ctx, states, query);
+        return ggml_soft_max_ext(ctx, scores, nullptr, 1.0f / std::sqrt(2304.0f), 0.0f);
+    };
+    auto * first_probabilities = probabilities();
     auto * copy = ggml_cont(ctx, ggml_transpose(ctx, states));
-    auto * output = ggml_mul_mat(ctx, probabilities, copy);
+    auto * output = ggml_mul_mat(ctx, first_probabilities, copy);
     ggml_set_output(output);
     if (guard == StagedBlendGuard::exported_copy) {
         ggml_set_output(copy);
     }
     ggml_build_forward_expand(layout, output);
+    if (guard == StagedBlendGuard::shared_copy) {
+        // Another loop layer consumes this same transpose outside the first layer's graph slice.
+        auto * second = ggml_mul_mat(ctx, probabilities(), copy);
+        ggml_set_output(second);
+        ggml_build_forward_expand(layout, second);
+    }
     if (guard == StagedBlendGuard::raw_view) {
         auto * observer = ggml_dup(ctx, ggml_view_tensor(ctx, copy));
         ggml_set_output(observer);
@@ -230,6 +243,9 @@ static void staged_blend(int depth, int query_count, StagedBlendGuard guard, Sta
         ++first;
     }
     BICORE_CHECK(first + 1 < layout->n_nodes && layout->nodes[first + 1] == output);
+    if (guard == StagedBlendGuard::shared_copy) {
+        BICORE_CHECK(ggml_node_get_use_count(layout, first) == 2);
+    }
     const auto allocator =
         std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)>(ggml_gallocr_new(&gpu.type), ggml_gallocr_free);
     BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator.get(), layout));
@@ -376,6 +392,8 @@ static void all() {
     staged_blend(5, 4, StagedBlendGuard::none, StagedBlendPath::copy_back);
     staged_blend(3, 3, StagedBlendGuard::copy_grid, StagedBlendPath::stock);
     staged_blend(3, 1, StagedBlendGuard::exported_copy, StagedBlendPath::stock);
+    staged_blend(4, 4, StagedBlendGuard::shared_copy, StagedBlendPath::stock);
+    staged_blend(4, 4, StagedBlendGuard::shared_copy, StagedBlendPath::stock, 19);
     staged_blend(3, 3, StagedBlendGuard::raw_view, StagedBlendPath::stock);
     staged_blend(2, 1, StagedBlendGuard::storage_limit, StagedBlendPath::stock);
     staged_blend(2, 1, StagedBlendGuard::subgroup_matrix, StagedBlendPath::stock);

@@ -138,7 +138,11 @@ static void graph(uint32_t subgroup, int64_t k, int64_t m, Guard guard, bool req
     if (guard == Guard::raw_view || guard == Guard::final_view) {
         append_reader(guard == Guard::raw_view ? gate : y);
     }
-    BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator.get(), layout));
+    using split_glu_cases::Preserve;
+    split_glu_cases::allocate(allocator.get(), layout, gate, up,
+                              live_alias                      ? Preserve::both
+                              : guard == Guard::cold_raw_view ? Preserve::gate
+                                                              : Preserve::none);
     BICORE_CHECK(ggml_webgpu_tensor_buf(x).Get() == ggml_webgpu_tensor_buf(y).Get());
     const size_t x_begin = ggml_webgpu_tensor_offset(x);
     const size_t y_begin = ggml_webgpu_tensor_offset(y);
@@ -185,9 +189,8 @@ static void graph(uint32_t subgroup, int64_t k, int64_t m, Guard guard, bool req
         const auto & first = pipeline_at(0);
         if (!fused) {
             BICORE_CHECK(!first.pipeline.Get()->name.starts_with("q4_0_geglu_") &&
-                         !first.pipeline.Get()->name.starts_with("q4_0_swiglu_") &&
-                         pipeline_at(packed_dot ? 4 : 2).pipeline.Get()->name ==
-                             (actual_swiglu ? "glu_swiglu_f32_split" : "glu_geglu_f32_split"));
+                         !first.pipeline.Get()->name.starts_with("q4_0_swiglu_"));
+            split_glu_cases::check(gpu.context, pipeline_at(packed_dot ? 4 : 2), y, actual_swiglu);
             if (requested && (guard == Guard::rejection || guard == Guard::rejection_both)) {
                 auto * projection = slice.nodes[0];
                 auto ordinary =

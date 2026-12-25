@@ -12,12 +12,29 @@ specified below. The runtime source gitlink selects the upstream revision.
 Re-evaluate compatibility at each pin update rather than treating a revision or
 these workarounds as permanent.
 
-## Compatibility at llama.cpp `79513e8fbb9d1d668b5d5f085789576aa077b061`
+## Compatibility at llama.cpp `26d4e0308aaf6f47f3e44d93fd4086f0692ee86a`
 
-Earlier revisions below record the origins of individual exceptions. This
-update keeps the existing scope and changes these integration points.
+Earlier revisions below record the origins of individual exceptions.
 
-- Scheduler inputs now carry per-split transfer information. Both ordinary and
+- Inkling keeps the upstream `OUT_PROD` path and its placement probe.
+  For selected [matrix fallback shapes](#packed-row-views-in-the-inkling-graph),
+  put the transposed bank on the right for the F32 small-K matrix path.
+  A single reader also permits a WebGPU depth blend. Keep the transpose
+  for shared loop banks and use the upstream operands outside that scope.
+- WebGPU now supplies a copy hook and device-specific buffer types. Keep
+  checks for aliases, resource bounds and usages in the upstream hook.
+  Limit paired Q6 and HC storage to their owning device. Check discrete and
+  integrated GPU selection, cross-device fallback and the accumulator type
+  of indexed F32 products in both ordinary and profiling builds.
+- Gemma 4 constructs its per-layer projection in the first layer. Split the
+  projection at that point only and keep the upstream contiguous layout on
+  the unsplit path. Tensor-backed media embeddings count as embedding input
+  for both Gemma 4 and the token-only Qwen4 paths.
+- Preserve upstream KV offload parameters in the hybrid indexer. Initial
+  scheduler reservation may replace memory after resolving flash attention.
+  Bind the compact QSA pool only after that reservation. Check reset and
+  state round trips against the ordinary layout.
+- Scheduler inputs carry per-split transfer information. Both ordinary and
   frozen execution must use the copy for that split and skip inactive transfers.
   A frozen stage records the generation of the shared allocation pool. Growth
   by a sibling scheduler invalidates the stage even if the owner has since
@@ -197,6 +214,11 @@ shared SwiGLU matcher, four-value staging and optional pipeline cache.
   Recheck the graph and bindings after pipeline creation. Keep the fused
   path for unsuitable resources or rejected optional pipelines. Standalone
   projections, shorter inputs and single-token decoding are unchanged.
+- GGML can now reuse either projection buffer for the split SwiGLU result.
+  When the result shares that storage, keep the fused shader. The native
+  fixture checks this with the default allocator and separately reserves
+  both projections during allocation to exercise the disjoint path.
+  The earlier timing comparison below does not cover in-place allocation.
 - Public settings cannot select a projection's summation order. On the
   tested Apple GPU, cancellation probes and isolated inner products showed
   that the fused M32 tile sums adjacent K terms in reverse order in rows
@@ -1239,7 +1261,8 @@ commit with different bytes or invent a future artifact identity.
 - **Inputs, tests and limits:** reviewed v0.7.0 backend/queue and fallback contracts
   and pinned Dawn headers. See [design and tests](../docs/webgpu-tensor-copy.md).
   Mock/header checks do not certify browser/GPU correctness or performance.
-- **No-patch alternative:** generic host copies or upstream support.
+- **No-patch alternative:** the upstream copy hook checks buffer type, device
+  and alignment, but lacks the range, usage and resource alias checks above.
 - **Removal:** equivalent upstream behavior or withdrawal of the requirement;
   remove patch, preparation, hook, tests and provenance entry together.
 
@@ -4200,42 +4223,37 @@ this patch when upstream handles empty markers in both paths.
 
 ## Depth residual mixing
 
-The newer normalized-stack graph also uses
-`ggml-webgpu-depth-blend-staged.patch` against llama.cpp `07ba74babd`.
-It fuses an adjacent transpose copy and its sole matrix consumer. The
-original stack and softmax remain available to their other readers. The
-fusion covers F32 width 2304, depth 2–5, 1, 3, or 4 queries, and 1–128
-tokens with the default matrix precision. Direct access to the stack
-removes the transpose copy. Use the original F16 workgroup staging and
-F32 accumulation in depth order. One 128-lane workgroup owns 128 output
-columns. The Y dimension selects independent token slices. For a single
-token whose result is exactly one depth row, bind the row and its input as
-one storage range so each lane overwrites its own column. Other
-overlapping results can use the dead CONT allocation for a disjoint scratch
-range, provided both dispatches fit and the result fits that allocation.
-Copy the result back in a second dispatch. No additional GPU buffer is
-allocated. Shared or observed copies, overlap without a compatible route,
-subgroup matrix support, and insufficient limits use the original dispatches.
-Compare the emitted shaders with the two original dispatches
-at real allocation offsets and check reader, alias, and limit fallbacks
-through both providers. Remove the overlay when upstream avoids this
-transpose with equivalent precision and dispatch behavior.
+The [Inkling graph](#packed-row-views-in-the-inkling-graph) exposes a blend
+only when the transpose can be consumed once. Both blends read the normalized
+F32 states directly, share F32 probabilities and accumulate in depth order.
+The upstream small-K matrix path also preserves F32 inputs at this pin.
 
-- **Patch:** `ggml-webgpu-depth-score-blend.patch` against llama.cpp b12973.
-  Fuse the closed, contiguous score, softmax, transpose, copy, and blend graph
-  for one query, one token, width 2304, and depth 2 to 4. Replace the two staged
-  dispatches with one dispatch of one workgroup. Depth 2 and 4 require disjoint
-  input and output bindings. Depth 3 requires the output to be the first state row. The
-  shader rounds F32 states and probabilities to F16 for staging and accumulates
-  the blend in F32 depth order.
-  It uses up to 22,560 bytes of workgroup storage and reuses existing GPU buffers.
-- **Closure and validation:** The fused route and its staged fallbacks check
-  live readers and raw views across scheduler slices after cold pipeline
-  creation. Unsupported placement, device limits, and pipeline rejection use
-  the existing dispatches. Native contracts exercise late readers, unforced
-  allocator overlap, and fallback dispatches in both providers. Software
-  WebGPU checks output bits and guard ranges with the emitted variants. Remove
-  the overlay when upstream provides an equivalent single-dispatch path.
+- **Staged blend** `ggml-webgpu-depth-blend-staged.patch` fuses an adjacent
+  transpose copy and its sole matrix consumer. The original stack and
+  softmax remain available to other readers. The matcher accepts F32 width
+  2304, depth 2–5, 1, 3 or 4 queries, and 1–128 tokens with default matrix
+  precision. A 128-lane workgroup owns 128 columns and shares at most 80
+  bytes of probabilities. The Y dimension selects independent token slices.
+  For a single token whose result is exactly one depth row, each lane
+  overwrites its own column using the input binding. Other overlaps may
+  use the dead CONT allocation as disjoint scratch and copy back in a
+  second dispatch when the result and both dispatches fit.
+- **Single dispatch** `ggml-webgpu-depth-score-blend.patch` also fuses the
+  score and softmax for a closed graph with one query, one token, width
+  2304 and depth 2–4. Depths 2 and 4 require disjoint input and output
+  bindings. Depth 3 requires the output to coincide with the first state
+  row. Each lane rereads the same four-element vectors it used for scoring
+  before writing its own vectors. The 256-lane workgroup uses the existing
+  score/softmax budget of 4,160 bytes for reduction, scores and probabilities.
+- **Closure and validation** Check readers and raw views across scheduler
+  slices after cold pipeline creation. Shared or observed copies, unsupported
+  overlaps, subgroup matrix support, insufficient device limits and pipeline
+  rejection retain the applicable fallback dispatches. Exercise late readers,
+  exact and shifted row aliases, and workgroup limits through both providers.
+  Compare the emitted variants with the ordinary F32 graph at actual buffer
+  offsets, including cancellation and guard ranges. Remove these overlays
+  when upstream avoids the transpose with equivalent precision and dispatch
+  behavior.
 
 - **Patches:** `ggml-webgpu-depth-mix.patch` and
   `ggml-webgpu-depth-mix-view-sources.patch` against llama.cpp `c212d25`.
@@ -5564,22 +5582,26 @@ reuse and fallback are available upstream.
 
 ## Packed row views in the Inkling graph
 
-- **Patch** `inkling-packed-row-views.patch` against llama.cpp `07ba74babd`.
-- **Scope** In WebGPU preparations, read packed F32 rows of loop messages
-  and mixed attention inputs as views. Use the canonical contiguous layout
-  for a single token and preserve the bank's token stride for batches.
-  The weighted-sum matrix retains the upstream operand order. A shared
-  multi-row bank is packed once for all of its consumers. A single row uses
-  a reshape. The loop controller passes token strides into the concatenation.
-- **Contract** Keep the row offsets, token order, tensor shapes, and model
-  arithmetic. Both token counts use a view with an explicit source edge.
-  GGML tracks the bank's lifetime across all consumers. Keep the ordinary
-  COPY-based graph when this overlay is omitted.
-- **Validation and removal** Compare the actual CPU and Wasm64 model graphs
-  across prefill, decode, and append with an authored Inkling GGUF. Confirm
-  matching logits, scheduler allocations, and the affected dispatches.
-  Review consumer strides, aliasing, and placement when updating upstream.
-  Remove this patch when upstream reads these rows without a materialized copy.
+- **Patch** `inkling-packed-row-views.patch` against llama.cpp `26d4e0308a`.
+- **Scope** WebGPU preparations use scores on the left and the transposed
+  bank on the right for the matrix fallback at width 2304, depth 2–5,
+  1–128 tokens and 1, 3 or 4 queries. Count tokens in the bank after
+  output selection. Other shapes keep the upstream operands.
+- **Contract** This order uses the F32 small-K matrix path even when the
+  [depth blends](#depth-residual-mixing) cannot run. Four-query loop
+  messages can share a transposed bank across layers. Keep that transpose
+  and all matrix consumers when there is more than one reader. Reshape
+  one query or transpose and pack multiple queries to restore the upstream
+  layout. Keep the upstream row views and their token stride. Preserve the
+  upstream `OUT_PROD` probe and path on supporting backends, including CPU
+  and Wasm CPU.
+- **Validation and removal** The native Inkling fixture checks operand
+  order, output shape, row offsets, token stride, sparse selection and the
+  placement probe. Both native providers check that an additional reader
+  outside the current slice prevents fusion. Compare F32 outputs and time
+  the full graph including packing and shared readers when revisiting the
+  shape limits. Drop the override when upstream supports these blends or
+  the matchers consume the upstream layout.
 
 ## WebGPU 1024-point Hadamard transform
 

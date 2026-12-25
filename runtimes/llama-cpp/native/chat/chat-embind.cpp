@@ -1,6 +1,7 @@
 #include "common/chat.h"
 #include "../model-graph/model-graph-internal.h"
 #include "common/json-schema-to-grammar.h"
+#include "common/log.h"
 #include "common/reasoning-budget.h"
 
 #include <emscripten/bind.h>
@@ -47,6 +48,12 @@ struct session_owner {
 
 EMSCRIPTEN_BINDINGS(llama_common_chat) {
     using namespace emscripten;
+
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    // A prefix that changes during tokenization can trigger a warning.
+    // Suppress llama-common's logger before it tries to start its worker thread.
+    common_log_set_verbosity_thold(LOG_LEVEL_OUTPUT - 1);
+#endif
 
     // Select the full signature of every directly registered named callable,
     // including static functions and const/non-const methods. A future upstream
@@ -197,6 +204,7 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
         +[](common_chat_templates_inputs & inputs, common_chat_tool_choice_mode mode) {
             inputs.tool_choice = common_chat_tool_choice(mode);
         });
+    template_inputs.property("prompt_hints", &common_chat_templates_inputs::prompt_hints);
     template_inputs.property("parallel_tool_calls", &common_chat_templates_inputs::parallel_tool_calls);
     template_inputs.property("reasoning_format", &common_chat_templates_inputs::reasoning_format);
     template_inputs.property("enable_thinking", &common_chat_templates_inputs::enable_thinking);
@@ -260,7 +268,7 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
                 FIELD(common_chat_parser_params, parser);
     class_<common_chat_prompt_preset>("common_chat_prompt_preset")
         .constructor<>() FIELD(common_chat_prompt_preset, system) FIELD(common_chat_prompt_preset, user)
-            FIELD(common_chat_prompt_preset, has_language);
+            FIELD(common_chat_prompt_preset, has_language) FIELD(common_chat_prompt_preset, assistant_prefix);
     class_<common_peg_arena>("common_peg_arena")
         .constructor<>()
         .function("empty", select_overload<bool() const, common_peg_arena>(&common_peg_arena::empty))

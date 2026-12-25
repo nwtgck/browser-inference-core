@@ -34,7 +34,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  
 -static bool ggml_backend_webgpu_buffer_cpy_tensor(ggml_backend_buffer_t buffer,
 +static bool ggml_backend_webgpu_buffer_copy_raw(ggml_backend_buffer_t buffer,
-                                                  const ggml_tensor * src,
+                                                   const ggml_tensor *   src,
 @@ -8520,2 +8537,15 @@
  
 +#include "ggml-webgpu-paired-q6-buffer.hpp"
@@ -60,7 +60,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    }
 +    return ggml_backend_buffer_init(buft, interface, buf_ctx, size);
  }
-@@ -9222,5 +9256,28 @@
+@@ -9222,4 +9256,28 @@
  
 +static ggml_backend_buffer_type_t ggml_backend_webgpu_paired_q6_buft(
 +        ggml_backend_buffer_type_t original, const ggml_tensor * weight) {
@@ -76,7 +76,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +        ggml_nbytes(weight) > ggml_backend_buft_get_max_size(original)) {
 +        return nullptr;
 +    }
-+    // WebGPU currently exposes one device, with process-lifetime buffer types.
++    // Keep the process-lifetime private type on the first eligible device.
 +    static auto type = [original] {
 +        auto paired = *original;
 +        paired.iface.get_name = ggml_backend_webgpu_paired_q6_name;
@@ -86,10 +86,9 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +}
 +
  static bool ggml_backend_webgpu_device_supports_buft(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft) {
--    GGML_UNUSED(dev);
--    return buft->iface.get_name == ggml_backend_webgpu_buffer_type_get_name;
-+    return buft->iface.get_name == ggml_backend_webgpu_buffer_type_get_name ||
-+           (buft->iface.get_name == ggml_backend_webgpu_paired_q6_name && buft->device == dev);
+-    return buft->iface.get_name == ggml_backend_webgpu_buffer_type_get_name && buft->device == dev;
++    return buft->device == dev && (buft->iface.get_name == ggml_backend_webgpu_buffer_type_get_name ||
++                                   buft->iface.get_name == ggml_backend_webgpu_paired_q6_name);
  }
 @@ -9496,2 +9553,19 @@
  static bool ggml_backend_webgpu_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {

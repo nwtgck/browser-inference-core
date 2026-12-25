@@ -60,7 +60,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +        ggml_nbytes(weight) > ggml_backend_buft_get_max_size(original)) {
 +        return nullptr;
 +    }
-+    // Buffer types have process lifetime and the WebGPU registry has one device.
++    // Keep the process-lifetime private type on the first eligible device.
 +    static auto type = [original] {
 +        auto interleaved = *original;
 +        interleaved.iface.get_name = ggml_backend_webgpu_qwen4_hc_name;
@@ -91,10 +91,10 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +}
 +
  static bool ggml_backend_webgpu_device_supports_buft(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft) {
-     return buft->iface.get_name == ggml_backend_webgpu_buffer_type_get_name ||
--           (buft->iface.get_name == ggml_backend_webgpu_paired_q6_name && buft->device == dev);
-+           (buft->device == dev && (buft->iface.get_name == ggml_backend_webgpu_paired_q6_name ||
-+                                   buft->iface.get_name == ggml_backend_webgpu_qwen4_hc_name));
+     return buft->device == dev && (buft->iface.get_name == ggml_backend_webgpu_buffer_type_get_name ||
+-                                   buft->iface.get_name == ggml_backend_webgpu_paired_q6_name);
++                                   buft->iface.get_name == ggml_backend_webgpu_paired_q6_name ||
++                                   buft->iface.get_name == ggml_backend_webgpu_qwen4_hc_name);
  }
 @@ -9642,2 +9707,23 @@
  static bool ggml_backend_webgpu_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {

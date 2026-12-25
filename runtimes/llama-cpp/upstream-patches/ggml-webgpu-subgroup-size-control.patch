@@ -364,7 +364,7 @@
  #include "ggml-webgpu-batch-readback.hpp"
  #endif
  
-@@ -5460,7 +5479,24 @@
+@@ -5460,6 +5479,23 @@
          UINT64_MAX);
  }
  
@@ -375,7 +375,7 @@
 +    std::array<char, 1024> message{};
 +};
 +
- static void create_webgpu_device(ggml_backend_webgpu_reg_context * ctx) {
+ static void create_webgpu_device(ggml_backend_webgpu_device_context * ctx) {
 +    using phase = ggml_webgpu_optional::InitializationPhase;
 +    auto & global = *ctx->webgpu_global_ctx;
 +    auto expected = phase::empty;
@@ -386,7 +386,6 @@
 +    ggml_webgpu_optional::InitializationAttempt initialization{global.device_initialization};
 +    if (global.device || global.optional_device) { GGML_ABORT("ggml_webgpu: inconsistent initial device ownership"); }
 +
-     ggml_backend_webgpu_request_adapter(ctx->webgpu_global_ctx->instance, ctx->webgpu_global_ctx->adapter);
      GGML_ASSERT(ctx->webgpu_global_ctx->adapter != nullptr);
  
 @@ -5527,13 +5563,20 @@

@@ -102,9 +102,9 @@
 +    constexpr uint32_t workgroup = 128;
 +    constexpr uint32_t groups = depth_mix::width / workgroup;
 +    static_assert(depth_mix::width % workgroup == 0);
++    // Each invocation owns a state column. Only the F32 probabilities are shared.
 +    constexpr uint32_t workgroup_bytes =
-+        ROUNDUP_POW2(depth_mix::max_depth * workgroup * sizeof(ggml_fp16_t), 16u) +
-+        ROUNDUP_POW2(depth_mix::max_depth * depth_mix::max_queries * sizeof(ggml_fp16_t), 16u);
++        ROUNDUP_POW2(depth_mix::max_depth * depth_mix::max_queries * sizeof(float), 16u);
 +    const auto tokens = static_cast<uint32_t>(plan->output->ne[2]);
 +    const bool batched = tokens > 1;
 +    const auto & capabilities = ctx->global_ctx->capabilities;
@@ -243,9 +243,7 @@
 +}
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/depth_blend_staged.wgsl
-@@ -0,0 +1,70 @@
-+enable f16;
-+
+@@ -0,0 +1,63 @@
 +struct Params {
 +    states_offset: u32,
 +    probabilities_offset: u32,
@@ -259,14 +257,12 @@
 +@group(0) @binding(1) var<storage, read_write> probabilities: array<f32>;
 +#ifdef DEPTH_BLEND_IN_PLACE
 +@group(0) @binding(2) var<uniform> params: Params;
-+var<workgroup> staged_probabilities: array<f16, 5>;
++var<workgroup> staged_probabilities: array<f32, 5>;
 +#else
 +@group(0) @binding(2) var<storage, read_write> output: array<f32>;
 +@group(0) @binding(3) var<uniform> params: Params;
-+var<workgroup> staged_probabilities: array<f16, 5 * 4>;
++var<workgroup> staged_probabilities: array<f32, 5 * 4>;
 +#endif
-+
-+var<workgroup> staged_states: array<f16, 5 * 128>;
 +
 +@compute @workgroup_size(128)
 +fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
@@ -284,18 +280,15 @@
 +    let probabilities_base = params.probabilities_offset;
 +    let output_column = id.x;
 +#endif
-+    for (var d = 0u; d < params.depth; d++) {
-+        staged_states[d * 128u + lane] = f16(states[states_base + d * params.width + id.x]);
-+    }
 +    if (lane < params.depth * queries) {
-+        staged_probabilities[lane] = f16(probabilities[probabilities_base + lane]);
++        staged_probabilities[lane] = probabilities[probabilities_base + lane];
 +    }
 +    workgroupBarrier();
 +
 +#ifdef DEPTH_BLEND_IN_PLACE
 +    var sum = 0.0;
 +    for (var d = 0u; d < params.depth; d++) {
-+        sum += f32(staged_probabilities[d]) * f32(staged_states[d * 128u + lane]);
++        sum += staged_probabilities[d] * states[states_base + d * params.width + id.x];
 +    }
 +    // The output overwrites exactly one whole depth row. Each invocation
 +    // reads and writes only its own column of that row.
@@ -303,9 +296,9 @@
 +#else
 +    var sum = vec4<f32>(0.0);
 +    for (var d = 0u; d < params.depth; d++) {
-+        let state = f32(staged_states[d * 128u + lane]);
++        let state = states[states_base + d * params.width + id.x];
 +        for (var q = 0u; q < params.queries; q++) {
-+            sum[q] += f32(staged_probabilities[q * params.depth + d]) * state;
++            sum[q] += staged_probabilities[q * params.depth + d] * state;
 +        }
 +    }
 +    let out = params.output_offset + output_column * params.queries;

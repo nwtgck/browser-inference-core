@@ -29,7 +29,11 @@ static ggml_backend_webgpu_q8_diagnostic_v1_t q8_diagnostic_provider(uint64_t ba
     auto * native = reinterpret_cast<ggml_backend_t>(uintptr_t(backend));
     auto * device = ggml_backend_get_device(native);
     auto * registry = device ? ggml_backend_dev_backend_reg(device) : nullptr;
-    if (!registry || ggml_backend_dev_type(device) != GGML_BACKEND_DEVICE_TYPE_GPU) {
+    if (!registry) {
+        return nullptr;
+    }
+    const auto type = ggml_backend_dev_type(device);
+    if (type != GGML_BACKEND_DEVICE_TYPE_GPU && type != GGML_BACKEND_DEVICE_TYPE_IGPU) {
         return nullptr;
     }
     const char * name = ggml_backend_reg_name(registry);

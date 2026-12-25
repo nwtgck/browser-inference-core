@@ -13,8 +13,7 @@ static void all(const std::filesystem::path & shaders) {
     caps.subgroup_size = caps.min_subgroup_size = caps.max_subgroup_size = 32;
     caps.limits.maxBufferSize = caps.limits.maxStorageBufferBindingSize = 512 * 1024 * 1024;
     global.vendor = "apple";
-    gpu.device.iface.get_buffer_type = ggml_backend_webgpu_device_get_buffer_type;
-    auto * original = ggml_backend_dev_buffer_type(&gpu.device);
+    auto * original = gpu.use_webgpu_buffer_type();
     Memory memory(ggml_init({64 * 1024, nullptr, true}), ggml_free);
     auto * metadata = ggml_new_tensor_2d(memory.get(), GGML_TYPE_Q6_K, width, vocabulary);
     const auto select = reinterpret_cast<ggml_webgpu_paired_q6_buft_v1_t>(
@@ -23,7 +22,14 @@ static void all(const std::filesystem::path & shaders) {
     auto * paired = select(original, metadata);
     BICORE_CHECK(paired && paired != original && paired->device == original->device &&
                  ggml_backend_buft_get_alloc_size(paired, metadata) == ggml_nbytes(metadata) &&
-                 ggml_backend_webgpu_device_supports_buft(&gpu.device, paired));
+                 ggml_backend_dev_supports_buft(&gpu.device, paired));
+    Backend other(BackendKind::webgpu);
+    other.context->global_ctx->capabilities = caps;
+    auto * other_type = other.use_webgpu_buffer_type();
+    BICORE_CHECK(ggml_backend_dev_supports_buft(&other.device, other_type));
+    BICORE_CHECK(!ggml_backend_dev_supports_buft(&other.device, original));
+    BICORE_CHECK(!ggml_backend_dev_supports_buft(&other.device, paired));
+    BICORE_CHECK(!select(other_type, metadata));
     const Buffer planning(ggml_backend_buft_alloc_buffer(paired, 0), ggml_backend_buffer_free);
     BICORE_CHECK(planning && !planning->iface.get_tensor && ggml_backend_webgpu_is_paired_q6_buffer(planning.get()));
     auto * recurrent = ggml_new_tensor_2d(memory.get(), GGML_TYPE_Q6_K, width, 12288);

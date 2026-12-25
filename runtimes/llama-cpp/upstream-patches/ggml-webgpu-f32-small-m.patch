@@ -9,12 +9,13 @@
      ggml_type src0_type;
      ggml_type src1_type;
      int       vectorized;
-@@ -1242,13 +1244,15 @@
+@@ -1242,14 +1244,16 @@
  
      bool operator==(const ggml_webgpu_mul_mat_pipeline_key & other) const {
          return src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
--               use_subgroup_matrix == other.use_subgroup_matrix && src_overlap == other.src_overlap;
-+               use_subgroup_matrix == other.use_subgroup_matrix && src_overlap == other.src_overlap &&
+                use_subgroup_matrix == other.use_subgroup_matrix && src_overlap == other.src_overlap &&
+-               shmem_f32 == other.shmem_f32;
++               shmem_f32 == other.shmem_f32 &&
 +               small_m_tile == other.small_m_tile;
      }
  };
@@ -27,8 +28,8 @@
          ggml_webgpu_hash_combine(seed, key.src1_type);
          ggml_webgpu_hash_combine(seed, key.vectorized);
 @@ -2503,12 +2507,23 @@
-                                       0;
-         key.use_subgroup_matrix = context.supports_subgroup_matrix;
+                                   context.src0->ne[0] <= WEBGPU_MUL_MAT_REG_TILE_K_FLOAT;
+         key.use_subgroup_matrix = context.supports_subgroup_matrix && !key.shmem_f32;
          key.src_overlap         = src_overlap;
 +        // N<=4 retains the existing host matvec route. Reuse the pinned TK8
 +        // accumulator; only remove the unused M extent of register tiles.

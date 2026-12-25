@@ -2,8 +2,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 @@ -1987,7 +1987,7 @@
-     int       use_subgroup_matrix;
      bool      src_overlap;
+     bool      shmem_f32;
      bool      packed_half;
 -    bool      packed_short_n;
 +    uint32_t  packed_short_columns_per_lane;
@@ -11,8 +11,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
      bool      dense_row_windows;
      bool      dense_q4_shared_k4 = false;
 @@ -1997,7 +1997,8 @@
-         return src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
                 use_subgroup_matrix == other.use_subgroup_matrix && src_overlap == other.src_overlap &&
+                shmem_f32 == other.shmem_f32 &&
                 small_m_tile == other.small_m_tile && shared_mode == other.shared_mode &&
 -               packed_half == other.packed_half && packed_short_n == other.packed_short_n &&
 +               packed_half == other.packed_half &&

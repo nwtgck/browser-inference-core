@@ -140,13 +140,13 @@ async function smoke({ browser, url }) {
       await page.goto(url);
       const result = await page.evaluate(async ({ profile, variant, detailed, chatTemplate }) => {
         const { createCore, attachCore, schema, mountReadOnlyFile } = await import('/host/index.mjs');
+        const chatChecks = detailed ? await import('/chat-surface.mjs') : undefined;
         let chatSurface;
-        if (detailed) {
+        if (chatChecks) {
           const { default: createNative } = await import(`/profiles/${profile}/${variant}/core.mjs`);
           const native = await createNative({ print() {}, printErr() {} });
-          const { checkChatSurface } = await import('/chat-surface.mjs');
           const chatCore = attachCore(native, schema, { suspension: 'direct' });
-          chatSurface = await checkChatSurface({ core: chatCore, template: chatTemplate });
+          chatSurface = await chatChecks.checkChatSurface({ core: chatCore, template: chatTemplate });
         }
         const core = await createCore({ profile, variant, moduleOptions: { print() {}, printErr() {} } });
         if (core.pointerBytes !== 4) {
@@ -184,6 +184,9 @@ async function smoke({ browser, url }) {
         const model = await core.api.llama_model_load_from_file(path, params);
         if (!model) {
           throw new Error('Synthetic model load failed');
+        }
+        if (chatChecks) {
+          chatChecks.checkChatInputTokenization({ native: core.module, vocab: await core.api.llama_model_get_vocab(model) });
         }
         if (await core.api.bicore_model_file_backed_shard(model) !== -1) {
           throw new Error('Unexpected retained shard for the synthetic Llama model');

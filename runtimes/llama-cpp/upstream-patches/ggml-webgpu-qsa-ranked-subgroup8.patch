@@ -110,7 +110,7 @@ index aad3346..bafa55e 100644
          case GGML_OP_TOP_K_MASK:
              return webgpu_qsa_ranked::encode(ctx, node);
          case GGML_OP_CUMSUM:
-@@ -8437,6 +8455,13 @@ static void create_webgpu_device(ggml_backend_webgpu_reg_context * ctx) {
+@@ -8437,6 +8455,13 @@ static void create_webgpu_device(ggml_backend_webgpu_device_context * ctx) {
  
      ctx->webgpu_global_ctx->capabilities.subgroup_size_control_enabled = request_size_control &&
          ctx->webgpu_global_ctx->device.HasFeature(wgpu::FeatureName::SubgroupSizeControl);

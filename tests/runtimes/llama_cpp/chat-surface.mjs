@@ -1,3 +1,35 @@
+/** Check both generation-prefix paths with the synthetic model's byte vocabulary. */
+export function checkChatInputTokenization({ native, vocab }) {
+  if (!vocab) {
+    throw new Error('Missing synthetic vocabulary');
+  }
+  const tokenize = text => {
+    const input = native.common_chat_input_tokenize(vocab, text);
+    try {
+      const tokens = input.tokens;
+      try {
+        if (input.text !== text || Number(tokens.size()) !== text.length) {
+          throw new Error('Chat tokenization changed the ASCII generation prefix or its byte count');
+        }
+        return Array.from(tokens);
+      } finally {
+        tokens.delete();
+      }
+    } finally {
+      input.delete();
+    }
+  };
+  // The byte vocabulary encodes the SentencePiece space marker after <s>.
+  // The upstream warning must allow the original text to survive without IDs.
+  if (tokenize('<s>assistant').some(token => token !== -1)) {
+    throw new Error('Chat prefix retained token IDs for different text');
+  }
+  const exact = tokenize('<s>');
+  if (exact[0] !== 1 || exact[1] !== -1 || exact[2] !== -1) {
+    throw new Error('Chat prefix lost the matching BOS token');
+  }
+}
+
 /** Actual generated Embind module and public C facade; no example runtime. */
 export async function checkChatSurface({ core, template }) {
   const native = core.module;
@@ -52,11 +84,14 @@ export async function checkChatSurface({ core, template }) {
     const deferredTools = own(new native.common_chat_tools());
     deferredTools.push_back(deferred);
     check(toJS(own(native.common_chat_tools_to_json_oaicompat(deferredTools)))[0].function.defer_loading === true, 'Deferred tool flag lost');
+    // The parse error must return false without starting the llama-common log worker.
+    check(native.common_chat_verify_template('{% if true %}', true) === false, 'Expected false for an unclosed Jinja block');
     const templates = own(new native.common_chat_templates(0n, template, '', ''));
     check(templates.was_explicit(), 'Template override lost');
     const asr = own(templates.get_asr_prompt());
     const localizedAsr = own(templates.get_asr_prompt_with_language('English'));
     check(typeof asr.has_language === 'boolean' && typeof localizedAsr.has_language === 'boolean', 'ASR language metadata missing');
+    check(asr.assistant_prefix === '' && localizedAsr.assistant_prefix === '', 'Unexpected ASR prefix on a chat template');
     check(templates.get_tts_prompt('hello', 'English', '') === '', 'An absent TTS template must stay empty');
     const caps = own(templates.get_caps());
     const capabilities = toJS(caps);
@@ -88,9 +123,17 @@ export async function checkChatSurface({ core, template }) {
     inputs.messages = own(native.common_chat_msgs_parse_oaicompat(json(messages)));
     inputs.tools = own(native.common_chat_tools_parse_oaicompat(json(tools)));
     inputs.enable_thinking = false;
+    check(inputs.prompt_hints === true, 'Native prompt hint default changed');
+    inputs.tool_choice = modes.COMMON_CHAT_TOOL_CHOICE_NONE;
+    const hinted = own(own(templates.apply(inputs)).prompt).str();
+    inputs.prompt_hints = false;
+    const plain = own(own(templates.apply(inputs)).prompt).str();
+    inputs.prompt_hints = true;
+    inputs.tool_choice = modes.COMMON_CHAT_TOOL_CHOICE_AUTO;
     const params = own(templates.apply(inputs));
     const prompt = own(params.prompt);
     check(prompt.str().includes('lookup') && prompt.str().includes('Weather in Tokyo?'), 'Jinja tools/messages missing');
+    check(hinted.includes('Weather in Tokyo?') && hinted.length > plain.length && plain === prompt.str(), 'Tool choice hint toggle failed');
     check(typeof params.format.value === 'number', 'Chat format must retain its native enum');
     check(typeof params.grammar === 'string' && typeof params.grammar_lazy === 'boolean', 'Grammar metadata missing');
     check(typeof params.generation_prompt === 'string' && typeof params.supports_thinking === 'boolean', 'Generation metadata missing');

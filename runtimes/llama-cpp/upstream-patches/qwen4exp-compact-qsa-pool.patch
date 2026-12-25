@@ -17,7 +17,7 @@ diff --git a/src/llama-batch.cpp b/src/llama-batch.cpp
  }
  
 +bool llama_batch_allocr::is_token_append(llama_seq_id seq_id, llama_pos previous) const {
-+    if (!batch.token || batch.embd || !state_vec.empty() || !embd_row_vec.empty() || !state_row_vec.empty()) {
++    if (!batch.token || batch.embd || embd_tensor || !state_vec.empty() || !embd_row_vec.empty() || !state_row_vec.empty()) {
 +        return false;
 +    }
 +
@@ -57,7 +57,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
  #include "llama-mmap.h"
  #include "llama-model.h"
  #include "llama-moe-cache.h"
-@@ -536,9 +537,16 @@
+@@ -607,6 +608,7 @@ llama_context::llama_context(
              /*.ctx_type  =*/ cparams.ctx_type,
              /*.mem_other =*/ llama_get_memory(cparams.ctx_other),
              /*.no_alloc  =*/ model.no_alloc(),
@@ -65,27 +65,33 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
          };
  
          memory.reset(model.create_memory(params_mem, cparams));
+@@ -696,6 +698,14 @@ llama_context::llama_context(
+         }
+         sched_reserve(storage);
+ 
++        // The first reservation can replace the KV cache when auto flash attention is disabled.
 +        if (params_mem.qsa_compact_pool) {
 +            const auto * indexer = dynamic_cast<const llama_memory_hybrid_idx *>(memory.get());
 +            if (indexer && indexer->has_compact_pool()) {
 +                compact_qsa_memory = indexer;
 +            }
 +        }
-         if (storage) {
-             storage->out_of_memory = false;
-         }
-@@ -2294,6 +2302,11 @@
-     if (!cparams.causal_attn && n_tokens_all > cparams.n_ubatch) {
-         LLAMA_LOG_ERROR("%s: non-causal attention requires n_ubatch >= n_tokens (n_ubatch = %u, n_tokens = %u)\n",
-                 __func__, cparams.n_ubatch, n_tokens_all);
-+        return -1;
-+    }
 +
-+    if (compact_qsa_memory && !compact_qsa_memory->accepts_compact_batch(*balloc)) {
-+        LLAMA_LOG_ERROR("%s: compact QSA requires a token-only append to sequence 0 with increasing positions\n", __func__);
+         if (!cparams.flash_attn) {
+             if (ggml_is_quantized(params.type_v)) {
+                 throw std::runtime_error("quantized V cache was requested, but this requires Flash Attention");
+@@ -2680,6 +2690,11 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
          return -1;
      }
  
++    if (compact_qsa_memory && !compact_qsa_memory->accepts_compact_batch(*balloc)) {
++        LLAMA_LOG_ERROR("%s: compact QSA requires a token-only append to sequence 0 with increasing positions\n", __func__);
++        return -1;
++    }
++
+     // TODO: this clear of the buffer can easily be forgotten - need something better
+     // sync first so any in-flight async copies into embd_seq complete before it is freed
+     if (!embd_seq.empty() || !embd_span.empty()) {
 @@ -3359,6 +3372,7 @@
  class llama_io_write_dummy : public llama_io_write_i {
  public:
@@ -113,10 +119,10 @@ diff --git a/src/llama-context.h b/src/llama-context.h
  class llama_moe_cache;
  
  class llama_io_read_i;
-@@ -351,6 +352,7 @@
-     llama_cross cross; // TODO: tmp for handling cross-attention - need something better probably
+@@ -372,6 +373,7 @@ private:
  
      llama_memory_ptr memory;
+     llama_memory_params params_mem = {}; // kept to recreate the memory if auto flash attention resolves to disabled
 +    const llama_memory_hybrid_idx * compact_qsa_memory = nullptr;
      llama_moe_cache_ptr moe_cache;
  
@@ -133,12 +139,12 @@ diff --git a/src/llama-io.h b/src/llama-io.h
 diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
 --- a/src/llama-kv-cache.cpp
 +++ b/src/llama-kv-cache.cpp
-@@ -81,9 +81,11 @@
-     const  layer_reuse_cb & reuse,
-     const  layer_share_cb & share,
+@@ -89,9 +89,11 @@ llama_kv_cache::llama_kv_cache(
                 const char * name_tag,
--                     bool   is_indexer) :
-+                     bool   is_indexer,
+                      bool   is_indexer,
+                const char * mmap_dir,
+-    const layer_filter_cb & filter_mmap) :
++    const layer_filter_cb & filter_mmap,
 +                     bool   compatibility_pool_half) :
      model(model), hparams(hparams), v_trans(v_trans),
      n_seq_max(n_seq_max), n_stream(unified ? 1 : n_seq_max), n_swa(n_swa), is_indexer(is_indexer),
@@ -284,12 +290,12 @@ diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
 diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
 --- a/src/llama-kv-cache.h
 +++ b/src/llama-kv-cache.h
-@@ -116,7 +116,8 @@
-         // a model can hold more than one cache, so the tensor names have to stay unique
-                  const char *   name_tag = "",
-         // lightning indexer keys are rotated with the indexer RoPE parameters
--                       bool   is_indexer = false);
-+                       bool   is_indexer = false,
+@@ -121,7 +121,8 @@ public:
+                        bool   is_indexer = false,
+         // keep the K/V of the filtered layers (all if filter_mmap is null) in a file in this dir, mapped to host memory
+                  const char *   mmap_dir = nullptr,
+-        const layer_filter_cb & filter_mmap = nullptr);
++        const layer_filter_cb & filter_mmap = nullptr,
 +                       bool   compatibility_pool_half = false);
  
      ~llama_kv_cache() = default;
@@ -319,19 +325,19 @@ diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
 diff --git a/src/llama-memory-hybrid-idx.cpp b/src/llama-memory-hybrid-idx.cpp
 --- a/src/llama-memory-hybrid-idx.cpp
 +++ b/src/llama-memory-hybrid-idx.cpp
-@@ -39,7 +39,8 @@
-                             /* layer filters */
-     const layer_filter_cb & filter_attn,
+@@ -41,7 +41,8 @@ llama_memory_hybrid_idx::llama_memory_hybrid_idx(
      const layer_filter_cb & filter_recr,
--    const layer_filter_cb & filter_idx) :
-+    const layer_filter_cb & filter_idx,
+     const layer_filter_cb & filter_idx,
+                const char * attn_mmap_dir,
+-    const layer_filter_cb & filter_attn_mmap) :
++    const layer_filter_cb & filter_attn_mmap,
 +                 uint32_t   compact_ubatch) :
      llama_memory_hybrid(
          model,
          no_alloc,
-@@ -48,12 +49,14 @@
+@@ -50,12 +51,14 @@ llama_memory_hybrid_idx::llama_memory_hybrid_idx(
          n_seq_max, n_rs_seq, rs_replay, offload, unified,
-         filter_attn, filter_recr),
+         filter_attn, filter_recr, attn_mmap_dir, filter_attn_mmap),
      hparams_idx(model.hparams),
 +    compact_ubatch(compact_ubatch),
      mem_idx(filter_idx == nullptr ? nullptr : [&] {
@@ -345,13 +351,13 @@ diff --git a/src/llama-memory-hybrid-idx.cpp b/src/llama-memory-hybrid-idx.cpp
  
          // the cached indexer keys are raw, rotation happens after pooling at read time, so a
          // K-shift must not rotate them while the stream copies in the same update still apply
-@@ -68,8 +71,52 @@
+@@ -70,8 +73,52 @@ llama_memory_hybrid_idx::llama_memory_hybrid_idx(
          return new llama_kv_cache(
              model, no_alloc, hparams_idx, type_k, type_v, v_trans, offload, unified,
              kv_size, n_seq_max, n_swa, swa_type,
 -            nullptr, filter_idx, nullptr, nullptr, "idx_");
 -    }()) {}
-+            nullptr, filter_idx, nullptr, nullptr, "idx_", false, has_compact_pool());
++            nullptr, filter_idx, nullptr, nullptr, "idx_", false, nullptr, nullptr, has_compact_pool());
 +    }()), pooled_bufs(no_alloc) {
 +    if (!has_compact_pool()) {
 +        return;
@@ -541,12 +547,12 @@ diff --git a/src/llama-memory-hybrid-idx.cpp b/src/llama-memory-hybrid-idx.cpp
 diff --git a/src/llama-memory-hybrid-idx.h b/src/llama-memory-hybrid-idx.h
 --- a/src/llama-memory-hybrid-idx.h
 +++ b/src/llama-memory-hybrid-idx.h
-@@ -40,7 +40,8 @@
-     const layer_filter_cb & filter_attn,
-     const layer_filter_cb & filter_recr,
-                             /* the indexer cache exists only if this is given */
--    const layer_filter_cb & filter_idx);
-+    const layer_filter_cb & filter_idx,
+@@ -43,7 +43,8 @@ public:
+     const layer_filter_cb & filter_idx,
+                             /* K/V of the sparse attention layers in a mapped file in this dir */
+                const char * attn_mmap_dir = nullptr,
+-    const layer_filter_cb & filter_attn_mmap = nullptr);
++    const layer_filter_cb & filter_attn_mmap = nullptr,
 +                 uint32_t   compact_ubatch = 0);
  
      // Defined out of line because kpool_layout is incomplete here.
@@ -594,9 +600,10 @@ diff --git a/src/llama-memory-hybrid-idx.h b/src/llama-memory-hybrid-idx.h
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -3176,4 +3176,9 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+@@ -3198,6 +3198,11 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+             };
+         }
  
-     if (layers.use_idx) {
 +        const bool compact_qsa = params.qsa_compact_pool && arch == LLM_ARCH_QWEN4EXP &&
 +            params.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT && cparams.n_seq_max == 1 && !cparams.kv_unified &&
 +            params.type_k == GGML_TYPE_F16 && layers.idx && hparams.indexer_kpool_by_order &&
@@ -604,14 +611,17 @@ diff --git a/src/llama-model.cpp b/src/llama-model.cpp
 +            hparams.indexer_head_size == 128;
          // sparse attention over a per-token indexer cache, in its own memory type
          return new llama_memory_hybrid_idx(
-@@ -3196,5 +3201,6 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
-             /* filter_attn       */ std::move(layers.attn),
+             /* model             */ *this,
+@@ -3220,7 +3225,8 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
              /* filter_recr       */ std::move(layers.recr),
--            /* filter_idx        */ std::move(layers.idx));
-+            /* filter_idx        */ std::move(layers.idx),
+             /* filter_idx        */ std::move(layers.idx),
+             /* attn_mmap_dir     */ cparams.kv_offload_dir.empty() ? nullptr : cparams.kv_offload_dir.c_str(),
+-            /* filter_attn_mmap  */ std::move(filter_attn_mmap));
++            /* filter_attn_mmap  */ std::move(filter_attn_mmap),
 +            /* compact_ubatch    */ compact_qsa ? cparams.n_ubatch : 0);
      }
  
+     return new llama_memory_hybrid(
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp

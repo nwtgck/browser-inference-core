@@ -125,7 +125,12 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
         append_reader(guard == Guard::raw_view ? gate : y);
     }
 
-    BICORE_CHECK(allocator && ggml_gallocr_alloc_graph(allocator.get(), layout));
+    using split_glu_cases::Preserve;
+    const bool late_reader = guard == Guard::cold_raw_view || guard == Guard::cold_direct_verification_reader;
+    split_glu_cases::allocate(allocator.get(), layout, gate, up,
+                              live_alias    ? Preserve::both
+                              : late_reader ? Preserve::gate
+                                            : Preserve::none);
     BICORE_CHECK(ggml_webgpu_tensor_buf(x).Get() == ggml_webgpu_tensor_buf(y).Get());
     if (narrow_fixture && live_alias) {
         // The smaller output fits in the activation allocation. Reuse that
@@ -210,8 +215,8 @@ static unsigned graph(transfer_cases::Backend & gpu, Guard guard, int64_t input_
         if (!fused) {
             const std::string prefix = q2 ? "mul_mat_vec_q2_0_f32_" : "mul_mat_vec_q4_K_f32_";
             BICORE_CHECK(first.pipeline.Get()->name.starts_with(prefix) &&
-                         pipeline_at(1).pipeline.Get()->name.starts_with(prefix) &&
-                         pipeline_at(2).pipeline.Get()->name == "glu_swiglu_f32_split");
+                         pipeline_at(1).pipeline.Get()->name.starts_with(prefix));
+            split_glu_cases::check(gpu.context, pipeline_at(2), y, true);
             if (requested) {
                 const auto expected = "mul_mat_vec_q4_K_f32_requested16_independent_sg16_wg128";
                 for (size_t i = 0; i < 2; ++i) {

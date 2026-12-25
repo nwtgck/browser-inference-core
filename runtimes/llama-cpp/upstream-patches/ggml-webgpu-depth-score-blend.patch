@@ -93,7 +93,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +                    "SRC0_INNER_TYPE=f32", "SRC1_INNER_TYPE=f32", "MUL_ACC_FLOAT", "TYPE_F32", "VEC",
 +                    "WG_SIZE=256", "OUTPUTS_PER_WG=4", "NUM_COLS=1", "DEPTH_SCORE_SOFTMAX",
 +                    subgroup ? "USE_SUBGROUP_REDUCTION" : "USE_WORKGROUP_REDUCTION",
-+                    "DEPTH_SCORE_BLEND_VECTORS=" + std::to_string(depth * 576),
++                    "DEPTH_SCORE_BLEND_VECTORS=576u",
 +                };
 +                if (depth == 3) { defines.push_back("DEPTH_SCORE_BLEND_IN_PLACE"); }
 +                const auto code = preprocessor.preprocess(wgsl_mul_mat_vec, defines);
@@ -172,10 +172,10 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    const uint32_t depth = uint32_t(score.states->ne[1]);
 +    constexpr uint32_t width = depth_mix::width;
 +    constexpr uint32_t row_bytes = width * sizeof(float);
-+    constexpr uint32_t fixed_shared = 4 * 256 * sizeof(float) + 32;
-+    const uint32_t shared_bytes = fixed_shared + depth * width * sizeof(ggml_fp16_t);
++    static_assert(width == 4 * 576);
++    // The score/softmax budget covers the reduction and two arrays of four F32 values.
 +    if (caps.supports_subgroup_matrix || !ggml_webgpu_depth_score_softmax_limits(limits) ||
-+        limits.maxComputeWorkgroupStorageSize < shared_bytes || limits.maxComputeWorkgroupsPerDimension < 18 ||
++        limits.maxComputeWorkgroupsPerDimension < 18 ||
 +        ctx->param_arena.slot_size < 80 || ctx->param_arena.slot_size > limits.maxUniformBufferBindingSize) {
 +        return {};
 +    }
@@ -192,8 +192,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    }
 +    const bool inplace = depth == 3;
 +    if (inplace) {
-+        // The admitted D3 output is exactly the first state row. The entire
-+        // workgroup has already staged the state before it writes any output.
++        // D3 overwrites exactly the first state row. Both passes must assign
++        // each vec4 to the same invocation, including the last 64 vectors.
 +        if (output.buffer.Get() != states.buffer.Get() || output.offset != states.offset ||
 +            output.element_offset != states.element_offset ||
 +            output.size != uint64_t(output.element_offset) * sizeof(float) + row_bytes) {
@@ -287,40 +287,40 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl b/ggml/src/ggml-
  
  #ifdef COMPACT_BF16_MATVEC
  // Subgroups can contain fewer active invocations than their advertised size.
-@@ -75,6 +84,10 @@
+@@ -75,6 +84,9 @@
  
  #ifdef DEPTH_SCORE_SOFTMAX
  var<workgroup> depth_scores: array<f32, OUTPUTS_PER_WG * NUM_COLS>;
 +#ifdef DEPTH_SCORE_BLEND_VECTORS
-+var<workgroup> blend_states: array<vec4<f16>, DEPTH_SCORE_BLEND_VECTORS>;
-+var<workgroup> blend_probabilities: array<f16, 4>;
++var<workgroup> blend_probabilities: array<f32, 4>;
 +#endif
  
  fn write_depth_probabilities(col: u32) {
      var scores = vec4<f32>(-1e30);
-@@ -91,7 +104,11 @@
+@@ -91,7 +103,11 @@
      // Keep the last two levels of the stock softmax reduction tree.
      let reciprocal = 1.0 / ((e.x + e.z) + (e.y + e.w));
      for (var d = 0u; d < params.m; d++) {
 +#ifdef DEPTH_SCORE_BLEND_VECTORS
-+        blend_probabilities[d] = f16(e[d] * reciprocal);
++        blend_probabilities[d] = e[d] * reciprocal;
 +#else
          dst[params.offset_dst + col * params.m + d] = e[d] * reciprocal;
 +#endif
      }
  }
  #endif
-@@ -250,5 +267,20 @@
+@@ -250,5 +266,21 @@
      if (thread_id < NUM_COLS) {
          write_depth_probabilities(thread_id);
      }
 +#ifdef DEPTH_SCORE_BLEND_VECTORS
 +    workgroupBarrier();
 +
-+    for (var k = thread_id; k < 576u; k += 256u) {
++    // Keep the score loop's lane ownership for the in-place first row.
++    for (var k = thread_id; k < DEPTH_SCORE_BLEND_VECTORS; k += WG_SIZE) {
 +        var sum = vec4<f32>(0.0);
 +        for (var d = 0u; d < params.m; d++) {
-+            sum += f32(blend_probabilities[d]) * vec4<f32>(blend_states[d * 576u + k]);
++            sum += blend_probabilities[d] * src0[params.offset_src0 / 4u + d * DEPTH_SCORE_BLEND_VECTORS + k];
 +        }
 +#ifdef DEPTH_SCORE_BLEND_IN_PLACE
 +        src0[params.offset_dst / 4u + k] = sum;
@@ -331,19 +331,6 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec.wgsl b/ggml/src/ggml-
 +#endif
  #endif
  }
-diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
---- a/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
-+++ b/ggml/src/ggml-webgpu/wgsl-shaders/mul_mat_vec_acc.tmpl
-@@ -125,6 +125,9 @@
-                 let src0_idx = (src0_batch_offset + output_row * params.stride_01) / VEC_SIZE + k;
- #if defined(TYPE_F16) || defined(TYPE_F32)
-                 let w = SRC0[src0_idx];
-+#ifdef DEPTH_SCORE_BLEND_VECTORS
-+                blend_states[output_row * 576u + k] = vec4<f16>(w);
-+#endif
- #endif
- #ifdef TYPE_BF16
-                 let w = bf16_word_to_f32(SRC0[src0_idx / 2u], src0_idx & 1u);
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-fusion-view-sources.hpp

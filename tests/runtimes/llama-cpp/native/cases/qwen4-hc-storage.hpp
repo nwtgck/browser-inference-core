@@ -15,12 +15,7 @@ static void all() {
     auto & caps = global->capabilities;
     caps.supports_subgroups = true;
     caps.limits.maxBufferSize = caps.limits.maxStorageBufferBindingSize = 16 << 20;
-    // Exercise the production allocator using this recorder's device. The
-    // registry's single-device buffer type is already used by the Q6 fixture.
-    gpu.type.iface.get_name = ggml_backend_webgpu_buffer_type_get_name;
-    gpu.type.iface.alloc_buffer = ggml_backend_webgpu_buffer_type_alloc_buffer;
-    gpu.type.iface.get_max_size = ggml_backend_webgpu_buffer_type_get_max_size;
-    auto * original = &gpu.type;
+    auto * original = gpu.use_webgpu_buffer_type();
     const auto lookup = [&](const char * name) {
         return ggml_backend_webgpu_reg_get_proc_address(&gpu.registry, name);
     };
@@ -32,7 +27,12 @@ static void all() {
     auto * weight = ggml_new_tensor_2d(memory.get(), GGML_TYPE_BF16, width, rows);
     auto * interleaved = select(original, weight);
     BICORE_CHECK(interleaved && interleaved != original);
-    BICORE_CHECK(ggml_backend_webgpu_device_supports_buft(&gpu.device, interleaved));
+    BICORE_CHECK(ggml_backend_dev_supports_buft(&gpu.device, interleaved));
+    Backend other(BackendKind::webgpu);
+    other.context->global_ctx->capabilities = caps;
+    auto * other_type = other.use_webgpu_buffer_type();
+    BICORE_CHECK(!ggml_backend_dev_supports_buft(&other.device, interleaved));
+    BICORE_CHECK(!select(other_type, weight));
     BICORE_CHECK(ggml_backend_buft_get_alloc_size(interleaved, weight) == row_bytes * rows);
     BICORE_CHECK(!select(original, ggml_new_tensor_2d(memory.get(), GGML_TYPE_F16, width, rows)));
     BICORE_CHECK(!select(original, ggml_new_tensor_2d(memory.get(), GGML_TYPE_BF16, width, rows - 4)));

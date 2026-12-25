@@ -19,6 +19,8 @@ target_link_libraries(chat-native PRIVATE -Wl,--start-group
     -Wl,--end-group dl m pthread)
 
 enable_testing()
-add_test(NAME chat-native COMMAND chat-native "${LCB_LLAMA_SOURCE}/models/templates/Qwen-Qwen3-0.6B.jinja")
+add_test(NAME chat-native COMMAND chat-native
+    "${LCB_LLAMA_SOURCE}/models/templates/Qwen-Qwen3-0.6B.jinja"
+    "${LCB_LLAMA_SOURCE}/models/templates/Qwen3-ASR.jinja")
 # Bound the empty-marker regression if template splitting stops advancing.
 set_tests_properties(chat-native PROPERTIES TIMEOUT 10)

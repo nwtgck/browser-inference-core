@@ -43,7 +43,7 @@
          ggml_webgpu_hash_combine(seed, key.packed_short_columns_per_lane);
          if (key.packed_direct) {
 @@ -4528,6 +4533,7 @@
-         key.use_subgroup_matrix = context.supports_subgroup_matrix;
+         key.use_subgroup_matrix = context.supports_subgroup_matrix && !key.shmem_f32;
          key.dense_row_windows = context.dense_row_windows;
          key.src_overlap         = src_overlap;
 +        key.f32_shared_weight_k = context.f32_shared_weight_k;

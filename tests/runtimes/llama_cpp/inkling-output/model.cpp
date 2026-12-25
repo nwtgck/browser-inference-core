@@ -3,7 +3,7 @@
 #include "test-llama-archs.cpp"
 #undef main
 
-#include "llama-model.h"
+#include "models/models.h"
 
 #include <iostream>
 #include <sstream>
@@ -14,6 +14,81 @@ void require(bool condition, const char * message) {
     if (!condition) {
         throw std::runtime_error(message);
     }
+}
+
+// Exercise the model's graph construction without allocating its weights or forcing a CPU backend to reject OUT_PROD.
+struct MixGraph : llama_model_inkling2::graph {
+    explicit MixGraph(const llm_graph_params & params) : graph(params, no_build{}) {}
+    using graph::build_mix_state;
+    using graph::mix;
+};
+
+enum class MixRoute { outer_product, upstream, scores_first };
+
+void check_mix(MixRoute route, int width, int depth, int queries, int tokens, int batch = 0) {
+    llama_model_inkling2 model(llama_model_default_params());
+    model.hparams.n_layer_all = 1;
+    model.hparams.n_embd = width;
+    llm_graph_result result(64);
+    llm_graph_params params{};
+    params.model = &model;
+    params.res = &result;
+    params.cparams.fused_out_prod = route == MixRoute::outer_product;
+    params.ubatch.n_tokens = batch ? batch : tokens;
+    MixGraph graph(params);
+    auto * ctx = result.get_ctx();
+    const auto bank = graph.build_mix_state(ggml_new_tensor_3d(ctx, GGML_TYPE_F32, width, depth, tokens));
+    auto * query = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, width, queries);
+    const int layer = batch ? -1 : 0;
+    auto * output = graph.mix(bank, query, layer);
+    require(ggml_is_contiguous(output) && output->ne[0] == width && output->ne[1] == queries && output->ne[2] == tokens,
+            "mix returns packed query rows");
+    auto * row = graph.mix_query(output, queries - 1);
+    require(row->ne[0] == width && row->ne[1] == tokens && row->view_offs == (queries - 1) * width * sizeof(float) &&
+                (tokens == 1 || row->nb[1] == width * queries * sizeof(float)),
+            "mix query uses the selected row and token stride");
+
+    const auto & probes = result.get_fused_nodes();
+    if (route == MixRoute::outer_product) {
+        require(!bank.transposed && output->op == GGML_OP_OUT_PROD, "supported outer product avoids the transpose");
+        require(probes.size() == 1 && probes[0].tensor == output && probes[0].il == layer &&
+                    probes[0].op == LLM_FUSED_OP_OUT_PROD,
+                "outer product remains visible to the placement probe");
+        return;
+    }
+    require(probes.empty(), "fallback does not probe an outer product");
+    if (route == MixRoute::upstream) {
+        require(output->op == GGML_OP_MUL_MAT && output->src[0] == bank.transposed &&
+                    output->src[1]->op == GGML_OP_SOFT_MAX,
+                "ordinary mix keeps the upstream operands");
+        return;
+    }
+    if (queries == 1) {
+        require(output->op == GGML_OP_RESHAPE, "single query uses a view");
+    } else {
+        require(output->op == GGML_OP_CONT && output->src[0]->op == GGML_OP_TRANSPOSE, "pack multiple query rows");
+        output = output->src[0];
+    }
+    auto * blend = output->src[0];
+    require(blend->op == GGML_OP_MUL_MAT && blend->src[0]->op == GGML_OP_SOFT_MAX && blend->src[1] == bank.transposed,
+            "selected mix exposes the transposed states as the second blend operand");
+}
+
+void check_mix_routes() {
+    check_mix(MixRoute::outer_product, 2304, 3, 1, 1);
+    check_mix(MixRoute::outer_product, 2304, 5, 4, 128);
+    for (int queries : {1, 3, 4}) {
+        check_mix(MixRoute::scores_first, 2304, 2, queries, 1);
+        check_mix(MixRoute::scores_first, 2304, 3, queries, 19);
+        check_mix(MixRoute::scores_first, 2304, 5, queries, 128);
+        check_mix(MixRoute::upstream, 2304, 3, queries, 129);
+    }
+    check_mix(MixRoute::scores_first, 2304, 4, 1, 1, 129); // one selected output from a longer batch
+    check_mix(MixRoute::upstream, 2304, 3, 2, 1);
+    check_mix(MixRoute::upstream, 2304, 3, 5, 1);
+    check_mix(MixRoute::upstream, 2048, 3, 1, 1);
+    check_mix(MixRoute::upstream, 2304, 1, 1, 1);
+    check_mix(MixRoute::upstream, 2304, 6, 1, 1);
 }
 
 template <typename T> void record(std::ostream & output, const T * data, size_t count) {
@@ -139,6 +214,7 @@ std::string run(llama_model * model, bool observer) {
 int main() {
     try {
         llama_backend_init();
+        check_mix_routes();
         init_normal_pool(1234, 0.02f);
         auto * device = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
         require(device != nullptr, "CPU backend is registered");

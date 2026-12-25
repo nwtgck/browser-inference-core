@@ -117,7 +117,7 @@
          param_n_expert,
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -2339,17 +2339,17 @@
+@@ -2339,19 +2339,17 @@
          return quantize_q8_pipelines[key];
      }
  
@@ -126,10 +126,12 @@
          ggml_webgpu_mul_mat_vec_pipeline_key key = {};
          key.src0_type                            = context.src0->type;
          key.src1_type                            = context.src1->type;
--        key.vectorized  = (context.src0->ne[0] % 4 == 0 &&
--                           (context.src0->type == GGML_TYPE_F32 || context.src0->type == GGML_TYPE_F16)) ?
--                              1 :
--                              0;
+-        key.vectorized =
+-            (context.src0->ne[0] % 4 == 0 &&
+-             (context.src0->type == GGML_TYPE_F32 || context.src0->type == GGML_TYPE_F16) &&
+-             ggml_webgpu_check_vec4_aligned(context.src0) && ggml_webgpu_check_vec4_aligned(context.src1)) ?
+-                1 :
+-                0;
 -        key.num_cols    = context.dst->ne[1];
 -        key.use_mmvq    = ggml_webgpu_can_use_mmvq(context.src0, context.src1, context.src1->ne[1],
 -                                                   context.supports_dot_product, context.vendor);
@@ -143,7 +145,7 @@
          key.src_overlap = src_overlap;
          key.subgroup_size = ggml_webgpu_q8_matvec_subgroup_size(context, key.use_mmvq, src_overlap);
          key.workgroup_size = key.subgroup_size ? 128 : context.src0->type == GGML_TYPE_Q4_K ?
-@@ -2519,11 +2519,11 @@
+@@ -2519,13 +2519,12 @@
          return mul_mat_vec_pipelines[key];
      }
  
@@ -152,11 +154,14 @@
          ggml_webgpu_mul_mat_pipeline_key key = {};
          key.src0_type                        = context.src0->type;
          key.src1_type                        = context.src1->type;
--        key.vectorized          = (context.src0->ne[0] % 4 == 0 && context.dst->ne[0] % 4 == 0 &&
-+        key.vectorized          = (vec4_aligned && context.src0->ne[0] % 4 == 0 && context.dst->ne[0] % 4 == 0 &&
-                                    (context.src0->type == GGML_TYPE_F32 || context.src0->type == GGML_TYPE_F16)) ?
-                                       1 :
-                                       0;
+         key.vectorized =
+-            (context.src0->ne[0] % 4 == 0 && context.dst->ne[0] % 4 == 0 &&
+-             (context.src0->type == GGML_TYPE_F32 || context.src0->type == GGML_TYPE_F16) &&
+-             ggml_webgpu_check_vec4_aligned(context.src0) && ggml_webgpu_check_vec4_aligned(context.src1)) ?
++            (vec4_aligned && context.src0->ne[0] % 4 == 0 && context.dst->ne[0] % 4 == 0 &&
++             (context.src0->type == GGML_TYPE_F32 || context.src0->type == GGML_TYPE_F16)) ?
+                 1 :
+                 0;
 @@ -2731,12 +2731,12 @@
          return pipeline;
      }

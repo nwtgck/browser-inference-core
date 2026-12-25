@@ -156,4 +156,4 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +        return binary_pipelines.emplace(key, std::move(pipeline)).first->second;
      }
  
-     webgpu_pipeline get_add_id_pipeline(const ggml_webgpu_shader_lib_context & context) {
+     webgpu_pipeline get_add_id_pipeline(const ggml_webgpu_shader_lib_context & context, bool src_overlap) {

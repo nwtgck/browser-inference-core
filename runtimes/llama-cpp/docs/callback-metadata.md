@@ -23,6 +23,10 @@ from evaluation callbacks.
 
 ## Calling the reviewed leaves
 
+In WebGPU builds, await `core.api.llama_backend_init()` before enumerating
+devices. Initializing the registry may suspend while requesting an adapter.
+The synchronous getters require an initialized registry.
+
 The host exports `createAbiCaller`. Use the same module and selected schema as
 the active core, and the suspension mode of that profile:
 

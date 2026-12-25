@@ -1,9 +1,9 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -48,6 +48,10 @@
- 
- #include <webgpu/webgpu_cpp.h>
+@@ -52,6 +52,10 @@
+ #    include <dawn/native/DawnNative.h>
+ #endif
  
 +#ifdef LCB_WEBGPU_PRODUCTION_PROFILE
 +extern "C" int lcb_webgpu_profile_production_mode();

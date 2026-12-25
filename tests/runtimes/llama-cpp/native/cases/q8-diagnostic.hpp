@@ -70,6 +70,10 @@ static void boundary() {
                                                sizeof(report));
     };
     BICORE_CHECK(lcb_webgpu_q8_diagnostic_version(address(&gpu.backend)) == 1);
+    gpu.device.iface.get_type = [](ggml_backend_dev_t) { return GGML_BACKEND_DEVICE_TYPE_CPU; };
+    BICORE_CHECK(lcb_webgpu_q8_diagnostic_version(address(&gpu.backend)) == 0);
+    gpu.device.iface.get_type = [](ggml_backend_dev_t) { return GGML_BACKEND_DEVICE_TYPE_IGPU; };
+    BICORE_CHECK(lcb_webgpu_q8_diagnostic_version(address(&gpu.backend)) == 1);
     const auto cold = created;
     commands = {};
     readback = {};

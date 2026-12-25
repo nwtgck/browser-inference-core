@@ -232,6 +232,9 @@ static void probe(std::string kind, int side, int height) {
                         continue;
                     if (node->op != GGML_OP_MUL_MAT || j != 0 || node->src[j] != weight)
                         throw std::runtime_error("Muse Glimmer projection is not a direct retained left operand");
+                    const auto precision = ggml_prec_get_acc(node);
+                    if (precision != GGML_PREC_BF16 && precision != GGML_PREC_F32)
+                        throw std::runtime_error("Muse Glimmer projection lost its minimum accumulator precision");
                     ++direct_uses;
                 }
             }

@@ -1,15 +1,16 @@
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
-@@ -1808,12 +1808,13 @@
-     int       use_subgroup_matrix;
+@@ -1808,13 +1808,14 @@
      bool      src_overlap;
+     bool      shmem_f32;
      bool      packed_half;
 +    bool      packed_short_n;
  
      bool operator==(const ggml_webgpu_mul_mat_pipeline_key & other) const {
          return src0_type == other.src0_type && src1_type == other.src1_type && vectorized == other.vectorized &&
                 use_subgroup_matrix == other.use_subgroup_matrix && src_overlap == other.src_overlap &&
+                shmem_f32 == other.shmem_f32 &&
                 small_m_tile == other.small_m_tile && shared_mode == other.shared_mode &&
 -               packed_half == other.packed_half;
 +               packed_half == other.packed_half && packed_short_n == other.packed_short_n;

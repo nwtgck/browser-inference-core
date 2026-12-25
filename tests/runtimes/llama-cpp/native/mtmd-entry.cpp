@@ -47,6 +47,9 @@ gguf_context * __wrap_gguf_init_from_file(const char * path, gguf_init_params pa
 int32_t llama_model_n_embd_inp(const llama_model *) {
     throw std::runtime_error("unexpected text model embedding query");
 }
+int32_t llama_model_meta_val_str(const llama_model *, const char *, char *, size_t) {
+    throw std::runtime_error("unexpected text model metadata query");
+}
 const llama_vocab * llama_model_get_vocab(const llama_model *) {
     throw std::runtime_error("unexpected text model vocabulary query");
 }

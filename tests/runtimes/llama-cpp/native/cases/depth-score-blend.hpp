@@ -10,6 +10,7 @@ enum class Shape {
     low_storage,
     query_alias,
     untested_alias,
+    shifted_first_row,
     pipeline_rejection,
     raw_reader_after_pipeline_create,
     unforced_allocator,
@@ -28,11 +29,10 @@ static std::string run(int depth, bool subgroup, Shape shape) {
     caps.supports_subgroups = subgroup;
     caps.min_subgroup_size = caps.max_subgroup_size = 32;
     global.command_submit_batch_size = 1;
-    if (shape == Shape::low_storage) {
-        BICORE_CHECK(depth == 4);
-        caps.limits.maxComputeWorkgroupStorageSize = 22556;
-    } else if (shape == Shape::normal || shape == Shape::unforced_allocator) {
-        caps.limits.maxComputeWorkgroupStorageSize = 4 * 256 * sizeof(float) + 32 + depth * width * sizeof(ggml_fp16_t);
+    if (shape == Shape::low_storage || shape == Shape::normal || shape == Shape::unforced_allocator) {
+        // All depths fit the ordinary score/softmax budget with F32 probabilities.
+        constexpr uint32_t score_budget = (4 * 256 + 16) * sizeof(float);
+        caps.limits.maxComputeWorkgroupStorageSize = shape == Shape::low_storage ? score_budget - 1 : score_budget;
     }
     transfer_cases::Memory memory(ggml_init({1u << 18, nullptr, true}), ggml_free);
     transfer_cases::Memory weights(ggml_init({1u << 14, nullptr, true}), ggml_free);
@@ -133,6 +133,11 @@ static std::string run(int depth, bool subgroup, Shape shape) {
         const auto * alias = shape == Shape::query_alias ? query : states;
         output->data = alias->data;
         output->buffer = alias->buffer;
+        if (shape == Shape::shifted_first_row) {
+            // Still vec4-aligned, but writing this row would overwrite another lane's input.
+            BICORE_CHECK(depth == 3);
+            output->data = reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(states->data) + 4 * sizeof(float));
+        }
     }
 
     using webgpu_checked_tensor_binding::binding;
@@ -275,10 +280,15 @@ static std::string run(int depth, bool subgroup, Shape shape) {
                                       shape == Shape::raw_reader_after_pipeline_create || late_reader
                                   ? 1
                                   : 0));
-    BICORE_CHECK(score_stock == (!accepted && shape != Shape::late_score_reader) &&
+    const bool score_separate = shape == Shape::late_score_reader || shape == Shape::low_storage;
+    BICORE_CHECK(score_stock == (!accepted && !score_separate) &&
                  blend_stock == (!accepted && shape != Shape::late_cont_reader));
+    if (shape == Shape::shifted_first_row) {
+        BICORE_CHECK(blend_copy_back);
+    }
     const size_t expected_dispatches =
-        accepted ? 1u : (shape == Shape::late_score_reader || shape == Shape::late_cont_reader ? 3u : 2u);
+        accepted ? 1u
+                 : (score_separate || shape == Shape::late_cont_reader || shape == Shape::shifted_first_row ? 3u : 2u);
     BICORE_CHECK(commands.dispatches.size() == expected_dispatches && commands.executed == commands.dispatches.size());
 #ifdef GGML_WEBGPU_GPU_PROFILE
     BICORE_CHECK(commands.timestamp_pairs.size() == commands.dispatches.size());
@@ -299,6 +309,7 @@ static void all() {
         for (int depth : {2, 3, 4}) {
             run(depth, subgroup, Shape::normal);
         }
+        run(3, subgroup, Shape::shifted_first_row);
     }
     for (auto shape : {Shape::raw_reader, Shape::live_reader, Shape::split, Shape::low_storage, Shape::query_alias,
                        Shape::untested_alias, Shape::pipeline_rejection, Shape::raw_reader_after_pipeline_create,

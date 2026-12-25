@@ -5,6 +5,7 @@ namespace q4_shared_prefill_swiglu_cases {
 using q4_prefill_geglu_cases::configure;
 using q4_prefill_geglu_cases::PrefillGraph;
 using q4_prefill_geglu_cases::run_prefill;
+using split_glu_cases::Preserve;
 
 constexpr uint32_t k = 2048, m = 512;
 constexpr auto m32_name = "q4_k_shared_prefill_swiglu_m32_n32_k32";
@@ -72,11 +73,11 @@ static void fallback() {
                      slot.pipeline.Get()->name != full_name);
     }
 
-    PrefillGraph aliased(gpu, GGML_TYPE_Q4_K, 17, k, m);
+    PrefillGraph aliased(gpu, GGML_TYPE_Q4_K, 17, k, m, false, Preserve::both);
     BICORE_CHECK(ggml_webgpu_tensor_binding_overlap(gpu.context->global_ctx, aliased.operands[1], aliased.operands[2]));
     BICORE_CHECK(run_prefill(gpu, aliased.slice, 4).pipeline.Get()->name != m32_name);
 
-    PrefillGraph fixture(gpu, GGML_TYPE_Q4_K, 35, k, m, true);
+    PrefillGraph fixture(gpu, GGML_TYPE_Q4_K, 35, k, m, true, Preserve::gate);
     auto * gate = fixture.slice.nodes[0];
     BICORE_CHECK(ggml_prec_set_acc(gate, GGML_PREC_F32));
     BICORE_CHECK(run_prefill(gpu, fixture.slice, 4).pipeline.Get()->name != m64_name);
@@ -114,7 +115,7 @@ static void rejected_full() {
 static void cold_reader() {
     transfer_cases::Backend gpu(transfer_cases::BackendKind::webgpu);
     configure(gpu);
-    PrefillGraph fixture(gpu, GGML_TYPE_Q4_K, 128, k, m, true);
+    PrefillGraph fixture(gpu, GGML_TYPE_Q4_K, 128, k, m, true, Preserve::gate);
     auto * reader = fixture.slice.nodes[3];
     auto * output = fixture.slice.nodes[2];
     auto * gate = fixture.slice.nodes[0];
@@ -134,7 +135,14 @@ static void ordered(const std::filesystem::path & output, bool reject) {
     caps.supports_subgroups = true;
     caps.min_subgroup_size = caps.max_subgroup_size = 32;
     caps.limits.maxComputeInvocationsPerWorkgroup = caps.limits.maxComputeWorkgroupSizeX = 1024;
-    PrefillGraph fixture(gpu, GGML_TYPE_Q4_K, 128, k, m, true);
+    if (!reject) {
+        // The default allocator reuses the gate for the result. The ordered
+        // path requires two disjoint intermediates, so keep the fused shader.
+        PrefillGraph inplace(gpu, GGML_TYPE_Q4_K, 128, k, m, true);
+        BICORE_CHECK(inplace.slice.nodes[2]->data == inplace.slice.nodes[0]->data);
+        BICORE_CHECK(run_prefill(gpu, inplace.slice, 2).pipeline.Get()->name == full_name);
+    }
+    PrefillGraph fixture(gpu, GGML_TYPE_Q4_K, 128, k, m, true, Preserve::both);
     auto & slice = fixture.slice;
     auto * gate = slice.nodes[0];
     auto * up = slice.nodes[1];

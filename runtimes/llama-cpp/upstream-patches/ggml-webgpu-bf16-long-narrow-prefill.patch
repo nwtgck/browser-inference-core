@@ -3,7 +3,7 @@ index 7612378..7593620 100644
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 @@ -2030,4 +2030,5 @@ struct ggml_webgpu_mul_mat_pipeline_key {
-     bool      src_overlap;
+     bool      shmem_f32;
      bool      packed_half;
 +    bool      packed_guarded_edges;
      uint32_t  packed_short_columns_per_lane;
