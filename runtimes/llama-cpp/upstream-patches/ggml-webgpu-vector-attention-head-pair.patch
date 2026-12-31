@@ -24,7 +24,7 @@
      using rms_scale_mul_cache_type = ggml_webgpu_optional::OptionalCache<webgpu_pipeline, uint32_t,
          std::hash<uint32_t>>;
      std::unique_ptr<rms_scale_mul_cache_type> optional_rms_scale_mul;
-@@ -6432,6 +6435,67 @@
+@@ -6432,6 +6435,68 @@
          return flash_attn_vec_pipelines[key];
      }
  
@@ -41,7 +41,7 @@
 +        constexpr size_t paired_shared_bytes =
 +            (2 * 256 + 2 * 256 + 2 * 32 + 32 + 32 * 256 / 32) * sizeof(float) + 16;
 +        const auto common = ggml_webgpu_flash_attn_make_common_pipeline_key(
-+            context, GGML_WEBGPU_FLASH_ATTN_TILE_KV_VEC_WIDTH, kv_overlap);
++            context.dst, ggml_webgpu_flash_attn_path::VEC, kv_overlap);
 +        if (!context.supports_subgroups || (subgroup != 16u && subgroup != 32u) ||
 +            subgroup != context.max_subgroup_size || subgroup > context.max_wg_size ||
 +            subgroup > context.flash_vec_max_workgroup_x || context.wg_mem_limit_bytes < paired_shared_bytes ||
@@ -58,7 +58,8 @@
 +            common.uses_logit_softcap || ggml_get_op_params_f32(context.dst, 1) != 0.0f ||
 +            context.dst->src[5] || ggml_flash_attn_ext_has_bias(context.dst) ||
 +            ggml_webgpu_flash_indexed_half_bias(context.dst) || ggml_webgpu_flash_indexed_half_positions(context.dst) ||
-+            ggml_webgpu_flash_attn_get_vec_kv_tile(context.wg_mem_limit_bytes, 256, 256, true, true, true) != 32u) {
++            ggml_webgpu_flash_attn_max_kv_tile(context.wg_mem_limit_bytes, ggml_webgpu_flash_attn_path::VEC,
++                                                common, 1u) != 32u) {
 +            return {};
 +        }
 +
@@ -107,26 +108,25 @@
                                                      ggml_tensor *             dst,
                                                      ggml_webgpu_flash_attn_op op,
 -                                                    const ggml_webgpu_indexed_vec_layout * indexed = nullptr) {
--    webgpu_pipeline pipeline  = ctx->shader_lib->get_flash_attn_vec_pipeline(op.shader_lib_ctx, op.kv_overlap);
+-    webgpu_pipeline pipeline = ctx->shader_lib->get_flash_attn_vec_pipeline(op.shader_lib_ctx, op.kv_overlap);
 +                                                    const ggml_webgpu_indexed_vec_layout * indexed = nullptr,
 +                                                    webgpu_pipeline pipeline = {}) {
 +    if (!pipeline.pipeline) {
 +        pipeline = ctx->shader_lib->get_flash_attn_vec_pipeline(op.shader_lib_ctx, op.kv_overlap);
 +    }
-     auto *          decisions = static_cast<ggml_webgpu_flash_attn_vec_decisions *>(pipeline.context.get());
- 
-     wgpu::Buffer blk_buf         = {};
-@@ -4036,8 +4040,8 @@
-         };
+     if (!pipeline.context) {
+         return ggml_webgpu_flash_attn_direct(ctx, op);
      }
- 
--    uint32_t       wg_x           = Q->ne[1] * Q->ne[2] * Q->ne[3];
--    const uint64_t split_wg_total = (uint64_t) wg_x * nwg;
+@@ -4036,7 +4040,8 @@
+         });
+     }
+     const uint32_t max_wg_per_dim = ctx->global_ctx->capabilities.limits.maxComputeWorkgroupsPerDimension;
+-    const uint64_t split_wg_total = nrows * nwg;
 +    GGML_ASSERT(Q->ne[2] % decisions->heads_per_workgroup == 0);
 +    const uint64_t split_wg_total = (nrows / decisions->heads_per_workgroup) * nwg;
      GGML_ASSERT(split_wg_total <= UINT32_MAX);
- 
-     std::vector<webgpu_dispatch_desc> dispatches;
+     uint32_t wg_x, wg_y;
+     compute_2d_workgroups((uint32_t) split_wg_total, max_wg_per_dim, wg_x, wg_y);
 @@ -4128,8 +4132,19 @@
          return ggml_webgpu_flash_attn_direct(ctx, op);
      }
@@ -310,7 +310,7 @@
 +#endif
  @compute @workgroup_size(WG_SIZE)
  fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
-     @builtin(local_invocation_id) local_id: vec3<u32>,
+     @builtin(num_workgroups) num_wg: vec3<u32>,
 @@ -78,14 +209,25 @@
      // keep the running softmax state in private storage.
      var row_max = FLOAT_MIN;

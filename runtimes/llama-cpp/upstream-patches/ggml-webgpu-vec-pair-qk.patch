@@ -22,9 +22,9 @@
          return seed;
      }
  };
-@@ -5700,6 +5702,23 @@
+@@ -5700,6 +5702,24 @@
              context.wg_mem_limit_bytes >= 16u + ggml_webgpu_flash_attn_wg_mem_bytes(
-                 1u, GGML_WEBGPU_FLASH_ATTN_VEC_MAX_KV_TILE, key.common.head_dim_qk, key.common.head_dim_v, true, true);
+                 ggml_webgpu_flash_attn_path::VEC, key.common, 1u, GGML_WEBGPU_FLASH_ATTN_VEC_MAX_KV_TILE);
  
 +        // The indexed mask ABI describes the layout, independently of mask content.
 +        const auto * q = context.src0;
@@ -41,7 +41,8 @@
 +            key.common.k_direct && key.common.v_direct && key.common.has_mask && key.common.has_sinks &&
 +            !key.common.uses_logit_softcap && ggml_get_op_params_f32(context.dst, 1) == 0.0f &&
 +            ggml_webgpu_flash_indexed_half_bias(context.dst) && !ggml_webgpu_flash_indexed_half_positions(context.dst) &&
-+            ggml_webgpu_flash_attn_get_vec_kv_tile(context.wg_mem_limit_bytes, 128, 128, true, true, true) == 32;
++            ggml_webgpu_flash_attn_max_kv_tile(context.wg_mem_limit_bytes, ggml_webgpu_flash_attn_path::VEC,
++                                                key.common, 1u) == 32;
 +
          auto it = flash_attn_vec_pipelines.find(key);
          if (it != flash_attn_vec_pipelines.end()) {

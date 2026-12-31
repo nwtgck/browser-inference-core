@@ -49,9 +49,9 @@ diff --git a/src/llama-batch.h b/src/llama-batch.h
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -7,6 +7,7 @@
- #include "llama-batch.h"
- #include "llama-io.h"
+@@ -10,6 +10,7 @@
+ #include "llama-kv-cache-dsa.h"
+ #include "llama-kv-cache-dsa-iswa.h"
  #include "llama-memory.h"
 +#include "llama-memory-hybrid-idx.h"
  #include "llama-mmap.h"
@@ -80,7 +80,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
          if (!cparams.flash_attn) {
              if (ggml_is_quantized(params.type_v)) {
                  throw std::runtime_error("quantized V cache was requested, but this requires Flash Attention");
-@@ -2680,6 +2690,11 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+@@ -3122,6 +3132,11 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
          return -1;
      }
  
@@ -89,9 +89,9 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +        return -1;
 +    }
 +
-     // TODO: this clear of the buffer can easily be forgotten - need something better
-     // sync first so any in-flight async copies into embd_seq complete before it is freed
-     if (!embd_seq.empty() || !embd_span.empty()) {
+     // Retain every possible accepted boundary across microbatches. Other slots
+     // may have completed their verification in an earlier decode call.
+     if (!dfly_outputs.empty()) {
 @@ -3359,6 +3372,7 @@
  class llama_io_write_dummy : public llama_io_write_i {
  public:

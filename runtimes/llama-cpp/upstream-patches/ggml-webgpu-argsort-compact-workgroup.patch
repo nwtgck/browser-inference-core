@@ -68,8 +68,8 @@
 +    std::unordered_map<ggml_webgpu_argsort_pipeline_key, webgpu_pipeline,
 +                       ggml_webgpu_argsort_pipeline_key_hash> argsort_pipelines;
      std::unordered_map<int, webgpu_pipeline> argsort_merge_pipelines;       // key is order
+     std::unordered_map<int, webgpu_pipeline> top_k_mask_pipelines;          // key is mask type
      std::unordered_map<int, webgpu_pipeline> cumsum_pipelines;              // key is fixed, no variants yet
-     std::unordered_map<int, webgpu_pipeline> col2im_1d_pipelines;           // key is fixed, no variants yet
 @@ -2245,7 +2259,15 @@
          const int32_t order =
              is_top_k ? (int32_t) GGML_SORT_ORDER_DESC : (int32_t) ggml_get_op_params_i32(context.dst, 0);

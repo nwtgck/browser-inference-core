@@ -104,7 +104,7 @@ static void compare(const std::filesystem::path & output, uint32_t subgroup, uin
                      slots.size() == 3);
         const std::array<uint32_t, 3> dispatch_x{keys / 32u, uint32_t(heads) * queries * subgroup / head_group,
                                                  uint32_t(heads) * queries};
-        constexpr std::array<size_t, 3> uniform_words{8, 35, 7};
+        constexpr std::array<size_t, 3> uniform_words{8, 36, 7};
         constexpr std::array<size_t, 3> storage_bindings{2, 7, 2};
         std::array<Dispatch, 3> result;
         for (size_t i = 0; i < slots.size(); ++i) {
@@ -168,7 +168,9 @@ static void compare(const std::filesystem::path & output, uint32_t subgroup, uin
         auto shape = ggml_webgpu_flash_attn_prepare(ctx, q, k, v, mask, nullptr, dst).shader_lib_ctx;
         auto short_mask = *mask;
         short_mask.ne[1] = queries - 1;
-        shape.src3 = &short_mask;
+        auto short_dst = *dst;
+        short_dst.src[3] = shape.src3 = &short_mask;
+        shape.dst = &short_dst;
         bool created = false;
         BICORE_CHECK(!ctx->shader_lib->get_flash_attn_vec_head_pair_pipeline(shape, false, created, true).pipeline &&
                      !created && pushes == pushes_before);
@@ -197,7 +199,7 @@ static void compare(const std::filesystem::path & output, uint32_t subgroup, uin
     }
     BICORE_CHECK(eight[1].pipeline.Get()->name.ends_with(suffix) && pushes == pushes_before + 3);
     same_bindings(stock, eight);
-    BICORE_CHECK(eight[1].params[7] == queries && eight[1].params[31] == queries);
+    BICORE_CHECK(eight[1].params[7] == 1 && eight[1].params[8] == queries && eight[1].params[32] == queries);
     BICORE_CHECK(eight[2].params[0] == uint32_t(heads) * queries && eight[2].params[1] == queries);
     BICORE_CHECK(encode_heads(8)[1].pipeline.Get() == eight[1].pipeline.Get() && pushes == pushes_before + 3);
     save("-stock", stock[1]);

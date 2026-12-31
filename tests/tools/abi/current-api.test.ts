@@ -137,19 +137,32 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   const records = new Map(schema.records.map(record => [record.name, record]));
   assert.equal(records.get('llama_model_probe_data')?.fields.find(field => field.name === 'dkl')?.cType, 'double');
   assert.equal(records.get('llama_model_quantize_params')?.fields.find(field => field.name === 'dkl_probes')?.cType, 'const struct llama_model_probe_data *');
-  assert.ok(records.get('llama_context_params')?.fields.some(field => field.name === 'moe_cache_cpu_share' && field.cType === 'float'));
-  assert.ok(records.get('llama_context_params')?.fields.some(field => field.name === 'moe_cache_size'));
-  assert.equal(records.get('llama_context_params')?.fields.find(field => field.name === 'bicore_qwen4_pair')?.kind, 'boolean');
   const context = records.get('llama_context_params');
   assert.ok(context);
-  const offloadDir = context.fields.find(field => field.name === 'kv_offload_dir');
-  assert.equal(offloadDir?.cType, 'const char *');
-  assert.equal(offloadDir.size, schema.pointerBytes);
-  assert.equal(context.fields.find(field => field.name === 'abort_callback')?.offset, offloadDir.offset + offloadDir.size);
+  const contextFields = new Map(context.fields.map(field => [field.name, field]));
+  const typeV = contextFields.get('type_v');
+  assert.ok(typeV);
+  // Both cache sizes need pointer alignment after a 32-bit field on Wasm64.
+  let end = typeV.offset + typeV.size;
+  for (const [name, cType, size] of [
+    ['type_act', 'enum ggml_type', 4],
+    ['moe_cache_size', 'size_t', schema.pointerBytes],
+    ['moe_cache_cpu_share', 'float', 4],
+    ['moe_cache_host_size', 'size_t', schema.pointerBytes],
+    ['kv_offload_dir', 'const char *', schema.pointerBytes],
+  ] as const) {
+    const field = contextFields.get(name);
+    assert.equal(field?.cType, cType, name);
+    assert.equal(field.size, size, name);
+    assert.equal(field.offset, Math.ceil(end / size) * size, name);
+    end = field.offset + field.size;
+  }
+  assert.equal(contextFields.get('abort_callback')?.offset, end);
+  assert.equal(contextFields.get('bicore_qwen4_pair')?.kind, 'boolean');
   const previous = context.fields.at(-2);
   const rows = context.fields.at(-1);
   assert.equal(previous?.name, 'ctx_other');
-  assert.equal(previous.offset, schema.pointerBytes === 8 ? 176 : 136);
+  assert.equal(previous.offset, schema.pointerBytes === 8 ? 192 : 144);
   assert.equal(previous.size, schema.pointerBytes);
   assert.equal(rows?.name, 'bicore_qwen4_defer_rows');
   assert.equal(rows.kind, 'boolean');

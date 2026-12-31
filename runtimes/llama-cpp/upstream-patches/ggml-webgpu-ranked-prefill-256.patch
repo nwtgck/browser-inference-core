@@ -31,7 +31,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp b/ggml/src/ggml
 +    }
  }
 @@ -30,4 +36,4 @@
- template<class Resource>
+ template <class Resource>
 -static const Resource * ready(webgpu_context & ctx, std::optional<ggml_webgpu_optional::Attempt<Resource>> & stored,
 -                              bool & request) {
 +static Resource * ready(webgpu_context & ctx, std::optional<ggml_webgpu_optional::Attempt<Resource>> & stored,
@@ -58,10 +58,10 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp b/ggml/src/ggml
 @@ -160,4 +181,5 @@
          limits.maxBindGroups < 1 || limits.maxStorageBuffersPerShaderStage < 6 || limits.maxBindingsPerBindGroup < 7 ||
 -        limits.maxUniformBuffersPerShaderStage < 1 || limits.maxBufferSize < scratch_bytes ||
--        limits.maxStorageBufferBindingSize < scratch_bytes || arena.slot_size < 34 * sizeof(uint32_t) ||
+-        limits.maxStorageBufferBindingSize < scratch_bytes || arena.slot_size < 35 * sizeof(uint32_t) ||
 +        limits.maxUniformBuffersPerShaderStage < 1 || limits.maxBufferSize < std::max(scratch_bytes, buffer.bytes) ||
 +        limits.maxStorageBufferBindingSize < std::max(scratch_bytes, buffer.bytes) ||
-+        arena.slot_size < 34 * sizeof(uint32_t) ||
++        arena.slot_size < 35 * sizeof(uint32_t) ||
          arena.slot_size > limits.maxUniformBufferBindingSize || arena.next_slot > arena.slot_count ||
 @@ -214,3 +236,3 @@
      }

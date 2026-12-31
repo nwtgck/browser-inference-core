@@ -94,9 +94,9 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  #include "ggml-webgpu-moe-sum-shaders.hpp"
  #include "ggml-webgpu-scale-unary-shaders.hpp"
 @@ -42,6 +43,8 @@
- 
  #define GGML_WEBGPU_ARGSORT_MERGE_MAX_WG_SIZE 512u
  #define GGML_WEBGPU_COUNT_EQUAL_WG_SIZE       256u
+ #define GGML_WEBGPU_TOP_K_MASK_TILE_SIZE      4096u
 +
 +inline constexpr uint32_t ggml_webgpu_l2_clip_workgroup_size = 128;
  

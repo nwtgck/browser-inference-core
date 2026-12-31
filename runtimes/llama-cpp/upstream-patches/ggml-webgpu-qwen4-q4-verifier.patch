@@ -187,18 +187,18 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
      cb(cur, "attn_output", il);
  
      return cur;
-@@ -1793,7 +1811,7 @@
-     ggml_tensor * final_output = ggml_reshape_2d(ctx0, attn_out_norm, head_v_dim * num_v_heads, n_seq_tokens * n_seqs);
-     cb(final_output, "final_output", il);
+@@ -1795,7 +1813,7 @@
+ 
+     ggml_set_compute_type(ctx0, act_type);
  
 -    cur = build_lora_mm(model.layers[il].ssm_out, final_output);
 +    cur = qwen4exp_verification_projection(*this, model.layers[il].ssm_out, final_output);
      cb(cur, "linear_attn_out", il);
  
      return cur;
-@@ -2094,8 +2112,8 @@
-     const int64_t hc      = hparams.dsv4_hc_mult;
-     const int64_t hc_dim  = hc * n_embd;
+@@ -2097,8 +2115,8 @@
+     // PLE runs in F32 (SUM_ROWS, the conv state and the conv take F32), only its residual add reads the stream type
+     qwen4exp_compute_type ct(ctx0, GGML_TYPE_F32);
  
 -    ggml_tensor * key   = build_lora_mm(model.layers[il].ple_key,   emb);
 -    ggml_tensor * value = build_lora_mm(model.layers[il].ple_value, emb);

@@ -1,3 +1,15 @@
+--- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
++++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
+@@ -2407,6 +2407,9 @@
+     op.shader_lib_ctx.src3                     = mask;
+     op.shader_lib_ctx.src4                     = sinks;
+     op.shader_lib_ctx.dst                      = dst;
++    if (Q->ne[0] == 256 && Q->ne[1] >= 31 && ctx->global_ctx->vendor == "apple") {
++        op.shader_lib_ctx.vendor = "apple";
++    }
+     op.shader_lib_ctx.supports_subgroups       = ctx->global_ctx->capabilities.supports_subgroups;
+     op.shader_lib_ctx.supports_subgroup_matrix = ctx->global_ctx->capabilities.supports_subgroup_matrix;
+     op.shader_lib_ctx.max_wg_size              = ctx->global_ctx->capabilities.limits.maxComputeInvocationsPerWorkgroup;
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp
 @@ -1068,10 +1068,11 @@
@@ -21,10 +33,48 @@
          return seed;
      }
  };
-@@ -1131,6 +1133,35 @@
+@@ -1131,6 +1133,73 @@
             context.wg_mem_limit_bytes;
  }
  
++// Only the measured token-major, single-stream shapes favored 23 over the upstream width of 24.
++inline bool ggml_webgpu_flash_attn_prefer_kv23(
++        const ggml_webgpu_shader_lib_context & context,
++        const ggml_webgpu_flash_attn_decisions & decisions,
++        const ggml_webgpu_flash_attn_pipeline_key & key) {
++    const auto & common = key.common;
++    if (decisions.kv_tile != 24 || decisions.use_sg_matrix || key.skip_masked_tiles ||
++        decisions.q_tile != 4 || decisions.wg_size != 128 || context.wg_mem_limit_bytes != 32768 ||
++        !context.supports_subgroups || context.min_subgroup_size != 32 || context.max_subgroup_size != 32 ||
++        context.supports_subgroup_matrix || context.vendor != "apple" ||
++        common.head_dim_qk != 256 || common.head_dim_v != 256 || common.kv_overlap ||
++        common.q_type != GGML_TYPE_F32 || common.dst_type != GGML_TYPE_F32 ||
++        common.k_type != GGML_TYPE_F16 || common.v_type != GGML_TYPE_F16 ||
++        !common.has_mask || common.has_sinks || common.uses_logit_softcap ||
++        context.dst->src[5] || ggml_flash_attn_ext_has_bias(context.dst) ||
++        ggml_get_op_params_f32(context.dst, 0) != 1.0f / 16.0f || ggml_get_op_params_f32(context.dst, 1) != 0.0f) {
++        return false;
++    }
++    const auto heads = context.src0->ne[2];
++    const auto queries = context.src0->ne[1];
++    const auto keys = context.src1->ne[1];
++    const bool long_query = queries == 127 || queries == 128;
++    const bool measured = (heads == 24 && (queries == 31 || queries == 32 || queries == 64 || long_query)) ||
++                          (heads == 16 && long_query);
++    if (!measured || (keys != 256 && keys != 512 && !(queries == 31 && keys == 768))) {
++        return false;
++    }
++    const auto token_major = [](const ggml_tensor * t, int64_t count) {
++        const auto unit = ggml_type_size(t->type);
++        return t->ne[0] == 256 && t->ne[2] == count && t->ne[3] == 1 && t->nb[0] == unit &&
++               t->nb[2] == 256 * unit && t->nb[1] == size_t(count) * t->nb[2];
++    };
++    const auto * mask = context.src3;
++    return token_major(context.src0, heads) && token_major(context.src1, 2) && token_major(context.src2, 2) &&
++           context.src2->ne[1] == keys && mask && mask->type == GGML_TYPE_F16 && ggml_is_contiguous(mask) &&
++           mask->ne[0] == keys && mask->ne[1] == queries && mask->ne[2] == 1 && mask->ne[3] == 1;
++}
++
 +inline uint32_t ggml_webgpu_flash_attn_wider_scalar_kv_tile(
 +        const ggml_webgpu_shader_lib_context & context,
 +        const ggml_webgpu_flash_attn_decisions & decisions,
@@ -57,17 +107,18 @@
  inline size_t ggml_webgpu_flash_attn_tensor_offset(const ggml_tensor * tensor) {
      constexpr uintptr_t ptr_base_addr = 0x1000u;
      const ggml_tensor * base          = tensor->view_src != nullptr ? tensor->view_src : tensor;
-@@ -3948,6 +3979,9 @@
-         }
+@@ -3948,6 +4017,10 @@
  
+         decisions.kv_tile = ggml_webgpu_flash_attn_preferred_kv_tile(key, decisions.kv_tile, context.sg_mat_n);
          key.skip_masked_tiles = ggml_webgpu_flash_attn_skip_masked_tiles(context, decisions, key.common);
 +        const auto original_kv_tile = decisions.kv_tile;
-+        decisions.kv_tile = ggml_webgpu_flash_attn_wider_scalar_kv_tile(context, decisions, key);
++        decisions.kv_tile = ggml_webgpu_flash_attn_prefer_kv23(context, decisions, key) ? 23u :
++                            ggml_webgpu_flash_attn_wider_scalar_kv_tile(context, decisions, key);
 +        key.kv_tile = decisions.kv_tile;
          auto it = flash_attn_pipelines.find(key);
          if (it != flash_attn_pipelines.end()) {
              return it->second;
-@@ -3967,6 +4001,9 @@
+@@ -3967,6 +4040,9 @@
                  defines.push_back("SKIP_MASKED_TILES");
                  variant += "_maskskip";
              }

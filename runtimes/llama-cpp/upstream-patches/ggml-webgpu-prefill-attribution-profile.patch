@@ -88,16 +88,16 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp b/ggml/src/ggml
 +        return unavailable(profile_route::dense_resource);
      }
  
-     const auto * paired = can_dispatch_paired(ctx) ?
+     const auto * paired =
 @@ -262,8 +278,14 @@
-          paired ? paired_bindings : indexed_bindings, {g.attention_groups() / (paired ? paired_heads : 1u), 1}, &paired_reads},
+          &paired_reads},
          {resources->indexed, indexed_params, indexed_bindings, {g.attention_groups(), 1}, &indexed_reads},
      };
 +    if (profile_node) {
 +        profile_node->ranked_train = true;
 +    }
-     auto encoded = ggml_backend_webgpu_build_impl<paired_kernels>(
-         ctx, dispatches, paired ? paired_kernels : kernels, launch{resources->args, replay_args});
+     auto encoded = ggml_backend_webgpu_build_impl<paired_kernels>(ctx, dispatches, paired ? paired_kernels : kernels,
+                                                                   launch{resources->args, replay_args});
 +    if (profile_node) {
 +        profile_node->ranked_train = false;
 +    }
@@ -303,4 +303,4 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
 +        lo = ggml_scale(ctx0, lo, 1.0f / (float) hc);
      }
      lo = ggml_silu(ctx0, lo);
-     ggml_tensor * gate = build_lora_mm(w_up, lo);
+     // F16 and F32 weights write F32 also with BF16 streams

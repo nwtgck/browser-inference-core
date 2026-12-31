@@ -15,7 +15,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 -        return optional_finite_kv_attention->select(0u, true, [&] {
 -            created = true;
 -            const auto common = ggml_webgpu_flash_attn_make_common_pipeline_key(
--                context, GGML_WEBGPU_FLASH_ATTN_TILE_KV_VEC_WIDTH, false);
+-                context.dst, ggml_webgpu_flash_attn_path::VEC, false);
 -            std::string variant = "flash_attn_vec";
 -            auto defines = ggml_webgpu_flash_attn_common_defines(common, variant, 1u, 32u, 32u);
 -            defines.insert(defines.end(), {"BLK", "D_SPLIT=4", "BICORE_MASK_BLOCK_BITSET", "BICORE_VEC_HEAD_PAIR",
@@ -28,7 +28,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +            return optional_finite_kv_attention->select(mask_reuse ? 1u : 0u, true, [&] {
 +                created = true;
 +                const auto common = ggml_webgpu_flash_attn_make_common_pipeline_key(
-+                    context, GGML_WEBGPU_FLASH_ATTN_TILE_KV_VEC_WIDTH, false);
++                    context.dst, ggml_webgpu_flash_attn_path::VEC, false);
 +                std::string variant = "flash_attn_vec";
 +                auto defines = ggml_webgpu_flash_attn_common_defines(common, variant, 1u, 32u, 32u);
 +                defines.insert(defines.end(), {"BLK", "D_SPLIT=4", "BICORE_MASK_BLOCK_BITSET", "BICORE_VEC_HEAD_PAIR",

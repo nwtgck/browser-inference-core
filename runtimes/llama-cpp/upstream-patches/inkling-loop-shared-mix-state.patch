@@ -28,7 +28,7 @@ diff --git a/src/models/inkling2-loop.cpp b/src/models/inkling2-loop.cpp
 diff --git a/src/models/inkling2.cpp b/src/models/inkling2.cpp
 --- a/src/models/inkling2.cpp
 +++ b/src/models/inkling2.cpp
-@@ -196,27 +196,35 @@
+@@ -202,31 +202,40 @@
      return mix_stacks[list] = res;
  }
  
@@ -41,7 +41,8 @@ diff --git a/src/models/inkling2.cpp b/src/models/inkling2.cpp
      if (!blocks.empty()) {
          states = ggml_concat(ctx0, mix_stack(blocks), states, 1);
      }
-+    return {states, cparams.fused_out_prod ? nullptr : ggml_cont(ctx0, ggml_transpose(ctx0, states))};
++    const bool use_out_prod = cparams.fused_out_prod && states->type == GGML_TYPE_F32;
++    return {states, use_out_prod ? nullptr : ggml_cont(ctx0, ggml_transpose(ctx0, states))};
 +}
 +
 +// attention over the depth: mix the earlier block outputs and cur with learned queries, [n_embd, n_queries, n_tokens]
@@ -54,12 +55,16 @@ diff --git a/src/models/inkling2.cpp b/src/models/inkling2.cpp
      ggml_tensor * queries = n_tokens == 1 ? query :
          ggml_repeat(ctx0, query, ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, n_embd, query->ne[1], n_tokens));
  
+     // the softmax reads F32 scores
+     const ggml_type act_type = ggml_get_compute_type(ctx0);
+     ggml_set_compute_type(ctx0, GGML_TYPE_F32);
 -    ggml_tensor * scores = ggml_mul_mat(ctx0, states, queries);
 +    ggml_tensor * scores = ggml_mul_mat(ctx0, bank.states, queries);
+     ggml_set_compute_type(ctx0, act_type);
      scores = ggml_soft_max_ext(ctx0, scores, nullptr, 1.0f/sqrtf(n_embd), 0.0f);
  
-     // without OUT_PROD, the weighted sum is a mul_mat over a transposed copy of states
--    if (!cparams.fused_out_prod) {
+     // without OUT_PROD, or with BF16 states (OUT_PROD reads F32), the weighted sum is a mul_mat over a transposed copy of states
+-    if (!cparams.fused_out_prod || states->type != GGML_TYPE_F32) {
 -        return ggml_mul_mat(ctx0, ggml_cont(ctx0, ggml_transpose(ctx0, states)), scores);
 +    if (bank.transposed) {
 +        return ggml_mul_mat(ctx0, bank.transposed, scores);

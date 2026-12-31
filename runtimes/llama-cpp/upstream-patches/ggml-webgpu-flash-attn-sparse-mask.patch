@@ -76,7 +76,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -3795,6 +3795,45 @@
+@@ -3795,6 +3795,51 @@
      return paired_tile;
  }
  
@@ -87,7 +87,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    // The hint selects a kernel. Its mask still controls every row. Allow
 +    // three trailing cells beyond one eighth of the K/V cache.
 +    if (keys < 16384 || visible <= 0 || visible > keys / 8 + 3 || !op.has_mask || op.has_sinks ||
-+        op.kv_overlap || op.entries.size() != 5 || op.params.size() != 29 ||
++        op.kv_overlap || op.entries.size() != 5 || op.params.size() != 30 ||
 +        op.params[1] % 4u || op.params[2] % 4u ||
 +        shader.dst->src[5] || ggml_flash_attn_ext_has_bias(shader.dst) ||
 +        ggml_webgpu_flash_indexed_half_bias(shader.dst) || ggml_get_op_params_f32(shader.dst, 2) != 0.0f ||
@@ -99,9 +99,15 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +        return false;
 +    }
 +
++    // This optional dispatch uses one grid row. Larger grids use the ordinary 2D encoder.
++    const auto * q = shader.src0;
++    const uint64_t groups_per_head = CEIL_DIV(q->ne[1], GGML_WEBGPU_FLASH_ATTN_TILE_Q_TILE);
++    if (groups_per_head * q->ne[2] * q->ne[3] > ctx->global_ctx->capabilities.limits.maxComputeWorkgroupsPerDimension) {
++        return false;
++    }
 +    ggml_webgpu_flash_attn_pipeline_key key{};
-+    key.common = ggml_webgpu_flash_attn_make_common_pipeline_key(shader, 1, false);
-+    key.common.k_direct = key.common.v_direct = false;
++    constexpr auto path = ggml_webgpu_flash_attn_path::REG_TILE;
++    key.common = ggml_webgpu_flash_attn_make_common_pipeline_key(shader.dst, path);
 +    if (key.common.head_dim_qk != 256 || key.common.head_dim_v != 256 || key.common.dst_type != GGML_TYPE_F32) {
 +        return false;
 +    }
@@ -109,8 +115,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +    // grouping. Account for two-word row/union votes and one risk flag.
 +    ggml_webgpu_flash_attn_decisions stock{};
 +    stock.q_tile = GGML_WEBGPU_FLASH_ATTN_TILE_Q_TILE;
-+    stock.kv_tile = std::min(GGML_WEBGPU_FLASH_ATTN_TILE_MAX_KV_TILE,
-+        ggml_webgpu_flash_attn_max_kv_tile(shader.wg_mem_limit_bytes, stock.q_tile, 1, 256, 256, true, false));
++    const auto max_tile = ggml_webgpu_flash_attn_max_kv_tile(shader.wg_mem_limit_bytes, path, key.common, stock.q_tile);
++    stock.kv_tile = ggml_webgpu_flash_attn_preferred_kv_tile(key, max_tile, shader.sg_mat_n);
 +    key.skip_masked_tiles = ggml_webgpu_flash_attn_skip_masked_tiles(shader, stock, key.common);
 +    constexpr size_t extra_shared = 32 + 16 + 16;
 +    return key.skip_masked_tiles &&
@@ -120,8 +126,8 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +}
 +
  static webgpu_encoded_op ggml_webgpu_flash_attn_direct(webgpu_context & ctx, const ggml_webgpu_flash_attn_op & op) {
-     webgpu_pipeline pipeline    = ctx->shader_lib->get_flash_attn_pipeline(op.shader_lib_ctx, op.kv_overlap);
-     auto *          decisions   = static_cast<ggml_webgpu_flash_attn_decisions *>(pipeline.context.get());
+     webgpu_pipeline     pipeline    = ctx->shader_lib->get_flash_attn_pipeline(op.shader_lib_ctx, op.kv_overlap);
+     auto *              decisions   = static_cast<ggml_webgpu_flash_attn_decisions *>(pipeline.context.get());
 @@ -4047,14 +4086,19 @@
                                                  ggml_tensor *    sinks,
                                                  ggml_tensor *    dst,
@@ -220,7 +226,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_tile.wgsl b/ggml/src/g
 +
  @compute @workgroup_size(WG_SIZE)
  fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
-         @builtin(local_invocation_id) local_id: vec3<u32>,
+         @builtin(num_workgroups) num_wg: vec3<u32>,
 @@ -110,16 +163,37 @@
                  head < params.n_head_log2),
          params.max_bias > 0.0);

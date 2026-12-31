@@ -185,8 +185,8 @@ export async function checkChatSurface({ core, template }) {
     tokenInput.append('あ', 17);
     check(tokenInput.text === 'aあ' && Number(tokenInput.size()) === 4, 'Token input byte length changed');
     check(Array.from(own(tokenInput.tokens)).join(',') === '-1,17,-1,-1', 'Token byte alignment changed');
-    const byteIndex = value => typeof tokenInput.size() === 'bigint' ? BigInt(value) : value;
-    const suffix = own(tokenInput.substr(byteIndex(1), byteIndex(3)));
+    const nativeSize = typeof tokenInput.size() === 'bigint' ? BigInt : Number;
+    const suffix = own(tokenInput.substr(nativeSize(1), nativeSize(3)));
     check(suffix.text === 'あ' && own(suffix.tokens).get(0) === 17, 'Token input slice lost token identity');
     const segmented = own(new native.common_chat_prompt('<start>'));
     segmented.append('<start>', true);
@@ -227,6 +227,13 @@ export async function checkChatSurface({ core, template }) {
     const delimiter = own(new native.common_chat_msg_delimiter());
     delimiter.role = native.common_chat_role.COMMON_CHAT_ROLE_TOOL;
     check(delimiter.role === native.common_chat_role.COMMON_CHAT_ROLE_TOOL, 'Delimiter role enum changed');
+    const spans = own(new native.common_chat_msg_spans());
+    check(spans.last_user_message_end() === -1, 'Empty spans have a user message end');
+    spans.add(native.common_chat_role.COMMON_CHAT_ROLE_USER, nativeSize(0), nativeSize(2));
+    spans.add(native.common_chat_role.COMMON_CHAT_ROLE_ASSISTANT, nativeSize(2), nativeSize(3));
+    spans.add(native.common_chat_role.COMMON_CHAT_ROLE_USER, nativeSize(5), nativeSize(4));
+    spans.add(native.common_chat_role.COMMON_CHAT_ROLE_ASSISTANT, nativeSize(9), nativeSize(3));
+    check(spans.last_user_message_pos() === 5 && spans.last_user_message_end() === 9, 'Last user message range changed');
     const zero = own(new native.system_clock_duration(0n));
     inputs.now = own(new native.system_clock_time_point(zero));
     check(own(own(inputs.now).time_since_epoch()).count() === 0n, 'Native clock value changed');

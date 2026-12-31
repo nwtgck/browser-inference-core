@@ -432,6 +432,17 @@ static void ranked_prefill_dispatch(const std::filesystem::path & output, const 
         global.queue.Submit(1, &command);
         drain_queue(global.queue.Get());
         if (count == 5) {
+            // The index and finite scans derive their dimensions and strides from the shared Flash uniforms.
+            const auto check_words = [&](size_t slot, const auto & expected) {
+                const auto & uniform = slots[slot].bindings.back();
+                const auto & data = uniform.buffer.Get()->bytes;
+                BICORE_CHECK(uniform.offset + sizeof(expected) <= data.size());
+                BICORE_CHECK(std::memcmp(data.data() + uniform.offset, expected.data(), sizeof(expected)) == 0);
+            };
+            check_words(0, std::array<uint32_t, 7>{8, uint32_t(keys), uint32_t(queries), geometry.key_tiles, 0,
+                                                   geometry.list_offset, geometry.list_stride});
+            check_words(2, std::array<uint32_t, 8>{8, 8, uint32_t(keys), 256, 256 * uint32_t(keys), 256,
+                                                   256 * uint32_t(keys), geometry.finite_offset});
             const std::vector<std::array<uint32_t, 3>> expected{
                 {geometry.key_tiles, 1, 1}, {0, 1, 1}, {geometry.attention_groups(), 1, 1}};
             BICORE_CHECK(commands.indirect_grids == expected);

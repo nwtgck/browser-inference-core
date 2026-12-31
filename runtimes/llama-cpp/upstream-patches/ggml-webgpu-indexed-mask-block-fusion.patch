@@ -9,7 +9,7 @@
      webgpu_param_arena       param_arena;
      webgpu_bind_group_cache  bind_group_cache;
 @@ -3036,6 +3037,38 @@
-     return ggml_backend_webgpu_build(ctx, pipeline, op.params, op.entries, wg_x);
+     return ggml_backend_webgpu_build(ctx, pipeline, op.params, op.entries, wg_x, wg_y);
  }
  
 +static webgpu_dispatch_desc ggml_webgpu_make_indexed_vec_mask(
@@ -47,14 +47,17 @@
  static webgpu_encoded_op ggml_webgpu_flash_attn_vec(webgpu_context &          ctx,
                                                      ggml_tensor *             Q,
                                                      ggml_tensor *             K,
-@@ -3044,12 +3077,13 @@
+@@ -3044,15 +3077,16 @@
                                                      ggml_tensor *             sinks,
                                                      ggml_tensor *             dst,
                                                      ggml_webgpu_flash_attn_op op,
 -                                                    std::optional<webgpu_dispatch_desc> producer = std::nullopt) {
 +                                                    const ggml_webgpu_indexed_vec_layout * indexed = nullptr) {
-     webgpu_pipeline pipeline  = ctx->shader_lib->get_flash_attn_vec_pipeline(op.shader_lib_ctx, op.kv_overlap);
-     auto *          decisions = static_cast<ggml_webgpu_flash_attn_vec_decisions *>(pipeline.context.get());
+     webgpu_pipeline pipeline = ctx->shader_lib->get_flash_attn_vec_pipeline(op.shader_lib_ctx, op.kv_overlap);
+     if (!pipeline.context) {
+         return ggml_webgpu_flash_attn_direct(ctx, op);
+     }
+     auto * decisions = static_cast<ggml_webgpu_flash_attn_vec_decisions *>(pipeline.context.get());
  
      wgpu::Buffer blk_buf         = {};
      uint64_t     blk_size_bytes  = 0;
@@ -122,7 +125,7 @@
      split_entries.push_back(
          ggml_webgpu_make_bind_group_entry(split_binding_index++, tmp_buf, tmp_bind_offset, tmp_bind_size));
 @@ -3205,16 +3219,34 @@
-     GGML_ASSERT(split_wg_total <= UINT32_MAX);
+     }
  
      std::vector<webgpu_dispatch_desc> dispatches;
 -    if (producer) {
@@ -162,7 +165,7 @@
 +            {blk_nblk0, blk_nblk1 * blk_batch_count},
          });
      }
-     dispatches.push_back({
+     const uint32_t max_wg_per_dim = ctx->global_ctx->capabilities.limits.maxComputeWorkgroupsPerDimension;
 @@ -3227,29 +3259,6 @@
      }
  

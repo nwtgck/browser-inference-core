@@ -42,13 +42,13 @@
          return seed;
      }
 @@ -4789,6 +4799,7 @@
-         key.common.v_direct &= decisions.use_sg_matrix && key.common.v_type == GGML_TYPE_F16;
+         }
          key.use_sg_matrix = decisions.use_sg_matrix;
          key.indexed_half_bias = indexed_half;
 +        key.indexed_half_positions = ggml_webgpu_flash_indexed_half_positions(context.dst);
- 
-         uint32_t max_kv_tile = ggml_webgpu_flash_attn_max_kv_tile(
-             context.wg_mem_limit_bytes, decisions.q_tile, decisions.use_sg_matrix ? context.sg_mat_n : 1u,
+         decisions.wg_size =
+             decisions.use_sg_matrix ?
+                 std::max(context.max_subgroup_size, GGML_WEBGPU_FLASH_ATTN_PREFERRED_WG_SIZE) :
 @@ -4844,6 +4855,10 @@
              if (key.indexed_half_bias) {
                  defines.push_back("BICORE_INDEXED_HALF_BIAS");

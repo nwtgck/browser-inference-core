@@ -339,10 +339,10 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp b/ggml/src/ggml
      // The profiled builder closes its compute passes. Capture before another
      // eligible op on the same encoder can reuse these arguments.
 -    ctx->profile_distributions.capture_qsa_prefill(ctx->active_command_encoder, ctx->profile_timestamp_host_buf,
--                                                   resources->args, p[8], p[7]);
+-                                                   resources->args, p[9], p[8]);
 +    if (!ctx->batch_compute_passes) {
 +        ctx->profile_distributions.capture_qsa_prefill(ctx->active_command_encoder, ctx->profile_timestamp_host_buf,
-+                                                       resources->args, p[8], p[7]);
++                                                       resources->args, p[9], p[8]);
 +    }
  #endif
      return encoded;

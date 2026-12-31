@@ -14,6 +14,7 @@ struct Params {
 
     // shapes of Q/K/V
     n_heads: u32,
+    n_batches: u32,
     seq_len_q: u32,
     seq_len_kv: u32,
 

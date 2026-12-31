@@ -174,7 +174,7 @@
  static webgpu_encoded_op ggml_webgpu_sum_rows(webgpu_context & ctx, ggml_tensor * src, ggml_tensor * dst) {
      bool                  total_sum = dst->op == GGML_OP_SUM;
 @@ -3782,6 +3811,9 @@
-             return ggml_webgpu_argsort(ctx, src0, node);
+             return ggml_webgpu_top_k_mask(ctx, src0, src1, node);
          case GGML_OP_CUMSUM:
              return ggml_webgpu_cumsum(ctx, src0, node);
 +        case GGML_OP_DSV4_HC_PRE:

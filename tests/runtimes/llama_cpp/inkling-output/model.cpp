@@ -20,12 +20,14 @@ void require(bool condition, const char * message) {
 struct MixGraph : llama_model_inkling2::graph {
     explicit MixGraph(const llm_graph_params & params) : graph(params, no_build{}) {}
     using graph::build_mix_state;
+    using graph::build_output;
     using graph::mix;
 };
 
 enum class MixRoute { outer_product, upstream, scores_first };
 
-void check_mix(MixRoute route, int width, int depth, int queries, int tokens, int batch = 0) {
+void check_mix(MixRoute route, int width, int depth, int queries, int tokens, int batch = 0,
+               ggml_type type = GGML_TYPE_F32) {
     llama_model_inkling2 model(llama_model_default_params());
     model.hparams.n_layer_all = 1;
     model.hparams.n_embd = width;
@@ -33,19 +35,23 @@ void check_mix(MixRoute route, int width, int depth, int queries, int tokens, in
     llm_graph_params params{};
     params.model = &model;
     params.res = &result;
-    params.cparams.fused_out_prod = route == MixRoute::outer_product;
+    params.cparams.act_type = type;
+    // A successful F32 placement probe must not admit BF16 states to OUT_PROD.
+    params.cparams.fused_out_prod = route == MixRoute::outer_product || type == GGML_TYPE_BF16;
     params.ubatch.n_tokens = batch ? batch : tokens;
     MixGraph graph(params);
     auto * ctx = result.get_ctx();
-    const auto bank = graph.build_mix_state(ggml_new_tensor_3d(ctx, GGML_TYPE_F32, width, depth, tokens));
+    const auto bank = graph.build_mix_state(ggml_new_tensor_3d(ctx, type, width, depth, tokens));
     auto * query = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, width, queries);
     const int layer = batch ? -1 : 0;
     auto * output = graph.mix(bank, query, layer);
+    require(output->type == type, "mix restores the activation type after scoring");
     require(ggml_is_contiguous(output) && output->ne[0] == width && output->ne[1] == queries && output->ne[2] == tokens,
             "mix returns packed query rows");
     auto * row = graph.mix_query(output, queries - 1);
-    require(row->ne[0] == width && row->ne[1] == tokens && row->view_offs == (queries - 1) * width * sizeof(float) &&
-                (tokens == 1 || row->nb[1] == width * queries * sizeof(float)),
+    const size_t row_bytes = ggml_row_size(type, width);
+    require(row->ne[0] == width && row->ne[1] == tokens && row->view_offs == (queries - 1) * row_bytes &&
+                (tokens == 1 || row->nb[1] == queries * row_bytes),
             "mix query uses the selected row and token stride");
 
     const auto & probes = result.get_fused_nodes();
@@ -61,6 +67,7 @@ void check_mix(MixRoute route, int width, int depth, int queries, int tokens, in
         require(output->op == GGML_OP_MUL_MAT && output->src[0] == bank.transposed &&
                     output->src[1]->op == GGML_OP_SOFT_MAX,
                 "ordinary mix keeps the upstream operands");
+        require(output->src[1]->src[0]->type == GGML_TYPE_F32, "softmax reads F32 scores");
         return;
     }
     if (queries == 1) {
@@ -77,6 +84,7 @@ void check_mix(MixRoute route, int width, int depth, int queries, int tokens, in
 void check_mix_routes() {
     check_mix(MixRoute::outer_product, 2304, 3, 1, 1);
     check_mix(MixRoute::outer_product, 2304, 5, 4, 128);
+    check_mix(MixRoute::upstream, 2304, 5, 4, 128, 0, GGML_TYPE_BF16);
     for (int queries : {1, 3, 4}) {
         check_mix(MixRoute::scores_first, 2304, 2, queries, 1);
         check_mix(MixRoute::scores_first, 2304, 3, queries, 19);
@@ -89,6 +97,37 @@ void check_mix_routes() {
     check_mix(MixRoute::upstream, 2048, 3, 1, 1);
     check_mix(MixRoute::upstream, 2304, 1, 1, 1);
     check_mix(MixRoute::upstream, 2304, 6, 1, 1);
+}
+
+void check_output_rows(const llama_model * model, ggml_type type, uint32_t outputs) {
+    const llama_adapter_loras loras;
+    llm_graph_result result(64);
+    llm_graph_params params{};
+    params.model = model;
+    params.res = &result;
+    params.loras = &loras;
+    params.cparams.act_type = type;
+    params.ubatch.n_tokens = 16;
+    params.n_outputs = outputs;
+    MixGraph graph(params);
+    auto state = [&] {
+        return ggml_new_tensor_2d(result.get_ctx(), type, model->hparams.n_embd, params.ubatch.n_tokens);
+    };
+    graph.build_output(state(), {state()});
+    auto * features = result.get_layer_inp(model->hparams.n_layer());
+    if (type == GGML_TYPE_BF16) {
+        require(features && features->type == GGML_TYPE_F32 && features->ne[1] == params.ubatch.n_tokens,
+                "BF16 states retain the full final F32 mix");
+        require(result.get_embd() && result.get_embd()->op == GGML_OP_GET_ROWS && result.get_embd()->src[0] == features,
+                "select BF16 output rows after normalization");
+    } else {
+        require(!features, "sparse F32 outputs avoid the full final mix");
+        if (!outputs) {
+            require(!result.get_logits(), "empty F32 outputs skip the head");
+            return;
+        }
+    }
+    require(result.get_logits() && result.get_logits()->ne[1] == outputs, "head projects the requested rows");
 }
 
 template <typename T> void record(std::ostream & output, const T * data, size_t count) {
@@ -228,6 +267,10 @@ int main() {
                 writer.add_kv(LLM_KV_LOOP_COUNT, uint32_t(3));
             }
             auto model = get_model(metadata.get(), nullptr, 1234, 0.02f, {device});
+            for (auto outputs : {0u, 1u}) {
+                check_output_rows(model.get(), GGML_TYPE_F32, outputs);
+                check_output_rows(model.get(), GGML_TYPE_BF16, outputs);
+            }
             const auto ordinary = run(model.get(), false);
             const auto observed = run(model.get(), true);
             require(ordinary == observed, "model outputs, final features and sequence state match observer fallback");

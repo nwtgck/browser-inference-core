@@ -26,6 +26,9 @@ int main() {
     for (const auto * name : {"fish_rt_a", "cohere_asr_v2", "reverb_gen", "reverb_spkenc"}) {
         BICORE_CHECK(lcb_mtmd_classify_metadata(1, name, nullptr) == MTMD_VISION_BF16_CANDIDATE_NOT_APPLICABLE);
     }
+    for (const auto * name : {"minicpmo5_5", "granite_docling_v2"}) {
+        BICORE_CHECK(lcb_mtmd_classify_metadata(1, nullptr, name) == MTMD_VISION_BF16_CANDIDATE_UNREVIEWED);
+    }
     BICORE_CHECK(lcb_mtmd_classify_metadata(1, nullptr, "gemma4uv") == MTMD_VISION_BF16_CANDIDATE_REVIEWED);
     BICORE_CHECK(lcb_mtmd_classify_metadata(1, "llama4", "muse-glimmer") == MTMD_VISION_BF16_CANDIDATE_UNREVIEWED);
     BICORE_CHECK(lcb_mtmd_classify_metadata(1, "not-a-real-projector", "muse-glimmer") ==

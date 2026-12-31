@@ -96,7 +96,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    if (qwen4_device_blocked || has_qwen4_window() || (qwen4_pending && !discard_qwen4_t1())) {
          return -3;
      }
-     if (batch_inp.tokens.empty()) {
+     if (dfly_inputs && dfly_inputs->rows.empty()) {
 @@ -2897,8 +2921,10 @@
  
  int llama_context::decode(const llama_batch_ext & batch_inp, llama_qwen4_pick exact_greedy,

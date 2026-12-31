@@ -12,16 +12,29 @@ specified below. The runtime source gitlink selects the upstream revision.
 Re-evaluate compatibility at each pin update rather than treating a revision or
 these workarounds as permanent.
 
-## Compatibility at llama.cpp `26d4e0308aaf6f47f3e44d93fd4086f0692ee86a`
+## Compatibility at llama.cpp `43f93ee8f1614e5d9b8af3ffa3be8af5c21d8100`
 
 Earlier revisions below record the origins of individual exceptions.
 
+- For Flash Attention, use the upstream path and tensor key to compute the
+  available tile sizes. Include the batch count in the parameter block.
+  Flatten two-dimensional workgroup IDs in both scalar and split vector
+  kernels and reject padding groups before any storage access. Optional
+  one-dimensional kernels must fit the device's dispatch limit. Recheck
+  both shader families and the split reduction when changing this layout.
+- The upstream two-input `TOP_K_MASK` now runs on WebGPU. Only the extended
+  form with scores uses the ranked QSA handler. Test the two-input path
+  across the 4,096-key boundary and keep the extended path's input and
+  scratch checks separate. Retire the extra handler when upstream can
+  express the same ranking and tie rules.
 - Inkling keeps the upstream `OUT_PROD` path and its placement probe.
   For selected [matrix fallback shapes](#packed-row-views-in-the-inkling-graph),
   put the transposed bank on the right for the F32 small-K matrix path.
   A single reader also permits a WebGPU depth blend. Keep the transpose
   for shared loop banks and use the upstream operands outside that scope.
-- WebGPU now supplies a copy hook and device-specific buffer types. Keep
+  With BF16 states, follow upstream normalization and row selection.
+  Gathering BF16 states early would promote them to F32 before normalization.
+- WebGPU supplies a copy hook and device-specific buffer types. Keep
   checks for aliases, resource bounds and usages in the upstream hook.
   Limit paired Q6 and HC storage to their owning device. Check discrete and
   integrated GPU selection, cross-device fallback and the accumulator type
@@ -4115,11 +4128,22 @@ upstream provides equivalent exact register reuse and safe topology fallback.
   explicit recovery load has no width request of its own. Hosts can reuse a
   model across positive bounds when the loader reports that it did not use
   the requested width for a device placement probe.
+- **Activation selection** At llama.cpp `43f93ee8f`, the BF16 probe builds a
+  graph before checking backend support. The Qwen35 head can still read BF16
+  after `build_out_f32()` changes its result to F32. The bounded output check
+  would reject that graph before the probe could fall back. With a nonzero
+  effective limit, `resolve_act_type()` selects F32 before building the probe.
+  Ordinary placement keeps upstream selection. Callers can also request F32
+  explicitly. Remove this condition when the projection accepts BF16 input
+  or upstream can handle this graph rejection during activation selection.
 - **Dependencies:** Dense Q2_0 row windows and the checked optional storage
   allocator. Remove the loader and device probe when upstream can place the
   same oversized weight safely using the actual graph limits.
 - **Validation:** The native device fixture exercises the allocation probe
-  with a metadata-only weight and two binding limits. ABI tests validate the
+  with a metadata-only weight and two binding limits, and checks rejection of
+  BF16 input with F32 logits. The CPU `weight-plan` fixture simulates effective
+  and ordinary placement on a synthetic Qwen35 model and checks activation
+  selection during context initialization. ABI tests validate the
   pointer arguments, output limit and suspending export. End-to-end throughput
   and memory usage depend on the GPU and require real-model measurement.
 
@@ -4188,8 +4212,8 @@ this patch when upstream handles empty markers in both paths.
 
 ## Scalar Flash Attention masking and KV tiles
 
-- **Patches:** `ggml-webgpu-flash-attn-maskskip.patch` and
-  `ggml-webgpu-flash-attn-wide-scalar-kv.patch`, against llama.cpp `c212d25`.
+- **Patches** `ggml-webgpu-flash-attn-maskskip.patch` and
+  `ggml-webgpu-flash-attn-wide-scalar-kv.patch` apply to llama.cpp `43f93ee8f`.
 - **Mask scope:** scalar prefill with F32 Q, F16 K/V in separate bindings, at
   least 32 queries and 768 keys, and an F16 mask with contiguous key rows and
   zero ALiBi max bias. Before loading K and V, skip a tile only when every
@@ -4203,23 +4227,41 @@ this patch when upstream handles empty markers in both paths.
   rounding each allocation for WebGPU validation.
   Cache the actual geometry before creating a pipeline. Different tile widths
   can change floating-point rounding in probability and output accumulation.
+- **Apple D256** retains width 23 when upstream selects 24 for a scalar
+  workgroup of 128 with four query rows, fixed subgroups of 32 and exactly
+  32 KiB of shared storage. This requires one batch, token-major F32 Q and
+  separate token-major F16 K/V with two KV heads, one contiguous F16 mask
+  shared across heads, scale 1/16 and no sinks, bias, row indices, softcap,
+  matrix support or masked-tile skipping. For 256 or 512 keys, the measured
+  query counts are 31, 32, 64, 127 and 128 for 24 heads, and 127 and 128 for
+  16 heads. At 768 keys only 24 heads and 31 queries qualify. All other
+  shapes continue through the existing tile selection.
 - **Integration:** both patches apply to normal and profiling source
   preparations. The aligned-word shader family embeds the patched scalar tile
   through the upstream generator. The source receipt records the patch and
   shader input identities. The width patch follows the mask patch to account
-  for its shared votes. There is no public ABI or binding layout change.
+  for its shared votes. Flash Attention preparation passes the Apple vendor
+  identifier through the shader context for candidate inputs. The pipeline
+  cache uses the selected tile width. There is no public ABI or binding layout
+  change.
 - **Validation and limits:** native provider cases check admission, cache and
   shader specialization. Software WebGPU comparisons cover causal and sliding
   windows, head-specific masks, sinks, tails, and nonzero binding offsets.
   Exact skipping preserves the tested finite outputs at the same geometry and
   follows CPU mask semantics for nonfinite K/V in wholly masked tiles. Mixed
   tiles retain the existing shader arithmetic. Wider-tile comparisons use
-  numerical tolerances. Measurements cover kernels on a software adapter.
+  numerical tolerances. On one Apple GPU, width 23 reduced kernel time by
+  3.9–15.9% against width 24 for the 15 shapes above with synthetic causal
+  masks. Both widths passed the numerical checks. The selector checks mask
+  layout and does not inspect mask contents. These timings do not establish
+  model-level performance or results on other devices.
 - **No-patch alternative:** retain the upstream scalar kernel and tile sizing,
   or adopt corresponding upstream support when available.
 - **Removal:** retire each patch when upstream provides equivalent behavior or
   its scope is withdrawn. Recheck the per-tile reduction, mask indexing and
   workgroup storage budget when either upstream shader or factory changes.
+  Remove the Apple override independently when upstream selects an equivalent
+  width or repeat measurements no longer support it.
 
 ## Depth residual mixing
 
@@ -5584,7 +5626,7 @@ reuse and fallback are available upstream.
 
 - **Patch** `inkling-packed-row-views.patch` against llama.cpp `26d4e0308a`.
 - **Scope** WebGPU preparations use scores on the left and the transposed
-  bank on the right for the matrix fallback at width 2304, depth 2–5,
+  bank on the right for the F32 matrix fallback at width 2304, depth 2–5,
   1–128 tokens and 1, 3 or 4 queries. Count tokens in the bank after
   output selection. Other shapes keep the upstream operands.
 - **Contract** This order uses the F32 small-K matrix path even when the
@@ -5922,6 +5964,11 @@ when the upstream kernel provides an equivalent column layout.
   query heads, two KV heads and 256 to 1280 active keys in multiples of 256
   in one stream. Lengths of 768 and above use mask skipping and require
   32 KiB of workgroup storage.
+  At 256 and 512 keys, retain the paired shader's 23 rows only for
+  workgroup storage limits of 32,512 through 33,567 bytes. These limits
+  preserve the previous admission range independently of the upstream
+  scalar tile size. At longer lengths use 46 rows when the corresponding
+  scalar kernel uses 54.
   Require an ordinary F16 mask, fixed advertised subgroup width 16, and checked
   disjoint binding ranges, including key-major KV cache views.
 - **Contract** Stage each K/V tile once per pair of query heads. The two

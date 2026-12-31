@@ -3,7 +3,10 @@
 #include "test-llama-archs.cpp"
 #undef main
 
+#include "llama-context.h"
+#include "llama-model.h"
 #include "metadata.h"
+#include <cstring>
 #include <iostream>
 #include <vector>
 
@@ -32,6 +35,40 @@ bool plan(uint64_t gpu, uint64_t host) {
     gpu_bytes = gpu;
     host_bytes = host;
     return accept;
+}
+
+void check_bounded_activations() {
+    auto metadata = get_gguf_ctx(LLM_ARCH_QWEN35, false);
+    auto model = get_model(metadata.get(), nullptr, 1234, 0.02f, {});
+    auto params = llama_context_default_params();
+    require(params.type_act == GGML_TYPE_F32, "use F32 activations by default");
+    params.n_ctx = 64;
+    params.n_batch = params.n_ubatch = 8;
+    params.n_threads = params.n_threads_batch = 1;
+    params.type_act = GGML_TYPE_BF16;
+
+    // Simulate the loader's placement decision on a small model. The device fixture covers the full Q2_0 shape.
+    for (uint32_t limit : {8u, 0u}) {
+        model->maximum_output_columns = limit;
+        model->optional_storage_device = limit ? ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU) : nullptr;
+        bool bounded_warning = false;
+        ggml_log_callback previous;
+        void * previous_data;
+        llama_log_get(&previous, &previous_data);
+        llama_log_set(
+            [](ggml_log_level level, const char * message, void * data) {
+                // CPU placement also falls back to F32. Distinguish which constraint selected it.
+                if (level == GGML_LOG_LEVEL_WARN && std::strstr(message, "bounded output"))
+                    *static_cast<bool *>(data) = true;
+            },
+            &bounded_warning);
+        llama_context_ptr context(llama_init_from_model(model.get(), params));
+        llama_log_set(previous, previous_data);
+        require(context && context->get_cparams().act_type_req == GGML_TYPE_BF16 &&
+                    context->get_cparams().act_type == GGML_TYPE_F32,
+                "reserve F32 graphs for a BF16 request");
+        require(bounded_warning == (limit != 0), "only effective bounded placement overrides activation selection");
+    }
 }
 
 void check(const char * path) {
@@ -89,6 +126,7 @@ int main(int argc, char ** argv) {
     try {
         llama_backend_init();
         check(argv[1]);
+        check_bounded_activations();
         llama_backend_free();
         return 0;
     } catch (const std::exception & error) {

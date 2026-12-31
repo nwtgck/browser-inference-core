@@ -93,6 +93,12 @@ static void run(uint32_t columns, uint32_t sg) {
     BICORE_CHECK(ggml_prec_set_src(logits, GGML_PREC_UNDEFINED, 1));
     BICORE_CHECK(ggml_backend_webgpu_device_supports_op(&device, logits));
     if (columns == 1) {
+        // An F32 logits tensor still needs an F32 input to the bounded projection.
+        auto * bf16_input = ggml_new_tensor_2d(memory.get(), GGML_TYPE_BF16, k, columns);
+        auto * bf16_projection = ggml_mul_mat(memory.get(), weight, bf16_input);
+        BICORE_CHECK(bf16_projection->type == GGML_TYPE_F32);
+        BICORE_CHECK(!ggml_backend_webgpu_device_supports_op(&device, bf16_projection));
+
         // A prefill microbatch without requested logits still reaches the scheduler.
         auto * empty_input = ggml_new_tensor_2d(memory.get(), GGML_TYPE_F32, k, 0);
         auto * empty_logits = ggml_mul_mat(memory.get(), weight, empty_input);

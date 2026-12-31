@@ -97,6 +97,12 @@ old delimiter JSON parse/dump helpers were removed upstream and are no longer
 bound. Persist messages/template inputs and re-apply them instead of persisting
 an old serialized parser. Delimiter fields/vectors remain directly available.
 
+For the `common_chat_msg_spans` returned by `message_delimiters.split(tokens, skips)`,
+`last_user_message_pos()` gives the starting token index of the last user
+message and `last_user_message_end()` gives its exclusive end. Both return
+signed 32-bit indices as JS numbers on either pointer width, or `-1` when
+there is no user message.
+
 Parsing now takes `common_chat_input`, not a raw string. Construct it from a string
 for text without token identity; append generated pieces with `append(piece, token)`.
 `tokens` contains one entry per UTF-8 **byte**: a token ID on the piece's first byte

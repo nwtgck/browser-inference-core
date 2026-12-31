@@ -57,7 +57,7 @@ struct Fixture {
         ggml_set_input(v);
         auto * sink = ggml_fill(ctx, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, heads), 0.0f);
         auto * attention = ggml_flash_attn_ext(ctx, q, k, v, output, 1.0f / std::sqrt(128.0f), 0.0f, 0.0f);
-        ggml_flash_attn_ext_add_sinks(attention, sink);
+        ggml_flash_attn_ext_set_sinks(attention, sink);
         ggml_set_output(attention);
         graph = ggml_new_graph_custom(ctx, 128, false);
         ggml_build_forward_expand(graph, attention);

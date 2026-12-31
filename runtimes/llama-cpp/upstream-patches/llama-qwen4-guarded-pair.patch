@@ -354,7 +354,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    }
      ret = GGML_STATUS_SUCCESS;
  
-@@ -2234,5 +2437,424 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+@@ -2756,5 +2959,424 @@ bool llama_context::dfly_draft(std::vector<llama_dfly_request> & requests, int32_t n_draft) {
  }
  
 +llm_graph_result * llama_context::process_qwen4_append(llama_memory_hybrid_idx_context & pending, ggml_status & status) {
@@ -777,8 +777,8 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 +    if (qwen4_device_blocked || (qwen4_pending && !discard_qwen4_t1())) {
 +        return -3;
 +    }
-     if (batch_inp.tokens.empty()) {
-         LLAMA_LOG_ERROR("%s: n_tokens == 0\n", __func__);
+     if (dfly_inputs && dfly_inputs->rows.empty()) {
+         LLAMA_LOG_ERROR("%s: DFly2 requires llama_dfly_draft()\n", __func__);
 @@ -2436,4 +3059,6 @@ int llama_context::encode(const llama_batch_ext & batch_inp) {
          GGML_ASSERT(logits.data != nullptr);
  
@@ -1282,10 +1282,10 @@ diff --git a/src/llama-graph.h b/src/llama-graph.h
  
      // the states are read from the cache, see llama_memory_recurrent_context::get_rs_in_place
      bool rs_in_place;
-@@ -924,6 +925,9 @@
-     llm_graph_cb cb;
- 
+@@ -942,6 +943,9 @@
      llm_graph_result * res;
+ 
+     bool is_reserve = false;
 +
 +    ggml_backend_t qwen4_input_backend = nullptr;
 +    bool qwen4_capture_rows = false;

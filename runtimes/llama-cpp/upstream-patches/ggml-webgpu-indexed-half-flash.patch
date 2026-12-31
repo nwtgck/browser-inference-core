@@ -18,7 +18,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  
      webgpu_param_arena       param_arena;
      webgpu_bind_group_cache  bind_group_cache;
-@@ -2842,13 +2845,243 @@
+@@ -2842,13 +2845,242 @@
             kv_vec_head_dims_aligned && k_float_vec4_aligned && v_float_vec4_aligned;
  }
  
@@ -82,14 +82,13 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +        return std::nullopt;
 +    }
 +    const auto kv = uint32_t(k->ne[1]);
-+    const auto d = uint32_t(q->ne[0]);
 +    const auto dv = uint32_t(v->ne[0]);
-+    const bool kd = ggml_webgpu_flash_attn_k_direct(q, k, GGML_WEBGPU_FLASH_ATTN_TILE_KV_VEC_WIDTH);
-+    const bool vd = ggml_webgpu_flash_attn_v_direct(q, v, GGML_WEBGPU_FLASH_ATTN_TILE_KV_VEC_WIDTH);
-+    if (!ggml_webgpu_flash_attn_max_kv_tile(limits.maxComputeWorkgroupStorageSize, 1u, 1u, d, dv, true, kd && vd)) {
++    const auto key = ggml_webgpu_flash_attn_make_common_pipeline_key(node, ggml_webgpu_flash_attn_path::VEC);
++    const uint32_t tile = ggml_webgpu_flash_attn_max_kv_tile(
++        limits.maxComputeWorkgroupStorageSize, ggml_webgpu_flash_attn_path::VEC, key, 1u);
++    if (!tile) {
 +        return std::nullopt;
 +    }
-+    const uint32_t tile = ggml_webgpu_flash_attn_get_vec_kv_tile(limits.maxComputeWorkgroupStorageSize, d, dv, true, kd, vd);
 +    const uint32_t nwg = ggml_webgpu_flash_attn_vec_nwg(caps.min_subgroup_size, tile, kv);
 +    const uint32_t block_width = std::max(1u, std::bit_floor(tile <= 32u ? std::min(wg_limit, 32u) : wg_limit));
 +    const uint64_t group_cap = limits.maxComputeWorkgroupsPerDimension;
@@ -279,18 +278,21 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
  
      return op;
  }
-@@ -2967,7 +3204,8 @@
+@@ -2967,10 +3204,11 @@
                                                      ggml_tensor *             mask,
                                                      ggml_tensor *             sinks,
                                                      ggml_tensor *             dst,
 -                                                    ggml_webgpu_flash_attn_op op) {
 +                                                    ggml_webgpu_flash_attn_op op,
 +                                                    std::optional<webgpu_dispatch_desc> producer = std::nullopt) {
-     webgpu_pipeline pipeline  = ctx->shader_lib->get_flash_attn_vec_pipeline(op.shader_lib_ctx, op.kv_overlap);
-     auto *          decisions = static_cast<ggml_webgpu_flash_attn_vec_decisions *>(pipeline.context.get());
+     webgpu_pipeline pipeline = ctx->shader_lib->get_flash_attn_vec_pipeline(op.shader_lib_ctx, op.kv_overlap);
+     if (!pipeline.context) {
+         return ggml_webgpu_flash_attn_direct(ctx, op);
+     }
+     auto * decisions = static_cast<ggml_webgpu_flash_attn_vec_decisions *>(pipeline.context.get());
  
 @@ -3128,6 +3366,12 @@
-     GGML_ASSERT(split_wg_total <= UINT32_MAX);
+     }
  
      std::vector<webgpu_dispatch_desc> dispatches;
 +    if (producer) {
@@ -379,9 +381,9 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-we
 +                        GGML_ASSERT(layout);
 +                        return size_t(layout->bytes);
 +                    }
-                     const uint32_t kv_tile = ggml_webgpu_flash_attn_get_vec_kv_tile(
-                         capabilities.limits.maxComputeWorkgroupStorageSize, (uint32_t) Q->ne[0], (uint32_t) V->ne[0],
-                         mask != nullptr,
+                     const auto key =
+                         ggml_webgpu_flash_attn_make_common_pipeline_key(tensor, ggml_webgpu_flash_attn_path::VEC);
+                     const uint32_t kv_tile = ggml_webgpu_flash_attn_max_kv_tile(
 @@ -7265,8 +7558,17 @@
              {
                  // conservative support checks for whether the more resource-intensive shader paths
@@ -448,24 +450,30 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
          ggml_webgpu_hash_combine(seed, key.kv_tile);
          return seed;
      }
-@@ -4398,7 +4408,8 @@
+@@ -4398,12 +4408,13 @@
      }
  
      webgpu_pipeline get_flash_attn_pipeline(const ggml_webgpu_shader_lib_context & context, bool kv_overlap) {
--        const bool can_use_subgroup_matrix = ggml_webgpu_flash_attn_can_use_subgroup_matrix_path(
+         using path = ggml_webgpu_flash_attn_path;
 +        const bool indexed_half = ggml_webgpu_flash_indexed_half_bias(context.dst);
-+        const bool can_use_subgroup_matrix = !indexed_half && ggml_webgpu_flash_attn_can_use_subgroup_matrix_path(
-             context.supports_subgroup_matrix, context.sg_mat_k, context.sg_mat_n, context.src0, context.src2);
-         ggml_webgpu_flash_attn_decisions decisions = {};
-         decisions.use_sg_matrix                    = can_use_subgroup_matrix;
+ 
+         ggml_webgpu_flash_attn_decisions    decisions = {};
+         ggml_webgpu_flash_attn_pipeline_key key       = {};
+-        if (ggml_webgpu_flash_attn_can_use_subgroup_matrix_path(context.supports_subgroup_matrix, context.sg_mat_k,
+-                                                                context.sg_mat_n, context.src0, context.src2)) {
++        if (!indexed_half && ggml_webgpu_flash_attn_can_use_subgroup_matrix_path(
++                context.supports_subgroup_matrix, context.sg_mat_k, context.sg_mat_n, context.src0, context.src2)) {
+             key.common = ggml_webgpu_flash_attn_make_common_pipeline_key(context.dst, path::SG_MATRIX, kv_overlap);
+             decisions.q_tile  = context.sg_mat_m;
+             decisions.kv_tile = ggml_webgpu_flash_attn_max_kv_tile(context.wg_mem_limit_bytes, path::SG_MATRIX,
 @@ -4410,6 +4421,7 @@
-         key.common.k_direct &= decisions.use_sg_matrix && key.common.k_type == GGML_TYPE_F16;
-         key.common.v_direct &= decisions.use_sg_matrix && key.common.v_type == GGML_TYPE_F16;
+             GGML_ASSERT(decisions.kv_tile > 0);
+         }
          key.use_sg_matrix = decisions.use_sg_matrix;
 +        key.indexed_half_bias = indexed_half;
- 
-         uint32_t max_kv_tile = ggml_webgpu_flash_attn_max_kv_tile(
-             context.wg_mem_limit_bytes, decisions.q_tile, decisions.use_sg_matrix ? context.sg_mat_n : 1u,
+         decisions.wg_size =
+             decisions.use_sg_matrix ?
+                 std::max(context.max_subgroup_size, GGML_WEBGPU_FLASH_ATTN_PREFERRED_WG_SIZE) :
 @@ -4462,6 +4474,10 @@
          const char *             shader_src = nullptr;
          if (!key.use_sg_matrix) {

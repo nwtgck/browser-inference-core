@@ -626,8 +626,11 @@ const webgpuRecipe: readonly RecipePatch[] = [
   {
     file: 'ggml-webgpu-flash-attn-wide-scalar-kv.patch',
     target: 'llama-webgpu',
-    reason: 'use wider KV tiles within the scalar attention shared-memory limit',
-    files: ['ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp'],
+    reason: 'widen long scalar attention tiles and retain width 23 for measured Apple D256 shapes',
+    files: [
+      'ggml/src/ggml-webgpu/ggml-webgpu.cpp',
+      'ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp',
+    ],
     modes: ['normal', 'profile'],
   },
   {

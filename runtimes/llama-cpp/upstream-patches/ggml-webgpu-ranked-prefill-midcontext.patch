@@ -33,7 +33,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp b/ggml/src/ggml
      // The selector reads the real mask and the shader takes its exact fallback.
 -    if (hint <= 0 || hint > shader.src1->ne[1] / 4 + 3 || !op.has_mask || op.has_sinks || op.kv_overlap ||
 +    if (!supported_hint || !op.has_mask || op.has_sinks || op.kv_overlap ||
-         op.entries.size() != 5 || op.params.size() != 29 || shader.supports_subgroup_matrix ||
+         op.entries.size() != 5 || op.params.size() != 30 || shader.supports_subgroup_matrix ||
 @@ -199,3 +204,3 @@
  #endif
 -    return true;
@@ -64,10 +64,10 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-ranked-prefill.hpp b/ggml/src/ggml
      if (!resources) {
 @@ -244,8 +264,2 @@
  
--    const auto * paired = can_dispatch_paired(ctx) ?
--        ready(ctx, ctx->ranked_prefill_pair, ctx->ranked_prefill_pair_requested) : nullptr;
--    if (paired && (paired->replay_args.Get() == resources->args.Get() ||
--                   paired->replay_args.Get() == resources->scratch.Get())) {
+-    const auto * paired =
+-        can_dispatch_paired(ctx) ? ready(ctx, ctx->ranked_prefill_pair, ctx->ranked_prefill_pair_requested) : nullptr;
+-    if (paired &&
+-        (paired->replay_args.Get() == resources->args.Get() || paired->replay_args.Get() == resources->scratch.Get())) {
 -        paired = nullptr;
 -    }
-     const auto * octet = paired && can_dispatch_octet(ctx, shader) ?
+     const auto * octet = paired && can_dispatch_octet(ctx, shader)

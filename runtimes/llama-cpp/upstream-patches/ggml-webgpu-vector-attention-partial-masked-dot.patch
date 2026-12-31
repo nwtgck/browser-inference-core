@@ -27,7 +27,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl b/ggml/
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl
 @@ -198,7 +198,11 @@
  #endif
- fn compute_query(wg_id: vec3<u32>, local_id: vec3<u32>, subgroup_size: u32,
+ fn compute_query(wg_id: vec3<u32>, num_wg: vec3<u32>, local_id: vec3<u32>, subgroup_size: u32,
                   first_lane: u32, query_subgroup: bool, selected_lane: bool,
 +#ifdef BICORE_VEC_PARTIAL_MASKED_DOT
 +                 sg_inv_id: u32, d_split: u32, full_subgroup: bool, partial_masked_dot: bool) {
@@ -109,12 +109,12 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl b/ggml/
      if (num_subgroups == 1u && reported_subgroup_size == WG_SIZE) {
 +#ifdef BICORE_VEC_PARTIAL_MASKED_DOT
 +#if defined(BICORE_VEC_GROUPED_HEADS) && BICORE_VEC_GROUPED_HEADS == 8
-+        compute_query(wg_id, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true, true);
++        compute_query(wg_id, num_wg, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true, true);
 +#else
-+        compute_query(wg_id, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true, false);
++        compute_query(wg_id, num_wg, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true, false);
 +#endif
 +#else
-         compute_query(wg_id, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true);
+         compute_query(wg_id, num_wg, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true);
 +#endif
          return;
      }
@@ -124,12 +124,12 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl b/ggml/
      let sg_inv_id = select(0u, physical_lane - first_lane, selected_lane);
      let d_split = min(u32(D_SPLIT), subgroup_size);
 +#ifdef BICORE_VEC_PARTIAL_MASKED_DOT
-+    compute_query(wg_id, local_id, subgroup_size, first_lane, query_subgroup, selected_lane,
++    compute_query(wg_id, num_wg, local_id, subgroup_size, first_lane, query_subgroup, selected_lane,
 +                  sg_inv_id, d_split, false,
 +                  reported_subgroup_size == 32u && num_subgroups == 2u &&
 +                  subgroup_size == 16u && d_split == 4u);
 +#else
-     compute_query(wg_id, local_id, subgroup_size, first_lane, query_subgroup, selected_lane,
+     compute_query(wg_id, num_wg, local_id, subgroup_size, first_lane, query_subgroup, selected_lane,
                    sg_inv_id, d_split, false);
 +#endif
  }

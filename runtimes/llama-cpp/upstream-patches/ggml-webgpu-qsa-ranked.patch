@@ -240,21 +240,24 @@ index 493fb0f..aad3346 100644
  #include "ggml-webgpu-relative-bias.hpp"
  #include "ggml-webgpu-router-sort.hpp"
  
-@@ -6954,6 +6955,9 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
+@@ -6954,7 +6955,12 @@ static std::optional<webgpu_encoded_op> ggml_webgpu_encode(webgpu_context ctx,
          case GGML_OP_TOP_K:
              // we reuse the same argsort implementation for top_k
              return ggml_webgpu_argsort(ctx, src0, node);
 +        case GGML_OP_LIGHTNING_INDEXER:
-+        case GGML_OP_TOP_K_MASK:
 +            return webgpu_qsa_ranked::encode(ctx, node);
+         case GGML_OP_TOP_K_MASK:
++            if (src2) {
++                return webgpu_qsa_ranked::encode(ctx, node);
++            }
+             return ggml_webgpu_top_k_mask(ctx, src0, src1, node);
          case GGML_OP_CUMSUM:
              return ggml_webgpu_cumsum(ctx, src0, node);
-         case GGML_OP_DSV4_HC_PRE:
 @@ -8832,6 +8836,10 @@ static bool ggml_webgpu_expert_storage_supports(ggml_backend_dev_t dev, const gg
  static bool ggml_backend_webgpu_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
      ggml_backend_webgpu_device_context * ctx = static_cast<ggml_backend_webgpu_device_context *>(dev->context);
  
-+    if (op->op == GGML_OP_LIGHTNING_INDEXER || op->op == GGML_OP_TOP_K_MASK) {
++    if (op->op == GGML_OP_LIGHTNING_INDEXER || (op->op == GGML_OP_TOP_K_MASK && op->src[2])) {
 +        return webgpu_qsa_ranked::supports(ctx->webgpu_global_ctx, op);
 +    }
 +

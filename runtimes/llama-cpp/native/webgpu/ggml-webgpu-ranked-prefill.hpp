@@ -27,7 +27,7 @@ static void issue_after_submit(webgpu_context & ctx) {
     }
 }
 
-template<class Resource>
+template <class Resource>
 static const Resource * ready(webgpu_context & ctx, std::optional<ggml_webgpu_optional::Attempt<Resource>> & stored,
                               bool & request) {
     using ggml_webgpu_optional::Outcome;
@@ -91,7 +91,8 @@ static bool stock_supported(const ggml_webgpu_flash_attn_op & op, const webgpu_p
         decisions->wg_size != GGML_WEBGPU_FLASH_ATTN_SPARSE_WG_SIZE) {
         return false;
     }
-    const auto key = ggml_webgpu_flash_attn_make_common_pipeline_key(op.shader_lib_ctx, 1, false);
+    const auto key =
+        ggml_webgpu_flash_attn_make_common_pipeline_key(op.shader_lib_ctx.dst, ggml_webgpu_flash_attn_path::REG_TILE);
     return ggml_webgpu_flash_attn_skip_masked_tiles(op.shader_lib_ctx, *decisions, key);
 }
 
@@ -149,7 +150,7 @@ static bool can_dispatch(webgpu_context & ctx, const ggml_webgpu_flash_attn_op &
     // This is a cost hint from the operation, not a mask correctness proof.
     // The selector reads the real mask and the shader takes its exact fallback.
     if (hint <= 0 || hint > shader.src1->ne[1] / 4 + 3 || !op.has_mask || op.has_sinks || op.kv_overlap ||
-        op.entries.size() != 5 || op.params.size() != 29 || shader.supports_subgroup_matrix ||
+        op.entries.size() != 5 || op.params.size() != 30 || shader.supports_subgroup_matrix ||
         !shader.supports_subgroups || shader.min_subgroup_size != shader.max_subgroup_size ||
         (shader.min_subgroup_size != 16 && shader.min_subgroup_size != 32) || shader.dst->src[5] ||
         ggml_flash_attn_ext_has_bias(shader.dst) || ggml_webgpu_flash_indexed_half_bias(shader.dst) ||
@@ -159,7 +160,7 @@ static bool can_dispatch(webgpu_context & ctx, const ggml_webgpu_flash_attn_op &
         limits.maxComputeWorkgroupsPerDimension < std::max(buffer.key_tiles, buffer.attention_groups()) ||
         limits.maxBindGroups < 1 || limits.maxStorageBuffersPerShaderStage < 6 || limits.maxBindingsPerBindGroup < 7 ||
         limits.maxUniformBuffersPerShaderStage < 1 || limits.maxBufferSize < scratch_bytes ||
-        limits.maxStorageBufferBindingSize < scratch_bytes || arena.slot_size < 34 * sizeof(uint32_t) ||
+        limits.maxStorageBufferBindingSize < scratch_bytes || arena.slot_size < 35 * sizeof(uint32_t) ||
         arena.slot_size > limits.maxUniformBufferBindingSize || arena.next_slot > arena.slot_count ||
         arena.slot_count - arena.next_slot < kernels || !ctx->active_command_encoder ||
         (ctx->batch_compute_passes && !ctx->active_compute_pass) || !device.optional_device) {
@@ -220,26 +221,27 @@ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_
         return std::nullopt;
     }
 
-    const auto * paired = can_dispatch_paired(ctx) ?
-        ready(ctx, ctx->ranked_prefill_pair, ctx->ranked_prefill_pair_requested) : nullptr;
-    if (paired && (paired->replay_args.Get() == resources->args.Get() ||
-                   paired->replay_args.Get() == resources->scratch.Get())) {
+    const auto * paired =
+        can_dispatch_paired(ctx) ? ready(ctx, ctx->ranked_prefill_pair, ctx->ranked_prefill_pair_requested) : nullptr;
+    if (paired &&
+        (paired->replay_args.Get() == resources->args.Get() || paired->replay_args.Get() == resources->scratch.Get())) {
         paired = nullptr;
     }
-    const auto * octet = paired && can_dispatch_octet(ctx, shader) ?
-        ready(ctx, ctx->ranked_prefill_octet, ctx->ranked_prefill_octet_requested) : nullptr;
+    const auto * octet = paired && can_dispatch_octet(ctx, shader)
+                             ? ready(ctx, ctx->ranked_prefill_octet, ctx->ranked_prefill_octet_requested)
+                             : nullptr;
     const auto & paired_attention = octet ? octet->attention : paired ? paired->attention : resources->indexed;
     const auto & g = *geometry;
     const auto & p = op.params;
-    const std::array<uint32_t, 7> index_params{p[3], p[8], p[7], g.key_tiles, 0, g.list_offset, g.list_stride};
+    const std::array<uint32_t, 7> index_params{p[3], p[9], p[8], g.key_tiles, 0, g.list_offset, g.list_stride};
     // The Apple SG32 packed pair crossover measured at most 40 occupied tiles per query group.
     const auto relax_paired_density = paired && !octet && !stock_sparse && ctx->global_ctx->vendor == "apple" &&
-        shader.min_subgroup_size == 32 && shader.max_subgroup_size == 32 &&
-        shader.src0->ne[1] == 32 && shader.src1->ne[1] == 8192;
-    const std::array<uint32_t, 6> select_params{g.list_offset, g.list_stride, g.key_tiles, g.query_groups,
-                                                g.attention_groups(), relax_paired_density ? 40u : 0u};
-    const std::array<uint32_t, 8> finite_params{p[1], p[2], p[8], p[12], p[13], p[15], p[16], g.finite_offset};
-    std::array<uint32_t, 34> indexed_params;
+                                      shader.min_subgroup_size == 32 && shader.max_subgroup_size == 32 &&
+                                      shader.src0->ne[1] == 32 && shader.src1->ne[1] == 8192;
+    const std::array<uint32_t, 6> select_params{g.list_offset,  g.list_stride,        g.key_tiles,
+                                                g.query_groups, g.attention_groups(), relax_paired_density ? 40u : 0u};
+    const std::array<uint32_t, 8> finite_params{p[1], p[2], p[9], p[13], p[14], p[16], p[17], g.finite_offset};
+    std::array<uint32_t, 35> indexed_params;
     std::copy(p.begin(), p.end(), indexed_params.begin());
     const std::array<uint32_t, 5> extension{0, g.list_offset, g.finite_offset, g.key_tiles, g.list_stride};
     std::copy(extension.begin(), extension.end(), indexed_params.begin() + p.size());
@@ -267,33 +269,40 @@ static std::optional<webgpu_encoded_op> encode(webgpu_context & ctx, const ggml_
         // The paired shader reads the ranked index, so the raw mask remains only
         // in the common index, stock, and indexed replay bindings.
         paired_select_bindings = {select_bindings[0], select_bindings[1],
-            ggml_webgpu_make_bind_group_entry(2, *replay_args, 0, indirect_stride)};
-        paired_bindings = {at(0, 0), at(1, 1), at(2, 2), at(4, 3), scratch(4),
-            ggml_webgpu_make_bind_group_entry(5, *replay_args, 0, indirect_stride)};
+                                  ggml_webgpu_make_bind_group_entry(2, *replay_args, 0, indirect_stride)};
+        paired_bindings = {at(0, 0),   at(1, 1),
+                           at(2, 2),   at(4, 3),
+                           scratch(4), ggml_webgpu_make_bind_group_entry(5, *replay_args, 0, indirect_stride)};
     }
-    const webgpu_finite_kv::permission finite_reads{
-        resources->finite.pipeline.Get(), std::span<const wgpu::BindGroupEntry>(finite_bindings).first(2)};
+    const webgpu_finite_kv::permission finite_reads{resources->finite.pipeline.Get(),
+                                                    std::span<const wgpu::BindGroupEntry>(finite_bindings).first(2)};
     const auto stock_reads = ggml_webgpu_flash_attn_reads(stock, op.entries, false);
     const auto indexed_reads = ggml_webgpu_flash_attn_reads(resources->indexed, indexed_bindings, false);
-    const auto paired_reads = paired ?
-        ggml_webgpu_flash_attn_reads(paired_attention, paired_bindings, false) : indexed_reads;
+    const auto paired_reads =
+        paired ? ggml_webgpu_flash_attn_reads(paired_attention, paired_bindings, false) : indexed_reads;
     const webgpu_dispatch_view dispatches[paired_kernels] = {
         {resources->index, index_params, index_bindings, {g.query_groups, 1}},
-        {paired ? paired->select : resources->select, std::span<const uint32_t>{select_params}.first(paired ? 6 : 5),
-         paired ? std::span<const wgpu::BindGroupEntry>(paired_select_bindings) : std::span<const wgpu::BindGroupEntry>(select_bindings), {1, 1}},
+        {paired ? paired->select : resources->select,
+         std::span<const uint32_t>{select_params}.first(paired ? 6 : 5),
+         paired ? std::span<const wgpu::BindGroupEntry>(paired_select_bindings)
+                : std::span<const wgpu::BindGroupEntry>(select_bindings),
+         {1, 1}},
         {resources->finite, finite_params, finite_bindings, {g.key_tiles, 1}, &finite_reads},
         {stock, p, op.entries, {g.attention_groups(), 1}, &stock_reads},
-        {paired_attention, indexed_params,
-         paired ? paired_bindings : indexed_bindings, {g.attention_groups() / (paired ? paired_heads : 1u), 1}, &paired_reads},
+        {paired_attention,
+         indexed_params,
+         paired ? paired_bindings : indexed_bindings,
+         {g.attention_groups() / (paired ? paired_heads : 1u), 1},
+         &paired_reads},
         {resources->indexed, indexed_params, indexed_bindings, {g.attention_groups(), 1}, &indexed_reads},
     };
-    auto encoded = ggml_backend_webgpu_build_impl<paired_kernels>(
-        ctx, dispatches, paired ? paired_kernels : kernels, launch{resources->args, replay_args});
+    auto encoded = ggml_backend_webgpu_build_impl<paired_kernels>(ctx, dispatches, paired ? paired_kernels : kernels,
+                                                                  launch{resources->args, replay_args});
 #ifdef GGML_WEBGPU_GPU_PROFILE
     // The profiled builder closes its compute passes. Capture before another
     // eligible op on the same encoder can reuse these arguments.
     ctx->profile_distributions.capture_qsa_prefill(ctx->active_command_encoder, ctx->profile_timestamp_host_buf,
-                                                   resources->args, p[8], p[7]);
+                                                   resources->args, p[9], p[8]);
 #endif
     return encoded;
 }

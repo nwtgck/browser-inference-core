@@ -175,7 +175,9 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
         .function("is_user_start",
                   select_overload<bool(int32_t) const, common_chat_msg_spans>(&common_chat_msg_spans::is_user_start))
         .function("last_user_message_pos", select_overload<int32_t() const, common_chat_msg_spans>(
-                                               &common_chat_msg_spans::last_user_message_pos));
+                                               &common_chat_msg_spans::last_user_message_pos))
+        .function("last_user_message_end", select_overload<int32_t() const, common_chat_msg_spans>(
+                                               &common_chat_msg_spans::last_user_message_end));
     class_<common_chat_msg_delimiter>("common_chat_msg_delimiter")
         .constructor<>() FIELD(common_chat_msg_delimiter, role) FIELD(common_chat_msg_delimiter, delimiter)
             FIELD(common_chat_msg_delimiter, tokens);

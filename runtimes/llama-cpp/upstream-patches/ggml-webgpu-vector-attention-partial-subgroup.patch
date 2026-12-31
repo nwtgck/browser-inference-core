@@ -114,18 +114,19 @@
          let elem_base = output_base + vec_col * 4u;
          o_shmem[elem_base + 0u] = o_shmem[elem_base + 0u] + lo_x;
          o_shmem[elem_base + 1u] = o_shmem[elem_base + 1u] + lo_y;
-@@ -195,18 +196,13 @@
+@@ -195,19 +196,13 @@
  }
  
  #endif
 -@compute @workgroup_size(WG_SIZE)
 -fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
+-    @builtin(num_workgroups) num_wg: vec3<u32>,
 -    @builtin(local_invocation_id) local_id: vec3<u32>,
 -    @builtin(subgroup_id) subgroup_id: u32,
 -    @builtin(subgroup_size) subgroup_size: u32,
 -    @builtin(num_subgroups) num_subgroups: u32,
 -    @builtin(subgroup_invocation_id) sg_inv_id: u32) {
-+fn compute_query(wg_id: vec3<u32>, local_id: vec3<u32>, subgroup_size: u32,
++fn compute_query(wg_id: vec3<u32>, num_wg: vec3<u32>, local_id: vec3<u32>, subgroup_size: u32,
 +                 first_lane: u32, query_subgroup: bool, selected_lane: bool,
 +                 sg_inv_id: u32, d_split: u32, full_subgroup: bool) {
  #ifdef BICORE_VEC_PAIR_QK
@@ -348,13 +349,14 @@
          if (params.nwg == 1u) {
              let scale = select(0.0, 1.0 / exp_sum, exp_sum != 0.0);
              let row_base: u32 = params.offset_dst + batch_idx * dst3_stride + q_row_start * dst2_stride +
-@@ -798,3 +795,34 @@
+@@ -798,3 +795,35 @@
      }
  #endif
  }
 +
 +@compute @workgroup_size(WG_SIZE)
 +fn main(@builtin(workgroup_id) wg_id: vec3<u32>,
++    @builtin(num_workgroups) num_wg: vec3<u32>,
 +    @builtin(local_invocation_id) local_id: vec3<u32>,
 +    @builtin(subgroup_size) reported_subgroup_size: u32,
 +    @builtin(num_subgroups) num_subgroups: u32,
@@ -362,7 +364,7 @@
 +    // Give the full subgroup constant lane geometry so the compiler
 +    // can retain the original inner loops and specialize the reductions.
 +    if (num_subgroups == 1u && reported_subgroup_size == WG_SIZE) {
-+        compute_query(wg_id, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true);
++        compute_query(wg_id, num_wg, local_id, u32(WG_SIZE), 0u, true, true, physical_lane, u32(D_SPLIT), true);
 +        return;
 +    }
 +    // Restrict shuffle reductions to a contiguous power-of-two run of lanes
@@ -380,7 +382,7 @@
 +    let selected_lane = physical_lane >= first_lane && physical_lane < first_lane + subgroup_size;
 +    let sg_inv_id = select(0u, physical_lane - first_lane, selected_lane);
 +    let d_split = min(u32(D_SPLIT), subgroup_size);
-+    compute_query(wg_id, local_id, subgroup_size, first_lane, query_subgroup, selected_lane,
++    compute_query(wg_id, num_wg, local_id, subgroup_size, first_lane, query_subgroup, selected_lane,
 +                  sg_inv_id, d_split, false);
 +}
 --- a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_reduce.wgsl

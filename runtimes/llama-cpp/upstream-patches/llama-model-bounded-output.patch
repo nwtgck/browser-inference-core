@@ -52,7 +52,18 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
      cparams.n_outputs_max = params.n_outputs_max == 0 || llama_model_has_encoder(&model) ? cparams.n_batch : params.n_outputs_max;
      cparams.n_outputs_max_per_seq = params.n_outputs_max_per_seq == 0 ?
              cparams.n_outputs_max : std::min(params.n_outputs_max_per_seq, cparams.n_outputs_max);
-@@ -1817,6 +1827,13 @@
+@@ -901,7 +911,9 @@ void llama_context::resolve_act_type(const llama_memory_context_i * mctx, uint32_t n_seqs) {
+     std::string reason;
+     std::set<ggml_backend_dev_t> devs;
+ 
+-    if (!llm_arch_supports_act_bf16(model.arch)) {
++    if (model.maximum_output_columns > 0) {
++        reason = "the bounded output projection requires F32 activations";
++    } else if (!llm_arch_supports_act_bf16(model.arch)) {
+         reason = "the model architecture is not supported";
+     } else if (loras && !loras->empty()) {
+         reason = "LoRA adapters are not supported";
+@@ -1817,6 +1829,13 @@
  }
  
  llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
@@ -66,30 +77,29 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
      if (mctx && !mctx->apply()) {
          LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
          ret = GGML_STATUS_FAILED;
-@@ -2997,6 +3014,11 @@
+@@ -3934,6 +3953,11 @@ ggml_cgraph * llama_context::graph_reserve(
      LLAMA_LOG_DEBUG("%s: reserving a graph for ubatch with n_tokens = %4u, n_seqs = %2u, n_outputs = %4u\n", __func__, n_tokens, n_seqs, n_outputs);
-     GGML_ASSERT(n_outputs >= 1);
+     GGML_ASSERT(n_outputs >= 1 || model.arch == LLM_ARCH_DFLASH);
  
 +    if (const uint32_t limit = model.maximum_output_columns; limit > 0 && n_outputs > limit) {
 +        LLAMA_LOG_ERROR("%s: %u outputs exceed the output column limit (%u)\n", __func__, n_outputs, limit);
 +        return nullptr;
 +    }
 +
-     if (n_tokens % n_seqs != 0) {
-         n_tokens = ((n_tokens + (n_seqs - 1)) / n_seqs) * n_seqs; // round to next multiple of n_seqs
-         LLAMA_LOG_DEBUG("%s: making n_tokens a multiple of n_seqs - n_tokens = %u, n_seqs = %u, n_outputs = %u\n", __func__, n_tokens, n_seqs, n_outputs);
-@@ -3028,6 +3050,10 @@
-     res->reset();
+     ggml_backend_sched_reset(sched.get());
  
-     auto * gf = model.build_graph(gparams);
+     // when the scheduler is reset, we cannot reuse old graphs, so we reset the previous graph results
+@@ -3942,6 +3966,9 @@ ggml_cgraph * llama_context::graph_reserve(
+     gf_res_prev_active = nullptr;
+ 
+     auto * gf = graph_build_reserve(n_tokens, n_seqs, n_outputs, mctx);
 +    if (!gf) {
-+        this->n_outputs = save_n_outputs;
 +        return nullptr;
 +    }
  
      // check the graph before scheduling: cross-backend copies break the producer chain that the check follows
      if (!hadamard_verified && gf && (!model.hdmd.rot.empty() || !model.hdmd.inv.empty())) {
-@@ -4246,6 +4272,10 @@
+@@ -4246,6 +4273,10 @@
  }
  
  void llama_context::opt_init(struct llama_model * model, struct llama_opt_params lopt_params) {
@@ -100,7 +110,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
      GGML_ASSERT(!opt_ctx);
      model->hparams.n_ctx_train = lopt_params.n_ctx_train > 0 ? lopt_params.n_ctx_train : n_ctx();
      const uint32_t n_batch     = std::min(this->n_batch(),  model->hparams.n_ctx_train);
-@@ -4424,6 +4454,10 @@
+@@ -4424,6 +4455,10 @@
          int64_t                   idata_split,
          ggml_opt_epoch_callback   callback_train,
          ggml_opt_epoch_callback   callback_eval) {
@@ -111,7 +121,7 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
      const uint32_t n_ctx    = this->n_ctx();
      const uint32_t n_batch  = std::min(cparams.n_batch,  n_ctx);
      const uint32_t n_ubatch = std::min(cparams.n_ubatch, n_batch);
-@@ -4664,7 +4698,7 @@
+@@ -4664,7 +4699,7 @@
                  api->exchange(previous);
              }
          }

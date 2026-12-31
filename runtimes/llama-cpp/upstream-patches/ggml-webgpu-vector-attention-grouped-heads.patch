@@ -20,7 +20,7 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
 +            return (heads * (256 + 256 + 32) + 32 + 32 * 256 / 32) * sizeof(float) + 16;
 +        };
          const auto common = ggml_webgpu_flash_attn_make_common_pipeline_key(
-             context, GGML_WEBGPU_FLASH_ATTN_TILE_KV_VEC_WIDTH, kv_overlap);
+             context.dst, ggml_webgpu_flash_attn_path::VEC, kv_overlap);
          if (!context.supports_subgroups || (subgroup != 16u && subgroup != 32u) ||
              subgroup != context.max_subgroup_size || subgroup > context.max_wg_size ||
 -            subgroup > context.flash_vec_max_workgroup_x || context.wg_mem_limit_bytes < paired_shared_bytes ||

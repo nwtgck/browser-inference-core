@@ -49,7 +49,7 @@ diff --git a/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_vec_split.wgsl b/ggml/
 +
 +#endif
 +
- fn compute_query(wg_id: vec3<u32>, local_id: vec3<u32>, subgroup_size: u32,
+ fn compute_query(wg_id: vec3<u32>, num_wg: vec3<u32>, local_id: vec3<u32>, subgroup_size: u32,
                   first_lane: u32, query_subgroup: bool, selected_lane: bool,
 @@ -314,4 +353,15 @@
      var q_can_skip = false;

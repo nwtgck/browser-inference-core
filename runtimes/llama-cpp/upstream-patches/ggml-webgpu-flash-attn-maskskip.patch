@@ -60,14 +60,22 @@ diff --git a/ggml/src/ggml-webgpu/ggml-webgpu-shader-lib.hpp b/ggml/src/ggml-web
  
  inline size_t ggml_webgpu_flash_attn_tensor_offset(const ggml_tensor * tensor) {
      constexpr uintptr_t ptr_base_addr = 0x1000u;
-@@ -4112,6 +4146,7 @@
-             }
-         }
+@@ -4112,13 +4146,13 @@
+                 std::min(context.max_wg_size, std::max(GGML_WEBGPU_FLASH_ATTN_PREFERRED_WG_SIZE,
+                                                        GGML_WEBGPU_FLASH_ATTN_TILE_Q_TILE * context.max_subgroup_size));
  
++        decisions.kv_tile = ggml_webgpu_flash_attn_preferred_kv_tile(key, decisions.kv_tile, context.sg_mat_n);
 +        key.skip_masked_tiles = ggml_webgpu_flash_attn_skip_masked_tiles(context, decisions, key.common);
          auto it = flash_attn_pipelines.find(key);
          if (it != flash_attn_pipelines.end()) {
              return it->second;
+         }
+ 
+-        decisions.kv_tile = ggml_webgpu_flash_attn_preferred_kv_tile(key, decisions.kv_tile, context.sg_mat_n);
+-
+         std::string              variant = decisions.use_sg_matrix ? "flash_attn" : "flash_attn_tile";
+         std::vector<std::string> defines = ggml_webgpu_flash_attn_common_defines(key.common, variant, decisions.q_tile,
+                                                                                  decisions.kv_tile, decisions.wg_size);
 @@ -4127,6 +4162,10 @@
              defines.push_back("MAX_SUBGROUP_SIZE=" + std::to_string(context.max_subgroup_size) + "u");
              variant += "_tile_sg" + std::to_string(context.min_subgroup_size) + "_" +

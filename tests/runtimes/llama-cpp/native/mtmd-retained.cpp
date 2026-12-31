@@ -459,12 +459,14 @@ static void test_review_refusals() {
     } catch (const lcb_mtmd_retention_refused & error) {
         require(error.reason == MTMD_VISION_BF16_REASON_WEIGHT_UNREVIEWED, "wrong weight refusal type");
     }
-    m.proj_type = PROJECTOR_TYPE_INTERNVL;
-    try {
-        lcb_mtmd_check_retained_roles(m, f.weights);
-        require(false, "missing projector refusal");
-    } catch (const lcb_mtmd_retention_refused & error) {
-        require(error.reason == MTMD_VISION_BF16_REASON_PROJECTOR_UNREVIEWED, "wrong projector refusal type");
+    for (auto kind : {PROJECTOR_TYPE_INTERNVL, PROJECTOR_TYPE_MINICPMO5_5, PROJECTOR_TYPE_GRANITE_DOCLING_V2}) {
+        m.proj_type = kind;
+        try {
+            lcb_mtmd_check_retained_roles(m, f.weights);
+            require(false, "missing projector refusal");
+        } catch (const lcb_mtmd_retention_refused & error) {
+            require(error.reason == MTMD_VISION_BF16_REASON_PROJECTOR_UNREVIEWED, "wrong projector refusal type");
+        }
     }
     m.proj_type = PROJECTOR_TYPE_MUSE_GLIMMER;
     m.mm_0_w = weight;

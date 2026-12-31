@@ -23,8 +23,8 @@
  };
 @@ -4596,6 +4600,15 @@
          ggml_webgpu_flash_attn_vec_pipeline_key key = {};
-         key.common = ggml_webgpu_flash_attn_make_common_pipeline_key(context, GGML_WEBGPU_FLASH_ATTN_TILE_KV_VEC_WIDTH,
-                                                                      kv_overlap);
+         key.common =
+             ggml_webgpu_flash_attn_make_common_pipeline_key(context.dst, ggml_webgpu_flash_attn_path::VEC, kv_overlap);
 +        // Keep the verified 32-row tile and reserve the extra workgroup
 +        // allocation for a pair of u32 masks, rounded up to 16 bytes.
 +        key.mask_block_bitset = key.common.has_mask && key.common.k_direct && key.common.v_direct &&
@@ -33,7 +33,7 @@
 +            key.common.head_dim_qk == 128u && key.common.head_dim_v == 128u &&
 +            context.src0->ne[1] == 1 && context.src1->ne[1] >= 16384 &&
 +            context.wg_mem_limit_bytes >= 16u + ggml_webgpu_flash_attn_wg_mem_bytes(
-+                1u, GGML_WEBGPU_FLASH_ATTN_VEC_MAX_KV_TILE, key.common.head_dim_qk, key.common.head_dim_v, true, true);
++                ggml_webgpu_flash_attn_path::VEC, key.common, 1u, GGML_WEBGPU_FLASH_ATTN_VEC_MAX_KV_TILE);
  
          auto it = flash_attn_vec_pipelines.find(key);
          if (it != flash_attn_vec_pipelines.end()) {

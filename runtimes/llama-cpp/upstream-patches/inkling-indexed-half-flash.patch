@@ -152,7 +152,7 @@ diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
      gctx.cb(cur, "kqv_out", il);
  
      if (v_rot) {
-@@ -4503,8 +4575,25 @@
+@@ -4876,8 +4948,25 @@
      GGML_ASSERT(attn_mask.rows == nullptr);
      ggml_tensor * bias_idxs = is_swa ? inp->self_rel_pos_swa : inp->self_rel_pos;
  
@@ -178,4 +178,4 @@ diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
 +            sinks, nullptr, kq_scale, il, bias, bias_idxs, half_mask.backend ? &half_mask : nullptr);
  }
  
- void llm_graph_context::build_dense_out(
+ void llm_graph_context::build_out_f32() const {

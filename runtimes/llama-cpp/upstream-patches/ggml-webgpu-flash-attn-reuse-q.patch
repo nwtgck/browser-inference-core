@@ -25,12 +25,12 @@
          return seed;
      }
 @@ -5488,6 +5490,10 @@
-         const auto original_kv_tile = decisions.kv_tile;
-         decisions.kv_tile = ggml_webgpu_flash_attn_wider_scalar_kv_tile(context, decisions, key);
+         decisions.kv_tile = ggml_webgpu_flash_attn_prefer_kv23(context, decisions, key) ? 23u :
+                             ggml_webgpu_flash_attn_wider_scalar_kv_tile(context, decisions, key);
          key.kv_tile = decisions.kv_tile;
 +        key.reuse_q = key.indexed_half_positions && key.skip_masked_tiles && context.supports_subgroups &&
 +                      context.min_subgroup_size == 16 && context.max_subgroup_size == 16 &&
-+                      key.kv_tile == 64 && decisions.wg_size == 128 &&
++                      context.wg_mem_limit_bytes >= 32768 && key.kv_tile == 64 && decisions.wg_size == 128 &&
 +                      key.common.head_dim_qk == 128 && key.common.head_dim_v == 128;
          auto it = flash_attn_pipelines.find(key);
          if (it != flash_attn_pipelines.end()) {

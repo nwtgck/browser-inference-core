@@ -30,7 +30,7 @@ diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
 +    }
      cb(gate_sigmoid, "gate_sigmoid", il);
  
-     cur = ggml_mul(ctx0, cur, gate_sigmoid);
+     cur = build_mul_act(cur, gate_sigmoid);
 -    cur = ggml_reshape_2d(ctx0, cur, n_embd_head * n_head, n_tokens);
 +    if (fuse_strided_gate) {
 +        // Keep the original gate alive until the multiply's WebGPU lowering.

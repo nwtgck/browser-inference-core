@@ -1,15 +1,16 @@
 diff --git a/src/models/inkling2.cpp b/src/models/inkling2.cpp
 --- a/src/models/inkling2.cpp
 +++ b/src/models/inkling2.cpp
-@@ -226,7 +226,19 @@
+@@ -237,7 +237,20 @@
  
-     // without OUT_PROD, the weighted sum is a mul_mat over a transposed copy of states
+     // without OUT_PROD, or with BF16 states (OUT_PROD reads F32), the weighted sum is a mul_mat over a transposed copy of states
      if (bank.transposed) {
 +        // Keep the bank on the right for WebGPU's F32 small-K matrix path.
 +        // The backend can also fuse a transpose with a single reader.
 +        const int64_t depth     = bank.states->ne[1];
 +        const int64_t n_queries = query->ne[1];
-+        if (n_embd == 2304 && depth >= 2 && depth <= 5 && n_tokens >= 1 && n_tokens <= 128 &&
++        if (bank.states->type == GGML_TYPE_F32 && n_embd == 2304 &&
++                depth >= 2 && depth <= 5 && n_tokens >= 1 && n_tokens <= 128 &&
 +                (n_queries == 1 || n_queries == 3 || n_queries == 4)) {
 +            auto * mixed = ggml_mul_mat(ctx0, scores, bank.transposed);
 +            if (n_queries == 1) {

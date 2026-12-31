@@ -29,7 +29,7 @@ inline void indexed_decode_blocks() {
             ggml_set_input(input);
         }
         auto * out = ggml_flash_attn_ext(ctx, q, k, v, raw, 0.125f, 0.0f, 0.0f);
-        ggml_flash_attn_ext_add_indexed_bias(out, table, ids);
+        ggml_flash_attn_ext_set_bias(out, table, ids);
         out->op_params[5] = GGML_WEBGPU_FLASH_INDEXED_HALF_BIAS;
         ggml_set_output(out);
         auto * graph = ggml_new_graph_custom(ctx, 16, false);
@@ -86,7 +86,7 @@ inline void indexed_prefill_positions() {
         auto * ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, keys, queries * streams);
         auto * positions = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, keys + queries + (vector ? 0 : 64));
         auto * out = ggml_flash_attn_ext(ctx, q, k, v, raw, 0.125f, 0.0f, 0.0f);
-        ggml_flash_attn_ext_add_indexed_bias(out, table, ids);
+        ggml_flash_attn_ext_set_bias(out, table, ids);
         out->op_params[5] = GGML_WEBGPU_FLASH_INDEXED_HALF_BIAS;
         const auto check = [&]() { return ggml_backend_dev_supports_op(&gpu.device, out); };
         BICORE_CHECK(check());

@@ -1,6 +1,6 @@
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -3544,6 +3544,112 @@
+@@ -3544,6 +3544,115 @@
      return std::min(nwg, vec_nwg_cap);
  }
 
@@ -41,7 +41,7 @@
 +    if (!s.supports_subgroups || s.min_subgroup_size != 16 || s.max_subgroup_size != 16 ||
 +        s.supports_subgroup_matrix || !op.has_mask || op.has_sinks || op.kv_overlap ||
 +        !s.dst || s.dst->src[5] || ggml_flash_attn_ext_has_bias(s.dst) ||
-+        ggml_webgpu_flash_indexed_half_bias(s.dst) || op.entries.size() != 5 || params.size() != 29 ||
++        ggml_webgpu_flash_indexed_half_bias(s.dst) || op.entries.size() != 5 || params.size() != 30 ||
 +        ggml_get_op_params_f32(s.dst, 1) != 0.0f || ggml_get_op_params_f32(s.dst, 2) != 0.0f ||
 +        limits.maxComputeInvocationsPerWorkgroup < 128 || limits.maxComputeWorkgroupSizeX < 128 ||
 +        limits.maxComputeWorkgroupsPerDimension < 768 || limits.maxStorageBuffersPerShaderStage < 5 ||
@@ -50,15 +50,17 @@
 +        ctx->param_arena.slot_size > limits.maxUniformBufferBindingSize) {
 +        return 0;
 +    }
-+    const uint32_t keys = params[8];
++    const uint32_t keys = params[9];
 +    if (keys < 256 || keys > 1280 || keys % 256 != 0) {
 +        return 0;
 +    }
 +    const uint64_t shared = limits.maxComputeWorkgroupStorageSize;
 +    const bool long_kv = keys >= 768;
 +    const uint32_t paired_tile = long_kv ? 46 : 23;
-+    const uint32_t stock_narrow = ggml_webgpu_flash_attn_max_kv_tile(shared, 4, 1, 256, 256, true, false);
-+    if (stock_narrow != 23 || (long_kv && shared != 32768) ||
++    // Keep the measured KV23 range. The previous D256 scalar selector
++    // charged 8224 fixed bytes and 1056 per row, independent of the paired shader.
++    const bool short_budget = shared >= 8224 + 23 * 1056 && shared < 8224 + 24 * 1056;
++    if ((long_kv ? shared != 32768 : !short_budget) ||
 +        ggml_webgpu_flash_attn_scalar_tile_shared_bytes(8, paired_tile, 256, 256, long_kv) > shared) {
 +        return 0;
 +    }
@@ -98,10 +100,11 @@
 +    if (long_kv) {
 +        ggml_webgpu_flash_attn_decisions stock{};
 +        stock.q_tile = 4;
-+        stock.kv_tile = stock_narrow;
 +        ggml_webgpu_flash_attn_pipeline_key stock_key{};
-+        stock_key.common = ggml_webgpu_flash_attn_make_common_pipeline_key(s, 1, false);
-+        stock_key.common.k_direct = stock_key.common.v_direct = false;
++        constexpr auto path = ggml_webgpu_flash_attn_path::REG_TILE;
++        stock_key.common = ggml_webgpu_flash_attn_make_common_pipeline_key(s.dst, path);
++        const auto max_tile = ggml_webgpu_flash_attn_max_kv_tile(shared, path, stock_key.common, stock.q_tile);
++        stock.kv_tile = ggml_webgpu_flash_attn_preferred_kv_tile(stock_key, max_tile, s.sg_mat_n);
 +        stock_key.skip_masked_tiles = ggml_webgpu_flash_attn_skip_masked_tiles(s, stock, stock_key.common);
 +        if (!stock_key.skip_masked_tiles || ggml_webgpu_flash_attn_wider_scalar_kv_tile(s, stock, stock_key) != 54) {
 +            return 0;
@@ -111,8 +114,8 @@
 +}
 +
  static webgpu_encoded_op ggml_webgpu_flash_attn_direct(webgpu_context & ctx, const ggml_webgpu_flash_attn_op & op) {
-     webgpu_pipeline pipeline    = ctx->shader_lib->get_flash_attn_pipeline(op.shader_lib_ctx, op.kv_overlap);
-     auto *          decisions   = static_cast<ggml_webgpu_flash_attn_decisions *>(pipeline.context.get());
+     webgpu_pipeline     pipeline    = ctx->shader_lib->get_flash_attn_pipeline(op.shader_lib_ctx, op.kv_overlap);
+     auto *              decisions   = static_cast<ggml_webgpu_flash_attn_decisions *>(pipeline.context.get());
 @@ -3794,9 +3900,36 @@
                                                  ggml_tensor *    V,
                                                  ggml_tensor *    mask,
@@ -228,8 +231,8 @@
 +    }
 +
      webgpu_pipeline get_flash_attn_pipeline(const ggml_webgpu_shader_lib_context & context, bool kv_overlap) {
+         using path = ggml_webgpu_flash_attn_path;
          const bool indexed_half = ggml_webgpu_flash_indexed_half_bias(context.dst);
-         const bool can_use_subgroup_matrix = !indexed_half && ggml_webgpu_flash_attn_can_use_subgroup_matrix_path(
 --- a/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu-checked-tensor-binding.hpp
 @@ -42,8 +42,11 @@
@@ -278,7 +281,7 @@
      // handle even when the ggml buffer wrappers are distinct.
 --- /dev/null
 +++ b/ggml/src/ggml-webgpu/wgsl-shaders/flash_attn_gqa.wgsl
-@@ -0,0 +1,515 @@
+@@ -0,0 +1,516 @@
 +enable f16;
 +enable subgroups;
 +
@@ -301,6 +304,7 @@
 +
 +// shapes of Q/K/V
 +    n_heads: u32,
++    n_batches: u32,
 +    seq_len_q: u32,
 +    seq_len_kv: u32,
 +

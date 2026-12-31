@@ -15,6 +15,18 @@ IDs or offsets from an older artifact. The newly public embedding-row and
 context-state helpers are generated from the upstream public headers. Private
 helpers outside that header collection remain outside the generated surface.
 
+Allocate `llama_context_params` using the current module's record layout and
+call `await core.api.llama_context_default_params(params)` to initialize it.
+The `type_act` field defaults to `GGML_TYPE_F32`. A request for `GGML_TYPE_BF16`
+can fall back to F32 depending on the model, settings and device.
+For a Qwen35 model with a nonzero effective limit from
+`llama_model_get_output_column_placement`, the WebGPU Q2_0 output projection
+requires F32 inputs. The context selects F32 activations before graph reservation.
+An effective limit of zero leaves activation selection to llama.cpp.
+
+`moe_cache_host_size` specifies a host cache budget in bytes for expert weights
+and defaults to zero. Both fields precede `kv_offload_dir` and the abort callback.
+
 Leave `llama_context_params.kv_offload_dir` at its default null pointer (`0n`)
 in Wasm. This field is part of the upstream record layout. The experimental
 file mapping for sparse-attention KV storage requires Linux or macOS, and
