@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 8,
-  "schemaSha256": "7306b9d7fe2550c64f39690e8a17094fb05902e7b917078b9e3e3717bd1da2cf",
+  "schemaSha256": "71f0b5071ab4c44988f1a3df2c24543ea9c596c9c4000af0d415c3c317894063",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -40479,7 +40479,7 @@
       "name": "llama_context_params",
       "cType": "struct llama_context_params",
       "id": 24,
-      "size": 192,
+      "size": 208,
       "alignment": 8,
       "fields": [
         {
@@ -40801,10 +40801,23 @@
           }
         },
         {
-          "name": "moe_cache_size",
-          "cType": "size_t",
+          "name": "type_act",
+          "cType": "enum ggml_type",
           "id": 25,
           "offset": 112,
+          "size": 4,
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
+          }
+        },
+        {
+          "name": "moe_cache_size",
+          "cType": "size_t",
+          "id": 26,
+          "offset": 120,
           "size": 8,
           "kind": "u64",
           "abiType": {
@@ -40817,8 +40830,8 @@
         {
           "name": "moe_cache_cpu_share",
           "cType": "float",
-          "id": 26,
-          "offset": 120,
+          "id": 27,
+          "offset": 128,
           "size": 4,
           "kind": "float",
           "abiType": {
@@ -40827,10 +40840,24 @@
           }
         },
         {
+          "name": "moe_cache_host_size",
+          "cType": "size_t",
+          "id": 28,
+          "offset": 136,
+          "size": 8,
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 64,
+            "signed": false,
+            "pointerSized": true
+          }
+        },
+        {
           "name": "kv_offload_dir",
           "cType": "const char *",
-          "id": 27,
-          "offset": 128,
+          "id": 29,
+          "offset": 144,
           "size": 8,
           "kind": "pointer",
           "abiType": {
@@ -40841,8 +40868,8 @@
         {
           "name": "abort_callback",
           "cType": "ggml_abort_callback",
-          "id": 28,
-          "offset": 136,
+          "id": 30,
+          "offset": 152,
           "size": 8,
           "kind": "pointer",
           "abiType": {
@@ -40854,8 +40881,8 @@
         {
           "name": "abort_callback_data",
           "cType": "void *",
-          "id": 29,
-          "offset": 144,
+          "id": 31,
+          "offset": 160,
           "size": 8,
           "kind": "pointer",
           "abiType": {
@@ -40866,8 +40893,8 @@
         {
           "name": "embeddings",
           "cType": "bool",
-          "id": 30,
-          "offset": 152,
+          "id": 32,
+          "offset": 168,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -40879,8 +40906,8 @@
         {
           "name": "offload_kqv",
           "cType": "bool",
-          "id": 31,
-          "offset": 153,
+          "id": 33,
+          "offset": 169,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -40892,8 +40919,8 @@
         {
           "name": "no_perf",
           "cType": "bool",
-          "id": 32,
-          "offset": 154,
+          "id": 34,
+          "offset": 170,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -40905,8 +40932,8 @@
         {
           "name": "op_offload",
           "cType": "bool",
-          "id": 33,
-          "offset": 155,
+          "id": 35,
+          "offset": 171,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -40918,8 +40945,8 @@
         {
           "name": "swa_full",
           "cType": "bool",
-          "id": 34,
-          "offset": 156,
+          "id": 36,
+          "offset": 172,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -40931,8 +40958,8 @@
         {
           "name": "kv_unified",
           "cType": "bool",
-          "id": 35,
-          "offset": 157,
+          "id": 37,
+          "offset": 173,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -40944,8 +40971,8 @@
         {
           "name": "qsa_compact_pool",
           "cType": "bool",
-          "id": 36,
-          "offset": 158,
+          "id": 38,
+          "offset": 174,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -40957,8 +40984,8 @@
         {
           "name": "bicore_qwen4_pair",
           "cType": "bool",
-          "id": 37,
-          "offset": 159,
+          "id": 39,
+          "offset": 175,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -40970,8 +40997,8 @@
         {
           "name": "samplers",
           "cType": "struct llama_sampler_seq_config *",
-          "id": 38,
-          "offset": 160,
+          "id": 40,
+          "offset": 176,
           "size": 8,
           "kind": "pointer",
           "abiType": {
@@ -40982,8 +41009,8 @@
         {
           "name": "n_samplers",
           "cType": "size_t",
-          "id": 39,
-          "offset": 168,
+          "id": 41,
+          "offset": 184,
           "size": 8,
           "kind": "u64",
           "abiType": {
@@ -40996,8 +41023,8 @@
         {
           "name": "ctx_other",
           "cType": "struct llama_context *",
-          "id": 40,
-          "offset": 176,
+          "id": 42,
+          "offset": 192,
           "size": 8,
           "kind": "pointer",
           "abiType": {
@@ -41008,8 +41035,8 @@
         {
           "name": "bicore_qwen4_defer_rows",
           "cType": "bool",
-          "id": 41,
-          "offset": 184,
+          "id": 43,
+          "offset": 200,
           "size": 1,
           "kind": "boolean",
           "abiType": {
@@ -90129,6 +90156,10 @@
             "kind": "enum",
             "name": "ggml_type"
           },
+          "type_act": {
+            "kind": "enum",
+            "name": "ggml_type"
+          },
           "moe_cache_size": {
             "kind": "builtin",
             "name": "unsigned long"
@@ -90136,6 +90167,10 @@
           "moe_cache_cpu_share": {
             "kind": "builtin",
             "name": "float"
+          },
+          "moe_cache_host_size": {
+            "kind": "builtin",
+            "name": "unsigned long"
           },
           "kv_offload_dir": {
             "kind": "pointer",

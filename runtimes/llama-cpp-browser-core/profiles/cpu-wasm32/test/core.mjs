@@ -7149,23 +7149,27 @@ var _llama_model_meta_val_str = Module["_llama_model_meta_val_str"] = makeInvali
 
 var _gguf_get_val_u32 = Module["_gguf_get_val_u32"] = makeInvalidEarlyAccess("_gguf_get_val_u32");
 
-var _ggml_backend_dev_type = Module["_ggml_backend_dev_type"] = makeInvalidEarlyAccess("_ggml_backend_dev_type");
-
 var _llama_max_tensor_buft_overrides = Module["_llama_max_tensor_buft_overrides"] = makeInvalidEarlyAccess("_llama_max_tensor_buft_overrides");
 
 var _ggml_backend_cpu_buffer_type = Module["_ggml_backend_cpu_buffer_type"] = makeInvalidEarlyAccess("_ggml_backend_cpu_buffer_type");
 
+var _llama_supports_mmap = Module["_llama_supports_mmap"] = makeInvalidEarlyAccess("_llama_supports_mmap");
+
 var _llama_load_mode_name = Module["_llama_load_mode_name"] = makeInvalidEarlyAccess("_llama_load_mode_name");
+
+var _ggml_backend_dev_get_props = Module["_ggml_backend_dev_get_props"] = makeInvalidEarlyAccess("_ggml_backend_dev_get_props");
 
 var _ggml_backend_dev_backend_reg = Module["_ggml_backend_dev_backend_reg"] = makeInvalidEarlyAccess("_ggml_backend_dev_backend_reg");
 
 var _ggml_backend_reg_name = Module["_ggml_backend_reg_name"] = makeInvalidEarlyAccess("_ggml_backend_reg_name");
 
+var _ggml_backend_dev_type = Module["_ggml_backend_dev_type"] = makeInvalidEarlyAccess("_ggml_backend_dev_type");
+
+var _llama_max_devices = Module["_llama_max_devices"] = makeInvalidEarlyAccess("_llama_max_devices");
+
 var _llama_free = Module["_llama_free"] = makeInvalidEarlyAccess("_llama_free");
 
 var _llama_model_free = Module["_llama_model_free"] = makeInvalidEarlyAccess("_llama_model_free");
-
-var _llama_max_devices = Module["_llama_max_devices"] = makeInvalidEarlyAccess("_llama_max_devices");
 
 var _llama_adapter_lora_init = Module["_llama_adapter_lora_init"] = makeInvalidEarlyAccess("_llama_adapter_lora_init");
 
@@ -7339,9 +7343,11 @@ var _llama_sampler_init_mirostat_v2 = Module["_llama_sampler_init_mirostat_v2"] 
 
 var _llama_sampler_init_mirostat = Module["_llama_sampler_init_mirostat"] = makeInvalidEarlyAccess("_llama_sampler_init_mirostat");
 
-var _llama_sampler_chain_add = Module["_llama_sampler_chain_add"] = makeInvalidEarlyAccess("_llama_sampler_chain_add");
+var _llama_sampler_name = Module["_llama_sampler_name"] = makeInvalidEarlyAccess("_llama_sampler_name");
 
 var _llama_sampler_get_seed = Module["_llama_sampler_get_seed"] = makeInvalidEarlyAccess("_llama_sampler_get_seed");
+
+var _llama_sampler_chain_add = Module["_llama_sampler_chain_add"] = makeInvalidEarlyAccess("_llama_sampler_chain_add");
 
 var _llama_sampler_free = Module["_llama_sampler_free"] = makeInvalidEarlyAccess("_llama_sampler_free");
 
@@ -7366,8 +7372,6 @@ var _llama_get_logits_ith = Module["_llama_get_logits_ith"] = makeInvalidEarlyAc
 var _llama_sampler_chain_n = Module["_llama_sampler_chain_n"] = makeInvalidEarlyAccess("_llama_sampler_chain_n");
 
 var _llama_sampler_chain_get = Module["_llama_sampler_chain_get"] = makeInvalidEarlyAccess("_llama_sampler_chain_get");
-
-var _llama_sampler_name = Module["_llama_sampler_name"] = makeInvalidEarlyAccess("_llama_sampler_name");
 
 var _llama_vocab_type = Module["_llama_vocab_type"] = makeInvalidEarlyAccess("_llama_vocab_type");
 
@@ -7487,29 +7491,61 @@ var _mtmd_gen_audio_read_tensor = Module["_mtmd_gen_audio_read_tensor"] = makeIn
 
 var _mtmd_gen_audio_g2p = Module["_mtmd_gen_audio_g2p"] = makeInvalidEarlyAccess("_mtmd_gen_audio_g2p");
 
-var _ggml_im2col = Module["_ggml_im2col"] = makeInvalidEarlyAccess("_ggml_im2col");
+var _ggml_conv_1d = Module["_ggml_conv_1d"] = makeInvalidEarlyAccess("_ggml_conv_1d");
 
 var _ggml_reshape_2d = Module["_ggml_reshape_2d"] = makeInvalidEarlyAccess("_ggml_reshape_2d");
 
+var _ggml_add = Module["_ggml_add"] = makeInvalidEarlyAccess("_ggml_add");
+
 var _ggml_mul_mat = Module["_ggml_mul_mat"] = makeInvalidEarlyAccess("_ggml_mul_mat");
 
-var _ggml_add = Module["_ggml_add"] = makeInvalidEarlyAccess("_ggml_add");
+var _ggml_view_1d = Module["_ggml_view_1d"] = makeInvalidEarlyAccess("_ggml_view_1d");
+
+var _ggml_element_size = Module["_ggml_element_size"] = makeInvalidEarlyAccess("_ggml_element_size");
+
+var _ggml_norm = Module["_ggml_norm"] = makeInvalidEarlyAccess("_ggml_norm");
+
+var _ggml_mul = Module["_ggml_mul"] = makeInvalidEarlyAccess("_ggml_mul");
+
+var _ggml_sin = Module["_ggml_sin"] = makeInvalidEarlyAccess("_ggml_sin");
+
+var _ggml_div = Module["_ggml_div"] = makeInvalidEarlyAccess("_ggml_div");
+
+var _ggml_cont = Module["_ggml_cont"] = makeInvalidEarlyAccess("_ggml_cont");
+
+var _ggml_reshape_3d = Module["_ggml_reshape_3d"] = makeInvalidEarlyAccess("_ggml_reshape_3d");
+
+var _ggml_concat = Module["_ggml_concat"] = makeInvalidEarlyAccess("_ggml_concat");
+
+var _ggml_leaky_relu = Module["_ggml_leaky_relu"] = makeInvalidEarlyAccess("_ggml_leaky_relu");
+
+var _ggml_view_2d = Module["_ggml_view_2d"] = makeInvalidEarlyAccess("_ggml_view_2d");
+
+var _ggml_pad = Module["_ggml_pad"] = makeInvalidEarlyAccess("_ggml_pad");
+
+var _ggml_scale = Module["_ggml_scale"] = makeInvalidEarlyAccess("_ggml_scale");
 
 var _ggml_set_name = Module["_ggml_set_name"] = makeInvalidEarlyAccess("_ggml_set_name");
 
 var _ggml_set_input = Module["_ggml_set_input"] = makeInvalidEarlyAccess("_ggml_set_input");
 
-var _ggml_transpose = Module["_ggml_transpose"] = makeInvalidEarlyAccess("_ggml_transpose");
-
-var _ggml_cont = Module["_ggml_cont"] = makeInvalidEarlyAccess("_ggml_cont");
-
-var _ggml_gelu_erf = Module["_ggml_gelu_erf"] = makeInvalidEarlyAccess("_ggml_gelu_erf");
-
-var _ggml_concat = Module["_ggml_concat"] = makeInvalidEarlyAccess("_ggml_concat");
-
 var _ggml_set_output = Module["_ggml_set_output"] = makeInvalidEarlyAccess("_ggml_set_output");
 
 var _ggml_build_forward_expand = Module["_ggml_build_forward_expand"] = makeInvalidEarlyAccess("_ggml_build_forward_expand");
+
+var _ggml_reshape_1d = Module["_ggml_reshape_1d"] = makeInvalidEarlyAccess("_ggml_reshape_1d");
+
+var _ggml_get_rows = Module["_ggml_get_rows"] = makeInvalidEarlyAccess("_ggml_get_rows");
+
+var _ggml_transpose = Module["_ggml_transpose"] = makeInvalidEarlyAccess("_ggml_transpose");
+
+var _ggml_conv_transpose_1d = Module["_ggml_conv_transpose_1d"] = makeInvalidEarlyAccess("_ggml_conv_transpose_1d");
+
+var _ggml_pad_reflect_1d = Module["_ggml_pad_reflect_1d"] = makeInvalidEarlyAccess("_ggml_pad_reflect_1d");
+
+var _ggml_im2col = Module["_ggml_im2col"] = makeInvalidEarlyAccess("_ggml_im2col");
+
+var _ggml_gelu_erf = Module["_ggml_gelu_erf"] = makeInvalidEarlyAccess("_ggml_gelu_erf");
 
 var _ggml_new_tensor_1d = Module["_ggml_new_tensor_1d"] = makeInvalidEarlyAccess("_ggml_new_tensor_1d");
 
@@ -7518,12 +7554,6 @@ var _ggml_permute = Module["_ggml_permute"] = makeInvalidEarlyAccess("_ggml_perm
 var _ggml_cont_3d = Module["_ggml_cont_3d"] = makeInvalidEarlyAccess("_ggml_cont_3d");
 
 var _ggml_conv_2d = Module["_ggml_conv_2d"] = makeInvalidEarlyAccess("_ggml_conv_2d");
-
-var _ggml_reshape_3d = Module["_ggml_reshape_3d"] = makeInvalidEarlyAccess("_ggml_reshape_3d");
-
-var _ggml_norm = Module["_ggml_norm"] = makeInvalidEarlyAccess("_ggml_norm");
-
-var _ggml_mul = Module["_ggml_mul"] = makeInvalidEarlyAccess("_ggml_mul");
 
 var _ggml_cont_4d = Module["_ggml_cont_4d"] = makeInvalidEarlyAccess("_ggml_cont_4d");
 
@@ -7535,25 +7565,17 @@ var _ggml_swiglu_swapped = Module["_ggml_swiglu_swapped"] = makeInvalidEarlyAcce
 
 var _ggml_conv_1d_ph = Module["_ggml_conv_1d_ph"] = makeInvalidEarlyAccess("_ggml_conv_1d_ph");
 
-var _ggml_view_2d = Module["_ggml_view_2d"] = makeInvalidEarlyAccess("_ggml_view_2d");
-
 var _ggml_conv_1d_dw = Module["_ggml_conv_1d_dw"] = makeInvalidEarlyAccess("_ggml_conv_1d_dw");
 
 var _ggml_relu = Module["_ggml_relu"] = makeInvalidEarlyAccess("_ggml_relu");
 
 var _ggml_silu = Module["_ggml_silu"] = makeInvalidEarlyAccess("_ggml_silu");
 
-var _ggml_conv_1d = Module["_ggml_conv_1d"] = makeInvalidEarlyAccess("_ggml_conv_1d");
-
-var _ggml_element_size = Module["_ggml_element_size"] = makeInvalidEarlyAccess("_ggml_element_size");
-
 var _ggml_rope_ext = Module["_ggml_rope_ext"] = makeInvalidEarlyAccess("_ggml_rope_ext");
 
 var _ggml_set_rows = Module["_ggml_set_rows"] = makeInvalidEarlyAccess("_ggml_set_rows");
 
 var _ggml_interpolate = Module["_ggml_interpolate"] = makeInvalidEarlyAccess("_ggml_interpolate");
-
-var _ggml_pad = Module["_ggml_pad"] = makeInvalidEarlyAccess("_ggml_pad");
 
 var _ggml_reshape_4d = Module["_ggml_reshape_4d"] = makeInvalidEarlyAccess("_ggml_reshape_4d");
 
@@ -7565,10 +7587,6 @@ var _ggml_cast = Module["_ggml_cast"] = makeInvalidEarlyAccess("_ggml_cast");
 
 var _ggml_view_4d = Module["_ggml_view_4d"] = makeInvalidEarlyAccess("_ggml_view_4d");
 
-var _ggml_reshape_1d = Module["_ggml_reshape_1d"] = makeInvalidEarlyAccess("_ggml_reshape_1d");
-
-var _ggml_get_rows = Module["_ggml_get_rows"] = makeInvalidEarlyAccess("_ggml_get_rows");
-
 var _ggml_row_size = Module["_ggml_row_size"] = makeInvalidEarlyAccess("_ggml_row_size");
 
 var _ggml_arange = Module["_ggml_arange"] = makeInvalidEarlyAccess("_ggml_arange");
@@ -7579,9 +7597,7 @@ var _ggml_conv_2d_direct = Module["_ggml_conv_2d_direct"] = makeInvalidEarlyAcce
 
 var _ggml_gelu = Module["_ggml_gelu"] = makeInvalidEarlyAccess("_ggml_gelu");
 
-var _ggml_conv_2d_dw = Module["_ggml_conv_2d_dw"] = makeInvalidEarlyAccess("_ggml_conv_2d_dw");
-
-var _ggml_scale = Module["_ggml_scale"] = makeInvalidEarlyAccess("_ggml_scale");
+var _ggml_conv_2d_dw_direct = Module["_ggml_conv_2d_dw_direct"] = makeInvalidEarlyAccess("_ggml_conv_2d_dw_direct");
 
 var _ggml_soft_max = Module["_ggml_soft_max"] = makeInvalidEarlyAccess("_ggml_soft_max");
 
@@ -7597,13 +7613,9 @@ var _ggml_clamp = Module["_ggml_clamp"] = makeInvalidEarlyAccess("_ggml_clamp");
 
 var _ggml_sqrt = Module["_ggml_sqrt"] = makeInvalidEarlyAccess("_ggml_sqrt");
 
-var _ggml_div = Module["_ggml_div"] = makeInvalidEarlyAccess("_ggml_div");
-
 var _ggml_sum_rows = Module["_ggml_sum_rows"] = makeInvalidEarlyAccess("_ggml_sum_rows");
 
-var _ggml_conv_2d_dw_direct = Module["_ggml_conv_2d_dw_direct"] = makeInvalidEarlyAccess("_ggml_conv_2d_dw_direct");
-
-var _ggml_sin = Module["_ggml_sin"] = makeInvalidEarlyAccess("_ggml_sin");
+var _ggml_conv_2d_dw = Module["_ggml_conv_2d_dw"] = makeInvalidEarlyAccess("_ggml_conv_2d_dw");
 
 var _ggml_cos = Module["_ggml_cos"] = makeInvalidEarlyAccess("_ggml_cos");
 
@@ -7757,21 +7769,19 @@ var _llama_batch_ext_set_output_embd = Module["_llama_batch_ext_set_output_embd"
 
 var _llama_get_embeddings_ith = Module["_llama_get_embeddings_ith"] = makeInvalidEarlyAccess("_llama_get_embeddings_ith");
 
+var _ggml_prec_set_acc = Module["_ggml_prec_set_acc"] = makeInvalidEarlyAccess("_ggml_prec_set_acc");
+
 var _ggml_rope_set_offset = Module["_ggml_rope_set_offset"] = makeInvalidEarlyAccess("_ggml_rope_set_offset");
 
 var _ggml_scale_bias = Module["_ggml_scale_bias"] = makeInvalidEarlyAccess("_ggml_scale_bias");
 
 var _ggml_repeat = Module["_ggml_repeat"] = makeInvalidEarlyAccess("_ggml_repeat");
 
-var _ggml_prec_set_acc = Module["_ggml_prec_set_acc"] = makeInvalidEarlyAccess("_ggml_prec_set_acc");
-
 var _ggml_argsort = Module["_ggml_argsort"] = makeInvalidEarlyAccess("_ggml_argsort");
 
 var _ggml_sqr = Module["_ggml_sqr"] = makeInvalidEarlyAccess("_ggml_sqr");
 
 var _ggml_argmax = Module["_ggml_argmax"] = makeInvalidEarlyAccess("_ggml_argmax");
-
-var _ggml_pad_reflect_1d = Module["_ggml_pad_reflect_1d"] = makeInvalidEarlyAccess("_ggml_pad_reflect_1d");
 
 var _ggml_new_tensor_4d = Module["_ggml_new_tensor_4d"] = makeInvalidEarlyAccess("_ggml_new_tensor_4d");
 
@@ -7786,8 +7796,6 @@ var _ggml_step = Module["_ggml_step"] = makeInvalidEarlyAccess("_ggml_step");
 var _ggml_sum = Module["_ggml_sum"] = makeInvalidEarlyAccess("_ggml_sum");
 
 var _ggml_log = Module["_ggml_log"] = makeInvalidEarlyAccess("_ggml_log");
-
-var _ggml_view_1d = Module["_ggml_view_1d"] = makeInvalidEarlyAccess("_ggml_view_1d");
 
 var _ggml_fill = Module["_ggml_fill"] = makeInvalidEarlyAccess("_ggml_fill");
 
@@ -7814,10 +7822,6 @@ var _ggml_elu = Module["_ggml_elu"] = makeInvalidEarlyAccess("_ggml_elu");
 var _ggml_new_tensor_3d = Module["_ggml_new_tensor_3d"] = makeInvalidEarlyAccess("_ggml_new_tensor_3d");
 
 var _ggml_exp = Module["_ggml_exp"] = makeInvalidEarlyAccess("_ggml_exp");
-
-var _ggml_leaky_relu = Module["_ggml_leaky_relu"] = makeInvalidEarlyAccess("_ggml_leaky_relu");
-
-var _ggml_conv_transpose_1d = Module["_ggml_conv_transpose_1d"] = makeInvalidEarlyAccess("_ggml_conv_transpose_1d");
 
 var _llama_get_embeddings = Module["_llama_get_embeddings"] = makeInvalidEarlyAccess("_llama_get_embeddings");
 
@@ -8047,8 +8051,6 @@ var _llama_flash_attn_type_name = Module["_llama_flash_attn_type_name"] = makeIn
 
 var _llama_load_mode_from_str = Module["_llama_load_mode_from_str"] = makeInvalidEarlyAccess("_llama_load_mode_from_str");
 
-var _llama_supports_mmap = Module["_llama_supports_mmap"] = makeInvalidEarlyAccess("_llama_supports_mmap");
-
 var _llama_supports_mlock = Module["_llama_supports_mlock"] = makeInvalidEarlyAccess("_llama_supports_mlock");
 
 var _llama_supports_gpu_offload = Module["_llama_supports_gpu_offload"] = makeInvalidEarlyAccess("_llama_supports_gpu_offload");
@@ -8086,8 +8088,6 @@ var _llama_split_path = Module["_llama_split_path"] = makeInvalidEarlyAccess("_l
 var _llama_split_prefix = Module["_llama_split_prefix"] = makeInvalidEarlyAccess("_llama_split_prefix");
 
 var _ggml_backend_reg_get = Module["_ggml_backend_reg_get"] = makeInvalidEarlyAccess("_ggml_backend_reg_get");
-
-var _ggml_backend_dev_get_props = Module["_ggml_backend_dev_get_props"] = makeInvalidEarlyAccess("_ggml_backend_dev_get_props");
 
 var _ggml_backend_meta_device = Module["_ggml_backend_meta_device"] = makeInvalidEarlyAccess("_ggml_backend_meta_device");
 
@@ -8136,6 +8136,10 @@ var _ggml_backend_event_free = Module["_ggml_backend_event_free"] = makeInvalidE
 var _ggml_opt_free = Module["_ggml_opt_free"] = makeInvalidEarlyAccess("_ggml_opt_free");
 
 var _ggml_backend_sched_get_tensor_backend = Module["_ggml_backend_sched_get_tensor_backend"] = makeInvalidEarlyAccess("_ggml_backend_sched_get_tensor_backend");
+
+var _ggml_op_desc = Module["_ggml_op_desc"] = makeInvalidEarlyAccess("_ggml_op_desc");
+
+var _ggml_backend_dev_supports_op = Module["_ggml_backend_dev_supports_op"] = makeInvalidEarlyAccess("_ggml_backend_dev_supports_op");
 
 var _ggml_backend_sched_new_child = Module["_ggml_backend_sched_new_child"] = makeInvalidEarlyAccess("_ggml_backend_sched_new_child");
 
@@ -8263,7 +8267,11 @@ var _llama_max_parallel_sequences = Module["_llama_max_parallel_sequences"] = ma
 
 var _ggml_fp32_to_fp16 = Module["_ggml_fp32_to_fp16"] = makeInvalidEarlyAccess("_ggml_fp32_to_fp16");
 
+var _ggml_set_compute_type = Module["_ggml_set_compute_type"] = makeInvalidEarlyAccess("_ggml_set_compute_type");
+
 var _ggml_mul_mat_set_hint = Module["_ggml_mul_mat_set_hint"] = makeInvalidEarlyAccess("_ggml_mul_mat_set_hint");
+
+var _ggml_set_type = Module["_ggml_set_type"] = makeInvalidEarlyAccess("_ggml_set_type");
 
 var _ggml_mul_mat_ext = Module["_ggml_mul_mat_ext"] = makeInvalidEarlyAccess("_ggml_mul_mat_ext");
 
@@ -8272,6 +8280,8 @@ var _ggml_ceil = Module["_ggml_ceil"] = makeInvalidEarlyAccess("_ggml_ceil");
 var _ggml_mul_mat_id_ext = Module["_ggml_mul_mat_id_ext"] = makeInvalidEarlyAccess("_ggml_mul_mat_id_ext");
 
 var _ggml_group_norm = Module["_ggml_group_norm"] = makeInvalidEarlyAccess("_ggml_group_norm");
+
+var _ggml_get_compute_type = Module["_ggml_get_compute_type"] = makeInvalidEarlyAccess("_ggml_get_compute_type");
 
 var _ggml_reglu_split = Module["_ggml_reglu_split"] = makeInvalidEarlyAccess("_ggml_reglu_split");
 
@@ -8346,8 +8356,6 @@ var _ggml_validate_row_data = Module["_ggml_validate_row_data"] = makeInvalidEar
 var _ggml_ssm_scan = Module["_ggml_ssm_scan"] = makeInvalidEarlyAccess("_ggml_ssm_scan");
 
 var _ggml_rwkv_wkv6 = Module["_ggml_rwkv_wkv6"] = makeInvalidEarlyAccess("_ggml_rwkv_wkv6");
-
-var _ggml_backend_dev_supports_op = Module["_ggml_backend_dev_supports_op"] = makeInvalidEarlyAccess("_ggml_backend_dev_supports_op");
 
 var _gguf_set_val_i32 = Module["_gguf_set_val_i32"] = makeInvalidEarlyAccess("_gguf_set_val_i32");
 
@@ -8681,8 +8689,6 @@ var _ggml_unary_op_name = Module["_ggml_unary_op_name"] = makeInvalidEarlyAccess
 
 var _ggml_glu_op_name = Module["_ggml_glu_op_name"] = makeInvalidEarlyAccess("_ggml_glu_op_name");
 
-var _ggml_op_desc = Module["_ggml_op_desc"] = makeInvalidEarlyAccess("_ggml_op_desc");
-
 var _ggml_is_3d = Module["_ggml_is_3d"] = makeInvalidEarlyAccess("_ggml_is_3d");
 
 var _ggml_ftype_to_ggml_type = Module["_ggml_ftype_to_ggml_type"] = makeInvalidEarlyAccess("_ggml_ftype_to_ggml_type");
@@ -8712,12 +8718,6 @@ var _ggml_used_mem = Module["_ggml_used_mem"] = makeInvalidEarlyAccess("_ggml_us
 var _ggml_set_no_alloc = Module["_ggml_set_no_alloc"] = makeInvalidEarlyAccess("_ggml_set_no_alloc");
 
 var _ggml_get_mem_buffer = Module["_ggml_get_mem_buffer"] = makeInvalidEarlyAccess("_ggml_get_mem_buffer");
-
-var _ggml_set_compute_type = Module["_ggml_set_compute_type"] = makeInvalidEarlyAccess("_ggml_set_compute_type");
-
-var _ggml_get_compute_type = Module["_ggml_get_compute_type"] = makeInvalidEarlyAccess("_ggml_get_compute_type");
-
-var _ggml_set_type = Module["_ggml_set_type"] = makeInvalidEarlyAccess("_ggml_set_type");
 
 var _ggml_get_data = Module["_ggml_get_data"] = makeInvalidEarlyAccess("_ggml_get_data");
 
@@ -9247,15 +9247,17 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["llama_print_system_info"] != "undefined", "missing Wasm export: llama_print_system_info");
   assert(typeof wasmExports["llama_model_meta_val_str"] != "undefined", "missing Wasm export: llama_model_meta_val_str");
   assert(typeof wasmExports["gguf_get_val_u32"] != "undefined", "missing Wasm export: gguf_get_val_u32");
-  assert(typeof wasmExports["ggml_backend_dev_type"] != "undefined", "missing Wasm export: ggml_backend_dev_type");
   assert(typeof wasmExports["llama_max_tensor_buft_overrides"] != "undefined", "missing Wasm export: llama_max_tensor_buft_overrides");
   assert(typeof wasmExports["ggml_backend_cpu_buffer_type"] != "undefined", "missing Wasm export: ggml_backend_cpu_buffer_type");
+  assert(typeof wasmExports["llama_supports_mmap"] != "undefined", "missing Wasm export: llama_supports_mmap");
   assert(typeof wasmExports["llama_load_mode_name"] != "undefined", "missing Wasm export: llama_load_mode_name");
+  assert(typeof wasmExports["ggml_backend_dev_get_props"] != "undefined", "missing Wasm export: ggml_backend_dev_get_props");
   assert(typeof wasmExports["ggml_backend_dev_backend_reg"] != "undefined", "missing Wasm export: ggml_backend_dev_backend_reg");
   assert(typeof wasmExports["ggml_backend_reg_name"] != "undefined", "missing Wasm export: ggml_backend_reg_name");
+  assert(typeof wasmExports["ggml_backend_dev_type"] != "undefined", "missing Wasm export: ggml_backend_dev_type");
+  assert(typeof wasmExports["llama_max_devices"] != "undefined", "missing Wasm export: llama_max_devices");
   assert(typeof wasmExports["llama_free"] != "undefined", "missing Wasm export: llama_free");
   assert(typeof wasmExports["llama_model_free"] != "undefined", "missing Wasm export: llama_model_free");
-  assert(typeof wasmExports["llama_max_devices"] != "undefined", "missing Wasm export: llama_max_devices");
   assert(typeof wasmExports["llama_adapter_lora_init"] != "undefined", "missing Wasm export: llama_adapter_lora_init");
   assert(typeof wasmExports["llama_adapter_lora_free"] != "undefined", "missing Wasm export: llama_adapter_lora_free");
   assert(typeof wasmExports["llama_adapter_meta_val_str"] != "undefined", "missing Wasm export: llama_adapter_meta_val_str");
@@ -9342,8 +9344,9 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["llama_sampler_init_temp"] != "undefined", "missing Wasm export: llama_sampler_init_temp");
   assert(typeof wasmExports["llama_sampler_init_mirostat_v2"] != "undefined", "missing Wasm export: llama_sampler_init_mirostat_v2");
   assert(typeof wasmExports["llama_sampler_init_mirostat"] != "undefined", "missing Wasm export: llama_sampler_init_mirostat");
-  assert(typeof wasmExports["llama_sampler_chain_add"] != "undefined", "missing Wasm export: llama_sampler_chain_add");
+  assert(typeof wasmExports["llama_sampler_name"] != "undefined", "missing Wasm export: llama_sampler_name");
   assert(typeof wasmExports["llama_sampler_get_seed"] != "undefined", "missing Wasm export: llama_sampler_get_seed");
+  assert(typeof wasmExports["llama_sampler_chain_add"] != "undefined", "missing Wasm export: llama_sampler_chain_add");
   assert(typeof wasmExports["llama_sampler_free"] != "undefined", "missing Wasm export: llama_sampler_free");
   assert(typeof wasmExports["llama_sampler_clone"] != "undefined", "missing Wasm export: llama_sampler_clone");
   assert(typeof wasmExports["llama_sampler_copy"] != "undefined", "missing Wasm export: llama_sampler_copy");
@@ -9356,7 +9359,6 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["llama_get_logits_ith"] != "undefined", "missing Wasm export: llama_get_logits_ith");
   assert(typeof wasmExports["llama_sampler_chain_n"] != "undefined", "missing Wasm export: llama_sampler_chain_n");
   assert(typeof wasmExports["llama_sampler_chain_get"] != "undefined", "missing Wasm export: llama_sampler_chain_get");
-  assert(typeof wasmExports["llama_sampler_name"] != "undefined", "missing Wasm export: llama_sampler_name");
   assert(typeof wasmExports["llama_vocab_type"] != "undefined", "missing Wasm export: llama_vocab_type");
   assert(typeof wasmExports["gguf_find_tensor"] != "undefined", "missing Wasm export: gguf_find_tensor");
   assert(typeof wasmExports["llama_model_dflash_variant"] != "undefined", "missing Wasm export: llama_model_dflash_variant");
@@ -9416,54 +9418,60 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["mtmd_decode_use_mrope"] != "undefined", "missing Wasm export: mtmd_decode_use_mrope");
   assert(typeof wasmExports["mtmd_gen_audio_read_tensor"] != "undefined", "missing Wasm export: mtmd_gen_audio_read_tensor");
   assert(typeof wasmExports["mtmd_gen_audio_g2p"] != "undefined", "missing Wasm export: mtmd_gen_audio_g2p");
-  assert(typeof wasmExports["ggml_im2col"] != "undefined", "missing Wasm export: ggml_im2col");
+  assert(typeof wasmExports["ggml_conv_1d"] != "undefined", "missing Wasm export: ggml_conv_1d");
   assert(typeof wasmExports["ggml_reshape_2d"] != "undefined", "missing Wasm export: ggml_reshape_2d");
-  assert(typeof wasmExports["ggml_mul_mat"] != "undefined", "missing Wasm export: ggml_mul_mat");
   assert(typeof wasmExports["ggml_add"] != "undefined", "missing Wasm export: ggml_add");
+  assert(typeof wasmExports["ggml_mul_mat"] != "undefined", "missing Wasm export: ggml_mul_mat");
+  assert(typeof wasmExports["ggml_view_1d"] != "undefined", "missing Wasm export: ggml_view_1d");
+  assert(typeof wasmExports["ggml_element_size"] != "undefined", "missing Wasm export: ggml_element_size");
+  assert(typeof wasmExports["ggml_norm"] != "undefined", "missing Wasm export: ggml_norm");
+  assert(typeof wasmExports["ggml_mul"] != "undefined", "missing Wasm export: ggml_mul");
+  assert(typeof wasmExports["ggml_sin"] != "undefined", "missing Wasm export: ggml_sin");
+  assert(typeof wasmExports["ggml_div"] != "undefined", "missing Wasm export: ggml_div");
+  assert(typeof wasmExports["ggml_cont"] != "undefined", "missing Wasm export: ggml_cont");
+  assert(typeof wasmExports["ggml_reshape_3d"] != "undefined", "missing Wasm export: ggml_reshape_3d");
+  assert(typeof wasmExports["ggml_concat"] != "undefined", "missing Wasm export: ggml_concat");
+  assert(typeof wasmExports["ggml_leaky_relu"] != "undefined", "missing Wasm export: ggml_leaky_relu");
+  assert(typeof wasmExports["ggml_view_2d"] != "undefined", "missing Wasm export: ggml_view_2d");
+  assert(typeof wasmExports["ggml_pad"] != "undefined", "missing Wasm export: ggml_pad");
+  assert(typeof wasmExports["ggml_scale"] != "undefined", "missing Wasm export: ggml_scale");
   assert(typeof wasmExports["ggml_set_name"] != "undefined", "missing Wasm export: ggml_set_name");
   assert(typeof wasmExports["ggml_set_input"] != "undefined", "missing Wasm export: ggml_set_input");
-  assert(typeof wasmExports["ggml_transpose"] != "undefined", "missing Wasm export: ggml_transpose");
-  assert(typeof wasmExports["ggml_cont"] != "undefined", "missing Wasm export: ggml_cont");
-  assert(typeof wasmExports["ggml_gelu_erf"] != "undefined", "missing Wasm export: ggml_gelu_erf");
-  assert(typeof wasmExports["ggml_concat"] != "undefined", "missing Wasm export: ggml_concat");
   assert(typeof wasmExports["ggml_set_output"] != "undefined", "missing Wasm export: ggml_set_output");
   assert(typeof wasmExports["ggml_build_forward_expand"] != "undefined", "missing Wasm export: ggml_build_forward_expand");
+  assert(typeof wasmExports["ggml_reshape_1d"] != "undefined", "missing Wasm export: ggml_reshape_1d");
+  assert(typeof wasmExports["ggml_get_rows"] != "undefined", "missing Wasm export: ggml_get_rows");
+  assert(typeof wasmExports["ggml_transpose"] != "undefined", "missing Wasm export: ggml_transpose");
+  assert(typeof wasmExports["ggml_conv_transpose_1d"] != "undefined", "missing Wasm export: ggml_conv_transpose_1d");
+  assert(typeof wasmExports["ggml_pad_reflect_1d"] != "undefined", "missing Wasm export: ggml_pad_reflect_1d");
+  assert(typeof wasmExports["ggml_im2col"] != "undefined", "missing Wasm export: ggml_im2col");
+  assert(typeof wasmExports["ggml_gelu_erf"] != "undefined", "missing Wasm export: ggml_gelu_erf");
   assert(typeof wasmExports["ggml_new_tensor_1d"] != "undefined", "missing Wasm export: ggml_new_tensor_1d");
   assert(typeof wasmExports["ggml_permute"] != "undefined", "missing Wasm export: ggml_permute");
   assert(typeof wasmExports["ggml_cont_3d"] != "undefined", "missing Wasm export: ggml_cont_3d");
   assert(typeof wasmExports["ggml_conv_2d"] != "undefined", "missing Wasm export: ggml_conv_2d");
-  assert(typeof wasmExports["ggml_reshape_3d"] != "undefined", "missing Wasm export: ggml_reshape_3d");
-  assert(typeof wasmExports["ggml_norm"] != "undefined", "missing Wasm export: ggml_norm");
-  assert(typeof wasmExports["ggml_mul"] != "undefined", "missing Wasm export: ggml_mul");
   assert(typeof wasmExports["ggml_cont_4d"] != "undefined", "missing Wasm export: ggml_cont_4d");
   assert(typeof wasmExports["ggml_pool_2d"] != "undefined", "missing Wasm export: ggml_pool_2d");
   assert(typeof wasmExports["ggml_rms_norm"] != "undefined", "missing Wasm export: ggml_rms_norm");
   assert(typeof wasmExports["ggml_swiglu_swapped"] != "undefined", "missing Wasm export: ggml_swiglu_swapped");
   assert(typeof wasmExports["ggml_conv_1d_ph"] != "undefined", "missing Wasm export: ggml_conv_1d_ph");
-  assert(typeof wasmExports["ggml_view_2d"] != "undefined", "missing Wasm export: ggml_view_2d");
   assert(typeof wasmExports["ggml_conv_1d_dw"] != "undefined", "missing Wasm export: ggml_conv_1d_dw");
   assert(typeof wasmExports["ggml_relu"] != "undefined", "missing Wasm export: ggml_relu");
   assert(typeof wasmExports["ggml_silu"] != "undefined", "missing Wasm export: ggml_silu");
-  assert(typeof wasmExports["ggml_conv_1d"] != "undefined", "missing Wasm export: ggml_conv_1d");
-  assert(typeof wasmExports["ggml_element_size"] != "undefined", "missing Wasm export: ggml_element_size");
   assert(typeof wasmExports["ggml_rope_ext"] != "undefined", "missing Wasm export: ggml_rope_ext");
   assert(typeof wasmExports["ggml_set_rows"] != "undefined", "missing Wasm export: ggml_set_rows");
   assert(typeof wasmExports["ggml_interpolate"] != "undefined", "missing Wasm export: ggml_interpolate");
-  assert(typeof wasmExports["ggml_pad"] != "undefined", "missing Wasm export: ggml_pad");
   assert(typeof wasmExports["ggml_reshape_4d"] != "undefined", "missing Wasm export: ggml_reshape_4d");
   assert(typeof wasmExports["ggml_view_3d"] != "undefined", "missing Wasm export: ggml_view_3d");
   assert(typeof wasmExports["ggml_repeat_4d"] != "undefined", "missing Wasm export: ggml_repeat_4d");
   assert(typeof wasmExports["ggml_cast"] != "undefined", "missing Wasm export: ggml_cast");
   assert(typeof wasmExports["ggml_view_4d"] != "undefined", "missing Wasm export: ggml_view_4d");
-  assert(typeof wasmExports["ggml_reshape_1d"] != "undefined", "missing Wasm export: ggml_reshape_1d");
-  assert(typeof wasmExports["ggml_get_rows"] != "undefined", "missing Wasm export: ggml_get_rows");
   assert(typeof wasmExports["ggml_row_size"] != "undefined", "missing Wasm export: ggml_row_size");
   assert(typeof wasmExports["ggml_arange"] != "undefined", "missing Wasm export: ggml_arange");
   assert(typeof wasmExports["ggml_pad_ext"] != "undefined", "missing Wasm export: ggml_pad_ext");
   assert(typeof wasmExports["ggml_conv_2d_direct"] != "undefined", "missing Wasm export: ggml_conv_2d_direct");
   assert(typeof wasmExports["ggml_gelu"] != "undefined", "missing Wasm export: ggml_gelu");
-  assert(typeof wasmExports["ggml_conv_2d_dw"] != "undefined", "missing Wasm export: ggml_conv_2d_dw");
-  assert(typeof wasmExports["ggml_scale"] != "undefined", "missing Wasm export: ggml_scale");
+  assert(typeof wasmExports["ggml_conv_2d_dw_direct"] != "undefined", "missing Wasm export: ggml_conv_2d_dw_direct");
   assert(typeof wasmExports["ggml_soft_max"] != "undefined", "missing Wasm export: ggml_soft_max");
   assert(typeof wasmExports["ggml_upscale"] != "undefined", "missing Wasm export: ggml_upscale");
   assert(typeof wasmExports["ggml_rope_multi"] != "undefined", "missing Wasm export: ggml_rope_multi");
@@ -9471,10 +9479,8 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["ggml_sub"] != "undefined", "missing Wasm export: ggml_sub");
   assert(typeof wasmExports["ggml_clamp"] != "undefined", "missing Wasm export: ggml_clamp");
   assert(typeof wasmExports["ggml_sqrt"] != "undefined", "missing Wasm export: ggml_sqrt");
-  assert(typeof wasmExports["ggml_div"] != "undefined", "missing Wasm export: ggml_div");
   assert(typeof wasmExports["ggml_sum_rows"] != "undefined", "missing Wasm export: ggml_sum_rows");
-  assert(typeof wasmExports["ggml_conv_2d_dw_direct"] != "undefined", "missing Wasm export: ggml_conv_2d_dw_direct");
-  assert(typeof wasmExports["ggml_sin"] != "undefined", "missing Wasm export: ggml_sin");
+  assert(typeof wasmExports["ggml_conv_2d_dw"] != "undefined", "missing Wasm export: ggml_conv_2d_dw");
   assert(typeof wasmExports["ggml_cos"] != "undefined", "missing Wasm export: ggml_cos");
   assert(typeof wasmExports["ggml_soft_max_ext"] != "undefined", "missing Wasm export: ggml_soft_max_ext");
   assert(typeof wasmExports["ggml_cont_2d"] != "undefined", "missing Wasm export: ggml_cont_2d");
@@ -9551,14 +9557,13 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["llama_state_seq_set_data"] != "undefined", "missing Wasm export: llama_state_seq_set_data");
   assert(typeof wasmExports["llama_batch_ext_set_output_embd"] != "undefined", "missing Wasm export: llama_batch_ext_set_output_embd");
   assert(typeof wasmExports["llama_get_embeddings_ith"] != "undefined", "missing Wasm export: llama_get_embeddings_ith");
+  assert(typeof wasmExports["ggml_prec_set_acc"] != "undefined", "missing Wasm export: ggml_prec_set_acc");
   assert(typeof wasmExports["ggml_rope_set_offset"] != "undefined", "missing Wasm export: ggml_rope_set_offset");
   assert(typeof wasmExports["ggml_scale_bias"] != "undefined", "missing Wasm export: ggml_scale_bias");
   assert(typeof wasmExports["ggml_repeat"] != "undefined", "missing Wasm export: ggml_repeat");
-  assert(typeof wasmExports["ggml_prec_set_acc"] != "undefined", "missing Wasm export: ggml_prec_set_acc");
   assert(typeof wasmExports["ggml_argsort"] != "undefined", "missing Wasm export: ggml_argsort");
   assert(typeof wasmExports["ggml_sqr"] != "undefined", "missing Wasm export: ggml_sqr");
   assert(typeof wasmExports["ggml_argmax"] != "undefined", "missing Wasm export: ggml_argmax");
-  assert(typeof wasmExports["ggml_pad_reflect_1d"] != "undefined", "missing Wasm export: ggml_pad_reflect_1d");
   assert(typeof wasmExports["ggml_new_tensor_4d"] != "undefined", "missing Wasm export: ggml_new_tensor_4d");
   assert(typeof wasmExports["ggml_tanh"] != "undefined", "missing Wasm export: ggml_tanh");
   assert(typeof wasmExports["ggml_top_k"] != "undefined", "missing Wasm export: ggml_top_k");
@@ -9566,7 +9571,6 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["ggml_step"] != "undefined", "missing Wasm export: ggml_step");
   assert(typeof wasmExports["ggml_sum"] != "undefined", "missing Wasm export: ggml_sum");
   assert(typeof wasmExports["ggml_log"] != "undefined", "missing Wasm export: ggml_log");
-  assert(typeof wasmExports["ggml_view_1d"] != "undefined", "missing Wasm export: ggml_view_1d");
   assert(typeof wasmExports["ggml_fill"] != "undefined", "missing Wasm export: ggml_fill");
   assert(typeof wasmExports["ggml_tri"] != "undefined", "missing Wasm export: ggml_tri");
   assert(typeof wasmExports["ggml_swiglu_split"] != "undefined", "missing Wasm export: ggml_swiglu_split");
@@ -9580,8 +9584,6 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["ggml_elu"] != "undefined", "missing Wasm export: ggml_elu");
   assert(typeof wasmExports["ggml_new_tensor_3d"] != "undefined", "missing Wasm export: ggml_new_tensor_3d");
   assert(typeof wasmExports["ggml_exp"] != "undefined", "missing Wasm export: ggml_exp");
-  assert(typeof wasmExports["ggml_leaky_relu"] != "undefined", "missing Wasm export: ggml_leaky_relu");
-  assert(typeof wasmExports["ggml_conv_transpose_1d"] != "undefined", "missing Wasm export: ggml_conv_transpose_1d");
   assert(typeof wasmExports["llama_get_embeddings"] != "undefined", "missing Wasm export: llama_get_embeddings");
   assert(typeof wasmExports["mtmd_helper_log_set"] != "undefined", "missing Wasm export: mtmd_helper_log_set");
   assert(typeof wasmExports["mtmd_helper_get_n_tokens"] != "undefined", "missing Wasm export: mtmd_helper_get_n_tokens");
@@ -9696,7 +9698,6 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["ggml_gelu_quick"] != "undefined", "missing Wasm export: ggml_gelu_quick");
   assert(typeof wasmExports["llama_flash_attn_type_name"] != "undefined", "missing Wasm export: llama_flash_attn_type_name");
   assert(typeof wasmExports["llama_load_mode_from_str"] != "undefined", "missing Wasm export: llama_load_mode_from_str");
-  assert(typeof wasmExports["llama_supports_mmap"] != "undefined", "missing Wasm export: llama_supports_mmap");
   assert(typeof wasmExports["llama_supports_mlock"] != "undefined", "missing Wasm export: llama_supports_mlock");
   assert(typeof wasmExports["llama_supports_gpu_offload"] != "undefined", "missing Wasm export: llama_supports_gpu_offload");
   assert(typeof wasmExports["ggml_backend_reg_count"] != "undefined", "missing Wasm export: ggml_backend_reg_count");
@@ -9716,7 +9717,6 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["llama_split_path"] != "undefined", "missing Wasm export: llama_split_path");
   assert(typeof wasmExports["llama_split_prefix"] != "undefined", "missing Wasm export: llama_split_prefix");
   assert(typeof wasmExports["ggml_backend_reg_get"] != "undefined", "missing Wasm export: ggml_backend_reg_get");
-  assert(typeof wasmExports["ggml_backend_dev_get_props"] != "undefined", "missing Wasm export: ggml_backend_dev_get_props");
   assert(typeof wasmExports["ggml_backend_meta_device"] != "undefined", "missing Wasm export: ggml_backend_meta_device");
   assert(typeof wasmExports["ggml_fopen"] != "undefined", "missing Wasm export: ggml_fopen");
   assert(typeof wasmExports["llama_adapter_lora_init_from_file_ptr"] != "undefined", "missing Wasm export: llama_adapter_lora_init_from_file_ptr");
@@ -9741,6 +9741,8 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["ggml_backend_event_free"] != "undefined", "missing Wasm export: ggml_backend_event_free");
   assert(typeof wasmExports["ggml_opt_free"] != "undefined", "missing Wasm export: ggml_opt_free");
   assert(typeof wasmExports["ggml_backend_sched_get_tensor_backend"] != "undefined", "missing Wasm export: ggml_backend_sched_get_tensor_backend");
+  assert(typeof wasmExports["ggml_op_desc"] != "undefined", "missing Wasm export: ggml_op_desc");
+  assert(typeof wasmExports["ggml_backend_dev_supports_op"] != "undefined", "missing Wasm export: ggml_backend_dev_supports_op");
   assert(typeof wasmExports["ggml_backend_sched_new_child"] != "undefined", "missing Wasm export: ggml_backend_sched_new_child");
   assert(typeof wasmExports["ggml_backend_sched_set_copy_callback"] != "undefined", "missing Wasm export: ggml_backend_sched_set_copy_callback");
   assert(typeof wasmExports["ggml_backend_tensor_get_async"] != "undefined", "missing Wasm export: ggml_backend_tensor_get_async");
@@ -9804,11 +9806,14 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["ggml_backend_tensor_copy_n"] != "undefined", "missing Wasm export: ggml_backend_tensor_copy_n");
   assert(typeof wasmExports["llama_max_parallel_sequences"] != "undefined", "missing Wasm export: llama_max_parallel_sequences");
   assert(typeof wasmExports["ggml_fp32_to_fp16"] != "undefined", "missing Wasm export: ggml_fp32_to_fp16");
+  assert(typeof wasmExports["ggml_set_compute_type"] != "undefined", "missing Wasm export: ggml_set_compute_type");
   assert(typeof wasmExports["ggml_mul_mat_set_hint"] != "undefined", "missing Wasm export: ggml_mul_mat_set_hint");
+  assert(typeof wasmExports["ggml_set_type"] != "undefined", "missing Wasm export: ggml_set_type");
   assert(typeof wasmExports["ggml_mul_mat_ext"] != "undefined", "missing Wasm export: ggml_mul_mat_ext");
   assert(typeof wasmExports["ggml_ceil"] != "undefined", "missing Wasm export: ggml_ceil");
   assert(typeof wasmExports["ggml_mul_mat_id_ext"] != "undefined", "missing Wasm export: ggml_mul_mat_id_ext");
   assert(typeof wasmExports["ggml_group_norm"] != "undefined", "missing Wasm export: ggml_group_norm");
+  assert(typeof wasmExports["ggml_get_compute_type"] != "undefined", "missing Wasm export: ggml_get_compute_type");
   assert(typeof wasmExports["ggml_reglu_split"] != "undefined", "missing Wasm export: ggml_reglu_split");
   assert(typeof wasmExports["ggml_swiglu"] != "undefined", "missing Wasm export: ggml_swiglu");
   assert(typeof wasmExports["ggml_swiglu_oai"] != "undefined", "missing Wasm export: ggml_swiglu_oai");
@@ -9846,7 +9851,6 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["ggml_validate_row_data"] != "undefined", "missing Wasm export: ggml_validate_row_data");
   assert(typeof wasmExports["ggml_ssm_scan"] != "undefined", "missing Wasm export: ggml_ssm_scan");
   assert(typeof wasmExports["ggml_rwkv_wkv6"] != "undefined", "missing Wasm export: ggml_rwkv_wkv6");
-  assert(typeof wasmExports["ggml_backend_dev_supports_op"] != "undefined", "missing Wasm export: ggml_backend_dev_supports_op");
   assert(typeof wasmExports["gguf_set_val_i32"] != "undefined", "missing Wasm export: gguf_set_val_i32");
   assert(typeof wasmExports["gguf_set_val_u64"] != "undefined", "missing Wasm export: gguf_set_val_u64");
   assert(typeof wasmExports["gguf_set_arr_str"] != "undefined", "missing Wasm export: gguf_set_arr_str");
@@ -10013,7 +10017,6 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["ggml_op_symbol"] != "undefined", "missing Wasm export: ggml_op_symbol");
   assert(typeof wasmExports["ggml_unary_op_name"] != "undefined", "missing Wasm export: ggml_unary_op_name");
   assert(typeof wasmExports["ggml_glu_op_name"] != "undefined", "missing Wasm export: ggml_glu_op_name");
-  assert(typeof wasmExports["ggml_op_desc"] != "undefined", "missing Wasm export: ggml_op_desc");
   assert(typeof wasmExports["ggml_is_3d"] != "undefined", "missing Wasm export: ggml_is_3d");
   assert(typeof wasmExports["ggml_ftype_to_ggml_type"] != "undefined", "missing Wasm export: ggml_ftype_to_ggml_type");
   assert(typeof wasmExports["ggml_is_transposed"] != "undefined", "missing Wasm export: ggml_is_transposed");
@@ -10029,9 +10032,6 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports["ggml_used_mem"] != "undefined", "missing Wasm export: ggml_used_mem");
   assert(typeof wasmExports["ggml_set_no_alloc"] != "undefined", "missing Wasm export: ggml_set_no_alloc");
   assert(typeof wasmExports["ggml_get_mem_buffer"] != "undefined", "missing Wasm export: ggml_get_mem_buffer");
-  assert(typeof wasmExports["ggml_set_compute_type"] != "undefined", "missing Wasm export: ggml_set_compute_type");
-  assert(typeof wasmExports["ggml_get_compute_type"] != "undefined", "missing Wasm export: ggml_get_compute_type");
-  assert(typeof wasmExports["ggml_set_type"] != "undefined", "missing Wasm export: ggml_set_type");
   assert(typeof wasmExports["ggml_get_data"] != "undefined", "missing Wasm export: ggml_get_data");
   assert(typeof wasmExports["ggml_view_tensor"] != "undefined", "missing Wasm export: ggml_view_tensor");
   assert(typeof wasmExports["ggml_dup_inplace"] != "undefined", "missing Wasm export: ggml_dup_inplace");
@@ -10351,15 +10351,17 @@ function assignWasmExports(wasmExports) {
   _llama_print_system_info = Module["_llama_print_system_info"] = createExportWrapper("llama_print_system_info", wasmExports["llama_print_system_info"], 0);
   _llama_model_meta_val_str = Module["_llama_model_meta_val_str"] = createExportWrapper("llama_model_meta_val_str", wasmExports["llama_model_meta_val_str"], 4);
   _gguf_get_val_u32 = Module["_gguf_get_val_u32"] = createExportWrapper("gguf_get_val_u32", wasmExports["gguf_get_val_u32"], 2);
-  _ggml_backend_dev_type = Module["_ggml_backend_dev_type"] = createExportWrapper("ggml_backend_dev_type", wasmExports["ggml_backend_dev_type"], 1);
   _llama_max_tensor_buft_overrides = Module["_llama_max_tensor_buft_overrides"] = createExportWrapper("llama_max_tensor_buft_overrides", wasmExports["llama_max_tensor_buft_overrides"], 0);
   _ggml_backend_cpu_buffer_type = Module["_ggml_backend_cpu_buffer_type"] = createExportWrapper("ggml_backend_cpu_buffer_type", wasmExports["ggml_backend_cpu_buffer_type"], 0);
+  _llama_supports_mmap = Module["_llama_supports_mmap"] = createExportWrapper("llama_supports_mmap", wasmExports["llama_supports_mmap"], 0);
   _llama_load_mode_name = Module["_llama_load_mode_name"] = createExportWrapper("llama_load_mode_name", wasmExports["llama_load_mode_name"], 1);
+  _ggml_backend_dev_get_props = Module["_ggml_backend_dev_get_props"] = createExportWrapper("ggml_backend_dev_get_props", wasmExports["ggml_backend_dev_get_props"], 2);
   _ggml_backend_dev_backend_reg = Module["_ggml_backend_dev_backend_reg"] = createExportWrapper("ggml_backend_dev_backend_reg", wasmExports["ggml_backend_dev_backend_reg"], 1);
   _ggml_backend_reg_name = Module["_ggml_backend_reg_name"] = createExportWrapper("ggml_backend_reg_name", wasmExports["ggml_backend_reg_name"], 1);
+  _ggml_backend_dev_type = Module["_ggml_backend_dev_type"] = createExportWrapper("ggml_backend_dev_type", wasmExports["ggml_backend_dev_type"], 1);
+  _llama_max_devices = Module["_llama_max_devices"] = createExportWrapper("llama_max_devices", wasmExports["llama_max_devices"], 0);
   _llama_free = Module["_llama_free"] = createExportWrapper("llama_free", wasmExports["llama_free"], 1);
   _llama_model_free = Module["_llama_model_free"] = createExportWrapper("llama_model_free", wasmExports["llama_model_free"], 1);
-  _llama_max_devices = Module["_llama_max_devices"] = createExportWrapper("llama_max_devices", wasmExports["llama_max_devices"], 0);
   _llama_adapter_lora_init = Module["_llama_adapter_lora_init"] = createExportWrapper("llama_adapter_lora_init", wasmExports["llama_adapter_lora_init"], 2);
   _llama_adapter_lora_free = Module["_llama_adapter_lora_free"] = createExportWrapper("llama_adapter_lora_free", wasmExports["llama_adapter_lora_free"], 1);
   _llama_adapter_meta_val_str = Module["_llama_adapter_meta_val_str"] = createExportWrapper("llama_adapter_meta_val_str", wasmExports["llama_adapter_meta_val_str"], 4);
@@ -10446,8 +10448,9 @@ function assignWasmExports(wasmExports) {
   _llama_sampler_init_temp = Module["_llama_sampler_init_temp"] = createExportWrapper("llama_sampler_init_temp", wasmExports["llama_sampler_init_temp"], 1);
   _llama_sampler_init_mirostat_v2 = Module["_llama_sampler_init_mirostat_v2"] = createExportWrapper("llama_sampler_init_mirostat_v2", wasmExports["llama_sampler_init_mirostat_v2"], 3);
   _llama_sampler_init_mirostat = Module["_llama_sampler_init_mirostat"] = createExportWrapper("llama_sampler_init_mirostat", wasmExports["llama_sampler_init_mirostat"], 5);
-  _llama_sampler_chain_add = Module["_llama_sampler_chain_add"] = createExportWrapper("llama_sampler_chain_add", wasmExports["llama_sampler_chain_add"], 2);
+  _llama_sampler_name = Module["_llama_sampler_name"] = createExportWrapper("llama_sampler_name", wasmExports["llama_sampler_name"], 1);
   _llama_sampler_get_seed = Module["_llama_sampler_get_seed"] = createExportWrapper("llama_sampler_get_seed", wasmExports["llama_sampler_get_seed"], 1);
+  _llama_sampler_chain_add = Module["_llama_sampler_chain_add"] = createExportWrapper("llama_sampler_chain_add", wasmExports["llama_sampler_chain_add"], 2);
   _llama_sampler_free = Module["_llama_sampler_free"] = createExportWrapper("llama_sampler_free", wasmExports["llama_sampler_free"], 1);
   _llama_sampler_clone = Module["_llama_sampler_clone"] = createExportWrapper("llama_sampler_clone", wasmExports["llama_sampler_clone"], 1);
   _llama_sampler_copy = Module["_llama_sampler_copy"] = createExportWrapper("llama_sampler_copy", wasmExports["llama_sampler_copy"], 2);
@@ -10460,7 +10463,6 @@ function assignWasmExports(wasmExports) {
   _llama_get_logits_ith = Module["_llama_get_logits_ith"] = createExportWrapper("llama_get_logits_ith", wasmExports["llama_get_logits_ith"], 2);
   _llama_sampler_chain_n = Module["_llama_sampler_chain_n"] = createExportWrapper("llama_sampler_chain_n", wasmExports["llama_sampler_chain_n"], 1);
   _llama_sampler_chain_get = Module["_llama_sampler_chain_get"] = createExportWrapper("llama_sampler_chain_get", wasmExports["llama_sampler_chain_get"], 2);
-  _llama_sampler_name = Module["_llama_sampler_name"] = createExportWrapper("llama_sampler_name", wasmExports["llama_sampler_name"], 1);
   _llama_vocab_type = Module["_llama_vocab_type"] = createExportWrapper("llama_vocab_type", wasmExports["llama_vocab_type"], 1);
   _gguf_find_tensor = Module["_gguf_find_tensor"] = createExportWrapper("gguf_find_tensor", wasmExports["gguf_find_tensor"], 2);
   _llama_model_dflash_variant = Module["_llama_model_dflash_variant"] = createExportWrapper("llama_model_dflash_variant", wasmExports["llama_model_dflash_variant"], 1);
@@ -10520,54 +10522,60 @@ function assignWasmExports(wasmExports) {
   _mtmd_decode_use_mrope = Module["_mtmd_decode_use_mrope"] = createExportWrapper("mtmd_decode_use_mrope", wasmExports["mtmd_decode_use_mrope"], 1);
   _mtmd_gen_audio_read_tensor = Module["_mtmd_gen_audio_read_tensor"] = createExportWrapper("mtmd_gen_audio_read_tensor", wasmExports["mtmd_gen_audio_read_tensor"], 4);
   _mtmd_gen_audio_g2p = Module["_mtmd_gen_audio_g2p"] = createExportWrapper("mtmd_gen_audio_g2p", wasmExports["mtmd_gen_audio_g2p"], 4);
-  _ggml_im2col = Module["_ggml_im2col"] = createExportWrapper("ggml_im2col", wasmExports["ggml_im2col"], 11);
+  _ggml_conv_1d = Module["_ggml_conv_1d"] = createExportWrapper("ggml_conv_1d", wasmExports["ggml_conv_1d"], 6);
   _ggml_reshape_2d = Module["_ggml_reshape_2d"] = createExportWrapper("ggml_reshape_2d", wasmExports["ggml_reshape_2d"], 4);
-  _ggml_mul_mat = Module["_ggml_mul_mat"] = createExportWrapper("ggml_mul_mat", wasmExports["ggml_mul_mat"], 3);
   _ggml_add = Module["_ggml_add"] = createExportWrapper("ggml_add", wasmExports["ggml_add"], 3);
+  _ggml_mul_mat = Module["_ggml_mul_mat"] = createExportWrapper("ggml_mul_mat", wasmExports["ggml_mul_mat"], 3);
+  _ggml_view_1d = Module["_ggml_view_1d"] = createExportWrapper("ggml_view_1d", wasmExports["ggml_view_1d"], 4);
+  _ggml_element_size = Module["_ggml_element_size"] = createExportWrapper("ggml_element_size", wasmExports["ggml_element_size"], 1);
+  _ggml_norm = Module["_ggml_norm"] = createExportWrapper("ggml_norm", wasmExports["ggml_norm"], 3);
+  _ggml_mul = Module["_ggml_mul"] = createExportWrapper("ggml_mul", wasmExports["ggml_mul"], 3);
+  _ggml_sin = Module["_ggml_sin"] = createExportWrapper("ggml_sin", wasmExports["ggml_sin"], 2);
+  _ggml_div = Module["_ggml_div"] = createExportWrapper("ggml_div", wasmExports["ggml_div"], 3);
+  _ggml_cont = Module["_ggml_cont"] = createExportWrapper("ggml_cont", wasmExports["ggml_cont"], 2);
+  _ggml_reshape_3d = Module["_ggml_reshape_3d"] = createExportWrapper("ggml_reshape_3d", wasmExports["ggml_reshape_3d"], 5);
+  _ggml_concat = Module["_ggml_concat"] = createExportWrapper("ggml_concat", wasmExports["ggml_concat"], 4);
+  _ggml_leaky_relu = Module["_ggml_leaky_relu"] = createExportWrapper("ggml_leaky_relu", wasmExports["ggml_leaky_relu"], 4);
+  _ggml_view_2d = Module["_ggml_view_2d"] = createExportWrapper("ggml_view_2d", wasmExports["ggml_view_2d"], 6);
+  _ggml_pad = Module["_ggml_pad"] = createExportWrapper("ggml_pad", wasmExports["ggml_pad"], 6);
+  _ggml_scale = Module["_ggml_scale"] = createExportWrapper("ggml_scale", wasmExports["ggml_scale"], 3);
   _ggml_set_name = Module["_ggml_set_name"] = createExportWrapper("ggml_set_name", wasmExports["ggml_set_name"], 2);
   _ggml_set_input = Module["_ggml_set_input"] = createExportWrapper("ggml_set_input", wasmExports["ggml_set_input"], 1);
-  _ggml_transpose = Module["_ggml_transpose"] = createExportWrapper("ggml_transpose", wasmExports["ggml_transpose"], 2);
-  _ggml_cont = Module["_ggml_cont"] = createExportWrapper("ggml_cont", wasmExports["ggml_cont"], 2);
-  _ggml_gelu_erf = Module["_ggml_gelu_erf"] = createExportWrapper("ggml_gelu_erf", wasmExports["ggml_gelu_erf"], 2);
-  _ggml_concat = Module["_ggml_concat"] = createExportWrapper("ggml_concat", wasmExports["ggml_concat"], 4);
   _ggml_set_output = Module["_ggml_set_output"] = createExportWrapper("ggml_set_output", wasmExports["ggml_set_output"], 1);
   _ggml_build_forward_expand = Module["_ggml_build_forward_expand"] = createExportWrapper("ggml_build_forward_expand", wasmExports["ggml_build_forward_expand"], 2);
+  _ggml_reshape_1d = Module["_ggml_reshape_1d"] = createExportWrapper("ggml_reshape_1d", wasmExports["ggml_reshape_1d"], 3);
+  _ggml_get_rows = Module["_ggml_get_rows"] = createExportWrapper("ggml_get_rows", wasmExports["ggml_get_rows"], 3);
+  _ggml_transpose = Module["_ggml_transpose"] = createExportWrapper("ggml_transpose", wasmExports["ggml_transpose"], 2);
+  _ggml_conv_transpose_1d = Module["_ggml_conv_transpose_1d"] = createExportWrapper("ggml_conv_transpose_1d", wasmExports["ggml_conv_transpose_1d"], 6);
+  _ggml_pad_reflect_1d = Module["_ggml_pad_reflect_1d"] = createExportWrapper("ggml_pad_reflect_1d", wasmExports["ggml_pad_reflect_1d"], 4);
+  _ggml_im2col = Module["_ggml_im2col"] = createExportWrapper("ggml_im2col", wasmExports["ggml_im2col"], 11);
+  _ggml_gelu_erf = Module["_ggml_gelu_erf"] = createExportWrapper("ggml_gelu_erf", wasmExports["ggml_gelu_erf"], 2);
   _ggml_new_tensor_1d = Module["_ggml_new_tensor_1d"] = createExportWrapper("ggml_new_tensor_1d", wasmExports["ggml_new_tensor_1d"], 3);
   _ggml_permute = Module["_ggml_permute"] = createExportWrapper("ggml_permute", wasmExports["ggml_permute"], 6);
   _ggml_cont_3d = Module["_ggml_cont_3d"] = createExportWrapper("ggml_cont_3d", wasmExports["ggml_cont_3d"], 5);
   _ggml_conv_2d = Module["_ggml_conv_2d"] = createExportWrapper("ggml_conv_2d", wasmExports["ggml_conv_2d"], 9);
-  _ggml_reshape_3d = Module["_ggml_reshape_3d"] = createExportWrapper("ggml_reshape_3d", wasmExports["ggml_reshape_3d"], 5);
-  _ggml_norm = Module["_ggml_norm"] = createExportWrapper("ggml_norm", wasmExports["ggml_norm"], 3);
-  _ggml_mul = Module["_ggml_mul"] = createExportWrapper("ggml_mul", wasmExports["ggml_mul"], 3);
   _ggml_cont_4d = Module["_ggml_cont_4d"] = createExportWrapper("ggml_cont_4d", wasmExports["ggml_cont_4d"], 6);
   _ggml_pool_2d = Module["_ggml_pool_2d"] = createExportWrapper("ggml_pool_2d", wasmExports["ggml_pool_2d"], 9);
   _ggml_rms_norm = Module["_ggml_rms_norm"] = createExportWrapper("ggml_rms_norm", wasmExports["ggml_rms_norm"], 3);
   _ggml_swiglu_swapped = Module["_ggml_swiglu_swapped"] = createExportWrapper("ggml_swiglu_swapped", wasmExports["ggml_swiglu_swapped"], 2);
   _ggml_conv_1d_ph = Module["_ggml_conv_1d_ph"] = createExportWrapper("ggml_conv_1d_ph", wasmExports["ggml_conv_1d_ph"], 5);
-  _ggml_view_2d = Module["_ggml_view_2d"] = createExportWrapper("ggml_view_2d", wasmExports["ggml_view_2d"], 6);
   _ggml_conv_1d_dw = Module["_ggml_conv_1d_dw"] = createExportWrapper("ggml_conv_1d_dw", wasmExports["ggml_conv_1d_dw"], 6);
   _ggml_relu = Module["_ggml_relu"] = createExportWrapper("ggml_relu", wasmExports["ggml_relu"], 2);
   _ggml_silu = Module["_ggml_silu"] = createExportWrapper("ggml_silu", wasmExports["ggml_silu"], 2);
-  _ggml_conv_1d = Module["_ggml_conv_1d"] = createExportWrapper("ggml_conv_1d", wasmExports["ggml_conv_1d"], 6);
-  _ggml_element_size = Module["_ggml_element_size"] = createExportWrapper("ggml_element_size", wasmExports["ggml_element_size"], 1);
   _ggml_rope_ext = Module["_ggml_rope_ext"] = createExportWrapper("ggml_rope_ext", wasmExports["ggml_rope_ext"], 13);
   _ggml_set_rows = Module["_ggml_set_rows"] = createExportWrapper("ggml_set_rows", wasmExports["ggml_set_rows"], 4);
   _ggml_interpolate = Module["_ggml_interpolate"] = createExportWrapper("ggml_interpolate", wasmExports["ggml_interpolate"], 7);
-  _ggml_pad = Module["_ggml_pad"] = createExportWrapper("ggml_pad", wasmExports["ggml_pad"], 6);
   _ggml_reshape_4d = Module["_ggml_reshape_4d"] = createExportWrapper("ggml_reshape_4d", wasmExports["ggml_reshape_4d"], 6);
   _ggml_view_3d = Module["_ggml_view_3d"] = createExportWrapper("ggml_view_3d", wasmExports["ggml_view_3d"], 8);
   _ggml_repeat_4d = Module["_ggml_repeat_4d"] = createExportWrapper("ggml_repeat_4d", wasmExports["ggml_repeat_4d"], 6);
   _ggml_cast = Module["_ggml_cast"] = createExportWrapper("ggml_cast", wasmExports["ggml_cast"], 3);
   _ggml_view_4d = Module["_ggml_view_4d"] = createExportWrapper("ggml_view_4d", wasmExports["ggml_view_4d"], 10);
-  _ggml_reshape_1d = Module["_ggml_reshape_1d"] = createExportWrapper("ggml_reshape_1d", wasmExports["ggml_reshape_1d"], 3);
-  _ggml_get_rows = Module["_ggml_get_rows"] = createExportWrapper("ggml_get_rows", wasmExports["ggml_get_rows"], 3);
   _ggml_row_size = Module["_ggml_row_size"] = createExportWrapper("ggml_row_size", wasmExports["ggml_row_size"], 2);
   _ggml_arange = Module["_ggml_arange"] = createExportWrapper("ggml_arange", wasmExports["ggml_arange"], 4);
   _ggml_pad_ext = Module["_ggml_pad_ext"] = createExportWrapper("ggml_pad_ext", wasmExports["ggml_pad_ext"], 10);
   _ggml_conv_2d_direct = Module["_ggml_conv_2d_direct"] = createExportWrapper("ggml_conv_2d_direct", wasmExports["ggml_conv_2d_direct"], 9);
   _ggml_gelu = Module["_ggml_gelu"] = createExportWrapper("ggml_gelu", wasmExports["ggml_gelu"], 2);
-  _ggml_conv_2d_dw = Module["_ggml_conv_2d_dw"] = createExportWrapper("ggml_conv_2d_dw", wasmExports["ggml_conv_2d_dw"], 9);
-  _ggml_scale = Module["_ggml_scale"] = createExportWrapper("ggml_scale", wasmExports["ggml_scale"], 3);
+  _ggml_conv_2d_dw_direct = Module["_ggml_conv_2d_dw_direct"] = createExportWrapper("ggml_conv_2d_dw_direct", wasmExports["ggml_conv_2d_dw_direct"], 9);
   _ggml_soft_max = Module["_ggml_soft_max"] = createExportWrapper("ggml_soft_max", wasmExports["ggml_soft_max"], 2);
   _ggml_upscale = Module["_ggml_upscale"] = createExportWrapper("ggml_upscale", wasmExports["ggml_upscale"], 4);
   _ggml_rope_multi = Module["_ggml_rope_multi"] = createExportWrapper("ggml_rope_multi", wasmExports["ggml_rope_multi"], 14);
@@ -10575,10 +10583,8 @@ function assignWasmExports(wasmExports) {
   _ggml_sub = Module["_ggml_sub"] = createExportWrapper("ggml_sub", wasmExports["ggml_sub"], 3);
   _ggml_clamp = Module["_ggml_clamp"] = createExportWrapper("ggml_clamp", wasmExports["ggml_clamp"], 4);
   _ggml_sqrt = Module["_ggml_sqrt"] = createExportWrapper("ggml_sqrt", wasmExports["ggml_sqrt"], 2);
-  _ggml_div = Module["_ggml_div"] = createExportWrapper("ggml_div", wasmExports["ggml_div"], 3);
   _ggml_sum_rows = Module["_ggml_sum_rows"] = createExportWrapper("ggml_sum_rows", wasmExports["ggml_sum_rows"], 2);
-  _ggml_conv_2d_dw_direct = Module["_ggml_conv_2d_dw_direct"] = createExportWrapper("ggml_conv_2d_dw_direct", wasmExports["ggml_conv_2d_dw_direct"], 9);
-  _ggml_sin = Module["_ggml_sin"] = createExportWrapper("ggml_sin", wasmExports["ggml_sin"], 2);
+  _ggml_conv_2d_dw = Module["_ggml_conv_2d_dw"] = createExportWrapper("ggml_conv_2d_dw", wasmExports["ggml_conv_2d_dw"], 9);
   _ggml_cos = Module["_ggml_cos"] = createExportWrapper("ggml_cos", wasmExports["ggml_cos"], 2);
   _ggml_soft_max_ext = Module["_ggml_soft_max_ext"] = createExportWrapper("ggml_soft_max_ext", wasmExports["ggml_soft_max_ext"], 5);
   _ggml_cont_2d = Module["_ggml_cont_2d"] = createExportWrapper("ggml_cont_2d", wasmExports["ggml_cont_2d"], 4);
@@ -10655,14 +10661,13 @@ function assignWasmExports(wasmExports) {
   _llama_state_seq_set_data = Module["_llama_state_seq_set_data"] = createExportWrapper("llama_state_seq_set_data", wasmExports["llama_state_seq_set_data"], 4);
   _llama_batch_ext_set_output_embd = Module["_llama_batch_ext_set_output_embd"] = createExportWrapper("llama_batch_ext_set_output_embd", wasmExports["llama_batch_ext_set_output_embd"], 3);
   _llama_get_embeddings_ith = Module["_llama_get_embeddings_ith"] = createExportWrapper("llama_get_embeddings_ith", wasmExports["llama_get_embeddings_ith"], 2);
+  _ggml_prec_set_acc = Module["_ggml_prec_set_acc"] = createExportWrapper("ggml_prec_set_acc", wasmExports["ggml_prec_set_acc"], 2);
   _ggml_rope_set_offset = Module["_ggml_rope_set_offset"] = createExportWrapper("ggml_rope_set_offset", wasmExports["ggml_rope_set_offset"], 2);
   _ggml_scale_bias = Module["_ggml_scale_bias"] = createExportWrapper("ggml_scale_bias", wasmExports["ggml_scale_bias"], 4);
   _ggml_repeat = Module["_ggml_repeat"] = createExportWrapper("ggml_repeat", wasmExports["ggml_repeat"], 3);
-  _ggml_prec_set_acc = Module["_ggml_prec_set_acc"] = createExportWrapper("ggml_prec_set_acc", wasmExports["ggml_prec_set_acc"], 2);
   _ggml_argsort = Module["_ggml_argsort"] = createExportWrapper("ggml_argsort", wasmExports["ggml_argsort"], 3);
   _ggml_sqr = Module["_ggml_sqr"] = createExportWrapper("ggml_sqr", wasmExports["ggml_sqr"], 2);
   _ggml_argmax = Module["_ggml_argmax"] = createExportWrapper("ggml_argmax", wasmExports["ggml_argmax"], 2);
-  _ggml_pad_reflect_1d = Module["_ggml_pad_reflect_1d"] = createExportWrapper("ggml_pad_reflect_1d", wasmExports["ggml_pad_reflect_1d"], 4);
   _ggml_new_tensor_4d = Module["_ggml_new_tensor_4d"] = createExportWrapper("ggml_new_tensor_4d", wasmExports["ggml_new_tensor_4d"], 6);
   _ggml_tanh = Module["_ggml_tanh"] = createExportWrapper("ggml_tanh", wasmExports["ggml_tanh"], 2);
   _ggml_top_k = Module["_ggml_top_k"] = createExportWrapper("ggml_top_k", wasmExports["ggml_top_k"], 3);
@@ -10670,7 +10675,6 @@ function assignWasmExports(wasmExports) {
   _ggml_step = Module["_ggml_step"] = createExportWrapper("ggml_step", wasmExports["ggml_step"], 2);
   _ggml_sum = Module["_ggml_sum"] = createExportWrapper("ggml_sum", wasmExports["ggml_sum"], 2);
   _ggml_log = Module["_ggml_log"] = createExportWrapper("ggml_log", wasmExports["ggml_log"], 2);
-  _ggml_view_1d = Module["_ggml_view_1d"] = createExportWrapper("ggml_view_1d", wasmExports["ggml_view_1d"], 4);
   _ggml_fill = Module["_ggml_fill"] = createExportWrapper("ggml_fill", wasmExports["ggml_fill"], 3);
   _ggml_tri = Module["_ggml_tri"] = createExportWrapper("ggml_tri", wasmExports["ggml_tri"], 3);
   _ggml_swiglu_split = Module["_ggml_swiglu_split"] = createExportWrapper("ggml_swiglu_split", wasmExports["ggml_swiglu_split"], 3);
@@ -10684,8 +10688,6 @@ function assignWasmExports(wasmExports) {
   _ggml_elu = Module["_ggml_elu"] = createExportWrapper("ggml_elu", wasmExports["ggml_elu"], 2);
   _ggml_new_tensor_3d = Module["_ggml_new_tensor_3d"] = createExportWrapper("ggml_new_tensor_3d", wasmExports["ggml_new_tensor_3d"], 5);
   _ggml_exp = Module["_ggml_exp"] = createExportWrapper("ggml_exp", wasmExports["ggml_exp"], 2);
-  _ggml_leaky_relu = Module["_ggml_leaky_relu"] = createExportWrapper("ggml_leaky_relu", wasmExports["ggml_leaky_relu"], 4);
-  _ggml_conv_transpose_1d = Module["_ggml_conv_transpose_1d"] = createExportWrapper("ggml_conv_transpose_1d", wasmExports["ggml_conv_transpose_1d"], 6);
   _llama_get_embeddings = Module["_llama_get_embeddings"] = createExportWrapper("llama_get_embeddings", wasmExports["llama_get_embeddings"], 1);
   _mtmd_helper_log_set = Module["_mtmd_helper_log_set"] = createExportWrapper("mtmd_helper_log_set", wasmExports["mtmd_helper_log_set"], 2);
   _mtmd_helper_get_n_tokens = Module["_mtmd_helper_get_n_tokens"] = createExportWrapper("mtmd_helper_get_n_tokens", wasmExports["mtmd_helper_get_n_tokens"], 1);
@@ -10800,7 +10802,6 @@ function assignWasmExports(wasmExports) {
   _ggml_gelu_quick = Module["_ggml_gelu_quick"] = createExportWrapper("ggml_gelu_quick", wasmExports["ggml_gelu_quick"], 2);
   _llama_flash_attn_type_name = Module["_llama_flash_attn_type_name"] = createExportWrapper("llama_flash_attn_type_name", wasmExports["llama_flash_attn_type_name"], 1);
   _llama_load_mode_from_str = Module["_llama_load_mode_from_str"] = createExportWrapper("llama_load_mode_from_str", wasmExports["llama_load_mode_from_str"], 1);
-  _llama_supports_mmap = Module["_llama_supports_mmap"] = createExportWrapper("llama_supports_mmap", wasmExports["llama_supports_mmap"], 0);
   _llama_supports_mlock = Module["_llama_supports_mlock"] = createExportWrapper("llama_supports_mlock", wasmExports["llama_supports_mlock"], 0);
   _llama_supports_gpu_offload = Module["_llama_supports_gpu_offload"] = createExportWrapper("llama_supports_gpu_offload", wasmExports["llama_supports_gpu_offload"], 0);
   _ggml_backend_reg_count = Module["_ggml_backend_reg_count"] = createExportWrapper("ggml_backend_reg_count", wasmExports["ggml_backend_reg_count"], 0);
@@ -10820,7 +10821,6 @@ function assignWasmExports(wasmExports) {
   _llama_split_path = Module["_llama_split_path"] = createExportWrapper("llama_split_path", wasmExports["llama_split_path"], 5);
   _llama_split_prefix = Module["_llama_split_prefix"] = createExportWrapper("llama_split_prefix", wasmExports["llama_split_prefix"], 5);
   _ggml_backend_reg_get = Module["_ggml_backend_reg_get"] = createExportWrapper("ggml_backend_reg_get", wasmExports["ggml_backend_reg_get"], 1);
-  _ggml_backend_dev_get_props = Module["_ggml_backend_dev_get_props"] = createExportWrapper("ggml_backend_dev_get_props", wasmExports["ggml_backend_dev_get_props"], 2);
   _ggml_backend_meta_device = Module["_ggml_backend_meta_device"] = createExportWrapper("ggml_backend_meta_device", wasmExports["ggml_backend_meta_device"], 4);
   _ggml_fopen = Module["_ggml_fopen"] = createExportWrapper("ggml_fopen", wasmExports["ggml_fopen"], 2);
   _llama_adapter_lora_init_from_file_ptr = Module["_llama_adapter_lora_init_from_file_ptr"] = createExportWrapper("llama_adapter_lora_init_from_file_ptr", wasmExports["llama_adapter_lora_init_from_file_ptr"], 2);
@@ -10845,6 +10845,8 @@ function assignWasmExports(wasmExports) {
   _ggml_backend_event_free = Module["_ggml_backend_event_free"] = createExportWrapper("ggml_backend_event_free", wasmExports["ggml_backend_event_free"], 1);
   _ggml_opt_free = Module["_ggml_opt_free"] = createExportWrapper("ggml_opt_free", wasmExports["ggml_opt_free"], 1);
   _ggml_backend_sched_get_tensor_backend = Module["_ggml_backend_sched_get_tensor_backend"] = createExportWrapper("ggml_backend_sched_get_tensor_backend", wasmExports["ggml_backend_sched_get_tensor_backend"], 2);
+  _ggml_op_desc = Module["_ggml_op_desc"] = createExportWrapper("ggml_op_desc", wasmExports["ggml_op_desc"], 1);
+  _ggml_backend_dev_supports_op = Module["_ggml_backend_dev_supports_op"] = createExportWrapper("ggml_backend_dev_supports_op", wasmExports["ggml_backend_dev_supports_op"], 2);
   _ggml_backend_sched_new_child = Module["_ggml_backend_sched_new_child"] = createExportWrapper("ggml_backend_sched_new_child", wasmExports["ggml_backend_sched_new_child"], 7);
   _ggml_backend_sched_set_copy_callback = Module["_ggml_backend_sched_set_copy_callback"] = createExportWrapper("ggml_backend_sched_set_copy_callback", wasmExports["ggml_backend_sched_set_copy_callback"], 3);
   _ggml_backend_tensor_get_async = Module["_ggml_backend_tensor_get_async"] = createExportWrapper("ggml_backend_tensor_get_async", wasmExports["ggml_backend_tensor_get_async"], 5);
@@ -10908,11 +10910,14 @@ function assignWasmExports(wasmExports) {
   _ggml_backend_tensor_copy_n = Module["_ggml_backend_tensor_copy_n"] = createExportWrapper("ggml_backend_tensor_copy_n", wasmExports["ggml_backend_tensor_copy_n"], 3);
   _llama_max_parallel_sequences = Module["_llama_max_parallel_sequences"] = createExportWrapper("llama_max_parallel_sequences", wasmExports["llama_max_parallel_sequences"], 0);
   _ggml_fp32_to_fp16 = Module["_ggml_fp32_to_fp16"] = createExportWrapper("ggml_fp32_to_fp16", wasmExports["ggml_fp32_to_fp16"], 1);
+  _ggml_set_compute_type = Module["_ggml_set_compute_type"] = createExportWrapper("ggml_set_compute_type", wasmExports["ggml_set_compute_type"], 2);
   _ggml_mul_mat_set_hint = Module["_ggml_mul_mat_set_hint"] = createExportWrapper("ggml_mul_mat_set_hint", wasmExports["ggml_mul_mat_set_hint"], 2);
+  _ggml_set_type = Module["_ggml_set_type"] = createExportWrapper("ggml_set_type", wasmExports["ggml_set_type"], 2);
   _ggml_mul_mat_ext = Module["_ggml_mul_mat_ext"] = createExportWrapper("ggml_mul_mat_ext", wasmExports["ggml_mul_mat_ext"], 5);
   _ggml_ceil = Module["_ggml_ceil"] = createExportWrapper("ggml_ceil", wasmExports["ggml_ceil"], 2);
   _ggml_mul_mat_id_ext = Module["_ggml_mul_mat_id_ext"] = createExportWrapper("ggml_mul_mat_id_ext", wasmExports["ggml_mul_mat_id_ext"], 6);
   _ggml_group_norm = Module["_ggml_group_norm"] = createExportWrapper("ggml_group_norm", wasmExports["ggml_group_norm"], 4);
+  _ggml_get_compute_type = Module["_ggml_get_compute_type"] = createExportWrapper("ggml_get_compute_type", wasmExports["ggml_get_compute_type"], 1);
   _ggml_reglu_split = Module["_ggml_reglu_split"] = createExportWrapper("ggml_reglu_split", wasmExports["ggml_reglu_split"], 3);
   _ggml_swiglu = Module["_ggml_swiglu"] = createExportWrapper("ggml_swiglu", wasmExports["ggml_swiglu"], 2);
   _ggml_swiglu_oai = Module["_ggml_swiglu_oai"] = createExportWrapper("ggml_swiglu_oai", wasmExports["ggml_swiglu_oai"], 5);
@@ -10950,7 +10955,6 @@ function assignWasmExports(wasmExports) {
   _ggml_validate_row_data = Module["_ggml_validate_row_data"] = createExportWrapper("ggml_validate_row_data", wasmExports["ggml_validate_row_data"], 3);
   _ggml_ssm_scan = Module["_ggml_ssm_scan"] = createExportWrapper("ggml_ssm_scan", wasmExports["ggml_ssm_scan"], 9);
   _ggml_rwkv_wkv6 = Module["_ggml_rwkv_wkv6"] = createExportWrapper("ggml_rwkv_wkv6", wasmExports["ggml_rwkv_wkv6"], 7);
-  _ggml_backend_dev_supports_op = Module["_ggml_backend_dev_supports_op"] = createExportWrapper("ggml_backend_dev_supports_op", wasmExports["ggml_backend_dev_supports_op"], 2);
   _gguf_set_val_i32 = Module["_gguf_set_val_i32"] = createExportWrapper("gguf_set_val_i32", wasmExports["gguf_set_val_i32"], 3);
   _gguf_set_val_u64 = Module["_gguf_set_val_u64"] = createExportWrapper("gguf_set_val_u64", wasmExports["gguf_set_val_u64"], 3);
   _gguf_set_arr_str = Module["_gguf_set_arr_str"] = createExportWrapper("gguf_set_arr_str", wasmExports["gguf_set_arr_str"], 4);
@@ -11117,7 +11121,6 @@ function assignWasmExports(wasmExports) {
   _ggml_op_symbol = Module["_ggml_op_symbol"] = createExportWrapper("ggml_op_symbol", wasmExports["ggml_op_symbol"], 1);
   _ggml_unary_op_name = Module["_ggml_unary_op_name"] = createExportWrapper("ggml_unary_op_name", wasmExports["ggml_unary_op_name"], 1);
   _ggml_glu_op_name = Module["_ggml_glu_op_name"] = createExportWrapper("ggml_glu_op_name", wasmExports["ggml_glu_op_name"], 1);
-  _ggml_op_desc = Module["_ggml_op_desc"] = createExportWrapper("ggml_op_desc", wasmExports["ggml_op_desc"], 1);
   _ggml_is_3d = Module["_ggml_is_3d"] = createExportWrapper("ggml_is_3d", wasmExports["ggml_is_3d"], 1);
   _ggml_ftype_to_ggml_type = Module["_ggml_ftype_to_ggml_type"] = createExportWrapper("ggml_ftype_to_ggml_type", wasmExports["ggml_ftype_to_ggml_type"], 1);
   _ggml_is_transposed = Module["_ggml_is_transposed"] = createExportWrapper("ggml_is_transposed", wasmExports["ggml_is_transposed"], 1);
@@ -11133,9 +11136,6 @@ function assignWasmExports(wasmExports) {
   _ggml_used_mem = Module["_ggml_used_mem"] = createExportWrapper("ggml_used_mem", wasmExports["ggml_used_mem"], 1);
   _ggml_set_no_alloc = Module["_ggml_set_no_alloc"] = createExportWrapper("ggml_set_no_alloc", wasmExports["ggml_set_no_alloc"], 2);
   _ggml_get_mem_buffer = Module["_ggml_get_mem_buffer"] = createExportWrapper("ggml_get_mem_buffer", wasmExports["ggml_get_mem_buffer"], 1);
-  _ggml_set_compute_type = Module["_ggml_set_compute_type"] = createExportWrapper("ggml_set_compute_type", wasmExports["ggml_set_compute_type"], 2);
-  _ggml_get_compute_type = Module["_ggml_get_compute_type"] = createExportWrapper("ggml_get_compute_type", wasmExports["ggml_get_compute_type"], 1);
-  _ggml_set_type = Module["_ggml_set_type"] = createExportWrapper("ggml_set_type", wasmExports["ggml_set_type"], 2);
   _ggml_get_data = Module["_ggml_get_data"] = createExportWrapper("ggml_get_data", wasmExports["ggml_get_data"], 1);
   _ggml_view_tensor = Module["_ggml_view_tensor"] = createExportWrapper("ggml_view_tensor", wasmExports["ggml_view_tensor"], 2);
   _ggml_dup_inplace = Module["_ggml_dup_inplace"] = createExportWrapper("ggml_dup_inplace", wasmExports["ggml_dup_inplace"], 2);

@@ -1660,8 +1660,10 @@ interface NativeRecords {
       "cb_eval_user_data": { read: NullablePtr<CVoid>; write: PointerArgument<CVoid>; address: Ptr<CPointer<CVoid>>; readonlyAddress: Ptr<CQualified<CPointer<CVoid>, "const">> };
       "type_k": { read: CEnumValue<CGgmlType>; write: CEnumValue<CGgmlType>; address: Ptr<CGgmlType>; readonlyAddress: Ptr<CQualified<CGgmlType, "const">> };
       "type_v": { read: CEnumValue<CGgmlType>; write: CEnumValue<CGgmlType>; address: Ptr<CGgmlType>; readonlyAddress: Ptr<CQualified<CGgmlType, "const">> };
+      "type_act": { read: CEnumValue<CGgmlType>; write: CEnumValue<CGgmlType>; address: Ptr<CGgmlType>; readonlyAddress: Ptr<CQualified<CGgmlType, "const">> };
       "moe_cache_size": { read: CNumber<bigint>; write: CNumber<bigint>; address: Ptr<CULong>; readonlyAddress: Ptr<CQualified<CULong, "const">> };
       "moe_cache_cpu_share": { read: CNumber<number>; write: CNumber<number>; address: Ptr<CFloat>; readonlyAddress: Ptr<CQualified<CFloat, "const">> };
+      "moe_cache_host_size": { read: CNumber<bigint>; write: CNumber<bigint>; address: Ptr<CULong>; readonlyAddress: Ptr<CQualified<CULong, "const">> };
       "kv_offload_dir": { read: NullablePtr<CQualified<CChar, "const">>; write: PointerArgument<CQualified<CChar, "const">>; address: Ptr<CPointer<CQualified<CChar, "const">>>; readonlyAddress: Ptr<CQualified<CPointer<CQualified<CChar, "const">>, "const">> };
       "abort_callback": { read: NullableFnPtr<CFunction<[CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>; write: NullableFnPtr<CFunction<[CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>; address: Ptr<CPointer<CFunction<[CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>>; readonlyAddress: Ptr<CQualified<CPointer<CFunction<[CPointer<CVoid>], CBool, "cdecl", false, true, undefined>>, "const">> };
       "abort_callback_data": { read: NullablePtr<CVoid>; write: PointerArgument<CVoid>; address: Ptr<CPointer<CVoid>>; readonlyAddress: Ptr<CQualified<CPointer<CVoid>, "const">> };

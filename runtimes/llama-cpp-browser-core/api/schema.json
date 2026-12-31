@@ -3,7 +3,7 @@
   "runtime": "llama-cpp",
   "pointerRepresentation": "bigint_native",
   "pointerBytes": 4,
-  "schemaSha256": "24a2c4891fa0a4486114e48e98002474502806d49471c2b986f0bb1a0a221319",
+  "schemaSha256": "aecc664f793f5900d04a92f5046477b2858cbbf861c216c341d134af015ddb38",
   "functions": [
     {
       "name": "bicore_file_backed_rows_version",
@@ -40479,7 +40479,7 @@
       "name": "llama_context_params",
       "cType": "struct llama_context_params",
       "id": 24,
-      "size": 144,
+      "size": 152,
       "alignment": 4,
       "fields": [
         {
@@ -40801,6 +40801,19 @@
           "size": 4
         },
         {
+          "name": "type_act",
+          "cType": "enum ggml_type",
+          "kind": "signed",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false
+          },
+          "id": 25,
+          "offset": 100,
+          "size": 4
+        },
+        {
           "name": "moe_cache_size",
           "cType": "size_t",
           "kind": "u64",
@@ -40810,8 +40823,8 @@
             "signed": false,
             "pointerSized": true
           },
-          "id": 25,
-          "offset": 100,
+          "id": 26,
+          "offset": 104,
           "size": 4
         },
         {
@@ -40822,8 +40835,22 @@
             "kind": "float",
             "bits": 32
           },
-          "id": 26,
-          "offset": 104,
+          "id": 27,
+          "offset": 108,
+          "size": 4
+        },
+        {
+          "name": "moe_cache_host_size",
+          "cType": "size_t",
+          "kind": "u64",
+          "abiType": {
+            "kind": "integer",
+            "bits": 32,
+            "signed": false,
+            "pointerSized": true
+          },
+          "id": 28,
+          "offset": 112,
           "size": 4
         },
         {
@@ -40834,8 +40861,8 @@
             "kind": "pointer",
             "bits": 32
           },
-          "id": 27,
-          "offset": 108,
+          "id": 29,
+          "offset": 116,
           "size": 4
         },
         {
@@ -40847,8 +40874,8 @@
             "bits": 32,
             "callback": "ggml_abort_callback"
           },
-          "id": 28,
-          "offset": 112,
+          "id": 30,
+          "offset": 120,
           "size": 4
         },
         {
@@ -40859,8 +40886,8 @@
             "kind": "pointer",
             "bits": 32
           },
-          "id": 29,
-          "offset": 116,
+          "id": 31,
+          "offset": 124,
           "size": 4
         },
         {
@@ -40872,8 +40899,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 30,
-          "offset": 120,
+          "id": 32,
+          "offset": 128,
           "size": 1
         },
         {
@@ -40885,8 +40912,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 31,
-          "offset": 121,
+          "id": 33,
+          "offset": 129,
           "size": 1
         },
         {
@@ -40898,8 +40925,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 32,
-          "offset": 122,
+          "id": 34,
+          "offset": 130,
           "size": 1
         },
         {
@@ -40911,8 +40938,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 33,
-          "offset": 123,
+          "id": 35,
+          "offset": 131,
           "size": 1
         },
         {
@@ -40924,8 +40951,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 34,
-          "offset": 124,
+          "id": 36,
+          "offset": 132,
           "size": 1
         },
         {
@@ -40937,8 +40964,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 35,
-          "offset": 125,
+          "id": 37,
+          "offset": 133,
           "size": 1
         },
         {
@@ -40950,8 +40977,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 36,
-          "offset": 126,
+          "id": 38,
+          "offset": 134,
           "size": 1
         },
         {
@@ -40963,8 +40990,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 37,
-          "offset": 127,
+          "id": 39,
+          "offset": 135,
           "size": 1
         },
         {
@@ -40975,8 +41002,8 @@
             "kind": "pointer",
             "bits": 32
           },
-          "id": 38,
-          "offset": 128,
+          "id": 40,
+          "offset": 136,
           "size": 4
         },
         {
@@ -40989,8 +41016,8 @@
             "signed": false,
             "pointerSized": true
           },
-          "id": 39,
-          "offset": 132,
+          "id": 41,
+          "offset": 140,
           "size": 4
         },
         {
@@ -41001,8 +41028,8 @@
             "kind": "pointer",
             "bits": 32
           },
-          "id": 40,
-          "offset": 136,
+          "id": 42,
+          "offset": 144,
           "size": 4
         },
         {
@@ -41014,8 +41041,8 @@
             "bits": 8,
             "signed": false
           },
-          "id": 41,
-          "offset": 140,
+          "id": 43,
+          "offset": 148,
           "size": 1
         }
       ]
@@ -90129,12 +90156,20 @@
             "name": "ggml_type",
             "kind": "enum"
           },
+          "type_act": {
+            "name": "ggml_type",
+            "kind": "enum"
+          },
           "moe_cache_size": {
             "name": "unsigned long",
             "kind": "builtin"
           },
           "moe_cache_cpu_share": {
             "name": "float",
+            "kind": "builtin"
+          },
+          "moe_cache_host_size": {
+            "name": "unsigned long",
             "kind": "builtin"
           },
           "kv_offload_dir": {
@@ -96533,12 +96568,12 @@
     }
   },
   "targets": {
-    "bb64575ea7bea69539b1f47ae2df581522b4b8609675323cc972303efc391e00": {
+    "36516d27324208b27603703c40363a52428cd2e941cc1c786dc069be67fddbda": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 4,
-      "schemaSha256": "bb64575ea7bea69539b1f47ae2df581522b4b8609675323cc972303efc391e00",
+      "schemaSha256": "36516d27324208b27603703c40363a52428cd2e941cc1c786dc069be67fddbda",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -137014,7 +137049,7 @@
           "name": "llama_context_params",
           "cType": "struct llama_context_params",
           "id": 24,
-          "size": 144,
+          "size": 152,
           "alignment": 4,
           "fields": [
             {
@@ -137336,6 +137371,19 @@
               "size": 4
             },
             {
+              "name": "type_act",
+              "cType": "enum ggml_type",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": false
+              },
+              "id": 25,
+              "offset": 100,
+              "size": 4
+            },
+            {
               "name": "moe_cache_size",
               "cType": "size_t",
               "kind": "u64",
@@ -137345,8 +137393,8 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 25,
-              "offset": 100,
+              "id": 26,
+              "offset": 104,
               "size": 4
             },
             {
@@ -137357,8 +137405,22 @@
                 "kind": "float",
                 "bits": 32
               },
-              "id": 26,
-              "offset": 104,
+              "id": 27,
+              "offset": 108,
+              "size": 4
+            },
+            {
+              "name": "moe_cache_host_size",
+              "cType": "size_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": false,
+                "pointerSized": true
+              },
+              "id": 28,
+              "offset": 112,
               "size": 4
             },
             {
@@ -137369,8 +137431,8 @@
                 "kind": "pointer",
                 "bits": 32
               },
-              "id": 27,
-              "offset": 108,
+              "id": 29,
+              "offset": 116,
               "size": 4
             },
             {
@@ -137382,8 +137444,8 @@
                 "bits": 32,
                 "callback": "ggml_abort_callback"
               },
-              "id": 28,
-              "offset": 112,
+              "id": 30,
+              "offset": 120,
               "size": 4
             },
             {
@@ -137394,8 +137456,8 @@
                 "kind": "pointer",
                 "bits": 32
               },
-              "id": 29,
-              "offset": 116,
+              "id": 31,
+              "offset": 124,
               "size": 4
             },
             {
@@ -137407,8 +137469,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 30,
-              "offset": 120,
+              "id": 32,
+              "offset": 128,
               "size": 1
             },
             {
@@ -137420,8 +137482,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 31,
-              "offset": 121,
+              "id": 33,
+              "offset": 129,
               "size": 1
             },
             {
@@ -137433,8 +137495,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 32,
-              "offset": 122,
+              "id": 34,
+              "offset": 130,
               "size": 1
             },
             {
@@ -137446,8 +137508,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 33,
-              "offset": 123,
+              "id": 35,
+              "offset": 131,
               "size": 1
             },
             {
@@ -137459,8 +137521,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 34,
-              "offset": 124,
+              "id": 36,
+              "offset": 132,
               "size": 1
             },
             {
@@ -137472,8 +137534,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 35,
-              "offset": 125,
+              "id": 37,
+              "offset": 133,
               "size": 1
             },
             {
@@ -137485,8 +137547,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 36,
-              "offset": 126,
+              "id": 38,
+              "offset": 134,
               "size": 1
             },
             {
@@ -137498,8 +137560,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 37,
-              "offset": 127,
+              "id": 39,
+              "offset": 135,
               "size": 1
             },
             {
@@ -137510,8 +137572,8 @@
                 "kind": "pointer",
                 "bits": 32
               },
-              "id": 38,
-              "offset": 128,
+              "id": 40,
+              "offset": 136,
               "size": 4
             },
             {
@@ -137524,8 +137586,8 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 39,
-              "offset": 132,
+              "id": 41,
+              "offset": 140,
               "size": 4
             },
             {
@@ -137536,8 +137598,8 @@
                 "kind": "pointer",
                 "bits": 32
               },
-              "id": 40,
-              "offset": 136,
+              "id": 42,
+              "offset": 144,
               "size": 4
             },
             {
@@ -137549,8 +137611,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 41,
-              "offset": 140,
+              "id": 43,
+              "offset": 148,
               "size": 1
             }
           ]
@@ -186664,12 +186726,20 @@
                 "name": "ggml_type",
                 "kind": "enum"
               },
+              "type_act": {
+                "name": "ggml_type",
+                "kind": "enum"
+              },
               "moe_cache_size": {
                 "name": "unsigned long",
                 "kind": "builtin"
               },
               "moe_cache_cpu_share": {
                 "name": "float",
+                "kind": "builtin"
+              },
+              "moe_cache_host_size": {
+                "name": "unsigned long",
                 "kind": "builtin"
               },
               "kv_offload_dir": {
@@ -193068,12 +193138,12 @@
         }
       }
     },
-    "7306b9d7fe2550c64f39690e8a17094fb05902e7b917078b9e3e3717bd1da2cf": {
+    "71f0b5071ab4c44988f1a3df2c24543ea9c596c9c4000af0d415c3c317894063": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "7306b9d7fe2550c64f39690e8a17094fb05902e7b917078b9e3e3717bd1da2cf",
+      "schemaSha256": "71f0b5071ab4c44988f1a3df2c24543ea9c596c9c4000af0d415c3c317894063",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -233549,7 +233619,7 @@
           "name": "llama_context_params",
           "cType": "struct llama_context_params",
           "id": 24,
-          "size": 192,
+          "size": 208,
           "alignment": 8,
           "fields": [
             {
@@ -233871,6 +233941,19 @@
               "size": 4
             },
             {
+              "name": "type_act",
+              "cType": "enum ggml_type",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": false
+              },
+              "id": 25,
+              "offset": 112,
+              "size": 4
+            },
+            {
               "name": "moe_cache_size",
               "cType": "size_t",
               "kind": "u64",
@@ -233880,8 +233963,8 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 25,
-              "offset": 112,
+              "id": 26,
+              "offset": 120,
               "size": 8
             },
             {
@@ -233892,9 +233975,23 @@
                 "kind": "float",
                 "bits": 32
               },
-              "id": 26,
-              "offset": 120,
+              "id": 27,
+              "offset": 128,
               "size": 4
+            },
+            {
+              "name": "moe_cache_host_size",
+              "cType": "size_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false,
+                "pointerSized": true
+              },
+              "id": 28,
+              "offset": 136,
+              "size": 8
             },
             {
               "name": "kv_offload_dir",
@@ -233904,8 +234001,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 27,
-              "offset": 128,
+              "id": 29,
+              "offset": 144,
               "size": 8
             },
             {
@@ -233917,8 +234014,8 @@
                 "bits": 64,
                 "callback": "ggml_abort_callback"
               },
-              "id": 28,
-              "offset": 136,
+              "id": 30,
+              "offset": 152,
               "size": 8
             },
             {
@@ -233929,8 +234026,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 29,
-              "offset": 144,
+              "id": 31,
+              "offset": 160,
               "size": 8
             },
             {
@@ -233942,8 +234039,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 30,
-              "offset": 152,
+              "id": 32,
+              "offset": 168,
               "size": 1
             },
             {
@@ -233955,8 +234052,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 31,
-              "offset": 153,
+              "id": 33,
+              "offset": 169,
               "size": 1
             },
             {
@@ -233968,8 +234065,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 32,
-              "offset": 154,
+              "id": 34,
+              "offset": 170,
               "size": 1
             },
             {
@@ -233981,8 +234078,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 33,
-              "offset": 155,
+              "id": 35,
+              "offset": 171,
               "size": 1
             },
             {
@@ -233994,8 +234091,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 34,
-              "offset": 156,
+              "id": 36,
+              "offset": 172,
               "size": 1
             },
             {
@@ -234007,8 +234104,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 35,
-              "offset": 157,
+              "id": 37,
+              "offset": 173,
               "size": 1
             },
             {
@@ -234020,8 +234117,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 36,
-              "offset": 158,
+              "id": 38,
+              "offset": 174,
               "size": 1
             },
             {
@@ -234033,8 +234130,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 37,
-              "offset": 159,
+              "id": 39,
+              "offset": 175,
               "size": 1
             },
             {
@@ -234045,8 +234142,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 38,
-              "offset": 160,
+              "id": 40,
+              "offset": 176,
               "size": 8
             },
             {
@@ -234059,8 +234156,8 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 39,
-              "offset": 168,
+              "id": 41,
+              "offset": 184,
               "size": 8
             },
             {
@@ -234071,8 +234168,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 40,
-              "offset": 176,
+              "id": 42,
+              "offset": 192,
               "size": 8
             },
             {
@@ -234084,8 +234181,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 41,
-              "offset": 184,
+              "id": 43,
+              "offset": 200,
               "size": 1
             }
           ]
@@ -283199,12 +283296,20 @@
                 "name": "ggml_type",
                 "kind": "enum"
               },
+              "type_act": {
+                "name": "ggml_type",
+                "kind": "enum"
+              },
               "moe_cache_size": {
                 "name": "unsigned long",
                 "kind": "builtin"
               },
               "moe_cache_cpu_share": {
                 "name": "float",
+                "kind": "builtin"
+              },
+              "moe_cache_host_size": {
+                "name": "unsigned long",
                 "kind": "builtin"
               },
               "kv_offload_dir": {
@@ -289603,12 +289708,12 @@
         }
       }
     },
-    "73d4409b84f2e1c7cd3bf09c15a92d064cce6441fba4d7493d568d73128dec1f": {
+    "6c699e40699444d01aa3f91fb7ab6fbd3f66021840044d2d7c657c8afbc9bf74": {
       "abiVersion": 3,
       "runtime": "llama-cpp",
       "pointerRepresentation": "bigint_native",
       "pointerBytes": 8,
-      "schemaSha256": "73d4409b84f2e1c7cd3bf09c15a92d064cce6441fba4d7493d568d73128dec1f",
+      "schemaSha256": "6c699e40699444d01aa3f91fb7ab6fbd3f66021840044d2d7c657c8afbc9bf74",
       "functions": [
         {
           "name": "bicore_file_backed_rows_version",
@@ -330084,7 +330189,7 @@
           "name": "llama_context_params",
           "cType": "struct llama_context_params",
           "id": 24,
-          "size": 192,
+          "size": 208,
           "alignment": 8,
           "fields": [
             {
@@ -330406,6 +330511,19 @@
               "size": 4
             },
             {
+              "name": "type_act",
+              "cType": "enum ggml_type",
+              "kind": "signed",
+              "abiType": {
+                "kind": "integer",
+                "bits": 32,
+                "signed": false
+              },
+              "id": 25,
+              "offset": 112,
+              "size": 4
+            },
+            {
               "name": "moe_cache_size",
               "cType": "size_t",
               "kind": "u64",
@@ -330415,8 +330533,8 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 25,
-              "offset": 112,
+              "id": 26,
+              "offset": 120,
               "size": 8
             },
             {
@@ -330427,9 +330545,23 @@
                 "kind": "float",
                 "bits": 32
               },
-              "id": 26,
-              "offset": 120,
+              "id": 27,
+              "offset": 128,
               "size": 4
+            },
+            {
+              "name": "moe_cache_host_size",
+              "cType": "size_t",
+              "kind": "u64",
+              "abiType": {
+                "kind": "integer",
+                "bits": 64,
+                "signed": false,
+                "pointerSized": true
+              },
+              "id": 28,
+              "offset": 136,
+              "size": 8
             },
             {
               "name": "kv_offload_dir",
@@ -330439,8 +330571,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 27,
-              "offset": 128,
+              "id": 29,
+              "offset": 144,
               "size": 8
             },
             {
@@ -330452,8 +330584,8 @@
                 "bits": 64,
                 "callback": "ggml_abort_callback"
               },
-              "id": 28,
-              "offset": 136,
+              "id": 30,
+              "offset": 152,
               "size": 8
             },
             {
@@ -330464,8 +330596,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 29,
-              "offset": 144,
+              "id": 31,
+              "offset": 160,
               "size": 8
             },
             {
@@ -330477,8 +330609,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 30,
-              "offset": 152,
+              "id": 32,
+              "offset": 168,
               "size": 1
             },
             {
@@ -330490,8 +330622,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 31,
-              "offset": 153,
+              "id": 33,
+              "offset": 169,
               "size": 1
             },
             {
@@ -330503,8 +330635,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 32,
-              "offset": 154,
+              "id": 34,
+              "offset": 170,
               "size": 1
             },
             {
@@ -330516,8 +330648,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 33,
-              "offset": 155,
+              "id": 35,
+              "offset": 171,
               "size": 1
             },
             {
@@ -330529,8 +330661,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 34,
-              "offset": 156,
+              "id": 36,
+              "offset": 172,
               "size": 1
             },
             {
@@ -330542,8 +330674,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 35,
-              "offset": 157,
+              "id": 37,
+              "offset": 173,
               "size": 1
             },
             {
@@ -330555,8 +330687,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 36,
-              "offset": 158,
+              "id": 38,
+              "offset": 174,
               "size": 1
             },
             {
@@ -330568,8 +330700,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 37,
-              "offset": 159,
+              "id": 39,
+              "offset": 175,
               "size": 1
             },
             {
@@ -330580,8 +330712,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 38,
-              "offset": 160,
+              "id": 40,
+              "offset": 176,
               "size": 8
             },
             {
@@ -330594,8 +330726,8 @@
                 "signed": false,
                 "pointerSized": true
               },
-              "id": 39,
-              "offset": 168,
+              "id": 41,
+              "offset": 184,
               "size": 8
             },
             {
@@ -330606,8 +330738,8 @@
                 "kind": "pointer",
                 "bits": 64
               },
-              "id": 40,
-              "offset": 176,
+              "id": 42,
+              "offset": 192,
               "size": 8
             },
             {
@@ -330619,8 +330751,8 @@
                 "bits": 8,
                 "signed": false
               },
-              "id": 41,
-              "offset": 184,
+              "id": 43,
+              "offset": 200,
               "size": 1
             }
           ]
@@ -380270,12 +380402,20 @@
                 "name": "ggml_type",
                 "kind": "enum"
               },
+              "type_act": {
+                "name": "ggml_type",
+                "kind": "enum"
+              },
               "moe_cache_size": {
                 "name": "unsigned long",
                 "kind": "builtin"
               },
               "moe_cache_cpu_share": {
                 "name": "float",
+                "kind": "builtin"
+              },
+              "moe_cache_host_size": {
+                "name": "unsigned long",
                 "kind": "builtin"
               },
               "kv_offload_dir": {
