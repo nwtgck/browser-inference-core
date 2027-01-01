@@ -62,13 +62,15 @@ struct Buf {
 };
 int checked = 0;
 } // namespace
-extern "C" ggml_backend_buffer_t __real_ggml_backend_alloc_ctx_tensors(ggml_context *, ggml_backend_t);
-extern "C" ggml_backend_buffer_t __wrap_ggml_backend_alloc_ctx_tensors(ggml_context * context, ggml_backend_t backend) {
+extern "C" ggml_backend_buffer_t __real_ggml_backend_alloc_ctx_tensors_from_buft(ggml_context *,
+                                                                                 ggml_backend_buffer_type_t);
+extern "C" ggml_backend_buffer_t __wrap_ggml_backend_alloc_ctx_tensors_from_buft(ggml_context * context,
+                                                                                 ggml_backend_buffer_type_t type) {
     if (allocation_budget == 0)
         return nullptr;
     if (allocation_budget > 0)
         --allocation_budget;
-    return __real_ggml_backend_alloc_ctx_tensors(context, backend);
+    return __real_ggml_backend_alloc_ctx_tensors_from_buft(context, type);
 }
 int main() {
     try {
@@ -149,9 +151,9 @@ int main() {
                     src->buffer = nullptr; // GGML resolves this through view_src.
                 auto original = *src;
                 reset_counts();
-                ggml_status status;
+                sd::AllocStatus status;
                 auto entry = sd::CachedTensor::copy(&f.backend, "test", src, status);
-                SDC_CHECK(entry && status == GGML_STATUS_SUCCESS && counters.reads == 0 && counters.writes == 0 &&
+                SDC_CHECK(entry && status == sd::AllocStatus::Success && counters.reads == 0 && counters.writes == 0 &&
                           counters.waits == 1 && counters.submissions == 1);
                 SDC_CHECK(std::memcmp(&original, src, sizeof(original)) == 0);
                 ggml_backend_synchronize(&f.backend);
@@ -181,7 +183,7 @@ int main() {
             }
             browser_api::drain();
             reset_counts();
-            SDC_CHECK(cache.capture(graph) == GGML_STATUS_SUCCESS);
+            SDC_CHECK(cache.capture(graph) == sd::AllocStatus::Success);
             SDC_CHECK(counters.reads == 0 && counters.writes == 0 && counters.submissions == 8 &&
                       counters.copies == 8 && counters.waits == 1);
             cache.graph_end(true);
@@ -201,11 +203,11 @@ int main() {
             Buf buffer{ggml_backend_alloc_ctx_tensors(ctx.p, &f.backend)};
             cache.stage("output", already_pending ? present : absent);
             if (already_pending)
-                SDC_CHECK(cache.capture(graph) == GGML_STATUS_SUCCESS);
+                SDC_CHECK(cache.capture(graph) == sd::AllocStatus::Success);
             bool unrelated_work_completed = false;
             browser_api::state.pending.push_back([&] { unrelated_work_completed = true; });
             reset_counts();
-            SDC_CHECK(cache.capture(graph) == GGML_STATUS_SUCCESS);
+            SDC_CHECK(cache.capture(graph) == sd::AllocStatus::Success);
             SDC_CHECK(counters.waits == 0 && counters.submissions == 0 && counters.copies == 0);
             SDC_CHECK(!unrelated_work_completed);
             cache.graph_end(true);
@@ -230,10 +232,57 @@ int main() {
             bool unrelated_work_completed = false;
             browser_api::state.pending.push_back([&] { unrelated_work_completed = true; });
             reset_counts();
-            SDC_CHECK(cache.capture(graph, segment, "empty-cut") == GGML_STATUS_SUCCESS);
+            SDC_CHECK(cache.capture(graph, segment, "empty-cut") == sd::AllocStatus::Success);
             SDC_CHECK(counters.waits == 0 && counters.submissions == 0 && counters.copies == 0);
             SDC_CHECK(!unrelated_work_completed);
             browser_api::drain();
+            ++checked;
+        }
+        // One directly bound cut and two copies share a segment. Only the bound
+        // output may be visible in the cache before the copies complete.
+        {
+            Ctx ctx;
+            sd::GraphCutTensorCache cache(&f.backend);
+            auto graph = ggml_new_graph_custom(ctx.p, 32, false);
+            sd::ggml_graph_cut::Segment segment;
+            std::array<ggml_tensor *, 3> outputs;
+            for (size_t i = 0; i < outputs.size(); ++i) {
+                auto input = ggml_new_tensor_1d(ctx.p, GGML_TYPE_F32, 16);
+                outputs[i] = ggml_cont(ctx.p, input);
+                sd::ggml_graph_cut::mark_graph_cut(outputs[i], "mixed", std::to_string(i));
+                ggml_build_forward_expand(graph, outputs[i]);
+                segment.output_node_indices.push_back(ggml_graph_n_nodes(graph) - 1);
+                segment.future_cut_names.insert(outputs[i]->name);
+            }
+            SDC_CHECK(cache.bind_outputs({outputs[0]}) == sd::AllocStatus::Success);
+            auto bound = cache.get(outputs[0]->name);
+            SDC_CHECK(bound && bound->buffer == outputs[0]->buffer);
+            Buf buffer{ggml_backend_alloc_ctx_tensors(ctx.p, &f.backend)};
+            for (size_t i = 0; i < outputs.size(); ++i) {
+                std::vector<unsigned char> data(ggml_nbytes(outputs[i]), i + 1);
+                ggml_backend_tensor_set(outputs[i], data.data(), 0, data.size());
+            }
+            browser_api::drain();
+            reset_counts();
+            bool pending_hidden = false;
+            counters.during_wait = [&] {
+                pending_hidden = cache.get(outputs[0]->name) == bound && !cache.get(outputs[1]->name) &&
+                                 !cache.get(outputs[2]->name);
+            };
+            SDC_CHECK(cache.capture(graph, segment, "mixed-cut") == sd::AllocStatus::Success);
+            counters.during_wait = {};
+            SDC_CHECK(pending_hidden && cache.get(outputs[0]->name) == bound);
+            SDC_CHECK(counters.reads == 0 && counters.writes == 0 && counters.submissions == 2 &&
+                      counters.copies == 2 && counters.waits == 1);
+            for (size_t i = 0; i < outputs.size(); ++i) {
+                auto tensor = cache.get(outputs[i]->name);
+                SDC_CHECK(tensor && tensor->buffer && ggml_nbytes(tensor) == ggml_nbytes(outputs[i]));
+                auto & bytes =
+                    static_cast<ggml_backend_webgpu_buffer_context *>(tensor->buffer->context)->buffer.Get()->bytes;
+                SDC_CHECK(bytes.size() >= ggml_nbytes(tensor));
+                SDC_CHECK(std::all_of(bytes.begin(), bytes.begin() + ggml_nbytes(tensor),
+                                      [i](unsigned char value) { return value == i + 1; }));
+            }
             ++checked;
         }
         // Allocation must finish before ANY async submission, including failures
@@ -259,7 +308,7 @@ int main() {
             const auto live_before = browser_api::live_buffers;
             if (allocation_failure) {
                 allocation_budget = 2;
-                SDC_CHECK(cache.capture(graph) == GGML_STATUS_ALLOC_FAILED);
+                SDC_CHECK(cache.capture(graph) == sd::AllocStatus::DeviceAllocFailed);
                 allocation_budget = -1;
                 SDC_CHECK(counters.submissions == 0);
             } else {
@@ -291,12 +340,12 @@ int main() {
             ggml_backend_tensor_set(raw, values.data(), 0, values.size() * 4);
             browser_api::drain();
             reset_counts();
-            ggml_status status;
+            sd::AllocStatus status;
             auto entry = sd::CachedTensor::copy(&f.backend, "strided", src, status);
             // The complete backend's host read performs a staging-buffer copy and
             // map wait. The former fixture replaced that external read wholesale.
-            SDC_CHECK(entry && counters.reads == 1 && counters.writes == 1 && counters.submissions == 1 &&
-                      counters.waits == 1);
+            SDC_CHECK(entry && status == sd::AllocStatus::Success && counters.reads == 1 && counters.writes == 1 &&
+                      counters.submissions == 1 && counters.waits == 1);
             browser_api::drain();
             SDC_CHECK(entry->tensor->nb[1] == src->nb[1]);
             ++checked;

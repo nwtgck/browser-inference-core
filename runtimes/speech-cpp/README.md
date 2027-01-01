@@ -2,8 +2,9 @@
 
 An independent [speech.cpp](https://github.com/nyosegawa/speech.cpp) WebAssembly
 runtime in Browser Inference Core. It exposes the upstream C API for speech
-synthesis, recognition, detection, diarization, enhancement, and full-duplex
-dialogue. Available operations and options depend on the loaded model.
+synthesis, recognition, detection, diarization, enhancement, full-duplex
+dialogue, and turn-taking prediction. Available operations and options depend
+on the loaded model.
 
 The initial target is a hosted browser application on desktop Chrome with
 WebGPU, Wasm32, SIMD, and JavaScript Promise Integration (JSPI). Standalone
@@ -83,6 +84,12 @@ private build trees and applies reviewable patches there, leaving vendor
 checkouts untouched. The external-ggml CMake patch selects this runtime's prepared
 ggml tree. Both native and Wasm builds link `speech-static` with all upstream
 model families. The runtime supplies its own WebGPU and JSPI module entry point.
+
+Family registration allows the metadata reader to recognize a model. Loading
+also depends on the family's storage requirements. In particular, the pinned
+ZONOS3-Small loader checks that the file size fits in `size_t` and requires
+native memory mapping for CPU weights. Its published model files exceed the
+Wasm32 limit, and the browser file adapter does not provide native mappings.
 
 ## Build and check from source
 

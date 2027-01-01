@@ -1,39 +1,36 @@
 diff --git a/include/stable-diffusion.h b/include/stable-diffusion.h
 --- a/include/stable-diffusion.h
 +++ b/include/stable-diffusion.h
-@@ -256,7 +256,7 @@
-     int conditioning_cache_size;  // Maximum cached conditioning entries per context; 0 disables caching (default: 4)
-     const char* flash_attn_mode;  // on/off/auto or module assignments (e.g. "auto,te=off"); NULL/empty honors legacy flags.
-     const char* conv_direct_mode;  // on/off/auto or diffusion/vae/controlnet assignments; NULL/empty honors legacy flags.
--    enum sd_type_t webgpu_bf16_type;  // BF16 parameters on WebGPU: F32 (default, exact widening) or F16 (lossy, opt-in)
-+    enum sd_type_t webgpu_bf16_type;  // WebGPU BF16: F32 (default), F16 (lossy), or BF16 (checked matrix/lookup retention; other roles use F32)
- } sd_ctx_params_t;
+@@ -564,6 +564,11 @@ enum sd_type_t {
+ SD_API const char* sd_type_name(enum sd_type_t type);
+ SD_API enum sd_type_t str_to_sd_type(const char* str);
  
- typedef struct {
-@@ -563,6 +563,9 @@
- // Scheduler reserve includes its existing synchronization; these markers do not
- // distinguish that internal wait from splitting/allocator size estimation.
- SD_API void sd_set_graph_diagnostics(bool enabled);
-+// Checked WebGPU BF16 weight-retention contract version; 0 when unavailable.
-+// A nonzero value does not attest model/operator admission or GPU execution.
++// The context option "webgpu_bf16_type" accepts "f32" (default), "f16" (lossy)
++// or "bf16" (checked matrix/lookup retention, other roles use F32).
++// A nonzero version does not attest model/operator admission or GPU execution.
 +SD_API uint32_t sd_browser_bf16_retention_version(void);
- SD_API void sd_set_progress_callback(sd_progress_cb_t cb, void* data);
- // Context-local generation events, independent of preview and the legacy progress callback.
- // Strings and the event are valid only during the synchronous callback. Callbacks must not throw.
-diff --git a/src/core/backend_fit.cpp b/src/core/backend_fit.cpp
---- a/src/core/backend_fit.cpp
-+++ b/src/core/backend_fit.cpp
-@@ -115,7 +115,9 @@
-             // Placement is decided later. Include widening conservatively even
-             // for components the planner may ultimately assign to CPU.
-             if (stored_tensor.type == GGML_TYPE_BF16 && ts.type == GGML_TYPE_BF16) {
--                ts.type = webgpu_bf16_type;
-+                // File metadata does not identify reviewed Linear/Embedding roles.
-+                // Retention is resolved later; keep this early estimate conservative.
-+                ts.type = webgpu_bf16_type == GGML_TYPE_BF16 ? GGML_TYPE_F32 : webgpu_bf16_type;
-             }
- #endif
-             const int64_t tensor_bytes = (int64_t)ts.nbytes() + 64;
++
+ SD_API bool convert(
+     const char* input_path,
+     const char* vae_path,
+diff --git a/src/api/api.cpp b/src/api/api.cpp
+--- a/src/api/api.cpp
++++ b/src/api/api.cpp
+@@ -32,6 +32,14 @@ const char* sd_get_last_error(void) {
+     return last_error;
+ }
+ 
++uint32_t sd_browser_bf16_retention_version(void) {
++#ifdef SD_BROWSER_WEBGPU
++    return 1;
++#else
++    return 0;
++#endif
++}
++
+ const char* sd_type_name(enum sd_type_t type) {
+     if (type == SD_TYPE_F8_E4M3) {
+         return "f8_e4m3";
 diff --git a/src/core/browser_bf16_retention.h b/src/core/browser_bf16_retention.h
 new file mode 100644
 --- /dev/null
@@ -227,7 +224,7 @@ new file mode 100644
 diff --git a/src/core/compute_workspace.cpp b/src/core/compute_workspace.cpp
 --- a/src/core/compute_workspace.cpp
 +++ b/src/core/compute_workspace.cpp
-@@ -10,6 +10,9 @@
+@@ -12,6 +12,9 @@
  #include <unordered_set>
  
  #include "core/ggml_compat.h"
@@ -237,28 +234,29 @@ diff --git a/src/core/compute_workspace.cpp b/src/core/compute_workspace.cpp
  #include "core/ggml_extend_backend.h"
  #include "core/util.h"
  
-@@ -203,7 +206,8 @@
-                release();
+@@ -253,7 +256,8 @@ namespace sd {
+         return false;
      }
  
--    bool ComputeWorkspace::allocate(ggml_cgraph* graph, const AssignNodes& assign_nodes) {
-+    bool ComputeWorkspace::allocate(ggml_cgraph* graph, const AssignNodes& assign_nodes,
-+                                     const std::vector<ggml_tensor*>* browser_retained_weights) {
+-    AllocStatus ComputeWorkspace::allocate(ggml_cgraph* graph, const Measurement& measurement, const AssignNodes& assign_nodes, const CheckHostMemory& ensure_host_memory) {
++    AllocStatus ComputeWorkspace::allocate(ggml_cgraph* graph, const Measurement& measurement, const AssignNodes& assign_nodes, const CheckHostMemory& ensure_host_memory,
++                                           const std::vector<ggml_tensor*>& browser_retained_weights) {
          GGML_ASSERT(!active_);
  #ifdef SD_BROWSER_WEBGPU
          const BrowserPlacement placement(graph, backend_);
-@@ -219,12 +223,17 @@
-         }
+@@ -290,6 +294,10 @@ namespace sd {
+             return AllocStatus::AllocFailed;
          ggml_backend_sched_reset(scheduler_);
          assign_nodes(scheduler_, graph);
 +#ifdef SD_BROWSER_WEBGPU
 +        BrowserBf16RetainedGraph retained;
-+        if (browser_retained_weights != nullptr) retained.prepare(graph, scheduler_, backend_, *browser_retained_weights);
++        retained.prepare(graph, scheduler_, backend_, browser_retained_weights);
 +#endif
          // Scheduler allocation rewrites sources. Split the execution graph only once.
          if (!ggml_backend_sched_alloc_graph(scheduler_, graph)) {
              release();
-             return false;
+@@ -300,6 +308,7 @@ namespace sd {
+             peak_scheduler_bytes_[i] = std::max(peak_scheduler_bytes_[i], bytes(measurement.buffers[i].backend));
          }
  #ifdef SD_BROWSER_WEBGPU
 +        retained.verify_allocated(scheduler_);
@@ -268,13 +266,13 @@ diff --git a/src/core/compute_workspace.cpp b/src/core/compute_workspace.cpp
 diff --git a/src/core/compute_workspace.h b/src/core/compute_workspace.h
 --- a/src/core/compute_workspace.h
 +++ b/src/core/compute_workspace.h
-@@ -39,7 +39,8 @@
+@@ -51,7 +51,8 @@ namespace sd {
          void set_extra_backends(const std::vector<ggml_backend_t>& backends);
          bool prepare(const Measurement& measurement);
          bool release_excess(const Measurement& measurement);
--        bool allocate(ggml_cgraph* graph, const AssignNodes& assign_nodes);
-+        bool allocate(ggml_cgraph* graph, const AssignNodes& assign_nodes,
-+                      const std::vector<ggml_tensor*>* browser_retained_weights = nullptr);
+-        AllocStatus allocate(ggml_cgraph* graph, const Measurement& measurement, const AssignNodes& assign_nodes, const CheckHostMemory& ensure_host_memory = {});
++        AllocStatus allocate(ggml_cgraph* graph, const Measurement& measurement, const AssignNodes& assign_nodes, const CheckHostMemory& ensure_host_memory = {},
++                             const std::vector<ggml_tensor*>& browser_retained_weights = {});
          Measurement measure(
              ggml_cgraph* graph,
              const std::function<ggml_backend_t(const ggml_tensor*)>& external_backend,
@@ -288,54 +286,49 @@ diff --git a/src/core/execution_engine.cpp b/src/core/execution_engine.cpp
 +#endif
  
  #include <algorithm>
- #include <chrono>
-@@ -28,6 +31,7 @@
+ #include <array>
+@@ -32,6 +35,7 @@ namespace sd {
          const ComputeTask& task_;
          std::shared_ptr<DeviceResidencyManager> manager_;
          std::unordered_set<const ggml_tensor*> params_tensor_set_;
 +        std::vector<ggml_tensor*> browser_retained_weights_;
+         std::unordered_set<const ggml_tensor*> dry_run_inputs_;
+         std::unordered_map<const ggml_tensor*, std::string> shared_inputs_;
          ggml_status last_compute_status_ = GGML_STATUS_FAILED;
-         Tensor<float> output_;
-         const char* diagnostic_label_ = nullptr;
-@@ -67,16 +71,25 @@
-                         params_tensor_set_.insert(parameter);
+@@ -87,11 +91,17 @@ namespace sd {
                      }
                  }
-+                const bool retained_policy = manager_->browser_bf16_retention_enabled();
                  for (auto* tensor : params_tensor_set_) {
-                     auto* parameter = manager_->resolve_param_tensor(const_cast<ggml_tensor*>(tensor));
-                     if (parameter != nullptr) {
-                         session_.params_.insert(parameter);
-+                        if (retained_policy && manager_->is_browser_retained_bf16_param(parameter)) {
-+                            browser_retained_weights_.push_back(parameter);
-+                        }
+-                    auto* parameter = manager_->residency().resolve_param_tensor(const_cast<ggml_tensor*>(tensor));
+-                    if (parameter != nullptr) {
+-                        session_.params_.insert(parameter);
++                    const auto* state = manager_->residency().resolve_param_state(tensor);
++                    if (state != nullptr) {
++                        session_.params_.insert(state->tensor);
++                        if (state->browser_retained_bf16)
++                            browser_retained_weights_.push_back(state->tensor);
                      }
                  }
++#ifdef SD_BROWSER_WEBGPU
++                if (!browser_retained_weights_.empty())
++                    BrowserBf16RetainedGraph::validate_unallocated(task_.graph, browser_retained_weights_);
++#endif
              }
          }
  
-         ComputeResult run() {
-+#ifdef SD_BROWSER_WEBGPU
-+            if (!browser_retained_weights_.empty()) {
-+                BrowserBf16RetainedGraph::validate_unallocated(task_.graph, browser_retained_weights_);
-+            }
-+#endif
-             if (!execute_graph(task_.graph, task_.n_threads, task_.no_return, task_.read_outputs)) {
-                 return {last_compute_status_, {}};
-             }
-@@ -692,7 +705,7 @@
-             new_cache_bytes = add_bytes(last ? 0 : session_.cut_cache_.estimate_output_bytes(graph, segment), session_.cache_.pending_bytes(segment_graph));
-             if (!session_.workspace_.allocate(segment_graph, [&](ggml_backend_sched_t scheduler, ggml_cgraph* current) {
-                     pin_multi_device_nodes(scheduler, current);
--                })) {
-+                }, &browser_retained_weights_)) {
-                 last_compute_status_ = GGML_STATUS_ALLOC_FAILED;
-                 return fail_segment("workspace allocation");
-             }
+@@ -1242,7 +1252,7 @@ namespace sd {
+             };
+             const auto allocated = session_.workspace_.allocate(
+                 segment_graph, measurement, [&](ggml_backend_sched_t scheduler, ggml_cgraph* current) { pin_multi_device_nodes(scheduler, current); },
+-                ensure_host_memory);
++                ensure_host_memory, browser_retained_weights_);
+             trace("workspace-allocate", allocated == AllocStatus::Success ? "end" : "failed");
+             if (allocated != AllocStatus::Success) {
+                 if (retry_or_record_failure(allocated)) {
 diff --git a/src/core/ggml_runner.h b/src/core/ggml_runner.h
 --- a/src/core/ggml_runner.h
 +++ b/src/core/ggml_runner.h
-@@ -239,6 +239,9 @@
+@@ -280,6 +280,9 @@ public:
  public:
      virtual std::string get_desc() = 0;
  
@@ -345,23 +338,49 @@ diff --git a/src/core/ggml_runner.h b/src/core/ggml_runner.h
      GGMLRunner(ggml_backend_t backend,
                 std::shared_ptr<DeviceResidencyManager> manager = nullptr);
  
-diff --git a/src/device_residency_manager.h b/src/device_residency_manager.h
---- a/src/device_residency_manager.h
-+++ b/src/device_residency_manager.h
-@@ -76,6 +76,9 @@
+diff --git a/src/core/option_types.h b/src/core/option_types.h
+--- a/src/core/option_types.h
++++ b/src/core/option_types.h
+@@ -164,7 +164,7 @@ enum sd_segmented_compute_t str_to_sd_segmented_compute(const char* str);
  
-     std::shared_ptr<sd::ExecutionEngine> execution_engine();
+ inline sd_type_t str_to_webgpu_bf16_type(const char* str) {
+     const auto type = str_to_sd_type(str);
+-    return type == SD_TYPE_F32 || type == SD_TYPE_F16 ? type : SD_TYPE_COUNT;
++    return type == SD_TYPE_F32 || type == SD_TYPE_F16 || type == SD_TYPE_BF16 ? type : SD_TYPE_COUNT;
+ }
  
-+    // Default-off storage policy; dtype alone is not proof of an opt-in retained weight.
-+    virtual bool browser_bf16_retention_enabled() const { return false; }
-+    virtual bool is_browser_retained_bf16_param(const ggml_tensor* tensor) const { (void)tensor; return false; }
-     virtual bool segmented_compute_enabled() const          = 0;
-     virtual bool prefetch_enabled() const                   = 0;
-     virtual void register_runtime_owner(uintptr_t owner_id) = 0;
+ enum preview_t {
+diff --git a/src/dgl/context.cpp b/src/dgl/context.cpp
+--- a/src/dgl/context.cpp
++++ b/src/dgl/context.cpp
+@@ -98,7 +98,7 @@ namespace sd::dgl {
+         } else if (key == "webgpu_bf16_type") {
+             const auto type = str_to_webgpu_bf16_type(value.c_str());
+             if (type == SD_TYPE_COUNT)
+-                throw std::runtime_error("webgpu_bf16_type expects f32 or f16");
++                throw std::runtime_error("webgpu_bf16_type expects f32, f16 or bf16");
+             if (type == model_execution_.webgpu_bf16_type)
+                 return;
+             model_execution_.webgpu_bf16_type = type;
+diff --git a/src/dgl/models/model_runtime.cpp b/src/dgl/models/model_runtime.cpp
+--- a/src/dgl/models/model_runtime.cpp
++++ b/src/dgl/models/model_runtime.cpp
+@@ -121,6 +121,11 @@ namespace sd::dgl::models {
+         if constexpr (std::is_base_of_v<Conditioner, T>) {
+             model->get_param_tensor_ops(tensor_ops);
+         }
++#ifdef SD_BROWSER_WEBGPU
++        else if constexpr (std::is_base_of_v<GGMLRunner, T>) {
++            model->get_param_tensor_ops(tensor_ops);
++        }
++#endif
+         ModelManager::ResidencyMode residency_mode =
+             backend_manager.params_backend_is_disk(module) ? ModelManager::ResidencyMode::Disk : ModelManager::ResidencyMode::ParamBackend;
+ 
 diff --git a/src/model/common/ggml_block.hpp b/src/model/common/ggml_block.hpp
 --- a/src/model/common/ggml_block.hpp
 +++ b/src/model/common/ggml_block.hpp
-@@ -142,6 +142,12 @@
+@@ -70,6 +70,12 @@ public:
  
  class Linear : public UnaryBlock {
  protected:
@@ -377,21 +396,21 @@ diff --git a/src/model/common/ggml_block.hpp b/src/model/common/ggml_block.hpp
 diff --git a/src/model/diffusion/minimax_h3.hpp b/src/model/diffusion/minimax_h3.hpp
 --- a/src/model/diffusion/minimax_h3.hpp
 +++ b/src/model/diffusion/minimax_h3.hpp
-@@ -1272,6 +1272,10 @@
- 
-         std::string get_desc() override {
+@@ -1418,6 +1418,10 @@ namespace MiniMaxH3 {
              return "minimax_h3";
-+        }
-+
-+        void get_param_tensor_ops(std::map<ggml_tensor*, enum ggml_op>& tensor_ops) override {
-+            model.get_param_tensor_ops(tensor_ops);
          }
  
++        void get_param_tensor_ops(std::map<ggml_tensor*, enum ggml_op>& tensor_ops) override {
++            model.get_param_tensor_ops(tensor_ops);
++        }
++
          void get_param_tensors(std::map<std::string, ggml_tensor*>& tensors,
+                                const std::string& prefix) override {
+             model.get_param_tensors(tensors, prefix);
 diff --git a/src/model/te/llm.hpp b/src/model/te/llm.hpp
 --- a/src/model/te/llm.hpp
 +++ b/src/model/te/llm.hpp
-@@ -2451,7 +2451,7 @@
+@@ -2489,7 +2489,7 @@ namespace LLM {
              model.get_param_tensors(tensors, prefix);
          }
  
@@ -403,7 +422,7 @@ diff --git a/src/model/te/llm.hpp b/src/model/te/llm.hpp
 diff --git a/src/model/te/ming_image_te.hpp b/src/model/te/ming_image_te.hpp
 --- a/src/model/te/ming_image_te.hpp
 +++ b/src/model/te/ming_image_te.hpp
-@@ -106,7 +106,7 @@
+@@ -106,7 +106,7 @@ namespace MingImageTE {
              model.get_param_tensors(tensors, prefix);
          }
  
@@ -415,7 +434,35 @@ diff --git a/src/model/te/ming_image_te.hpp b/src/model/te/ming_image_te.hpp
 diff --git a/src/model_manager.cpp b/src/model_manager.cpp
 --- a/src/model_manager.cpp
 +++ b/src/model_manager.cpp
-@@ -8,6 +8,9 @@
+@@ -177,7 +177,7 @@ size_t estimate_tensors_size(const std::map<std::string, ggml_tensor*>& tensors)
+ }
+ 
+ void ModelManager::set_webgpu_bf16_type(Resource& resource, ggml_type type) {
+-    GGML_ASSERT(type == GGML_TYPE_F32 || type == GGML_TYPE_F16);
++    GGML_ASSERT(type == GGML_TYPE_F32 || type == GGML_TYPE_F16 || type == GGML_TYPE_BF16);
+     if (resource.webgpu_bf16_type_ == type)
+         return;
+     GGML_ASSERT(std::none_of(store().tensor_states().begin(), store().tensor_states().end(),
+diff --git a/src/model_manager_lora.cpp b/src/model_manager_lora.cpp
+--- a/src/model_manager_lora.cpp
++++ b/src/model_manager_lora.cpp
+@@ -73,6 +73,12 @@ bool ModelManager::merge_candidates(Resource& resource,
+         for (auto* state : {unit.target, unit.scale}) {
+             if (!state)
+                 continue;
++#ifdef SD_BROWSER_WEBGPU
++            if (state->browser_retained_bf16) {
++                LOG_ERROR("checked BF16 retention does not support destructive LoRA weight updates");
++                return false;
++            }
++#endif
+             // Selection is done; only the copies the merge writes are checked here.
+             if (Residency::needs_lora_staging(*state) && !state->staged())
+                 return false;
+diff --git a/src/weights/residency.cpp b/src/weights/residency.cpp
+--- a/src/weights/residency.cpp
++++ b/src/weights/residency.cpp
+@@ -11,6 +11,9 @@
  #include <unordered_set>
  
  #include "core/ggml_extend_backend.h"
@@ -423,210 +470,166 @@ diff --git a/src/model_manager.cpp b/src/model_manager.cpp
 +#include "core/browser_bf16_retention.h"
 +#endif
  #include "core/util.h"
- #include "model/adapter/lora.hpp"
- 
-@@ -79,6 +82,9 @@
-     if (op == GGML_OP_GET_ROWS) {
-         ggml_tensor* indices = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, 1);
-         op_tensor            = ggml_get_rows(ctx, weight, indices);
-+    } else if (op == GGML_OP_MUL_MAT) {
-+        ggml_tensor* input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, weight->ne[0], 1);
-+        op_tensor         = ggml_mul_mat(ctx, weight, input);
-     } else if (op == GGML_OP_CUSTOM) {
-         op_tensor         = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 1);
-         op_tensor->op     = op;
-@@ -268,28 +274,55 @@
-                 state->usage_op = op_it->second;
-             }
-         }
-+#ifdef SD_BROWSER_WEBGPU
-+        // The Linear role declaration must not change legacy/native placement.
-+        // Only original BF16 matrices in the new WebGPU policy use this probe.
-+        if (state->usage_op == GGML_OP_MUL_MAT &&
-+            (webgpu_bf16_type_ != GGML_TYPE_BF16 || !sd_backend_is(compute_backend, "WebGPU") ||
-+             state->sources.empty() || state->sources.front().type != GGML_TYPE_BF16 || tensor->type != GGML_TYPE_BF16)) {
-+            state->usage_op = GGML_OP_NONE;
-+        }
-+#endif
-         new_states.push_back(std::move(state));
-     }
+ #include "weights/capacity.h"
+ #include "weights/sources.h"
+@@ -73,6 +76,9 @@ namespace sd::weights {
+         if (op == GGML_OP_GET_ROWS) {
+             ggml_tensor* indices = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, 1);
+             op_tensor            = ggml_get_rows(ctx, &probe, indices);
++        } else if (op == GGML_OP_MUL_MAT) {
++            ggml_tensor* input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, probe.ne[0], 1);
++            op_tensor          = ggml_mul_mat(ctx, &probe, input);
+         } else if (op == GGML_OP_CUSTOM) {
+             op_tensor         = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 1);
+             op_tensor->op     = op;
+@@ -96,45 +102,69 @@ namespace sd::weights {
  
  #ifdef SD_BROWSER_WEBGPU
--    size_t converted_tensors = 0;
--    uint64_t source_bytes = 0, destination_bytes = 0;
-+    size_t converted_tensors = 0, retained_tensors = 0;
-+    uint64_t source_bytes = 0, destination_bytes = 0, retained_bytes = 0;
-+    const auto destination_type = [&](const TensorState& state) {
-+        if (webgpu_bf16_type_ != GGML_TYPE_BF16) return webgpu_bf16_type_;
-+        const bool original_bf16 = std::all_of(state.sources.begin(), state.sources.end(), [](const TensorStorage& source) {
-+            return source.type == GGML_TYPE_BF16;
-+        });
-+        return original_bf16 && sd::browser_bf16_matrix_role(state.tensor, state.usage_op) ? GGML_TYPE_BF16 : GGML_TYPE_F32;
-+    };
-     if (sd_backend_is(compute_backend, "WebGPU")) {
-         for (auto& state : new_states) {
-             ggml_tensor* tensor = state->tensor;
-             if (state->sources.empty() || state->sources.front().type != GGML_TYPE_BF16 || tensor->type != GGML_TYPE_BF16) {
+     bool Residency::prepare_webgpu_bf16(ggml_backend_t backend, ggml_type type, const std::vector<std::unique_ptr<TensorState>>& states) {
+-        if (!sd_backend_is(backend, "WebGPU"))
+-            return true;
+-        const auto candidate = [](const TensorState& state) {
+-            return !state.sources.empty() && state.sources.front().type == GGML_TYPE_BF16 && state.tensor->type == GGML_TYPE_BF16;
++        const bool webgpu = sd_backend_is(backend, "WebGPU");
++        const auto candidate = [webgpu](const TensorState& state) {
++            return webgpu && !state.sources.empty() && state.sources.front().type == GGML_TYPE_BF16 && state.tensor->type == GGML_TYPE_BF16;
+         };
+-        size_t converted_tensors = 0;
+-        uint64_t source_bytes = 0, destination_bytes = 0;
++        const auto fallback = type == GGML_TYPE_BF16 ? GGML_TYPE_F32 : type;
++        size_t converted_tensors = 0, retained_tensors = 0;
++        uint64_t source_bytes = 0, destination_bytes = 0, retained_bytes = 0;
+         for (const auto& state : states) {
+-            if (!candidate(*state))
++            const bool original = candidate(*state);
++            state->browser_retained_bf16 = original && type == GGML_TYPE_BF16 &&
++                                           browser_bf16_matrix_role(state->tensor, state->usage_op) &&
++                                           std::all_of(state->sources.begin(), state->sources.end(), [](const TensorStorage& source) {
++                                               return source.type == GGML_TYPE_BF16;
++                                           });
++            // The Linear role declaration must not change legacy/native placement.
++            if (state->usage_op == GGML_OP_MUL_MAT && !state->browser_retained_bf16)
++                state->usage_op = GGML_OP_NONE;
++            if (!original)
                  continue;
-             }
--            // Change only unallocated parameter metadata. The loader must retain
--            // the original file type/offset and convert once into this destination.
-+            const auto target = destination_type(*state);
-+            // Only unallocated metadata changes. Source dtype/offset remain the
-+            // file contract; retention never substitutes a converted file copy.
-             if (tensor->buffer != nullptr || tensor->data != nullptr || tensor->view_src != nullptr ||
--                !ggml_is_contiguous(tensor) || uint64_t(ggml_nelements(tensor)) > SIZE_MAX / ggml_type_size(webgpu_bf16_type_)) {
-+                !ggml_is_contiguous(tensor) || uint64_t(ggml_nelements(tensor)) > SIZE_MAX / ggml_type_size(target)) {
+             // Change only unallocated metadata. The loader retains the source
+             // type and file offset and converts once into the destination.
+             auto* tensor = state->tensor;
++            const auto target = state->browser_retained_bf16 ? GGML_TYPE_BF16 : fallback;
+             if (tensor->buffer || tensor->data || tensor->view_src || !ggml_is_contiguous(tensor) ||
+-                uint64_t(ggml_nelements(tensor)) > SIZE_MAX / ggml_type_size(type)) {
++                uint64_t(ggml_nelements(tensor)) > SIZE_MAX / ggml_type_size(target)) {
                  LOG_ERROR("cannot prepare BF16 parameter storage for WebGPU");
                  return false;
              }
--            source_bytes += ggml_nbytes(tensor);
--            destination_bytes += uint64_t(ggml_nelements(tensor)) * ggml_type_size(webgpu_bf16_type_);
--            ++converted_tensors;
-+            if (target == GGML_TYPE_BF16) {
-+                auto buft = ggml_backend_get_default_buffer_type(compute_backend);
-+                if (!device_supports_param_op(ggml_backend_get_device(compute_backend), tensor, state->usage_op, buft)) {
++            if (state->browser_retained_bf16) {
++                auto buft = ggml_backend_get_default_buffer_type(backend);
++                if (!device_supports_param_op(ggml_backend_get_device(backend), tensor, state->usage_op, buft)) {
 +                    LOG_ERROR("WebGPU rejects a retained BF16 matrix or lookup parameter");
 +                    return false;
 +                }
 +                ++retained_tensors;
 +                retained_bytes += ggml_nbytes(tensor);
-+            } else {
-+                source_bytes += ggml_nbytes(tensor);
-+                destination_bytes += uint64_t(ggml_nelements(tensor)) * ggml_type_size(target);
-+                ++converted_tensors;
++                continue;
 +            }
+             source_bytes += ggml_nbytes(tensor);
+-            destination_bytes += uint64_t(ggml_nelements(tensor)) * ggml_type_size(type);
++            destination_bytes += uint64_t(ggml_nelements(tensor)) * ggml_type_size(target);
+             ++converted_tensors;
          }
-         // Do not leave earlier tensors changed when a later candidate is invalid.
-         for (auto& state : new_states) {
-@@ -297,20 +330,22 @@
-             if (state->sources.empty() || state->sources.front().type != GGML_TYPE_BF16 || tensor->type != GGML_TYPE_BF16) {
-                 continue;
-             }
--            tensor->type = webgpu_bf16_type_;
-+            tensor->type = destination_type(*state);
-+            state->browser_retained_bf16 = tensor->type == GGML_TYPE_BF16;
-             tensor->nb[0] = ggml_type_size(tensor->type);
--            for (int i = 1; i < GGML_MAX_DIMS; ++i) {
+-        // Do not leave earlier tensors changed when a later candidate is invalid.
+-        for (const auto& state : states) {
+-            if (!candidate(*state))
+-                continue;
+-            auto* tensor  = state->tensor;
+-            tensor->type  = type;
+-            tensor->nb[0] = ggml_type_size(type);
+-            for (int i = 1; i < GGML_MAX_DIMS; ++i)
 -                tensor->nb[i] = tensor->nb[i - 1] * tensor->ne[i - 1];
--            }
-+            for (int i = 1; i < GGML_MAX_DIMS; ++i) tensor->nb[i] = tensor->nb[i - 1] * tensor->ne[i - 1];
+-        }
+         if (converted_tensors != 0) {
++            // Do not leave earlier tensors changed when a later candidate is invalid.
++            for (const auto& state : states) {
++                if (!candidate(*state) || state->browser_retained_bf16)
++                    continue;
++                auto* tensor  = state->tensor;
++                tensor->type  = fallback;
++                tensor->nb[0] = ggml_type_size(fallback);
++                for (int i = 1; i < GGML_MAX_DIMS; ++i)
++                    tensor->nb[i] = tensor->nb[i - 1] * tensor->ne[i - 1];
++            }
+             // Unique parameter bytes only. Conversion buffers also contribute to peak usage.
+             LOG_INFO("browser-weight-conversion-v1 target=%s tensors=%zu source_bytes=%llu destination_bytes=%llu extra_bytes=%llu",
+-                     ggml_type_name(type), converted_tensors,
++                     ggml_type_name(fallback), converted_tensors,
+                      (unsigned long long)source_bytes, (unsigned long long)destination_bytes,
+                      (unsigned long long)(destination_bytes - source_bytes));
          }
-     }
-     if (converted_tensors != 0) {
--        // These are unique parameter bytes, not repeated graph operand uses or
--        // peak memory: the loader additionally needs per-tensor conversion buffers.
-+        const auto target = webgpu_bf16_type_ == GGML_TYPE_BF16 ? GGML_TYPE_F32 : webgpu_bf16_type_;
-         LOG_INFO("browser-weight-conversion-v1 target=%s tensors=%zu source_bytes=%llu destination_bytes=%llu extra_bytes=%llu",
--                 ggml_type_name(webgpu_bf16_type_), converted_tensors,
-+                 ggml_type_name(target), converted_tensors,
-                  (unsigned long long)source_bytes, (unsigned long long)destination_bytes,
-                  (unsigned long long)(destination_bytes - source_bytes));
-+    }
-+    if (retained_tensors != 0) {
-+        LOG_INFO("browser-weight-retention-v1 tensors=%zu source_bytes=%llu resident_bytes=%llu fallback_f32_tensors=%zu",
-+                 retained_tensors, (unsigned long long)retained_bytes, (unsigned long long)retained_bytes, converted_tensors);
++        if (retained_tensors != 0) {
++            LOG_INFO("browser-weight-retention-v1 tensors=%zu source_bytes=%llu resident_bytes=%llu fallback_f32_tensors=%zu",
++                     retained_tensors, (unsigned long long)retained_bytes, (unsigned long long)retained_bytes, converted_tensors);
++        }
+         return true;
      }
  #endif
-     if (registered_tensor_size != nullptr) {
-@@ -685,6 +720,14 @@
- bool ModelManager::apply_loras_to_params(const std::vector<TensorState*>& states) {
-     if (loras_.empty() || applying_loras_)
-         return true;
-+#ifdef SD_BROWSER_WEBGPU
-+    if (webgpu_bf16_type_ == GGML_TYPE_BF16 && std::any_of(states.begin(), states.end(), [](const TensorState* state) {
-+            return state != nullptr && state->browser_retained_bf16;
-+        })) {
-+        LOG_ERROR("checked BF16 retention does not support destructive LoRA weight updates");
-+        return false;
-+    }
-+#endif
-     applying_loras_ = true;
-     struct ApplyGuard {
-         bool& active;
-@@ -823,6 +866,13 @@
-         return false;
-     }
+@@ -956,6 +986,13 @@ namespace sd::weights {
+             return false;
+         }
  
 +#ifdef SD_BROWSER_WEBGPU
-+    if (state.browser_retained_bf16 &&
-+        std::any_of(state.sources.begin(), state.sources.end(), [](const TensorStorage& source) { return source.type != GGML_TYPE_BF16; })) {
-+        LOG_ERROR("registered retained BF16 parameter changed its source dtype");
-+        return false;
-+    }
++        if (state.browser_retained_bf16 &&
++            std::any_of(state.sources.begin(), state.sources.end(), [](const TensorStorage& source) { return source.type != GGML_TYPE_BF16; })) {
++            LOG_ERROR("registered retained BF16 parameter changed its source dtype");
++            return false;
++        }
 +#endif
-     TensorStorage tensor_storage = state.sources.front();
-     if (state.sources.size() > 1) {
-         const int dim = tensor_storage.n_dims - 1;
-diff --git a/src/model_manager.h b/src/model_manager.h
---- a/src/model_manager.h
-+++ b/src/model_manager.h
-@@ -37,6 +37,7 @@
+         TensorStorage tensor_storage = state.sources.front();
+         if (state.sources.size() > 1) {
+             const int dim = tensor_storage.n_dims - 1;
+@@ -1345,14 +1382,20 @@ namespace sd::weights {
+         store_.release_all();
+     }
  
-     struct TensorState {
-         std::string name;
-+        bool browser_retained_bf16 = false;
-         ggml_tensor* tensor      = nullptr;
-         ModelComponent component = ModelComponent::Count;
-         std::vector<TensorStorage> sources;
-@@ -215,8 +216,14 @@
-     void set_prefetch_disabled(bool disabled) { prefetch_disabled_ = disabled; }
-     void set_enable_mmap(bool enable_mmap) { enable_mmap_ = enable_mmap; }
-     void set_webgpu_bf16_type(ggml_type type) {
--        GGML_ASSERT(type == GGML_TYPE_F32 || type == GGML_TYPE_F16);
-+        GGML_ASSERT(type == GGML_TYPE_F32 || type == GGML_TYPE_F16 || type == GGML_TYPE_BF16);
-+        GGML_ASSERT(tensor_states_.empty());
-         webgpu_bf16_type_ = type;
+-    ggml_tensor* Residency::resolve_param_tensor(ggml_tensor* tensor) const {
++    const TensorState* Residency::resolve_param_state(const ggml_tensor* tensor) const {
+         for (auto* current = tensor; current != nullptr; current = current->view_src) {
+-            if (store_.tensor_index().count(current) != 0)
+-                return current;
++            const auto found = store_.tensor_index().find(current);
++            if (found != store_.tensor_index().end())
++                return found->second;
+         }
+         return nullptr;
+     }
+ 
++    ggml_tensor* Residency::resolve_param_tensor(ggml_tensor* tensor) const {
++        const auto* state = resolve_param_state(tensor);
++        return state ? state->tensor : nullptr;
 +    }
-+    bool browser_bf16_retention_enabled() const override { return webgpu_bf16_type_ == GGML_TYPE_BF16; }
-+    bool is_browser_retained_bf16_param(const ggml_tensor* tensor) const override {
-+        auto it = tensor_states_by_tensor_.find(const_cast<ggml_tensor*>(tensor));
-+        return it != tensor_states_by_tensor_.end() && it->second->browser_retained_bf16;
-     }
-     void set_writable_mmap(bool writable_mmap) { writable_mmap_ = writable_mmap; }
-     void set_common_ignore_tensors(std::set<std::string> ignore_tensors);
-diff --git a/src/pipeline/diffusion_engine.cpp b/src/pipeline/diffusion_engine.cpp
---- a/src/pipeline/diffusion_engine.cpp
-+++ b/src/pipeline/diffusion_engine.cpp
-@@ -327,6 +327,11 @@
-     if constexpr (std::is_base_of_v<Conditioner, T>) {
-         model->get_param_tensor_ops(tensor_ops);
-     }
-+#ifdef SD_BROWSER_WEBGPU
-+    else if constexpr (std::is_base_of_v<GGMLRunner, T>) {
-+        model->get_param_tensor_ops(tensor_ops);
-+    }
-+#endif
-     if (model_manager == nullptr) {
-         return true;
-     }
-@@ -900,8 +905,9 @@
-     if (!validate_tensor_types(sd_ctx_params->wtype, sd_ctx_params->tensor_type_rules)) {
-         return false;
-     }
--    if (sd_ctx_params->webgpu_bf16_type != SD_TYPE_F32 && sd_ctx_params->webgpu_bf16_type != SD_TYPE_F16) {
--        LOG_ERROR("webgpu_bf16_type must be F32 or F16");
-+    if (sd_ctx_params->webgpu_bf16_type != SD_TYPE_F32 && sd_ctx_params->webgpu_bf16_type != SD_TYPE_F16 &&
-+        sd_ctx_params->webgpu_bf16_type != SD_TYPE_BF16) {
-+        LOG_ERROR("webgpu_bf16_type must be F32, F16 or BF16");
-         return false;
-     }
-     for (float scale : {sd_ctx_params->linear_scale, sd_ctx_params->attn_scale}) {
-diff --git a/src/stable-diffusion.cpp b/src/stable-diffusion.cpp
---- a/src/stable-diffusion.cpp
-+++ b/src/stable-diffusion.cpp
-@@ -376,6 +376,14 @@
-     hires_params->upscale_tile_size   = 128;
-     hires_params->custom_sigmas       = nullptr;
-     hires_params->custom_sigmas_count = 0;
-+}
 +
-+uint32_t sd_browser_bf16_retention_version(void) {
-+#ifdef SD_BROWSER_WEBGPU
-+    return 1;
-+#else
-+    return 0;
-+#endif
- }
- 
- void sd_ctx_params_init(sd_ctx_params_t* sd_ctx_params) {
+     std::string Residency::weights_key(ggml_tensor* tensor) const {
+         auto* param = resolve_param_tensor(tensor);
+         if (param == nullptr)
+diff --git a/src/weights/residency.h b/src/weights/residency.h
+--- a/src/weights/residency.h
++++ b/src/weights/residency.h
+@@ -128,6 +128,7 @@ namespace sd::weights {
+                            const std::shared_ptr<ggml_backend_event>& event);
+         void evict_session_copies(const std::vector<ggml_tensor*>& tensors);
+         bool assign_compute_backend(const std::vector<ggml_tensor*>& tensors, ggml_backend_t compute_backend);
++        const TensorState* resolve_param_state(const ggml_tensor* tensor) const;
+         ggml_tensor* resolve_param_tensor(ggml_tensor* tensor) const;
+         // Identifies whose weights a tensor is: the shared weights key, which a model and its LoRA
+         // variants share, else its resource. Empty for a tensor residency does not know.
+diff --git a/src/weights/store.h b/src/weights/store.h
+--- a/src/weights/store.h
++++ b/src/weights/store.h
+@@ -74,6 +74,8 @@ namespace sd::weights {
+         bool params_follow_compute_backend           = false;
+         bool metadata_validated                      = false;
+         enum ggml_op usage_op                        = GGML_OP_NONE;
++        // A BF16 tensor on its own does not identify an opt-in retained weight.
++        bool browser_retained_bf16                   = false;
+         TensorState* lora_int8_partner               = nullptr;
+         bool is_int8_weight                          = false;
+         uint64_t last_use_epoch                      = 0;

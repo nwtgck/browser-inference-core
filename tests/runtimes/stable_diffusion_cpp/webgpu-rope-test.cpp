@@ -103,7 +103,7 @@ void model_graph(ggml_backend_t cpu, int layers, bool sharing, bool reuse) {
     // The position producer is shared only within the graph. A memory-driven
     // cut may recompute it in later segments; its dependency must not disappear
     // or be mistaken for a persistent cached value.
-    auto plan = sd::ggml_graph_cut::build_plan(cpu, g, parameters, nullptr);
+    auto plan = sd::ggml_graph_cut::build_plan(g, parameters, nullptr);
     require(plan.available && plan.has_cuts && plan.valid, "shared position producer invalidated the cut plan");
     require(plan.segments.size() >= size_t(layers), "missing Qwen layer cuts");
     for (const auto & segment : plan.segments) {

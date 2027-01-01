@@ -64,30 +64,36 @@ export class Declarations {
       if (namespaces.length) {
         continue;
       }
+      let enumeration = node.kind === 'EnumDecl' ? node : undefined;
       if (node.kind === 'TypedefDecl' && node.name && node.type) {
         this.aliases.set(node.name, node.type.desugaredQualType === node.name ? node.type.qualType : node.type.desugaredQualType ?? node.type.qualType);
         // Clang 18 wraps the owned tag in ElaboratedType. Current Emscripten
-        // Clang emits a direct RecordType reference for the same typedef.
+        // Clang emits a direct RecordType or EnumType reference instead.
         const types = descendants({ node });
         const owned = types.find((child) => child.ownedTagDecl)?.ownedTagDecl
-          ?? types.find((child) => child.kind === 'RecordType' && child.decl)?.decl;
-        const record = owned ? byId.get(owned.id) : undefined;
-        if (record?.completeDefinition && !node.type.qualType.includes('*') && !node.type.qualType.includes('(') && (node.name.startsWith('sd_') || node.name === 'ggml_bf16_t')) {
-          this.recordDeclarations.set(node.name, { node: record, name: node.name, cType: node.name });
+          ?? types.find((child) => child.kind === 'RecordType' && child.decl)?.decl
+          ?? childNodes({ node }).find((child) => child.kind === 'EnumType')?.decl;
+        const tag = owned ? byId.get(owned.id) : undefined;
+        if (tag?.kind === 'EnumDecl' && !tag.name && node.type.qualType === `enum ${node.name}`) {
+          // An anonymous enum has no tag to visit by name. Only the defining
+          // typedef owns its values, even if a callback also uses this enum.
+          enumeration = tag;
+        } else if (tag?.completeDefinition && !node.type.qualType.includes('*') && !node.type.qualType.includes('(') && (node.name.startsWith('sd_') || node.name === 'ggml_bf16_t')) {
+          this.recordDeclarations.set(node.name, { node: tag, name: node.name, cType: node.name });
         }
       }
-      if (['RecordDecl', 'CXXRecordDecl'].includes(node.kind) && node.completeDefinition && node.name && /^(?:llama|ggml|gguf|mtmd|sd)_/u.test(node.name)) {
+      if (['RecordDecl', 'CXXRecordDecl'].includes(node.kind) && node.completeDefinition && node.name && /^(?:llama|ggml|gguf|mtmd|sd|speech)_/u.test(node.name)) {
         if (node.bases?.length || node.definitionData && (node.definitionData.isStandardLayout !== true || node.definitionData.isTriviallyCopyable !== true)) {
           this.opaqueRecords.set(node.name, 'C++ record is not a trivially copyable standard-layout C record; only opaque pointers may cross this ABI');
           continue;
         }
         this.recordDeclarations.set(node.name, { node, name: node.name, cType: `${node.tagUsed ?? 'struct'} ${node.name}` });
       }
-      if (node.kind === 'EnumDecl' && node.name) {
-        const values = enumValues({ node });
+      if (enumeration && node.name) {
+        const values = enumValues({ node: enumeration });
         this.enums.set(node.name, values);
-        if (node.fixedUnderlyingType) {
-          this.enumUnderlyingTypes.set(node.name, node.fixedUnderlyingType.qualType);
+        if (enumeration.fixedUnderlyingType) {
+          this.enumUnderlyingTypes.set(node.name, enumeration.fixedUnderlyingType.qualType);
         }
         if (node.name === 'BicoreRecordLayouts') {
           for (const [name, value] of values) {

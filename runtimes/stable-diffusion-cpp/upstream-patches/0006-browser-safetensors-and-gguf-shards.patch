@@ -1,16 +1,52 @@
 --- a/src/model_loader.cpp
 +++ b/src/model_loader.cpp
-@@ -1,3 +1,6 @@
+@@ -7,9 +7,11 @@
+ #include <filesystem>
+ #include <fstream>
+ #include <functional>
 +#include <iomanip>
-+#include <regex>
+ #include <mutex>
+ #include <regex>
+ #include <set>
++#include <sstream>
+ #include <stdexcept>
+ #include <string>
+ #include <thread>
+@@ -19,6 +21,7 @@
+ #include "core/file_access.h"
+ #include "core/util.h"
+ #include "model_io/gguf_io.h"
 +#include "model_io/gguf_reader_ext.h"
- #include <algorithm>
- #include <atomic>
- #include <chrono>
-@@ -265,6 +268,56 @@
- bool ModelLoader::init_from_gguf_file(const std::string& file_path, const std::string& prefix) {
-     LOG_VERBOSE("init from '%s'", file_path.c_str());
+ #include "model_io/safetensors_io.h"
+ #include "model_io/torch_legacy_io.h"
+ #include "model_io/torch_zip_io.h"
+@@ -30,7 +33,6 @@
+ #include "ggml-alloc.h"
+ #include "ggml-backend.h"
+ #include "ggml.h"
+-#include "json.hpp"
+ #include "zip.h"
  
+ #include "name_conversion.h"
+@@ -236,7 +238,13 @@
+     } else if (ends_with(file_path, ".json")) {
+         LOG_VERBOSE("parse '%s' using safetensors index format, prefix = '%s'", file_path.c_str(), prefix.c_str());
+         return init_from_safetensors_index_file(file_path, prefix);
+-    } else if (is_safetensors_file(file_path)) {
++    } else if (
++#ifdef SD_BROWSER_WEBGPU
++        // A corrupt safetensors prefix must not trigger a ZIP trailer scan
++        // or the legacy Torch reader's whole-file allocation.
++        ends_with(file_path, ".safetensors") ||
++#endif
++        is_safetensors_file(file_path)) {
+         LOG_VERBOSE("parse '%s' using safetensors format, prefix = '%s'", file_path.c_str(), prefix.c_str());
+         return init_from_safetensors_file(file_path, prefix);
+     } else if (is_torch_zip_file(file_path)) {
+@@ -279,6 +287,56 @@
+ /*================================================= GGUFModelLoader ==================================================*/
+ 
+ bool ModelLoader::init_from_gguf_file(const std::string& file_path, const std::string& prefix) {
 +#ifdef SD_BROWSER_WEBGPU
 +    GGUFReader head;
 +    if (!head.load(file_path)) return false;
@@ -64,33 +100,62 @@
      std::vector<TensorStorage> tensor_storages;
      std::string error;
      if (!read_gguf_file(file_path, tensor_storages, &error)) {
-@@ -326,7 +379,14 @@
+@@ -329,14 +387,17 @@
+ }
+ 
+ bool ModelLoader::init_from_safetensors_index_file(const std::string& file_path, const std::string& prefix) {
+-    std::vector<std::string> shard_paths;
++    std::vector<SafetensorsShard> shards;
+     std::string error;
+-    if (!read_safetensors_index_file(file_path, shard_paths, &error)) {
++    if (!read_safetensors_index_file(file_path, shards, &error)) {
+         LOG_ERROR("%s", error.c_str());
          return false;
      }
  
+-    for (const std::string& shard_path : shard_paths) {
 +    std::set<std::string> group_tensor_names;
-     for (const std::string& shard_path : shard_paths) {
-+        // An index references safetensors files, not another index/directory.
-+        // Never recurse through a model-controlled index graph.
-+        if (!is_safetensors_file(shard_path)) {
-+            LOG_ERROR("Index companion is not a safetensors file: '%s'", shard_path.c_str());
-+            return false;
-+        }
++    for (const auto& [shard_path, expected] : shards) {
++        // Authorize each companion before opening it. Only read safetensors
++        // here, never recurse through a model-controlled index graph.
          FileStamp stamp;
          if (!read_file_stamp(shard_path, stamp)) {
              return false;
-@@ -338,6 +398,11 @@
+@@ -346,24 +407,18 @@
+         if (!init_from_safetensors_file(shard_path, prefix)) {
+             return false;
+         }
+-    }
+-
+-    std::ifstream index_file(std::filesystem::u8path(file_path));
+-    const auto index = nlohmann::json::parse(index_file);
+-    for (const auto& entry : index.at("weight_map").items()) {
+-        const auto expected = (std::filesystem::u8path(file_path).parent_path() /
+-                               std::filesystem::u8path(entry.value().get<std::string>()))
+-                                  .lexically_normal();
+-        bool found          = false;
+-        for (const auto& shard : parsed_tensor_names_) {
+-            if (std::filesystem::u8path(shard.first).lexically_normal() == expected) {
+-                found = shard.second.count(entry.key()) != 0;
+-                break;
++        const auto& names = parsed_tensor_names_.at(shard_path);
++        for (const auto& name : names) {
++            if (!group_tensor_names.insert(name).second) {
++                LOG_ERROR("Duplicate safetensors shard tensor '%s'", name.c_str());
++                return false;
+             }
+         }
+-        if (!found) {
+-            LOG_ERROR("safetensors index tensor '%s' is missing from its declared shard", entry.key().c_str());
+-            return false;
++        for (const auto& name : expected) {
++            if (!names.count(name)) {
++                LOG_ERROR("safetensors index tensor '%s' is missing from its declared shard", name.c_str());
++                return false;
++            }
          }
      }
  
-+    for (const std::string& shard_path : shard_paths) {
-+        for (const auto& name : parsed_tensor_names_[shard_path]) {
-+            if (!group_tensor_names.insert(name).second) { LOG_ERROR("Duplicate safetensors shard tensor"); return false; }
-+        }
-+    }
-     std::ifstream index_file(std::filesystem::u8path(file_path));
-     const auto index = nlohmann::json::parse(index_file);
-     for (const auto& entry : index.at("weight_map").items()) {
 --- a/src/model_io/gguf_reader_ext.h
 +++ b/src/model_io/gguf_reader_ext.h
 @@ -32,6 +32,8 @@
@@ -146,29 +211,14 @@
  #endif // __SD_MODEL_IO_GGUF_READER_EXT_H__
 --- a/src/model_io/safetensors_io.cpp
 +++ b/src/model_io/safetensors_io.cpp
-@@ -5,6 +5,7 @@
- #include <exception>
- #include <filesystem>
- #include <fstream>
-+#include <limits>
- #include <ostream>
- #include <string>
- #include <unordered_map>
-@@ -18,6 +19,80 @@
+@@ -18,6 +18,73 @@
  namespace fs = std::filesystem;
  
  static constexpr size_t ST_HEADER_SIZE_LEN = 8;
 +// A file position is independent of the Wasm linear-memory/address width.
-+static constexpr uint64_t ST_MAX_HEADER = 100ULL * 1024 * 1024;
-+static uint64_t st_file_size(std::ifstream& file) {
-+    static_assert(sizeof(std::streamoff) >= 8, "safetensors require 64-bit offsets");
-+    file.seekg(0, std::ios::end);
-+    const auto end = file.tellg();
-+    if (end < 0) throw std::runtime_error("cannot determine safetensors file size");
-+    file.seekg(0, std::ios::beg);
-+    if (!file) throw std::runtime_error("cannot seek safetensors file");
-+    return static_cast<uint64_t>(end);
-+}
++static_assert(sizeof(std::streamoff) >= 8, "safetensors require 64-bit offsets");
++static constexpr size_t ST_MAX_HEADER = 100 * 1024 * 1024;
++
 +static bool st_relative_path(const std::string& path) {
 +    if (path.empty() || path.front() == '/' || path.find('\\') != std::string::npos ||
 +        path.find(':') != std::string::npos || path.find('\0') != std::string::npos) return false;
@@ -235,48 +285,7 @@
  
  static void set_error(std::string* error, const std::string& message) {
      if (error != nullptr) {
-@@ -40,9 +115,9 @@
-     }
- 
-     // get file size
--    file.seekg(0, file.end);
--    size_t file_size_ = file.tellg();
--    file.seekg(0, file.beg);
-+    uint64_t file_size_;
-+    try { file_size_ = st_file_size(file); }
-+    catch (const std::exception&) { return false; }
- 
-     // read header size
-     if (file_size_ <= ST_HEADER_SIZE_LEN) {
-@@ -55,21 +130,23 @@
-         return false;
-     }
- 
--    size_t header_size_ = model_io::read_u64(header_size_buf);
--    if (header_size_ > file_size_ - ST_HEADER_SIZE_LEN || header_size_ <= 2) {
-+    uint64_t header_size_ = model_io::read_u64(header_size_buf);
-+    if (header_size_ > ST_MAX_HEADER || header_size_ > SIZE_MAX - 1 || header_size_ > file_size_ - ST_HEADER_SIZE_LEN || header_size_ < 2) {
-         return false;
-     }
- 
-     // read header
-     std::vector<char> header_buf;
--    header_buf.resize(header_size_ + 1);
-+    header_buf.resize(static_cast<size_t>(header_size_) + 1);
-     header_buf[header_size_] = '\0';
-     file.read(header_buf.data(), header_size_);
-     if (!file) {
-         return false;
-     }
-     try {
--        nlohmann::json header_ = nlohmann::json::parse(header_buf.data());
-+        if (header_buf[0] != '{') return false;
-+        nlohmann::json header_ = st_parse_json(header_buf.data(), header_buf.data() + header_size_);
-+        if (!header_.is_object()) return false;
-     } catch (const std::exception&) {
-         return false;
-     }
-@@ -117,8 +194,8 @@
+@@ -74,8 +141,8 @@
  static bool read_comfy_quant_config(std::ifstream& file,
                                      const std::string& file_path,
                                      const std::string& tensor_name,
@@ -287,7 +296,7 @@
                                      ComfyQuantConfig& config,
                                      std::string* error) {
      static constexpr size_t MAX_COMFY_QUANT_CONFIG_SIZE = 64 * 1024;
-@@ -137,7 +214,7 @@
+@@ -94,7 +161,7 @@
      }
  
      try {
@@ -295,118 +304,214 @@
 +        const nlohmann::json json = st_parse_json(data.data(), data.data() + size);
          config.format             = json.value("format", "");
          config.convrot            = json.value("convrot", false);
-         config.group_size         = json.value("convrot_groupsize", 0);
-@@ -167,9 +244,9 @@
-     }
+         if (config.format == "convrot_w4a4" || config.format == "asym_w4a8_int8") {
+@@ -119,16 +186,16 @@
+     std::string dtype;
+     std::vector<int64_t> shape;
+     uint64_t elements = 1;
+-    size_t offset     = 0;
+-    size_t bytes      = 0;
++    uint64_t offset   = 0;
++    uint64_t bytes    = 0;
+ };
  
-     // get file size
--    file.seekg(0, file.end);
--    size_t file_size_ = file.tellg();
--    file.seekg(0, file.beg);
-+    uint64_t file_size_;
-+    try { file_size_ = st_file_size(file); }
-+    catch (const std::exception&) { return false; }
+ struct SafetensorsHeader {
+     nlohmann::json tensors;
+-    size_t data_start = 0;
+-    size_t data_size  = 0;
++    uint64_t data_start = 0;
++    uint64_t data_size  = 0;
  
-     // read header size
-     if (file_size_ <= ST_HEADER_SIZE_LEN) {
-@@ -184,16 +261,16 @@
-         return false;
-     }
+-    bool read(const std::string& file_path, std::ifstream& file, std::string* error, size_t max_header = SIZE_MAX);
++    bool read(const std::string& file_path, std::ifstream& file, std::string* error, size_t max_header = ST_MAX_HEADER);
+     bool parse_entry(const std::string& name, const nlohmann::json& info, SafetensorsEntry& entry, std::string* error, size_t max_rank = SIZE_MAX) const;
+ };
  
--    size_t header_size_ = model_io::read_u64(header_size_buf);
--    if (header_size_ > file_size_ - ST_HEADER_SIZE_LEN) {
-+    uint64_t header_size_ = model_io::read_u64(header_size_buf);
-+    if (header_size_ < 2 || header_size_ > ST_MAX_HEADER || header_size_ > SIZE_MAX - 1 || header_size_ > file_size_ - ST_HEADER_SIZE_LEN) {
+@@ -142,7 +209,7 @@
+     const std::streamoff file_size = file.tellg();
+     file.seekg(0, file.beg);
+ 
+-    if (file_size <= std::streamoff(ST_HEADER_SIZE_LEN) || uint64_t(file_size) > SIZE_MAX) {
++    if (file_size <= std::streamoff(ST_HEADER_SIZE_LEN) || !file) {
          set_error(error, "invalid safetensor file '" + file_path + "'");
          return false;
      }
--    const size_t data_start = ST_HEADER_SIZE_LEN + header_size_;
-+    const uint64_t data_start = ST_HEADER_SIZE_LEN + header_size_;
+@@ -155,12 +222,12 @@
+     }
  
-     // read header
-     std::vector<char> header_buf;
--    header_buf.resize(header_size_ + 1);
-+    header_buf.resize(static_cast<size_t>(header_size_) + 1);
-     header_buf[header_size_] = '\0';
-     file.read(header_buf.data(), header_size_);
-     if (!file) {
-@@ -203,7 +280,9 @@
+     const uint64_t header_size = model_io::read_u64(header_size_buf);
+-    if (header_size > max_header || header_size > size_t(file_size) - ST_HEADER_SIZE_LEN) {
++    if (header_size < 2 || header_size > max_header || header_size > uint64_t(file_size) - ST_HEADER_SIZE_LEN) {
+         set_error(error, "invalid safetensor file '" + file_path + "'");
+         return false;
+     }
+-    data_start = ST_HEADER_SIZE_LEN + size_t(header_size);
+-    data_size  = size_t(file_size) - data_start;
++    data_start = ST_HEADER_SIZE_LEN + header_size;
++    data_size  = uint64_t(file_size) - data_start;
  
-     nlohmann::json header_;
+     std::string header_buf(size_t(header_size), '\0');
+     file.read(header_buf.data(), header_buf.size());
+@@ -170,23 +237,28 @@
+     }
+ 
      try {
--        header_ = nlohmann::json::parse(header_buf.data());
+-        tensors = nlohmann::json::parse(header_buf);
 +        if (header_buf[0] != '{') throw std::runtime_error("invalid safetensors prefix");
-+        header_ = st_parse_json(header_buf.data(), header_buf.data() + header_size_);
-+        st_validate_header(header_, file_size_ - data_start);
++        tensors = st_parse_json(header_buf.data(), header_buf.data() + header_buf.size());
++        st_validate_header(tensors, data_size);
      } catch (const std::exception&) {
          set_error(error, "parsing safetensors header failed: '" + file_path + "'");
          return false;
-@@ -233,8 +312,8 @@
-             set_error(error, "invalid dtype for ComfyUI quantization metadata tensor '" + name + "'");
-             return false;
-         }
--        const size_t begin = tensor_info["data_offsets"][0].get<size_t>();
--        const size_t end   = tensor_info["data_offsets"][1].get<size_t>();
-+        const uint64_t begin = tensor_info["data_offsets"][0].get<uint64_t>();
-+        const uint64_t end   = tensor_info["data_offsets"][1].get<uint64_t>();
-         if (begin > end || end > file_size_ - data_start) {
-             set_error(error, "data offsets out of bounds for tensor '" + name + "'");
-             return false;
-@@ -272,8 +351,8 @@
+     }
+ 
+-    if (!tensors.is_object()) {
+-        set_error(error, "expected a safetensors header object in '" + file_path + "'");
+-        return false;
+-    }
+     return true;
+ }
+ 
+ bool is_safetensors_file(const std::string& file_path) {
+-    std::ifstream file;
+-    SafetensorsHeader header;
+-    return header.read(file_path, file, nullptr) && header.data_start > ST_HEADER_SIZE_LEN + 2;
++    // Probe only the framing. Once recognized, an invalid header must fail
++    // in the bounded reader instead of falling through to full-file loading.
++    std::ifstream file(fs::u8path(file_path), std::ios::binary | std::ios::ate);
++    const std::streamoff size = file.tellg();
++    uint8_t prefix[ST_HEADER_SIZE_LEN + 1];
++    if (size <= std::streamoff(ST_HEADER_SIZE_LEN) ||
++        !file.seekg(0).read(reinterpret_cast<char*>(prefix), sizeof(prefix)))
++        return false;
++    const auto length = model_io::read_u64(prefix);
++    return prefix[ST_HEADER_SIZE_LEN] == '{' && length >= 2 && length <= uint64_t(size) - ST_HEADER_SIZE_LEN;
+ }
+ 
+ bool SafetensorsHeader::parse_entry(const std::string& name, const nlohmann::json& info, SafetensorsEntry& entry, std::string* error, size_t max_rank) const {
+@@ -213,8 +285,8 @@
+     }
+     entry        = {};
+     entry.dtype  = info.at("dtype").get<std::string>();
+-    entry.offset = data_start + size_t(begin);
+-    entry.bytes  = size_t(end - begin);
++    entry.offset = data_start + begin;
++    entry.bytes  = end - begin;
+     entry.shape.reserve(shape.size());
+     for (const auto& dim : shape) {
+         if (!dim.is_number_unsigned() || dim.get<uint64_t>() > INT64_MAX) {
+@@ -326,8 +398,7 @@
+     tensor_storages.clear();
+     for (const auto& item : tensors.items()) {
+         const std::string& name = item.key();
+-        // ComfyUI FP8 activation scales cancel when inference uses F16/F32 activations.
+-        if (name == "__metadata__" || ends_with(name, ".comfy_quant") || ends_with(name, ".scale_input"))
++        if (name == "__metadata__" || ends_with(name, ".comfy_quant"))
              continue;
+ 
+         SafetensorsEntry entry;
+@@ -337,7 +408,9 @@
+             tensor_names->insert(name);
+ 
+         const auto& dtype = entry.dtype;
+-        if (dtype == "U8")
++        // ComfyUI FP8 activation scales are not loaded for F16/F32, but
++        // remain part of the shard's declared tensor names and layout.
++        if (dtype == "U8" || ends_with(name, ".scale_input"))
+             continue;
+ 
+         ggml_type type = safetensors_dtype_to_ggml_type(dtype);
+@@ -361,6 +434,12 @@
+             return false;
          }
  
--        size_t begin = tensor_info["data_offsets"][0].get<size_t>();
--        size_t end   = tensor_info["data_offsets"][1].get<size_t>();
-+        uint64_t begin = tensor_info["data_offsets"][0].get<uint64_t>();
-+        uint64_t end   = tensor_info["data_offsets"][1].get<uint64_t>();
-         if (begin > end || end > file_size_ - data_start) {
-             set_error(error, "data offsets out of bounds for tensor '" + name + "'");
-             return false;
-@@ -325,6 +404,12 @@
-         if (elements % ggml_blck_size(type) != 0 ||
-             elements / ggml_blck_size(type) > INT64_MAX / storage_size) {
-             set_error(error, "invalid storage size for tensor '" + name + "'");
++        const uint64_t native_bytes = elements / ggml_blck_size(type) * ggml_type_size(type);
++        if (native_bytes > SIZE_MAX || entry.bytes > SIZE_MAX) {
++            set_error(error, "single safetensors tensor exceeds the selected address width: '" + name + "'");
 +            return false;
 +        }
 +
-+        const uint64_t native_bytes = elements / ggml_blck_size(type) * ggml_type_size(type);
-+        if (native_bytes > SIZE_MAX || end - begin > SIZE_MAX) {
-+            set_error(error, "single safetensors tensor exceeds the selected address width: '" + name + "'");
-             return false;
-         }
+         if (n_dims == 5) {
+             if (ne[0] && ne[1] > INT64_MAX / ne[0]) {
+                 set_error(error, "merged dimension overflows for tensor '" + name + "'");
+@@ -461,11 +540,11 @@
+ }
  
-@@ -406,7 +491,7 @@
-             }
-         }
+ bool read_safetensors_index_file(const std::string& file_path,
+-                                 std::vector<std::string>& shard_paths,
++                                 std::vector<SafetensorsShard>& shards,
+                                  std::string* error) {
+-    shard_paths.clear();
++    shards.clear();
  
--        size_t tensor_data_size = end - begin;
-+        uint64_t tensor_data_size = end - begin;
- 
-         bool tensor_size_ok;
-         if (dtype == "F8_E4M3") {
-@@ -462,7 +547,12 @@
+-    std::ifstream file(fs::u8path(file_path));
++    std::ifstream file(fs::u8path(file_path), std::ios::binary | std::ios::ate);
+     if (!file.is_open()) {
+         set_error(error, "failed to open '" + file_path + "'");
+         return false;
+@@ -473,7 +552,12 @@
  
      nlohmann::json index;
      try {
 -        index = nlohmann::json::parse(file);
-+        const uint64_t bytes = st_file_size(file);
-+        if (bytes == 0 || bytes > 16ULL * 1024 * 1024) throw std::runtime_error("safetensors index too large");
++        const std::streamoff bytes = file.tellg();
++        if (bytes <= 0 || bytes > 16 * 1024 * 1024) throw std::runtime_error("invalid safetensors index size");
 +        std::vector<char> data(static_cast<size_t>(bytes));
-+        file.read(data.data(), static_cast<std::streamsize>(bytes));
++        file.seekg(0).read(data.data(), static_cast<std::streamsize>(bytes));
 +        if (!file) throw std::runtime_error("truncated safetensors index");
 +        index = st_parse_json(data.data(), data.data() + data.size());
      } catch (const std::exception&) {
          set_error(error, "parsing safetensors index failed: '" + file_path + "'");
          return false;
-@@ -480,6 +570,10 @@
+@@ -484,21 +568,26 @@
+         return false;
+     }
+ 
+-    std::unordered_set<std::string> seen_shard_paths;
++    std::unordered_map<std::string, size_t> shard_indices;
+     for (const auto& item : index["weight_map"].items()) {
+         if (!item.value().is_string()) {
+             set_error(error, "invalid shard path for tensor '" + item.key() + "'");
              return false;
          }
  
-+        if (!st_relative_path(item.value().get<std::string>())) {
+-        std::string shard_path = resolve_index_shard_path(file_path,
+-                                                          item.value().get<std::string>());
+-        if (seen_shard_paths.insert(shard_path).second) {
+-            shard_paths.push_back(std::move(shard_path));
++        const auto& relative = item.value().get_ref<const std::string&>();
++        if (!st_relative_path(relative)) {
 +            set_error(error, "safetensors index shard must stay below its directory");
 +            return false;
-+        }
-         std::string shard_path = resolve_index_shard_path(file_path,
-                                                           item.value().get<std::string>());
-         if (seen_shard_paths.insert(shard_path).second) {
+         }
++        std::string shard_path = resolve_index_shard_path(file_path, relative);
++        const auto [position, added] = shard_indices.emplace(shard_path, shards.size());
++        if (added)
++            shards.push_back({std::move(shard_path), {}});
++        shards[position->second].names.push_back(item.key());
+     }
+ 
+-    if (shard_paths.empty()) {
++    if (shards.empty()) {
+         set_error(error, "safetensors index has no tensors: '" + file_path + "'");
+         return false;
+     }
+--- a/src/model_io/safetensors_io.h
++++ b/src/model_io/safetensors_io.h
+@@ -25,8 +25,15 @@
+                            std::string* error                           = nullptr,
+                            std::map<std::string, std::string>* metadata = nullptr,
+                            std::set<std::string>* tensor_names          = nullptr);
++// Preserve first-use order and validate declared ownership against the same
++// bounded index that supplied these paths, without opening it a second time.
++struct SafetensorsShard {
++    std::string path;
++    std::vector<std::string> names;
++};
++
+ bool read_safetensors_index_file(const std::string& file_path,
+-                                 std::vector<std::string>& shard_paths,
++                                 std::vector<SafetensorsShard>& shards,
+                                  std::string* error = nullptr);
+ bool write_safetensors_file(const std::string& file_path,
+                             const std::vector<TensorWriteInfo>& tensors,

@@ -1,7 +1,7 @@
 --- a/src/model/diffusion/qwen_image_2_1.hpp
 +++ b/src/model/diffusion/qwen_image_2_1.hpp
-@@ -3,6 +3,7 @@
- 
+@@ -4,6 +4,7 @@
+ #include "core/dry_run.h"
  #include "core/pe_cache.h"
  #include "model/diffusion/qwen_image.hpp"
 +#include <array>
@@ -201,8 +201,8 @@
                      }
                  }
              }
-+            // Context-creation setting: changing it requires a new context, not
-+            // mutation of an active graph or its prefix cache.
++            // The loader keys components by model_args. Configure each runner
++            // once so an active graph and its prefix cache stay consistent.
 +            model.set_webgpu_work_enabled(webgpu_work_enabled);
              model.init(params_ctx, weights, prefix);
          }

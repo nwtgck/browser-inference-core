@@ -2,6 +2,8 @@
 // ordinary CPU memory and plans graphs; it never creates or emulates a GPU.
 #include "core/browser_bf16_retention.h"
 #include "core/compute_workspace.h"
+#include "dgl/context.h"
+#include "dgl/models/dit.h"
 #include "ggml-backend-impl.h"
 #include "ggml-cpu.h"
 #include "gguf.h"
@@ -155,19 +157,38 @@ void write_fixture(const char * path, ggml_type source_type) {
     require(gguf_write_to_file(gguf.get(), path, false), "fixture write failed");
 }
 
-void check_registration(ggml_type selected, bool cpu, bool supported) {
+void check_registration(ggml_type selected, bool cpu, bool supported, bool via_dgl = false) {
     FakeWebgpu fake;
     fake.admit = supported;
     std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)> host(cpu ? ggml_backend_cpu_init() : nullptr,
                                                                      ggml_backend_free);
     auto backend = cpu ? host.get() : &fake.backend;
     auto params = context();
-    ModelManager manager;
-    manager.set_webgpu_bf16_type(selected);
-    manager.set_n_threads(1);
-    manager.set_enable_mmap(false);
-    manager.set_prefetch_disabled(true);
-    require(manager.add_file(fixture_path), "fixture inspection failed");
+    // Follow the real context -> DGL -> model resource path. Filling an isolated
+    // manager's default resource would miss dropped execution settings.
+    std::unique_ptr<sd_ctx_opt_t, decltype(&sd_opt_free)> options(sd_ctx_opt_create(), sd_opt_free);
+    require(options && sd_opt_set_int(options.get(), "n_threads", 1) == SD_STATUS_OK &&
+                sd_opt_set_bool(options.get(), "disable_prefetch", true) == SD_STATUS_OK,
+            "test execution options failed");
+    const auto * key = "webgpu_bf16_type";
+    if (!via_dgl && selected != GGML_TYPE_F32)
+        require(sd_opt_set_string(options.get(), key, ggml_type_name(selected)) == SD_STATUS_OK,
+                "context rejected BF16 storage option");
+    require(sd_opt_set_string(options.get(), key, "q4_0") == SD_STATUS_INVALID_ARGUMENT,
+            "context accepted a quantized BF16 destination");
+    sd_ctx_t * created = nullptr;
+    require(sd_ctx_create(options.get(), &created) == SD_STATUS_OK, "context creation failed");
+    std::unique_ptr<sd_ctx_t, decltype(&sd_ctx_free)> owner(created, sd_ctx_free);
+    options.reset();
+    auto * execution = sd_ctx_get_dgl_ctx(owner.get());
+    require(execution, "missing DGL execution context");
+    if (via_dgl)
+        require(sd_dgl_ctx_set(execution, key, ggml_type_name(selected)) && !sd_dgl_ctx_set(execution, key, "auto"),
+                "DGL BF16 storage option validation failed");
+    auto model = execution->make_model<sd::dgl::models::DiT>(fixture_path);
+    auto & manager = *model->model_weights;
+    ModelLoader loader;
+    require(loader.add_file(fixture_path) && manager.set_loader(std::move(loader)), "fixture inspection failed");
     std::map<std::string, ggml_tensor *> tensors;
     for (const auto & entry : manager.loader().get_tensor_storage_map())
         tensors[entry.first] = ggml_new_tensor(params.get(), entry.second.type, entry.second.n_dims, entry.second.ne);
@@ -188,7 +209,7 @@ void check_registration(ggml_type selected, bool cpu, bool supported) {
     require(accepted, "registration failed");
     if (!cpu && selected != GGML_TYPE_BF16)
         require(fake.matmul_probes == 0, "new Linear role changed a legacy placement probe");
-    size_t expected_bytes = 0;
+    size_t expected_bytes = 0, largest = 0;
     for (const auto & entry : tensors) {
         const bool retained = entry.first == "linear" || entry.first == "lookup";
         const auto expected = entry.first == "control"     ? GGML_TYPE_F16
@@ -196,16 +217,18 @@ void check_registration(ggml_type selected, bool cpu, bool supported) {
                               : selected == GGML_TYPE_BF16 ? retained ? GGML_TYPE_BF16 : GGML_TYPE_F32
                                                            : selected;
         require(entry.second->type == expected, "wrong retained or fallback type");
-        require(manager.is_browser_retained_bf16_param(entry.second) ==
-                    (!cpu && selected == GGML_TYPE_BF16 && retained),
+        const auto * state = manager.residency().resolve_param_state(entry.second);
+        require(state && state->browser_retained_bf16 == (!cpu && selected == GGML_TYPE_BF16 && retained),
                 "registration identity gate disagrees with retention");
         require(ggml_is_contiguous(entry.second), "changed storage lost contiguous strides");
         expected_bytes += ggml_nbytes(entry.second);
+        largest = std::max(largest, ggml_nbytes(entry.second));
         require(manager.loader().get_tensor_storage_map().at(entry.first).type ==
                     (entry.first == "control" ? GGML_TYPE_F16 : GGML_TYPE_BF16),
                 "source file dtype changed");
     }
-    require(registered == expected_bytes &&
+    const auto budget = manager.memory();
+    require(registered == expected_bytes && budget.params_bytes == expected_bytes && budget.largest_tensor == largest &&
                 manager.registered_params_size({ModelComponent::Diffusion}) == expected_bytes,
             "resident payload accounting disagrees with selected types");
     require(manager.load_all_params_eagerly(), "mixed retained/fallback file load failed");
@@ -229,6 +252,30 @@ void check_registration(ggml_type selected, bool cpu, bool supported) {
                     "loaded scalar differs from its source");
         }
     }
+}
+
+void eager_budget_contract() {
+    FakeWebgpu fake;
+    auto params = context();
+    ModelManager manager;
+    manager.set_n_threads(1);
+    manager.set_enable_mmap(true);
+    manager.set_prefetch_disabled(true);
+    require(manager.add_file(fixture_path), "eager budget fixture inspection failed");
+    auto * tensor = ggml_new_tensor_2d(params.get(), GGML_TYPE_BF16, 32, 32);
+    require(manager.register_param_tensors(ModelComponent::Diffusion, {{"linear", tensor}},
+                                           ModelManager::ResidencyMode::ParamBackend, &fake.backend, &fake.backend) &&
+                tensor->type == GGML_TYPE_F32,
+            "eager budget fixture did not widen the parameter");
+    // A mapped source can stay unloaded. Simulate sizes at the native size_t
+    // boundary without ever requesting a large allocation from the host.
+    fake.buft.iface.alloc_buffer = [](ggml_backend_buffer_type_t, size_t) -> ggml_backend_buffer_t { return nullptr; };
+    fake.buft.iface.get_alloc_size = [](ggml_backend_buffer_type_t, const ggml_tensor *) {
+        return SIZE_MAX - (size_t(2) << 30) + 1;
+    };
+    require(manager.load_all_params_eagerly() && !tensor->buffer, "eager placement wrapped its compute reserve");
+    fake.buft.iface.get_alloc_size = [](ggml_backend_buffer_type_t, const ggml_tensor *) { return SIZE_MAX - 1; };
+    require(manager.load_all_params_eagerly() && !tensor->buffer, "eager placement wrapped alignment padding");
 }
 
 void changed_source_and_lora_contracts() {
@@ -257,7 +304,8 @@ void changed_source_and_lora_contracts() {
     std::vector<ggml_tensor *> required;
     for (const auto & entry : tensors)
         required.push_back(entry.second);
-    require(!manager.prepare_params(required), "destructive LoRA changed a retained weight");
+    require(manager.residency().prepare(required) == sd::AllocStatus::Failed,
+            "destructive LoRA changed a retained weight");
     require(manager.set_loras({}, VERSION_MINIMAX_H3), "LoRA source removal failed");
     const char * replacement_path = "bf16-retention-replacement.gguf";
     struct RemoveReplacement {
@@ -274,7 +322,7 @@ void changed_source_and_lora_contracts() {
     require(manager.unregister_param_tensors(ModelComponent::Diffusion, &registered) && registered == 0,
             "retained registration cleanup failed");
     for (const auto & entry : tensors)
-        require(!manager.is_browser_retained_bf16_param(entry.second), "unregistered weight retained stale identity");
+        require(!manager.residency().resolve_param_state(entry.second), "unregistered weight retained stale identity");
 }
 
 void graph_contracts() {
@@ -409,7 +457,14 @@ void legacy_allocation_contract() {
     ggml_build_forward_expand(graph, output);
     fake.admit = false;
     sd::ComputeWorkspace workspace(&fake.backend);
-    require(workspace.allocate(graph, [](ggml_backend_sched_t, ggml_cgraph *) {}),
+    const auto assign = [](ggml_backend_sched_t, ggml_cgraph *) {};
+    const auto measurement =
+        workspace.measure(graph, [&](const ggml_tensor * tensor) { return tensor == weight ? &fake.backend : nullptr; },
+                          assign, false, false, {});
+    require(workspace.prepare(measurement), "legacy workspace measurement failed");
+    rejected([&] { workspace.allocate(graph, measurement, assign, {}, {weight}); },
+             "workspace accepted CPU fallback for a retained weight");
+    require(workspace.allocate(graph, measurement, assign) == sd::AllocStatus::Success,
             "non-retained BF16 graph acquired a new rejection");
     require(ggml_backend_sched_get_tensor_backend(workspace.scheduler(), output) == workspace.cpu_backend(),
             "non-retained BF16 weight was unexpectedly forced onto WebGPU");
@@ -429,6 +484,8 @@ int main() {
             check_registration(selected, true, true);
         }
         check_registration(GGML_TYPE_BF16, false, false);
+        check_registration(GGML_TYPE_BF16, false, true, true);
+        eager_budget_contract();
         changed_source_and_lora_contracts();
         graph_contracts();
         allocation_contracts();

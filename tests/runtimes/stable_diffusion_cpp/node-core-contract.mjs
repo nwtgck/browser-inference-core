@@ -1,14 +1,15 @@
-// Real-Wasm ABI checks, with optional test-variant CPU synthetic arithmetic.
+// Real-Wasm ABI checks, test-variant model I/O and optional CPU synthetic graphs.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createAbiCaller } from '../../../runtimes/stable-diffusion-cpp/host/abi.mjs';
 import { attachCore } from '../../../runtimes/stable-diffusion-cpp/host/bindings.mjs';
 import { runArithmeticProbes } from './arithmetic-probes.mjs';
 import { mountReadOnlyFile } from '../../../runtimes/stable-diffusion-cpp/host/read-only-file.mjs';
-import { makeModelIoFixtures } from './model-io-fixtures.mjs';
-import { assertModuleSurface, assertPublicGguf } from './core-contract.mjs';
+import { runModelIoProbes } from './model-io-probes.mjs';
+import { assertModuleSurface, assertPublicGguf, assertPublicImageApi } from './core-contract.mjs';
 
 const [directory, suspension, pointerWidth, ...extra] = process.argv.slice(2);
 const arithmeticEnabled = extra.length === 1 && extra[0] === '--arithmetic';
@@ -30,75 +31,32 @@ if (!directory || !['direct', 'jspi', 'asyncify'].includes(suspension) ||
 }
 const build = path.resolve(directory);
 const { default: schema } = await import(pathToFileURL(path.join(build, 'generated/schema.mjs')).href);
+const { createLowLevelFunctions, callbackNames } = await import(pathToFileURL(path.join(build, 'generated/functions.mjs')).href);
 const { default: createCore } = await import(pathToFileURL(path.join(build, 'runtime/core.mjs')).href);
 const wasmBinary = new Uint8Array(await readFile(path.join(build, 'runtime/core.wasm')));
 const module = await createCore({ wasmBinary, print: line => console.error(line) });
 assert.equal(schema.abiVersion, 3);
 assert.match(schema.schemaSha256, /^[0-9a-f]{64}$/);
 assertModuleSurface({ module });
-const core = attachCore(module, schema, { suspension });
+const core = attachCore(module, schema, { suspension, createApi: createLowLevelFunctions, callbackNames });
+const { callSync } = createAbiCaller({ module, schema, suspension, gate: undefined });
 assert.equal(core.pointerBytes, Number(pointerWidth));
 const checks = ['ABI, schema fingerprint and pointer width'];
 await assertPublicGguf({ core });
-checks.push('public GGML type/version queries and GGUF v3 buffer record bridge');
+checks.push('public GGML type/version queries, BF16 by-value records and the GGUF v3 buffer bridge');
 const retentionVersion = schema.functions.find(item => item.name === 'sd_browser_bf16_retention_version');
 assert.ok(retentionVersion);
 assert.equal(retentionVersion.returnType, 'uint32_t');
 assert.equal(retentionVersion.returnKind, 'unsigned');
 assert.deepEqual(retentionVersion.parameters, []);
-assert.equal(await core.api.sd_browser_bf16_retention_version(), 1);
 assert.equal(core.constant('SD_TYPE_BF16'), 30);
-const contextParams = core.allocRecord('sd_ctx_params_t');
-try {
-  await core.api.sd_ctx_params_init(contextParams);
-  assert.equal(core.getField('sd_ctx_params_t', contextParams, 'webgpu_bf16_type'), core.constant('SD_TYPE_F32'));
-  for (const type of ['SD_TYPE_F16', 'SD_TYPE_BF16']) {
-    core.setField('sd_ctx_params_t', contextParams, 'webgpu_bf16_type', core.constant(type));
-    assert.equal(core.getField('sd_ctx_params_t', contextParams, 'webgpu_bf16_type'), core.constant(type));
-    await core.api.sd_ctx_params_init(contextParams);
-    assert.equal(core.getField('sd_ctx_params_t', contextParams, 'webgpu_bf16_type'), core.constant('SD_TYPE_F32'));
-  }
-  checks.push('BF16 retention version 1, explicit parameter-type roundtrip and preserved F32 initializer');
-} finally {
-  core.free(contextParams);
-}
-
-function readPointer(storage) {
-  const bytes = core.bytes(storage, core.pointerBytes);
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  return core.pointerBytes === 8 ? view.getBigUint64(0, true) : BigInt(view.getUint32(0, true));
-}
-
-for (const [record, initialize, generate, release] of [
-  ['sd_img_gen_params_t', 'sd_img_gen_params_init', 'generate_image', 'free_sd_image_generation_result'],
-  ['sd_vid_gen_params_t', 'sd_vid_gen_params_init', 'generate_video', 'free_sd_video_generation_result'],
-]) {
-  const params = core.allocRecord(record);
-  const resultOut = core.alloc(core.pointerBytes);
-  try {
-    await core.api[initialize](params);
-    const tiling = core.fieldAddress(record, params, 'vae_tiling_params');
-    assert.equal(core.getField('sd_tiling_params_t', tiling, 'tile_size_w'), 0);
-    assert.equal(core.getField('sd_tiling_params_t', tiling, 'tile_size_h'), 0);
-    core.setField('sd_tiling_params_t', tiling, 'tile_size_w', 320);
-    core.setField('sd_tiling_params_t', tiling, 'tile_size_h', 192);
-    assert.equal(core.getField('sd_tiling_params_t', tiling, 'tile_size_w'), 320);
-    assert.equal(core.getField('sd_tiling_params_t', tiling, 'tile_size_h'), 192);
-    core.setField(record, params, 'seed', 9007199254741009n);
-    assert.equal(core.getField(record, params, 'seed'), 9007199254741009n);
-
-    // The null context must reject before any model, backend or result allocation.
-    core.bytes(resultOut, core.pointerBytes).fill(0xa5);
-    assert.equal(await core.api[generate](0n, params, resultOut), 0);
-    assert.equal(readPointer(resultOut), 0n);
-    assert.equal(await core.api[generate](0n, params, 0n), 0);
-    await core.api[release](0n);
-    checks.push(`${generate}: initialized records, pixel tile fields, i64 seed, null-context result reset and null free`);
-  } finally {
-    core.free(resultOut);
-    core.free(params);
-  }
-}
+await assertPublicImageApi({ core, callSync });
+checks.push(
+  'opaque image and video options, pixel tile fields, i64 seed, null-context result reset and null free',
+  'BF16 retention version 1, default F32 and explicit F16/BF16 settings in independent context snapshots',
+  'idle snapshot versions and failure atomicity',
+  'model-free DGL tensor ownership, binary input copying, progress registration, synchronous cancellation and recovery',
+);
 
 const progress = core.allocRecord('sd_generation_progress_t');
 try {
@@ -110,65 +68,46 @@ try {
   core.setField('sd_generation_progress_t', progress, 'completed', -1n);
   assert.equal(core.getField('sd_generation_progress_t', progress, 'completed'), -1n);
   assert.throws(() => core.setField('sd_generation_progress_t', progress, 'total', 1n << 63n), RangeError);
-  await core.api.sd_set_generation_progress_callback(0n, 0n, 0n);
+  assert.equal(await core.api.sd_ctx_set_progress_callback(0n, 0n, 0n, 0n), core.constant('SD_STATUS_INVALID_ARGUMENT'));
   checks.push('generation progress: exact signed i64 fields and null-context callback setter');
 } finally {
   core.free(progress);
 }
 
-const preview = core.allocRecord('sd_preview_info_t');
-try {
-  core.bytes(preview, core.recordSize('sd_preview_info_t')).fill(0xa5);
-  await core.api.sd_set_preview_callback(0n, core.constant('PREVIEW_NONE'), 0, 0, 0, 0n);
-  await core.api.sd_get_preview_info(preview);
-  assert.equal(core.getField('sd_preview_info_t', preview, 'sample_pass'), 0);
-  assert.equal(core.getField('sd_preview_info_t', preview, 'total_steps'), 0);
-  checks.push('preview info: native by-value record returned through caller storage');
-} finally {
-  core.free(preview);
-}
-
-for (const [record, getter] of [
-  ['sd_runtime_info_t', 'sd_ctx_get_runtime_info'],
-  ['sd_memory_info_t', 'sd_ctx_get_memory_info'],
-  ['sd_ctx_params_t', 'sd_ctx_get_params'],
-]) {
-  const output = core.allocRecord(record);
-  const size = core.recordSize(record);
+const testVariant = arithmeticEnabled || typeof module._sdc_test_callbacks === 'function';
+if (testVariant) {
+  // The browser runtime has no output thread. A request for queued logging
+  // must still deliver synchronously while the callback is registered.
+  const logs = [];
+  const log = core.addCallback('sd_log_cb_t', (level, message, data) => {
+    logs.push({ level, text: core.readUtf8(message), data });
+  });
   try {
-    core.bytes(output, size).fill(0xa5);
-    assert.equal(await core.api[getter](0n, output, BigInt(size)), 0);
-    assert.ok(core.bytes(output, size).every(byte => byte === 0xa5));
-    assert.equal(await core.api[getter](0n, 0n, 0n), 0);
+    await core.api.sd_set_log_callback(log, 17n, 1);
+    module._sdc_test_callbacks();
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].level, core.constant('SD_LOG_INFO'));
+    assert.equal(logs[0].data, 17n);
+    assert.match(logs[0].text, /native callback probe/u);
+    await core.api.sd_set_log_callback(0n, 0n, 0);
+    module._sdc_test_callbacks();
+    assert.equal(logs.length, 1);
+    checks.push('synchronous log delivery on single-thread Wasm with queued delivery requested');
   } finally {
-    core.free(output);
+    await core.api.sd_set_log_callback(0n, 0n, 0);
+    core.removeCallback(log);
   }
 }
-assert.equal(core.constant('SD_RUNTIME_INFO_VERSION'), 1);
-assert.equal(core.constant('SD_MEMORY_INFO_VERSION'), 1);
-checks.push('snapshot null-context failure leaves caller output unchanged');
 
-if (arithmeticEnabled) {
-  module.FS.mkdir('/models');
-  for (const fixture of makeModelIoFixtures(0).originalShapes) {
-    const mounted = mountReadOnlyFile(core, fixture.path, fixture.source, { maxChunkBytes: 65536 });
-    const path = core.utf8(fixture.path), name = core.utf8('weight');
-    const argument = value => core.pointerBytes === 8 ? value : Number(value);
-    try {
-      for (let dimension = 0; dimension < 4; dimension++) {
-        const expected = fixture.expected ? BigInt(fixture.expected[dimension]) : (1n << 64n) - 1n;
-        assert.equal(BigInt.asUintN(64, module._sdc_test_gguf_shape(argument(path), argument(name), dimension)), expected, fixture.path);
-      }
-      if (fixture.numeric) {
-        assert.equal(module._sdc_test_gguf_original_shape_values(argument(path)), 1, fixture.path);
-      }
-    } finally {
-      core.free(path);
-      core.free(name);
-      mounted.remove();
-    }
-  }
-  checks.push('GGUF original shapes: production loader dimensions, malformed metadata rejection and CPU matrix arithmetic');
+const modelIo = testVariant ? runModelIoProbes({ core, mountReadOnlyFile, native: true }) : undefined;
+if (testVariant) {
+  checks.push(
+    'GGUF v2/v3 sparse offsets and tensor values up to 8 GiB',
+    'safetensors sparse offsets and DGL tensor reads up to 20 GiB',
+    'extensionless safetensors detection and rejection of malformed headers without scanning the file',
+    'complete GGUF groups from either shard and rejection of incomplete groups',
+    'GGUF original shapes, malformed metadata rejection and CPU matrix arithmetic',
+  );
 }
 
 const arithmetic = arithmeticEnabled
@@ -184,8 +123,10 @@ console.log(JSON.stringify({
   schemaSha256: schema.schemaSha256,
   wasmSha256: createHash('sha256').update(wasmBinary).digest('hex'),
   checks,
+  modelIo,
   arithmetic,
-  scope: arithmeticEnabled
-    ? 'Node real-Wasm CPU-only ABI, record and synthetic arithmetic/file/ownership contracts; no browser, GPU API access or trained-model inference'
-    : 'Node real-Wasm CPU-only ABI and record contracts; no device queries, model contexts, compute or trained-model inference',
+  scope: 'Node real-Wasm CPU-only ABI and model-free DGL' +
+    (testVariant ? ', sparse file and synthetic tensor contracts' : ' contracts') +
+    (arithmeticEnabled ? ' with synthetic graphs' : '') +
+    '. No browser, GPU API access or trained-model inference.',
 }, null, 2));

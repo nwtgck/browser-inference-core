@@ -16,14 +16,20 @@ function fixture({ placementCount = 6, conversionTargets = ['f32', 'f32', 'f16',
       : 'bf16=1 inspected=1 cpu_bf16=1 webgpu_bf16=0 other_bf16=0');
   const emit = message => callbacks.get(activeLog)(0, Number(utf8(message)), 0);
   const module = {
-    _sdc_test_graph_walk() { calls.push('graphWalk'); return failures.graphWalk ?? 1; },
+    _sdc_test_graph_walk() {
+      calls.push('graphWalk');
+      return failures.graphWalk ?? 1;
+    },
     addFunction(callback, signature) {
       assert.equal(signature, 'vipp');
       const index = next++;
       callbacks.set(index, callback);
       return index;
     },
-    removeFunction(index) { assert.ok(callbacks.delete(index)); removed.push(index); },
+    removeFunction(index) {
+      assert.ok(callbacks.delete(index));
+      removed.push(index);
+    },
     async ccall(name, resultType, argumentTypes, values, options) {
       assert.equal(resultType, 'number');
       assert.deepEqual(argumentTypes, [pointerBytes === 8 ? 'bigint' : 'number']);
@@ -37,7 +43,9 @@ function fixture({ placementCount = 6, conversionTargets = ['f32', 'f32', 'f16',
           : ' cpu_unsupported_bf16=0 webgpu_weights=0 host_weights=1 other_weights=0 webgpu_cpu_bf16=0 webgpu_cpu_bf16_use_bytes=0'));
       }
       if (name === 'sdc_test_bf16_weights') {
-        for (let index = 0; index < placementCount; index++) emit(placement(backend));
+        for (let index = 0; index < placementCount; index++) {
+          emit(placement(backend));
+        }
         if (backend === 'WebGPU') {
           for (const target of conversionTargets) {
             emit(`browser-weight-conversion-v1 target=${target} tensors=2 source_bytes=${conversionBytes ?? 2064} destination_bytes=${target === 'f32' ? 4128 : 2064} extra_bytes=${target === 'f32' ? 2064 : 0}`);
@@ -48,10 +56,21 @@ function fixture({ placementCount = 6, conversionTargets = ['f32', 'f32', 'f16',
     },
   };
   const core = {
-    pointerBytes, utf8,
-    readUtf8(pointer) { return strings.get(pointer); },
-    free(pointer) { freed.push(pointer); },
-    api: { async sd_set_log_callback(index) { activeLog = Number(index); } },
+    pointerBytes,
+    utf8,
+    readUtf8(pointer) {
+      return strings.get(pointer);
+    },
+    free(pointer) {
+      freed.push(pointer);
+    },
+    api: {
+      async sd_set_log_callback(index, data, useOutputThread) {
+        assert.equal(data, 0n);
+        assert.equal(useOutputThread, 0);
+        activeLog = Number(index);
+      },
+    },
   };
   return { module, core, calls, freed, removed, activeLog: () => activeLog };
 }

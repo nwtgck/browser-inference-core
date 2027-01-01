@@ -5,7 +5,7 @@
 #include "ggml-cpu.h"
 #include "gguf.h"
 #include "model_manager.h"
-#include "pipeline/diffusion_engine.h"
+#include "stable-diffusion.h"
 #include "bf16-kernel-contract.h"
 #include <cmath>
 #include <cstdio>
@@ -117,7 +117,8 @@ static int check_file(ggml_backend_t backend, bool safetensors, ggml_type target
         weights.at("weight")->type != expected_type || weights.at("range")->type != expected_type ||
         weights.at("control")->type != control_type || !ggml_is_contiguous(weights.at("weight")))
         return -23;
-    const auto before_load = manager.memory_info();
+    auto & residency = manager.residency();
+    const auto before_load = residency.memory_info().value();
     if (before_load.registered_tensor_count != 3 || before_load.registered_tensor_bytes != expected_bytes ||
         before_load.manager_host_buffer_bytes != 0 || before_load.manager_device_buffer_bytes != 0 ||
         before_load.saturated)
@@ -125,7 +126,7 @@ static int check_file(ggml_backend_t backend, bool safetensors, ggml_type target
     if (manager.loader().get_tensor_storage_map().at("weight").type != GGML_TYPE_BF16 ||
         !manager.load_all_params_eagerly())
         return -24;
-    const auto after_load = manager.memory_info();
+    const auto after_load = residency.memory_info().value();
     std::set<ggml_backend_buffer_t> buffers;
     uint64_t host_bytes = 0, device_bytes = 0, host_count = 0, device_count = 0;
     for (const auto & weight : weights) {
@@ -142,29 +143,29 @@ static int check_file(ggml_backend_t backend, bool safetensors, ggml_type target
         after_load.registered_tensor_bytes != expected_bytes || after_load.saturated)
         return -36;
     // Synthetic last-published reports, not allocations: sum beyond 4 GiB on wasm32 too.
-    manager.update_runtime_residency(1, backend, size_t(3) << 30);
-    manager.update_runtime_residency(2, backend, size_t(2) << 30);
-    const auto runtime = manager.memory_info();
+    residency.update_runtime_residency(1, backend, size_t(3) << 30);
+    residency.update_runtime_residency(2, backend, size_t(2) << 30);
+    const auto runtime = residency.memory_info().value();
     const bool cpu = ggml_backend_dev_type(ggml_backend_get_device(backend)) == GGML_BACKEND_DEVICE_TYPE_CPU;
     if ((cpu ? runtime.tracked_runtime_cpu_bytes : runtime.tracked_runtime_non_cpu_bytes) != (uint64_t(5) << 30) ||
         runtime.tracked_runtime_unknown_bytes != 0 || runtime.manager_host_buffer_bytes != host_bytes ||
         runtime.manager_device_buffer_bytes != device_bytes)
         return -37;
-    manager.update_runtime_residency(1, backend, 1024);
-    manager.update_runtime_residency(2, backend, 0);
-    const auto replaced = manager.memory_info();
+    residency.update_runtime_residency(1, backend, 1024);
+    residency.update_runtime_residency(2, backend, 0);
+    const auto replaced = residency.memory_info().value();
     if ((cpu ? replaced.tracked_runtime_cpu_bytes : replaced.tracked_runtime_non_cpu_bytes) != 1024)
         return -38;
-    manager.update_runtime_residency(1, backend, 0);
+    residency.update_runtime_residency(1, backend, 0);
     if (SIZE_MAX == UINT64_MAX) {
-        manager.update_runtime_residency(1, backend, SIZE_MAX);
-        manager.update_runtime_residency(2, backend, SIZE_MAX);
-        const auto overflow = manager.memory_info();
+        residency.update_runtime_residency(1, backend, SIZE_MAX);
+        residency.update_runtime_residency(2, backend, SIZE_MAX);
+        const auto overflow = residency.memory_info().value();
         if (!overflow.saturated ||
             (cpu ? overflow.tracked_runtime_cpu_bytes : overflow.tracked_runtime_non_cpu_bytes) != UINT64_MAX)
             return -42;
-        manager.update_runtime_residency(1, backend, 0);
-        manager.update_runtime_residency(2, backend, 0);
+        residency.update_runtime_residency(1, backend, 0);
+        residency.update_runtime_residency(2, backend, 0);
     }
 
     std::vector<uint8_t> loaded(ggml_nbytes(weights.at("range")));
@@ -189,7 +190,11 @@ static int check_file(ggml_backend_t backend, bool safetensors, ggml_type target
     auto graph = ggml_new_graph_custom(graph_ctx.get(), 32, false);
     ggml_build_forward_expand(graph, output);
     sd::ComputeWorkspace workspace(backend);
-    if (!workspace.allocate(graph, [](ggml_backend_sched_t, ggml_cgraph *) {}))
+    const auto assign = [](ggml_backend_sched_t, ggml_cgraph *) {};
+    const auto measurement = workspace.measure(
+        graph, [&](const ggml_tensor * tensor) { return tensor == weights.at("weight") ? backend : nullptr; }, assign,
+        false, false, {});
+    if (!workspace.prepare(measurement) || workspace.allocate(graph, measurement, assign) != sd::AllocStatus::Success)
         return -28;
     auto scheduler = workspace.scheduler();
     if (workspace.cpu_backend() != nullptr)
@@ -215,7 +220,7 @@ static int check_file(ggml_backend_t backend, bool safetensors, ggml_type target
         return -32;
     if (!manager.unregister_param_tensors(ModelComponent::Diffusion, &registered_bytes) || registered_bytes != 0)
         return -33;
-    const auto released = manager.memory_info();
+    const auto released = residency.memory_info().value();
     if (released.registered_tensor_count != 0 || released.registered_tensor_bytes != 0 ||
         released.manager_host_buffer_bytes != 0 || released.manager_device_buffer_bytes != 0 ||
         released.tracked_runtime_cpu_bytes != 0 || released.tracked_runtime_non_cpu_bytes != 0)
@@ -224,19 +229,53 @@ static int check_file(ggml_backend_t backend, bool safetensors, ggml_type target
     return 1;
 }
 
+// DGL auto-fit must see a full component, even if its aggregate size does not
+// fit in size_t on Wasm32. Only the tensor descriptors are allocated here.
+static bool check_registration_budget(ggml_backend_t backend) {
+    // Eager placement reserves another 2 GiB. A 1.75 GiB pending upload
+    // followed by 512 MiB must not appear to fit in 256 MiB on Wasm32.
+    using sd::weights::weight_bytes_fit;
+    constexpr size_t mib = size_t(1) << 20;
+    constexpr size_t limit = SIZE_MAX - 2048 * mib;
+    static_assert(weight_bytes_fit(1792 * mib, 512 * mib, limit) == (SIZE_MAX > UINT32_MAX));
+    static_assert(weight_bytes_fit(limit - 64, 64, limit) && !weight_bytes_fit(limit - 64, 65, limit));
+    static_assert(!weight_bytes_fit(SIZE_MAX - 63, 64) && !weight_bytes_fit(65, 1, 64));
+    ProbeContext params(ggml_init({1024 * 1024, nullptr, true}), ggml_free);
+    if (!params)
+        return false;
+    auto manager = std::make_shared<ModelManager>();
+    ModelManager::ResourceHandle resource(manager, 0);
+    std::map<std::string, ggml_tensor *> tensors;
+    for (const char * name : {"a", "b"})
+        tensors[name] = ggml_new_tensor_2d(params.get(), GGML_TYPE_F32, 32768, 16384);
+    size_t registered = 0;
+    constexpr uint64_t payload = uint64_t(4) << 30;
+    constexpr size_t expected = payload > SIZE_MAX ? SIZE_MAX : size_t(payload);
+    return resource.register_param_tensors(ModelComponent::Diffusion, tensors,
+                                           ModelManager::ResidencyMode::ParamBackend, backend, backend, &registered) &&
+           registered == expected && resource.memory().params_bytes == expected &&
+           resource.registered_params_size({ModelComponent::Diffusion}) == expected &&
+           resource.residency().memory_info().value().registered_tensor_bytes == payload &&
+           manager->unregister_param_tensors(ModelComponent::Diffusion, &registered) && registered == 0;
+}
+
 extern "C" int sdc_test_bf16_weights(const char * backend_name) {
     // Configuration snapshot pointers must belong to the context, not its caller.
-    sd_ctx_params_t params{};
-    sd_ctx_params_init(&params);
+    std::unique_ptr<sd_ctx_opt_t, decltype(&sd_opt_free)> params(sd_ctx_opt_create(), sd_opt_free);
     char audio_path[] = "/models/audio.safetensors";
-    params.audio_encoder_path = audio_path;
-    StableDiffusionGGML::ModelConfig config(params);
-    if (config.params.audio_encoder_path == audio_path ||
-        std::strcmp(config.params.audio_encoder_path, audio_path) != 0)
+    sd_ctx_t * created = nullptr;
+    if (!params || sd_opt_set_int(params.get(), "n_threads", 1) != SD_STATUS_OK ||
+        sd_opt_set_string(params.get(), "audio_encoder_path", audio_path) != SD_STATUS_OK ||
+        sd_ctx_create(params.get(), &created) != SD_STATUS_OK)
         return -40;
+    std::unique_ptr<sd_ctx_t, decltype(&sd_ctx_free)> context(created, sd_ctx_free);
+    params.reset();
     audio_path[0] = 'X';
-    if (config.params.audio_encoder_path[0] != '/')
+    sd_model_info_t config{};
+    if (!sd_ctx_get_model_info(context.get(), &config, sizeof(config)) || !config.audio_encoder_path ||
+        config.audio_encoder_path == audio_path || std::strcmp(config.audio_encoder_path, "/models/audio.safetensors"))
         return -41;
+    context.reset();
 
     std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)> backend(
         std::strcmp(backend_name, "CPU") == 0 ? ggml_backend_cpu_init()
@@ -246,6 +285,8 @@ extern "C" int sdc_test_bf16_weights(const char * backend_name) {
         return -1;
     if (ggml_backend_is_cpu(backend.get()))
         ggml_backend_cpu_set_n_threads(backend.get(), 1);
+    if (!check_registration_budget(backend.get()))
+        return -43;
     bf16_kernel_contract::run(backend.get());
     for (bool safetensors : {false, true}) {
         for (ggml_type type : {GGML_TYPE_F32, GGML_TYPE_F16}) {

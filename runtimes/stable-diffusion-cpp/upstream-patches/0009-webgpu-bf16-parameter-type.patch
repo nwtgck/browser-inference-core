@@ -1,186 +1,417 @@
---- a/include/stable-diffusion.h
-+++ b/include/stable-diffusion.h
-@@ -256,6 +256,7 @@
-     int conditioning_cache_size;  // Maximum cached conditioning entries per context; 0 disables caching (default: 4)
-     const char* flash_attn_mode;  // on/off/auto or module assignments (e.g. "auto,te=off"); NULL/empty honors legacy flags.
-     const char* conv_direct_mode;  // on/off/auto or diffusion/vae/controlnet assignments; NULL/empty honors legacy flags.
-+    enum sd_type_t webgpu_bf16_type;  // BF16 parameters on WebGPU: F32 (default, exact widening) or F16 (lossy, opt-in)
- } sd_ctx_params_t;
+diff --git a/src/api/generation.cpp b/src/api/generation.cpp
+--- a/src/api/generation.cpp
++++ b/src/api/generation.cpp
+@@ -30,6 +30,7 @@ namespace sd::api {
+         const auto& settings = model.config.context;
+         execution.dry_run    = settings.dry_run;
+         execution.set("n_threads", std::to_string(settings.n_threads));
++        execution.set("webgpu_bf16_type", sd_type_name(settings.webgpu_bf16_type));
+         if (settings.linear_type)
+             execution.set("linear_type", settings.linear_type);
+         execution.set("conditioning_cache_size", std::to_string(settings.conditioning_cache_size));
+diff --git a/src/api/options.cpp b/src/api/options.cpp
+--- a/src/api/options.cpp
++++ b/src/api/options.cpp
+@@ -339,6 +339,7 @@ static void add_context_specs(std::vector<ParamSpec>& specs) {
+     ctx.string("uncond_diffusion_model_path", &sd::ContextConfig::uncond_diffusion_model_path);
+     ctx.boolean("vae_conv_direct", &sd::ContextConfig::vae_conv_direct);
+     ctx.choice("vae_format", &sd::ContextConfig::vae_format, parse_vae_format, SD_VAE_FORMAT_COUNT);
++    ctx.choice("webgpu_bf16_type", &sd::ContextConfig::webgpu_bf16_type, str_to_webgpu_bf16_type, SD_TYPE_COUNT);
+     ctx.choice("wtype", &sd::ContextConfig::wtype, str_to_sd_type, SD_TYPE_COUNT, true);
  
- typedef struct {
---- a/src/stable-diffusion.cpp
-+++ b/src/stable-diffusion.cpp
-@@ -383,6 +383,7 @@
-     sd_ctx_params->n_threads                 = sd_get_num_physical_cores();
-     sd_ctx_params->conditioning_cache_size   = 4;
-     sd_ctx_params->wtype                     = SD_TYPE_COUNT;
-+    sd_ctx_params->webgpu_bf16_type           = SD_TYPE_F32;
-     sd_ctx_params->rng_type                  = CUDA_RNG;
-     sd_ctx_params->sampler_rng_type          = RNG_TYPE_COUNT;
-     sd_ctx_params->prediction                = PREDICTION_COUNT;
+     auto attn_type = parameter<std::string>(
+diff --git a/src/config.h b/src/config.h
+--- a/src/config.h
++++ b/src/config.h
+@@ -91,6 +91,7 @@ namespace sd {
+         const char* tensor_type_rules{};
+         int n_threads{};
+         enum sd_type_t wtype {};
++        sd_type_t webgpu_bf16_type = SD_TYPE_F32;
+         enum rng_type_t rng_type {};
+         enum rng_type_t sampler_rng_type {};
+         enum prediction_t prediction {};
+diff --git a/src/core/option_types.h b/src/core/option_types.h
+--- a/src/core/option_types.h
++++ b/src/core/option_types.h
+@@ -162,6 +162,11 @@ enum sd_segmented_compute_t {
+ const char* sd_segmented_compute_name(enum sd_segmented_compute_t mode);
+ enum sd_segmented_compute_t str_to_sd_segmented_compute(const char* str);
+ 
++inline sd_type_t str_to_webgpu_bf16_type(const char* str) {
++    const auto type = str_to_sd_type(str);
++    return type == SD_TYPE_F32 || type == SD_TYPE_F16 ? type : SD_TYPE_COUNT;
++}
++
+ enum preview_t {
+     PREVIEW_NONE,
+     PREVIEW_PROJ,
+diff --git a/src/dgl/context.cpp b/src/dgl/context.cpp
+--- a/src/dgl/context.cpp
++++ b/src/dgl/context.cpp
+@@ -95,6 +95,13 @@ namespace sd::dgl {
+             if (count == model_execution_.tensor_executor->num_threads())
+                 return;
+             model_execution_.tensor_executor = std::make_shared<sd::ParallelExecutor>(count);
++        } else if (key == "webgpu_bf16_type") {
++            const auto type = str_to_webgpu_bf16_type(value.c_str());
++            if (type == SD_TYPE_COUNT)
++                throw std::runtime_error("webgpu_bf16_type expects f32 or f16");
++            if (type == model_execution_.webgpu_bf16_type)
++                return;
++            model_execution_.webgpu_bf16_type = type;
+         } else if (key == "segmented_compute") {
+             const auto mode = str_to_sd_segmented_compute(value.c_str());
+             if (mode == SD_SEGMENTED_COMPUTE_COUNT)
+diff --git a/src/dgl/models/model_base.cpp b/src/dgl/models/model_base.cpp
+--- a/src/dgl/models/model_base.cpp
++++ b/src/dgl/models/model_base.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include "core/dry_run.h"
+ #include "core/probe/backend_probe.h"
++#include "core/util.h"
+ #include "dgl/models/component_sources.h"
+ #include "dgl/run_events.h"
+ 
+@@ -31,6 +32,7 @@ namespace sd::dgl::models {
+         defer_initialization_   = options.defer_initialization;
+         initialization_pending_ = options.defer_initialization;
+         model_weights->set_n_threads(n_threads);
++        model_weights->set_webgpu_bf16_type(sd_type_to_ggml_type(options.webgpu_bf16_type));
+         model_weights->set_enable_mmap(options.enable_mmap);
+         model_weights->set_prefetch_disabled(options.disable_prefetch);
+         model_weights->set_segmented_compute_mode(options.segmented_compute);
+diff --git a/src/dgl/models/model_base.h b/src/dgl/models/model_base.h
+--- a/src/dgl/models/model_base.h
++++ b/src/dgl/models/model_base.h
+@@ -26,6 +26,7 @@ namespace sd::dgl::models {
+         std::shared_ptr<BackendProbeCache> backend_probes;
+         std::shared_ptr<FamilyProbeCache> family_probes;
+         bool defer_initialization = false;
++        sd_type_t webgpu_bf16_type = SD_TYPE_F32;
+     };
+ 
+     class Model {
+diff --git a/src/model_manager.cpp b/src/model_manager.cpp
 --- a/src/model_manager.cpp
 +++ b/src/model_manager.cpp
-@@ -228,9 +228,6 @@
+@@ -171,11 +171,20 @@ size_t estimate_tensors_size(const std::map<std::string, ggml_tensor*>& tensors)
+             continue;
+         }
+         seen.insert(tensor);
+-        size += ggml_nbytes(tensor);
++        size += std::min(ggml_nbytes(tensor), SIZE_MAX - size);
+     }
+     return size;
+ }
+ 
++void ModelManager::set_webgpu_bf16_type(Resource& resource, ggml_type type) {
++    GGML_ASSERT(type == GGML_TYPE_F32 || type == GGML_TYPE_F16);
++    if (resource.webgpu_bf16_type_ == type)
++        return;
++    GGML_ASSERT(std::none_of(store().tensor_states().begin(), store().tensor_states().end(),
++                            [&](const auto& state) { return state->resource == &resource; }));
++    resource.webgpu_bf16_type_ = type;
++}
++
+ void ModelManager::set_split_buffer_type(Resource& resource, ggml_backend_t compute_backend, ggml_backend_buffer_type_t split_buft, const std::vector<std::pair<ggml_backend_t, size_t>>& device_limits) {
+     if (compute_backend == nullptr) {
+         return;
+@@ -194,10 +203,6 @@ bool ModelManager::register_param_tensors(Resource& resource, ModelComponent com
          LOG_ERROR("model manager tensor component is invalid");
          return false;
      }
 -    if (registered_tensor_size != nullptr) {
 -        *registered_tensor_size += estimate_tensors_size(tensors);
 -    }
- 
-     const auto scoped_sources = source_file != 0 ? source_loader(source_file).file_tensors(source_file, source_version) : String2TensorStorage{};
-     const auto& sources       = source_file != 0 ? scoped_sources : model_loader_.get_tensor_storage_map();
-@@ -274,6 +271,51 @@
+-
+     const auto scoped_sources = source_file != 0 ? source_loader(resource, source_file).file_tensors(source_file, source_version) : String2TensorStorage{};
+     const auto& sources       = source_file != 0 ? scoped_sources : resource.model_loader_.get_tensor_storage_map();
+     std::unordered_set<ggml_tensor*> new_tensors;
+@@ -242,6 +247,13 @@ bool ModelManager::register_param_tensors(Resource& resource, ModelComponent com
          new_states.push_back(std::move(state));
      }
  
 +#ifdef SD_BROWSER_WEBGPU
-+    size_t converted_tensors = 0;
-+    uint64_t source_bytes = 0, destination_bytes = 0;
-+    if (sd_backend_is(compute_backend, "WebGPU")) {
-+        for (auto& state : new_states) {
-+            ggml_tensor* tensor = state->tensor;
-+            if (state->sources.empty() || state->sources.front().type != GGML_TYPE_BF16 || tensor->type != GGML_TYPE_BF16) {
++    if (!Residency::prepare_webgpu_bf16(compute_backend, resource.webgpu_bf16_type_, new_states))
++        return false;
++#endif
++    if (registered_tensor_size != nullptr)
++        *registered_tensor_size += std::min(estimate_tensors_size(tensors), SIZE_MAX - *registered_tensor_size);
++
+     std::map<std::string_view, TensorState*> weight_scales;
+     for (const auto& state : new_states) {
+         if (ends_with(state->name, ".weight_scale"))
+@@ -296,7 +308,9 @@ ModelManager::ResourceMemory ModelManager::resource_memory(const Resource& resou
+         if (state->resource != &resource || !state->tensor)
+             continue;
+         const auto bytes = ggml_nbytes(state->tensor);
+-        result.params_bytes += bytes;
++        // DGL auto-fit reads the registered destination sizes. Widening can push
++        // the total over 4 GiB even when each weight fits a Wasm32 buffer.
++        result.params_bytes += std::min(bytes, SIZE_MAX - result.params_bytes);
+         result.largest_tensor = std::max(result.largest_tensor, bytes);
+         if (state->compute_backend && std::find(result.compute_backends.begin(), result.compute_backends.end(), state->compute_backend) == result.compute_backends.end())
+             result.compute_backends.push_back(state->compute_backend);
+diff --git a/src/model_manager.h b/src/model_manager.h
+--- a/src/model_manager.h
++++ b/src/model_manager.h
+@@ -59,6 +59,7 @@ private:
+         std::set<ModelLoader::FileId> lora_sources_;
+         SDVersion lora_version_                        = VERSION_COUNT;
+         enum sd_segmented_compute_t segmented_compute_ = SD_SEGMENTED_COMPUTE_AUTO;
++        ggml_type webgpu_bf16_type_                   = GGML_TYPE_F32;
+         bool prefetch_disabled_                        = false;
+         bool layer_split_                              = false;
+         // Devices a layer split spans; tensors move to them only when the first graph is built.
+@@ -94,6 +95,7 @@ private:
+     std::unique_ptr<sd::weights::LoraMerge> make_merge();
+ 
+     Resource& resource_at(ResourceId id) { return id == 0 ? default_resource_ : resources_.at(id); }
++    void set_webgpu_bf16_type(Resource& resource, ggml_type type);
+     void set_shared_weights(Resource& resource, std::string key) { residency_.set_shared_weights(resource, std::move(key)); }
+     bool set_loader(Resource& resource, ModelLoader loader);
+     bool place_resource_params(Resource& resource, ggml_backend_t backend, ResidencyMode mode);
+@@ -161,6 +163,7 @@ public:
+         default_resource_.segmented_compute_ = mode;
+     }
+     void set_prefetch_disabled(bool disabled) { default_resource_.prefetch_disabled_ = disabled; }
++    void set_webgpu_bf16_type(ggml_type type) { set_webgpu_bf16_type(default_resource_, type); }
+     void set_enable_mmap(bool enable_mmap) { default_resource_.enable_mmap_ = enable_mmap; }
+     void set_writable_mmap(bool writable_mmap) { default_resource_.writable_mmap_ = writable_mmap; }
+     void set_common_ignore_tensors(std::set<std::string> ignore_tensors);
+@@ -284,6 +287,7 @@ public:
+     void set_enable_mmap(bool enabled) { resource().enable_mmap_ = enabled; }
+     void set_segmented_compute_mode(enum sd_segmented_compute_t mode) { resource().segmented_compute_ = mode; }
+     void set_prefetch_disabled(bool disabled) { resource().prefetch_disabled_ = disabled; }
++    void set_webgpu_bf16_type(ggml_type type) { manager_->set_webgpu_bf16_type(resource(), type); }
+     void set_shared_weights(std::string key) { manager_->set_shared_weights(resource(), std::move(key)); }
+     void set_split_buffer_type(ggml_backend_t backend, ggml_backend_buffer_type_t type, const std::vector<std::pair<ggml_backend_t, size_t>>& limits) {
+         manager_->set_split_buffer_type(resource(), backend, type, limits);
+diff --git a/src/model_manager_files.cpp b/src/model_manager_files.cpp
+--- a/src/model_manager_files.cpp
++++ b/src/model_manager_files.cpp
+@@ -147,7 +147,7 @@ size_t ModelManager::registered_params_size(const Resource& resource, const std:
+     std::unordered_set<const ggml_tensor*> seen;
+     for (const auto& state : store().tensor_states()) {
+         if (state->resource == &resource && components.count(state->component) != 0 && state->tensor != nullptr && seen.insert(state->tensor).second) {
+-            bytes += ggml_nbytes(state->tensor);
++            bytes += std::min(ggml_nbytes(state->tensor), SIZE_MAX - bytes);
+         }
+     }
+     return bytes;
+diff --git a/src/weights/residency.cpp b/src/weights/residency.cpp
+--- a/src/weights/residency.cpp
++++ b/src/weights/residency.cpp
+@@ -4,6 +4,7 @@
+ #include <cstdint>
+ #include <iterator>
+ #include <mutex>
++#include <optional>
+ #include <set>
+ #include <string_view>
+ #include <tuple>
+@@ -94,6 +95,51 @@ namespace sd::weights {
+         return supported;
+     }
+ 
++#ifdef SD_BROWSER_WEBGPU
++    bool Residency::prepare_webgpu_bf16(ggml_backend_t backend, ggml_type type, const std::vector<std::unique_ptr<TensorState>>& states) {
++        if (!sd_backend_is(backend, "WebGPU"))
++            return true;
++        const auto candidate = [](const TensorState& state) {
++            return !state.sources.empty() && state.sources.front().type == GGML_TYPE_BF16 && state.tensor->type == GGML_TYPE_BF16;
++        };
++        size_t converted_tensors = 0;
++        uint64_t source_bytes = 0, destination_bytes = 0;
++        for (const auto& state : states) {
++            if (!candidate(*state))
 +                continue;
-+            }
-+            // Change only unallocated parameter metadata. The loader must retain
-+            // the original file type/offset and convert once into this destination.
-+            if (tensor->buffer != nullptr || tensor->data != nullptr || tensor->view_src != nullptr ||
-+                !ggml_is_contiguous(tensor) || uint64_t(ggml_nelements(tensor)) > SIZE_MAX / ggml_type_size(webgpu_bf16_type_)) {
++            // Change only unallocated metadata. The loader retains the source
++            // type and file offset and converts once into the destination.
++            auto* tensor = state->tensor;
++            if (tensor->buffer || tensor->data || tensor->view_src || !ggml_is_contiguous(tensor) ||
++                uint64_t(ggml_nelements(tensor)) > SIZE_MAX / ggml_type_size(type)) {
 +                LOG_ERROR("cannot prepare BF16 parameter storage for WebGPU");
 +                return false;
 +            }
 +            source_bytes += ggml_nbytes(tensor);
-+            destination_bytes += uint64_t(ggml_nelements(tensor)) * ggml_type_size(webgpu_bf16_type_);
++            destination_bytes += uint64_t(ggml_nelements(tensor)) * ggml_type_size(type);
 +            ++converted_tensors;
 +        }
 +        // Do not leave earlier tensors changed when a later candidate is invalid.
-+        for (auto& state : new_states) {
-+            ggml_tensor* tensor = state->tensor;
-+            if (state->sources.empty() || state->sources.front().type != GGML_TYPE_BF16 || tensor->type != GGML_TYPE_BF16) {
++        for (const auto& state : states) {
++            if (!candidate(*state))
 +                continue;
-+            }
-+            tensor->type = webgpu_bf16_type_;
-+            tensor->nb[0] = ggml_type_size(tensor->type);
-+            for (int i = 1; i < GGML_MAX_DIMS; ++i) {
++            auto* tensor  = state->tensor;
++            tensor->type  = type;
++            tensor->nb[0] = ggml_type_size(type);
++            for (int i = 1; i < GGML_MAX_DIMS; ++i)
 +                tensor->nb[i] = tensor->nb[i - 1] * tensor->ne[i - 1];
-+            }
 +        }
-+    }
-+    if (converted_tensors != 0) {
-+        // These are unique parameter bytes, not repeated graph operand uses or
-+        // peak memory: the loader additionally needs per-tensor conversion buffers.
-+        LOG_INFO("browser-weight-conversion-v1 target=%s tensors=%zu source_bytes=%llu destination_bytes=%llu extra_bytes=%llu",
-+                 ggml_type_name(webgpu_bf16_type_), converted_tensors,
-+                 (unsigned long long)source_bytes, (unsigned long long)destination_bytes,
-+                 (unsigned long long)(destination_bytes - source_bytes));
++        if (converted_tensors != 0) {
++            // Unique parameter bytes only. Conversion buffers also contribute to peak usage.
++            LOG_INFO("browser-weight-conversion-v1 target=%s tensors=%zu source_bytes=%llu destination_bytes=%llu extra_bytes=%llu",
++                     ggml_type_name(type), converted_tensors,
++                     (unsigned long long)source_bytes, (unsigned long long)destination_bytes,
++                     (unsigned long long)(destination_bytes - source_bytes));
++        }
++        return true;
 +    }
 +#endif
-+    if (registered_tensor_size != nullptr) {
-+        *registered_tensor_size += estimate_tensors_size(tensors);
-+    }
-     resolved_tensor_states_.clear();
-     for (auto& state : new_states) {
-         TensorState* registered_state                      = state.get();
---- a/src/model_manager.h
-+++ b/src/model_manager.h
-@@ -33,6 +33,7 @@
++
+     Residency::Residency(MergeFactory merges)
+         : merges_(std::move(merges)) {}
  
- private:
-     static constexpr size_t MAX_RESIDENCY_BLOCK_BYTES = 1024ULL * 1024ULL * 1024ULL;
-+    ggml_type webgpu_bf16_type_ = GGML_TYPE_F32;
- 
-     struct TensorState {
-         std::string name;
-@@ -198,6 +199,10 @@
-     }
-     void set_prefetch_disabled(bool disabled) { prefetch_disabled_ = disabled; }
-     void set_enable_mmap(bool enable_mmap) { enable_mmap_ = enable_mmap; }
-+    void set_webgpu_bf16_type(ggml_type type) {
-+        GGML_ASSERT(type == GGML_TYPE_F32 || type == GGML_TYPE_F16);
-+        webgpu_bf16_type_ = type;
-+    }
-     void set_writable_mmap(bool writable_mmap) { writable_mmap_ = writable_mmap; }
-     void set_common_ignore_tensors(std::set<std::string> ignore_tensors);
-     bool prepare_lora_sources(std::vector<LoraSpec>& loras);
---- a/src/core/backend_fit.cpp
-+++ b/src/core/backend_fit.cpp
-@@ -97,7 +97,7 @@
-         return false;
-     }
- 
--    static std::vector<Component> estimate_components(ModelLoader& loader, ggml_type override_wtype) {
-+    static std::vector<Component> estimate_components(ModelLoader& loader, ggml_type override_wtype, ggml_type webgpu_bf16_type) {
-         int64_t bytes[3]          = {0, 0, 0};
-         int64_t largest_tensor[3] = {0, 0, 0};
-         for (const auto& [name, stored_tensor] : loader.get_tensor_storage_map()) {
-@@ -111,6 +111,13 @@
-             } else if (override_wtype != GGML_TYPE_COUNT && loader.tensor_should_be_converted(ts, override_wtype)) {
-                 ts.type = override_wtype;
+@@ -149,7 +195,7 @@ namespace sd::weights {
+                 return false;
              }
-+#ifdef SD_BROWSER_WEBGPU
-+            // Placement is decided later. Include widening conservatively even
-+            // for components the planner may ultimately assign to CPU.
-+            if (stored_tensor.type == GGML_TYPE_BF16 && ts.type == GGML_TYPE_BF16) {
-+                ts.type = webgpu_bf16_type;
-+            }
-+#endif
-             const int64_t tensor_bytes = (int64_t)ts.nbytes() + 64;
-             bytes[int(kind)] += tensor_bytes;
-             largest_tensor[int(kind)] = std::max(largest_tensor[int(kind)], tensor_bytes);
-@@ -428,6 +435,7 @@
+             if (state->tensor != nullptr) {
+-                released_size += ggml_nbytes(state->tensor);
++                released_size += std::min(ggml_nbytes(state->tensor), SIZE_MAX - released_size);
+             }
+         }
  
-     bool derive_backend_specs(ModelLoader& loader,
-                               ggml_type override_wtype,
-+                              ggml_type webgpu_bf16_type,
-                               sd::ggml_graph_cut::MaxVramAssignment& budgets,
-                               std::string& runtime_spec,
-                               std::string& params_spec) {
-@@ -439,7 +447,7 @@
- 
-         // Resolve once to ensure dynamic backends are loaded before enumerating devices.
-         sd_backend_resolve_name("");
--        const auto components = estimate_components(loader, override_wtype);
-+        const auto components = estimate_components(loader, override_wtype, webgpu_bf16_type);
-         const auto devices    = enumerate_gpu_devices(budgets, !runtime_spec.empty());
-         std::vector<Runtime> runtimes;
-         if (!runtime_spec.empty() && !resolve_runtimes(components, devices, runtime_spec, runtimes, error)) {
---- a/src/core/backend_fit.h
-+++ b/src/core/backend_fit.h
-@@ -11,6 +11,7 @@
- 
-     bool derive_backend_specs(ModelLoader& loader,
-                               ggml_type override_wtype,
-+                              ggml_type webgpu_bf16_type,
-                               sd::ggml_graph_cut::MaxVramAssignment& budgets,
-                               std::string& runtime_spec,
-                               std::string& params_spec);
---- a/src/pipeline/diffusion_engine.cpp
-+++ b/src/pipeline/diffusion_engine.cpp
-@@ -899,6 +899,10 @@
-     if (!validate_tensor_types(sd_ctx_params->wtype, sd_ctx_params->tensor_type_rules)) {
-         return false;
+@@ -260,6 +306,14 @@ namespace sd::weights {
+         return found == planned_next_use_.end() ? SIZE_MAX : found->second;
      }
-+    if (sd_ctx_params->webgpu_bf16_type != SD_TYPE_F32 && sd_ctx_params->webgpu_bf16_type != SD_TYPE_F16) {
-+        LOG_ERROR("webgpu_bf16_type must be F32 or F16");
-+        return false;
-+    }
-     for (float scale : {sd_ctx_params->linear_scale, sd_ctx_params->attn_scale}) {
-         if (!std::isfinite(scale) || scale < 0.f || (scale > 0.f && !std::isfinite(1.f / scale))) {
-             LOG_ERROR("scale overrides must be finite positive values, or 0 to keep model defaults");
-@@ -959,6 +963,7 @@
-     ggml_log_set(sd_ggml_log_callback, nullptr);
  
-     model_manager = std::make_shared<ModelManager>();
-+    model_manager->set_webgpu_bf16_type(sd_type_to_ggml_type(sd_ctx_params->webgpu_bf16_type));
-     model_manager->set_n_threads(n_threads);
-     model_manager->set_enable_mmap(enable_mmap);
-     model_manager->set_segmented_compute_disabled(disable_segmented_compute);
-@@ -980,6 +985,7 @@
-     if (auto_fit_enabled) {
-         if (!sd::backend_fit::derive_backend_specs(model_loader,
-                                                    sd_type_to_ggml_type(sd_ctx_params->wtype),
-+                                                   sd_type_to_ggml_type(sd_ctx_params->webgpu_bf16_type),
-                                                    max_vram_assignment,
-                                                    backend_spec,
-                                                    params_backend_spec)) {
++    static std::optional<size_t> params_allocation_size(ggml_backend_buffer_type_t buft, const ggml_tensor* tensor) {
++        const auto bytes     = ggml_backend_buft_get_alloc_size(buft, tensor);
++        const auto alignment = ggml_backend_buft_get_alignment(buft);
++        if (!weight_bytes_fit(bytes, alignment - 1))
++            return std::nullopt;
++        return GGML_PAD(bytes, alignment);
++    }
++
+     bool Residency::load_eagerly(const Resource& resource) {
+         // Eager loading only moves file reads ahead. Weights take the highest location on their
+         // residency chain with free capacity and never reclaim resident weights; the rest load on use.
+@@ -278,16 +332,21 @@ namespace sd::weights {
+                 const auto buft = params_buffer_type_for(*state);
+                 if (!buft)
+                     return false;
+-                const size_t bytes = GGML_PAD(ggml_backend_buft_get_alloc_size(buft, state->tensor), ggml_backend_buft_get_alignment(buft));
++                const auto bytes = params_allocation_size(buft, state->tensor);
++                if (!bytes)
++                    continue;
+                 const auto devices = split_devices_for({state.get()});
+                 const bool fits    = !devices.empty() && std::all_of(devices.begin(), devices.end(), [&](const auto& device) {
+-                    return check_capacity({device.first, 0, device_bytes[device.first] + bytes + compute_reserve, 0, device.second}, {},
++                    const auto pending = device_bytes[device.first];
++                    if (!weight_bytes_fit(pending, *bytes, SIZE_MAX - compute_reserve))
++                        return false;
++                    return check_capacity({device.first, 0, pending + *bytes + compute_reserve, 0, device.second}, {},
+                                           DeviceMemoryCheck::Inspect)
+                         .fits();
+                 });
+                 if (fits) {
+                     for (const auto& device : devices)
+-                        device_bytes[device.first] += bytes;
++                        device_bytes[device.first] += *bytes;
+                     placed.push_back(state.get());
+                 }
+                 continue;
+@@ -300,18 +359,21 @@ namespace sd::weights {
+                 const auto buft = params_buffer_type_for(*state, backend);
+                 if (!buft)
+                     return false;
+-                const size_t bytes = GGML_PAD(ggml_backend_buft_get_alloc_size(buft, state->tensor), ggml_backend_buft_get_alignment(buft));
+-                bool fits          = false;
++                const auto bytes = params_allocation_size(buft, state->tensor);
++                if (!bytes)
++                    continue;
++                bool fits = false;
+                 if (ggml_backend_buft_is_host(buft)) {
+                     size_t available = 0;
+-                    fits             = fits_host_capacity(host_bytes + bytes, true, 0, available);
++                    fits             = weight_bytes_fit(host_bytes, *bytes) && fits_host_capacity(host_bytes + *bytes, true, 0, available);
+                     if (fits)
+-                        host_bytes += bytes;
++                        host_bytes += *bytes;
+                 } else {
+                     auto& pending = device_bytes[backend];
+-                    fits          = check_capacity({backend, 0, pending + bytes + compute_reserve}, {}, DeviceMemoryCheck::Inspect).fits();
++                    fits          = weight_bytes_fit(pending, *bytes, SIZE_MAX - compute_reserve) &&
++                                    check_capacity({backend, 0, pending + *bytes + compute_reserve}, {}, DeviceMemoryCheck::Inspect).fits();
+                     if (fits)
+-                        pending += bytes;
++                        pending += *bytes;
+                 }
+                 if (fits) {
+                     store_.move_to(*state, backend);
+@@ -1035,10 +1097,11 @@ namespace sd::weights {
+                 return AllocStatus::Failed;
+             }
+             if (ggml_backend_buft_is_host(params_buft)) {
+-                const size_t bytes = GGML_PAD(ggml_backend_buft_get_alloc_size(params_buft, state->tensor),
+-                                              ggml_backend_buft_get_alignment(params_buft));
+-                host_bytes += std::min(bytes, SIZE_MAX - host_bytes);
+-                host_weights.emplace_back(state, bytes);
++                const auto bytes = params_allocation_size(params_buft, state->tensor);
++                if (!bytes)
++                    return AllocStatus::AllocFailed;
++                host_bytes += std::min(*bytes, SIZE_MAX - host_bytes);
++                host_weights.emplace_back(state, *bytes);
+             }
+             states_by_buffer_type[{params_buft, static_cast<int>(state->residency_mode), state->resource, state->source_file,
+                                    needs_lora_staging(*state)}]
+@@ -1097,7 +1160,6 @@ namespace sd::weights {
+         for (const auto& pair : states_by_buffer_type) {
+             ggml_backend_buffer_type_t params_buft  = std::get<0>(pair.first);
+             const std::vector<TensorState*>& states = pair.second;
+-            size_t alignment                        = ggml_backend_buft_get_alignment(params_buft);
+             size_t max_size                         = ggml_backend_buft_get_max_size(params_buft);
+             if (params_buft == ggml_backend_cpu_buffer_type() && !states.empty() &&
+                 sd_backend_uses_host_registration(states.front()->compute_backend))
+@@ -1193,11 +1255,12 @@ namespace sd::weights {
+             std::vector<TensorState*> chunk;
+             size_t chunk_size = 0;
+             for (TensorState* state : states) {
+-                ggml_tensor* tensor = state->tensor;
+-                size_t tensor_size  = GGML_PAD(ggml_backend_buft_get_alloc_size(params_buft, tensor), alignment);
++                const auto tensor_size = params_allocation_size(params_buft, state->tensor);
++                if (!tensor_size)
++                    return AllocStatus::AllocFailed;
+                 // Some backends, e.g. Vulkan, report a preferred chunk size here rather than a
+                 // hard per-tensor allocation limit. Oversized tensors are allocated alone.
+-                if (!chunk.empty() && max_size > 0 && chunk_size + tensor_size > max_size) {
++                if (!chunk.empty() && !weight_bytes_fit(chunk_size, *tensor_size, max_size ? max_size : SIZE_MAX)) {
+                     if (const auto status = alloc_chunk(chunk, chunk_size); status != AllocStatus::Success) {
+                         return status;
+                     }
+@@ -1205,7 +1268,7 @@ namespace sd::weights {
+                     chunk_size = 0;
+                 }
+                 chunk.push_back(state);
+-                chunk_size += tensor_size;
++                chunk_size += *tensor_size;
+             }
+ 
+             if (const auto status = alloc_chunk(chunk, chunk_size); status != AllocStatus::Success) {
+diff --git a/src/weights/residency.h b/src/weights/residency.h
+--- a/src/weights/residency.h
++++ b/src/weights/residency.h
+@@ -21,6 +21,11 @@
+ #include "weights/weight_reader.h"
+ 
+ namespace sd::weights {
++    // Check before adding widened weights to a Wasm32 budget or buffer.
++    constexpr bool weight_bytes_fit(size_t pending, size_t bytes, size_t limit = SIZE_MAX) {
++        return pending <= limit && bytes <= limit - pending;
++    }
++
+     // A merge target and its optional INT8 scale. A scale requested on its own is the target.
+     struct MergeUnit {
+         TensorState* target;
+@@ -92,6 +97,9 @@ namespace sd::weights {
+         // A graph runs; sources and LoRA configuration cannot change.
+         bool executing() const { return !runtime_owners_.empty(); }
+ 
++#ifdef SD_BROWSER_WEBGPU
++        static bool prepare_webgpu_bf16(ggml_backend_t backend, ggml_type type, const std::vector<std::unique_ptr<TensorState>>& states);
++#endif
+         // Registers new weights, located at their home backend.
+         void add_weights(std::vector<std::unique_ptr<TensorState>> states);
+         // Moves the weights' params location; their copies are dropped and load again on use.

@@ -10,21 +10,21 @@ pinned upstream source. The llama runtime has an independent source and build.
 * `0021` separates adapter preparation from cross-attention padding. Structural
   zero positions retain their normalization mass through explicit softmax/flash
   sinks. Arbitrary weight adapters keep physical padding.
-* Sampling-local condition identifiers enable RunnerCache only for immutable
-  conditions. Enabled generation extensions disable those identifiers for the
-  remainder of the sample. Cache writes commit only after successful computation;
-  allocation failure disables caching for that sample and retries ordinary
-  computation once. Other errors are not retried as allocation failures.
+* DGL assigns sample-local IDs to immutable predictor leaves without
+  conditioning bindings. The first three IDs are eligible for RunnerCache.
+  Arbitrary weight adapters and nondefault numeric scales disable reuse.
+  Cache writes commit after successful computation. Allocation failure
+  disables caching for that sample and retries ordinary computation once.
+  Other errors propagate immediately.
 
-The existing `model_args` accepts `anima_context_cache=false` and
-`anima_compact_context=false` independently. No public C ABI field is added.
-Normal fixed-settings retention is at most three 1024-by-512 F32 conditions
-(6 MiB of raw values). Direct callers that change attention settings within one
-sampling lifetime can retain separate variants, conservatively up to 24 MiB.
+Use the `model_args` string option to set `anima_context_cache=false` and
+`anima_compact_context=false` independently. Changing the attention type
+clears saved contexts. For three 1024-by-512 F32 conditions, retained raw
+values occupy at most 6 MiB.
 Graph-local copies and allocator reservation are additional.
 
 Native tests use deterministic synthetic weights, a real small AnimaRunner,
-ModelManager and RunnerCache. They do not establish trained-model output quality,
+a DGL predictor and RunnerCache. They do not establish trained-model output quality,
 GPU timing, WebGPU device-loss behavior, or Wasm build success. See
 [verification](../../../docs/verification.md) for the native and packaged-runtime
 checks and their boundaries.

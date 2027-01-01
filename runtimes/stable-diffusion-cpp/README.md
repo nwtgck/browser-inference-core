@@ -39,18 +39,24 @@ storage. Optional helpers in `host/` add typed record access, width conversion
 and serialization. They do not select application policy.
 See [host contract](host/README.md).
 
-For example, the caller initializes `sd_ctx_params_t`, fills its chosen file
-paths, calls `new_sd_ctx`, initializes/fills `sd_img_gen_params_t`, then calls
-`generate_image` with an output pointer for `sd_image_generation_result_t`.
-Copy each item's image data and any needed generation metadata before calling
-`free_sd_image_generation_result`. This pinned upstream replaces the previous
-image-array/count result API; ABI 3 alone does not imply that old calls remain
-compatible. VAE tile dimensions now use `tile_size_w`/`tile_size_h` in image pixels.
-The caller frees the context before releasing its disk-backed file sources.
-Log, legacy progress, and preview registrations are upstream module-global state;
-the generation-progress callback is context-local. Callbacks must not throw or
-re-enter a suspended native operation. The application must unregister callbacks
-before removing their function-table entries.
+This pin uses opaque options, tensors and results. Callers of the earlier
+record-based SD interface need to migrate even though the wire ABI remains 3.
+Create options with `sd_ctx_opt_create` and `sd_img_gen_opt_create`, set paths
+and generation keys through the typed `sd_opt_set_*` functions, then call
+`sd_ctx_create` and `sd_generate_image` with caller-owned output pointer slots.
+Check each status against `SD_STATUS_OK`. Each result owns its image tensors
+and the DGL program describing the generation. Copy the required bytes or
+retain a tensor before calling `sd_result_free`. Release options with
+`sd_opt_free` and the context with `sd_ctx_free` before unmounting model files.
+
+Model loading is lazy by default. An idle context can preload components,
+replace its model configuration, or execute DGL programs through its borrowed
+`sd_ctx_get_dgl_ctx` handle. Generation and DGL share component caches, progress
+and file access callbacks. Logging is module-global. Unregister callbacks
+before removing their function-table entries. The [host contract](host/README.md)
+describes borrowing, cancellation and preview lifetime. See the upstream
+[C API guide](https://github.com/leejet/stable-diffusion.cpp/blob/400a53052b71177602590abfb33f8a39829d7d0a/docs/guides/c_api.md)
+for the option keys in this revision.
 
 ## Repository-native model files
 
@@ -65,8 +71,10 @@ The image-specific upstream patch keeps file positions in `uint64_t`, and parses
 GGUF v2/v3 metadata without accumulating the complete tensor payload in `size_t`.
 It validates dimensions, type/block sizes, alignment, arrays and file bounds,
 and preserves the upstream extended-GGUF higher-rank flattening with checked
-arithmetic. Tensor bytes remain lazily read. The generic reader rejects mmap;
-applications using it must set `enable_mmap=false` and avoid prefetch threads.
+arithmetic. Tensor bytes remain lazily read. For single-threaded Wasm with this
+reader set `n_threads=1`, `enable_mmap=false` and `disable_prefetch=true` on the
+context. The reader rejects mmap. Offline model conversion paths that launch
+threads are outside this execution profile.
 
 **File size is not resident memory usage.** A file larger than 4 GiB may work in
 Wasm32, but individual tensors, staging buffers and actual live allocations still
@@ -120,9 +128,10 @@ features and presets remain application responsibilities.
 `sd_browser_bf16_retention_version()` returns `1` for this browser-enabled
 implementation (`0` in a non-browser upstream build). The source-bound image
 manifest records `bf16WeightRetention: true` separately from the unchanged
-model-I/O capability mask. Callers must check the feature before selecting
-`sd_ctx_params_t.webgpu_bf16_type = SD_TYPE_BF16`; the ABI version alone is insufficient.
-F32 remains the initializer's default, and explicit F16 keeps its existing meaning.
+model-I/O capability mask. Check the feature before using the context option
+`sd_opt_set_string(options, "webgpu_bf16_type", "bf16")` in C. The same key is
+available through `sd_dgl_ctx_set`. The default is `"f32"` and `"f16"` explicitly
+selects narrowing.
 No profile, precision, memory budget or application preset is selected automatically.
 
 Retention applies to original contiguous two-dimensional BF16 parameters with
@@ -141,9 +150,10 @@ observed identities and regression coverage:
   Remove it when the image ggml pin supplies equivalent kernels and admission.
 - `0037` bounds parameter uploads while preserving existing queue order and
   completion ownership. Remove it when upstream provides equivalent bounded uploads.
-- `0038` reads raw device tensors and BF16-to-F32/F16 conversions through bounded
-  loader scratch instead of a whole-tensor host mirror. Remove it when upstream
-  provides the same checked reader, byte and lifetime contracts.
+- `0038` reads single-source raw device tensors and BF16-to-F32/F16 conversions
+  through bounded loader scratch. Multi-source tensors still use upstream's
+  host assembly path. Remove it when upstream provides the same checked reader,
+  byte and lifetime contracts.
 - `0039` adds the explicit parameter policy, registered roles and actual-graph
   validation. Remove it only when upstream provides an equivalent opt-in API with
   preserved defaults and failure/ownership contracts.
@@ -184,7 +194,7 @@ selected Git objects. The build snapshots its CMake, native, template and patch
 inputs before compilation and verifies their identities before staging. Configuration and
 recipe values come from the running checkout's static imports. All
 nested checkouts selected by the build graph must be initialized before offline preparation.
-Disabled CUDA, WebP, WebM and example projects do not need initialized checkouts.
+Disabled CUDA, WebP, WebM, Opus and example projects do not need initialized checkouts.
 
 The independent `vendor/ggml-webgpu-source` checkout contributes **only** `ggml/`;
 stable-diffusion.cpp's nested ggml is not linked. `tools/recipe.ts`
@@ -235,9 +245,10 @@ allocation/arithmetic regression described below.
 Synthetic tensors are **not** a trained model or an image-generation benchmark.
 
 CI browser smoke uses real modules in dedicated Workers for all six variants:
-parameter round trips (including >2^53 seeds), caller-owned file reads, native
-GGUF indexing/reading across 4/8 GiB in test builds, and log/progress registration,
-notification and unregistration. Additional test-variant probes exercise
+typed option setters (including >2^53 seeds), context snapshots, DGL execution
+with caller-owned tensor data, progress, cancellation, and caller-owned file reads.
+Additional test-variant probes exercise native GGUF indexing/reading across
+4/8 GiB, synchronous log delivery,
 safetensors beyond 20 GiB, complete/missing GGUF shard groups, and a tiny
 synthetic CPU Qwen timestep graph. A metadata-only graph probe also exercises
 32,768-node dependency chains, selected-branch compute propagation, both source

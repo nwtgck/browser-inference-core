@@ -65,8 +65,8 @@
                                                ggml_tensor* pe,
 --- a/src/model/diffusion/qwen_image_2_1.hpp
 +++ b/src/model/diffusion/qwen_image_2_1.hpp
-@@ -3,6 +3,7 @@
- 
+@@ -4,6 +4,7 @@
+ #include "core/dry_run.h"
  #include "core/pe_cache.h"
  #include "model/diffusion/qwen_image.hpp"
 +#include <optional>

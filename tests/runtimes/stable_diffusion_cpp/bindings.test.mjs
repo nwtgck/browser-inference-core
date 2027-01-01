@@ -95,63 +95,68 @@ test('calls validate the normalized bigint boundary', async () => {
   await assert.rejects(core.api.llama_echo(1n << 64n), RangeError);
 });
 
-test('generation results use the schema signature and native pointer width on both Wasm widths', async () => {
+test('opaque generation results use native pointer and size_t widths on both Wasm targets', async () => {
   for (const pointerBytes of [4, 8]) {
     const { module, schema } = fixture(pointerBytes);
     const calls = [];
     const pointer = { kind: 'pointer', bits: pointerBytes * 8 };
+    const size = { kind: 'integer', bits: pointerBytes * 8, signed: false, pointerSized: true };
+    const address = { kind: 'pointer', abiType: pointer };
     const resultSchema = {
       ...schema,
+      runtime: 'stable-diffusion-cpp',
       functions: [
         {
-          name: 'generate_image',
-          export: '_generate_image',
+          name: 'sd_generate_image',
+          export: '_sd_generate_image',
           bridge: false,
-          parameters: [0, 1, 2].map(() => ({ kind: 'pointer', abiType: pointer })),
-          returnKind: 'boolean',
-          abiType: { kind: 'integer', bits: 8, signed: false },
+          parameters: [address, address, address],
+          returnKind: 'signed',
+          abiType: { kind: 'integer', bits: 32, signed: false },
         },
         {
-          name: 'free_sd_image_generation_result',
-          export: '_free_sd_image_generation_result',
+          name: 'sd_result_get_image',
+          export: '_sd_result_get_image',
           bridge: false,
-          parameters: [{ kind: 'pointer', abiType: pointer }],
+          parameters: [address, { kind: 'u64', abiType: size }],
+          returnKind: 'pointer',
+          abiType: pointer,
+        },
+        {
+          name: 'sd_result_free',
+          export: '_sd_result_free',
+          bridge: false,
+          parameters: [address],
           returnKind: 'void',
           abiType: { kind: 'void' },
         },
       ],
-      records: [{
-        name: 'sd_image_generation_result_t',
-        id: 0,
-        size: pointerBytes * 2,
-        alignment: pointerBytes,
-        fields: [
-          { name: 'items', id: 0, kind: 'pointer', abiType: pointer, offset: 0, size: pointerBytes },
-          { name: 'count', id: 1, kind: 'signed', abiType: { kind: 'integer', bits: 32, signed: true }, offset: pointerBytes, size: 4 },
-        ],
-      }],
     };
-    module._generate_image = (...args) => {
+    module._sd_generate_image = (...args) => {
       calls.push(args);
-      return 1;
+      return 8;
     };
-    module._free_sd_image_generation_result = result => {
+    module._sd_result_get_image = (...args) => {
+      calls.push(args);
+      return pointerBytes === 4 ? -16 : 0x100000010n;
+    };
+    module._sd_result_free = result => {
       calls.push([result]);
     };
     const core = attachCore(module, resultSchema);
-    await assert.rejects(core.api.generate_image(1n, 2n, 3n, 4n), /argument count/);
+    await assert.rejects(core.api.sd_generate_image(1n, 2n, 3n, 4n), /argument count/);
     assert.deepEqual(calls, []);
-    assert.equal(await core.api.generate_image(1n, 2n, 3n), 1);
+    // A non-boolean error status must reach the caller intact.
+    assert.equal(await core.api.sd_generate_image(1n, 2n, 3n), 8);
     assert.deepEqual(calls, [pointerBytes === 4 ? [1, 2, 3] : [1n, 2n, 3n]]);
 
-    const result = core.allocRecord('sd_image_generation_result_t');
-    const items = pointerBytes === 4 ? 0xfffffff0n : 0x100000010n;
-    core.setField('sd_image_generation_result_t', result, 'items', items);
-    core.setField('sd_image_generation_result_t', result, 'count', 2);
-    assert.equal(core.getField('sd_image_generation_result_t', result, 'items'), items);
-    assert.equal(core.getField('sd_image_generation_result_t', result, 'count'), 2);
-    await core.api.free_sd_image_generation_result(result);
-    assert.deepEqual(calls.at(-1), [pointerBytes === 4 ? Number(result) : result]);
+    const result = pointerBytes === 4 ? 0xffffffe0n : 0x100000020n;
+    const nativeResult = pointerBytes === 4 ? Number(result) : result;
+    const image = await core.api.sd_result_get_image(result, 1n);
+    assert.equal(image, pointerBytes === 4 ? 0xfffffff0n : 0x100000010n);
+    assert.deepEqual(calls.at(-1), [nativeResult, pointerBytes === 4 ? 1 : 1n]);
+    await core.api.sd_result_free(result);
+    assert.deepEqual(calls.at(-1), [nativeResult]);
   }
 });
 

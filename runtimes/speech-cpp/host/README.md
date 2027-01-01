@@ -51,7 +51,7 @@ registered until the synthesis call settles.
 
 ## Streaming transcription
 
-Speech API 4.8 supports incremental input for recognition models that take
+Speech API 4.8 and later support incremental input for recognition models that take
 `SPEECH_OPT_CHUNK_SIZE_MS`. Use `speech_transcribe` for other recognition models.
 Call `speech_transcription_start` with a request containing options only and
 the input sample rate. Send mono PCM with `speech_transcription_push`. Copy the
@@ -59,6 +59,28 @@ settled UTF-8 prefix from `speech_transcription_text` before the next push,
 end or free. After `speech_transcription_end` succeeds, the final result from
 `speech_transcription_result` is borrowed until `speech_transcription_free`.
 Free the transcription before its model, including after a failed push or end.
+
+For models that take `SPEECH_OPT_BEAM_SIZE` (API 4.10), pass an integer with
+`speech_request_set_int` when using beam search. For example, chibi-asr-v2
+defaults to a beam width of 8 and also accepts 4. When setting
+`SPEECH_OPT_DECODING` to `"greedy"`, leave the beam size unset.
+
+## Turn-taking prediction
+
+For a `SPEECH_TASK_TURN_TAKING` model, call `speech_turn_start` with an empty
+request and a synchronous `speech_turn_callback`. The request can then be freed.
+Pass synchronized 16 kHz float PCM for two speakers to `speech_turn_push`, with
+the sample count per channel. Supply explicit silence for a quiet channel.
+Each complete 80 ms frame produces a prediction. `speech_turn_end` discards
+the incomplete tail.
+
+The callback borrows a `const speech_turn_frame *` until it returns. Read
+`time_sec` with `core.getField`. Use `core.fieldAddress` for arrays such as
+`p_bins`, which holds two rows of four floats in speaker order. Copy needed
+values before returning. Return zero to continue or nonzero to stop, and
+avoid calling the model inside the callback. Free the stream with
+`speech_turn_free` before removing the callback or freeing the model, including
+after an error or cancellation.
 
 ## Full-duplex dialogue
 

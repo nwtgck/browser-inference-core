@@ -149,16 +149,21 @@ int check_convolution(ggml_backend_t backend, bool direct, bool force_prec_f32, 
     sd::ComputeWorkspace workspace(backend);
     // Mirror the runner's supported-node assignments, leaving views with their
     // source rather than pinning metadata-only operations to the GPU.
-    if (!workspace.allocate(graph, [&](ggml_backend_sched_t scheduler, ggml_cgraph * current) {
-            for (int i = 0; i < ggml_graph_n_nodes(current); ++i) {
-                auto node = ggml_graph_node(current, i);
-                if (node->op == GGML_OP_NONE || node->op == GGML_OP_VIEW || node->op == GGML_OP_RESHAPE ||
-                    node->op == GGML_OP_PERMUTE || node->op == GGML_OP_TRANSPOSE)
-                    continue;
-                if (ggml_backend_supports_op(backend, node))
-                    ggml_backend_sched_set_tensor_backend(scheduler, node, backend);
-            }
-        }))
+    auto assign_nodes = [&](ggml_backend_sched_t scheduler, ggml_cgraph * current) {
+        for (int i = 0; i < ggml_graph_n_nodes(current); ++i) {
+            auto node = ggml_graph_node(current, i);
+            if (node->op == GGML_OP_NONE || node->op == GGML_OP_VIEW || node->op == GGML_OP_RESHAPE ||
+                node->op == GGML_OP_PERMUTE || node->op == GGML_OP_TRANSPOSE)
+                continue;
+            if (ggml_backend_supports_op(backend, node))
+                ggml_backend_sched_set_tensor_backend(scheduler, node, backend);
+        }
+    };
+    auto measurement = workspace.measure(
+        graph, [&](const ggml_tensor * tensor) { return tensor->buffer == buffer.get() ? backend : nullptr; },
+        assign_nodes, false, false, {});
+    if (!workspace.prepare(measurement) ||
+        workspace.allocate(graph, measurement, assign_nodes) != sd::AllocStatus::Success)
         return -7;
     auto scheduler = workspace.scheduler();
     if (workspace.cpu_backend() != nullptr)

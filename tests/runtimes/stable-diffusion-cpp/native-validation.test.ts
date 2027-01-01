@@ -17,7 +17,7 @@ const dawnRoot = path.resolve(READ_ENV_SDCB_TEST_DAWN_PACKAGE() ?? path.join(too
 
 // Native correctness and complete-TU compilation do not establish the generated
 // JS/Wasm ABI or real shader execution. Those remain separate integration checks.
-test('current image native contracts compile the production prepared sources', { timeout: 900_000 }, async () => {
+test('current image native contracts compile the production prepared sources', { timeout: 1_800_000 }, async () => {
   await regularFile({ path: path.join(dawnRoot, 'webgpu/include/webgpu/webgpu.h') });
   await regularFile({ path: path.join(toolingRoot, 'runtimes/stable-diffusion-cpp/tools/bindings.js') });
   await using temporary = await temporaryDirectory();
@@ -43,7 +43,9 @@ test('current image native contracts compile the production prepared sources', {
     dawnRoot,
   });
   await runProcess({ command: 'cmake', args: command.slice(1), cwd: checkoutRoot, timeoutMs: 120_000 });
-  await runProcess({ command: 'cmake', args: ['--build', buildRoot, '--parallel', '2'], cwd: checkoutRoot, timeoutMs: 600_000 });
+  // A clean two-job Release build compiles the full DGL and model implementation
+  // before linking the native contracts. Keep separate limits for test execution.
+  await runProcess({ command: 'cmake', args: ['--build', buildRoot, '--parallel', '2'], cwd: checkoutRoot, timeoutMs: 1_200_000 });
   const result = await runProcess({ command: 'ctest', args: ['--test-dir', buildRoot, '--output-on-failure'], cwd: checkoutRoot, timeoutMs: 180_000 });
   assert.match(result.stdout.toString('utf8'), /100% tests passed/u);
   await verifyPreparedSources({ preparedRoot: prepared.root, facts: prepared.facts });

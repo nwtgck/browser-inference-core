@@ -14,7 +14,11 @@ export const bindingPolicy: BindingPolicy = {
     gguf_init_from_file_ptr: 'FILE ownership is outside the browser core',
   },
   acceptedDeprecated: [],
-  synchronous: ['sd_bicore_set_buffer_callback_v1', 'sd_set_preview_callback', 'sd_cancel_generation'],
+  synchronous: [
+    'sd_bicore_set_buffer_callback_v1', 'sd_cancel_generation', 'sd_dgl_ctx_cancel',
+    // Inspect a borrowed frame while the progress callback still owns its lifetime.
+    'sd_tensor_retain', 'sd_tensor_type', 'sd_tensor_rank', 'sd_tensor_dim', 'sd_tensor_byte_size', 'sd_tensor_data',
+  ],
 };
 
 export function generateRuntimeBindings({ request }: { request: Omit<Parameters<typeof generateBindings>[0], 'policy'> }) {

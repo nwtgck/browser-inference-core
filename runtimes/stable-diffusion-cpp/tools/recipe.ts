@@ -5,7 +5,7 @@ export type SourceSelection = { include?: readonly string[]; exclude?: readonly 
 /** Optional upstream projects are disabled in the owned CMake build graph. */
 export const sourceSelections = {
   'stable-diffusion': {
-    exclude: ['assets', 'examples', 'ggml', 'thirdparty/cutlass', 'thirdparty/libwebm', 'thirdparty/libwebp'],
+    exclude: ['assets', 'examples', 'ggml', 'thirdparty/cutlass', 'thirdparty/libwebm', 'thirdparty/libwebp', 'thirdparty/opus'],
   },
   ggml: { include: ['ggml', 'LICENSE'] },
 } as const satisfies Record<'stable-diffusion' | 'ggml', SourceSelection>;
@@ -57,11 +57,12 @@ export const patches = [
   {
     "file": "0006-browser-safetensors-and-gguf-shards.patch",
     "target": "stable-diffusion",
-    "reason": "Keep safetensors file positions 64-bit, bound/validate metadata and local shard paths, and load complete standard GGUF shard groups without file conversion.",
+    "reason": "Keep model and DGL safetensors reads bounded and 64-bit, validate local shard paths and load complete standard GGUF groups without file conversion.",
     "files": [
       "src/model_loader.cpp",
       "src/model_io/gguf_reader_ext.h",
-      "src/model_io/safetensors_io.cpp"
+      "src/model_io/safetensors_io.cpp",
+      "src/model_io/safetensors_io.h"
     ],
   },
   {
@@ -83,15 +84,20 @@ export const patches = [
   {
     "file": "0009-webgpu-bf16-parameter-type.patch",
     "target": "stable-diffusion",
-    "reason": "Convert only original BF16 parameters before WebGPU allocation to caller-selected F32 (default) or F16, preserving source files and other weight types.",
+    "reason": "Convert source BF16 parameters before WebGPU allocation to caller-selected F32 (default) or F16 and check destination sizes during eager loading and buffer allocation.",
     "files": [
-      "include/stable-diffusion.h",
-      "src/stable-diffusion.cpp",
+      "src/api/generation.cpp",
+      "src/api/options.cpp",
+      "src/config.h",
+      "src/core/option_types.h",
+      "src/dgl/context.cpp",
+      "src/dgl/models/model_base.cpp",
+      "src/dgl/models/model_base.h",
       "src/model_manager.cpp",
       "src/model_manager.h",
-      "src/core/backend_fit.cpp",
-      "src/core/backend_fit.h",
-      "src/pipeline/diffusion_engine.cpp"
+      "src/model_manager_files.cpp",
+      "src/weights/residency.cpp",
+      "src/weights/residency.h"
     ],
   },
   {
@@ -121,13 +127,16 @@ export const patches = [
   {
     "file": "0013-passive-context-snapshots.patch",
     "target": "stable-diffusion",
-    "reason": "Expose idle on-demand runtime, borrowed configuration and separately labelled memory bookkeeping snapshots without adding generation-path instrumentation or GPU synchronization; own the omitted audio-encoder configuration path.",
+    "reason": "Expose idle snapshots of live DGL execution settings, the borrowed model configuration and categorized memory bookkeeping without generation-path instrumentation or GPU synchronization.",
     "files": [
       "include/stable-diffusion.h",
-      "src/stable-diffusion.cpp",
-      "src/model_manager.cpp",
-      "src/model_manager.h",
-      "src/pipeline/diffusion_engine.h"
+      "src/api/api.cpp",
+      "src/api/options.cpp",
+      "src/api/options.h",
+      "src/dgl/context.h",
+      "src/weights/prefetcher.h",
+      "src/weights/residency.h",
+      "src/weights/residency_capacity.cpp"
     ],
   },
   {
@@ -136,8 +145,8 @@ export const patches = [
     "reason": "Add explicit default-off, bounded graph-stage logs to distinguish preparation, scheduler reserve including sync, weights, allocation, input copy and execution without extra native timing, graph walks or GPU synchronization.",
     "files": [
       "include/stable-diffusion.h",
-      "src/core/util.cpp",
-      "src/core/util.h",
+      "src/core/console_output.cpp",
+      "src/core/console_output.h",
       "src/core/compute_workspace.cpp",
       "src/core/compute_workspace.h",
       "src/core/execution_engine.cpp",
@@ -147,7 +156,7 @@ export const patches = [
   {
     "file": "0015-preserve-measurement-tensor-addresses.patch",
     "target": "stable-diffusion",
-    "reason": "Preserve external tensor address metadata while measuring scheduler graphs; avoid invalid sentinel alignment in WebGPU GET_ROWS support checks without changing weights or backend policy.",
+    "reason": "Keep external tensor addresses and view offsets for WebGPU support checks during scheduler measurement without reserving synthetic address ranges for unloaded weights.",
     "files": [
       "src/core/compute_workspace.cpp"
     ],
@@ -163,11 +172,12 @@ export const patches = [
   {
     "file": "0017-browser-h3-checked-video-publication.patch",
     "target": "stable-diffusion",
-    "reason": "H3 video output allocation is checked and cancellation-safe; completed frames are published together without an extra float crop, and unused frame outputs are released.",
+    "reason": "Convert decoded pixels into checked DGL tensors, observe cancellation between frames and publish only complete video results.",
     "files": [
-      "src/core/util.cpp",
-      "src/core/util.h",
-      "src/pipeline/video.cpp"
+      "src/api/generation.cpp",
+      "src/api/program_result.cpp",
+      "src/api/result.h",
+      "src/dgl/ops/image.cpp"
     ],
   },
   {
@@ -199,7 +209,8 @@ export const patches = [
     "target": "stable-diffusion",
     "reason": "Keep structural Anima zero-padding mass with explicit sinks and reuse immutable sampling conditions through RunnerCache; remove when upstream provides equivalent scoped ownership, invalidation and fallback contracts.",
     "files": [
-      "src/pipeline/diffusion_engine.cpp",
+      "src/dgl/ops/predictor.cpp",
+      "src/dgl/models/dit.cpp",
       "src/model/diffusion/anima.hpp",
       "src/model/diffusion/model.hpp",
       "src/model/integrations/anima.cpp",
@@ -362,25 +373,38 @@ export const patches = [
     "reason": "Retain explicitly registered original BF16 matrix/lookup weights on WebGPU with role, identity and allocation checks; preserve F32/F16, CPU and other roles. Remove when upstream supplies the same checked storage and fallback contract.",
     "files": [
       "include/stable-diffusion.h",
-      "src/core/backend_fit.cpp",
+      "src/api/api.cpp",
       "src/core/browser_bf16_retention.h",
       "src/core/compute_workspace.cpp",
       "src/core/compute_workspace.h",
       "src/core/execution_engine.cpp",
       "src/core/ggml_runner.h",
-      "src/device_residency_manager.h",
+      "src/core/option_types.h",
+      "src/dgl/context.cpp",
+      "src/dgl/models/model_runtime.cpp",
       "src/model/common/ggml_block.hpp",
       "src/model/diffusion/minimax_h3.hpp",
       "src/model/te/llm.hpp",
       "src/model/te/ming_image_te.hpp",
       "src/model_manager.cpp",
-      "src/model_manager.h",
-      "src/pipeline/diffusion_engine.cpp",
-      "src/stable-diffusion.cpp"
+      "src/model_manager_lora.cpp",
+      "src/weights/residency.cpp",
+      "src/weights/residency.h",
+      "src/weights/store.h"
     ],
   }, {
     file: '0040-owned-buffer-observer.patch',
     target: 'ggml',
     reason: 'Report live owned GGML buffer bytes during loading and execution without GPU synchronization.',
     files: ['ggml/include/ggml-bicore-buffers.h', 'ggml/src/ggml-backend.cpp'],
+  }, {
+    file: '0041-single-thread-console-output.patch',
+    target: 'stable-diffusion',
+    reason: 'Deliver logs and console progress inline when Emscripten cannot start an output worker.',
+    files: ['src/core/console_output.cpp'],
+  }, {
+    file: '0042-live-preview-filter.patch',
+    target: 'stable-diffusion',
+    reason: 'Let the progress observer decline scheduled previews before projection or decoding without interrupting sampling or changing the active registration.',
+    files: ['include/stable-diffusion.h', 'src/dgl/dgl.cpp', 'src/dgl/ops/preview.cpp', 'src/dgl/run_events.h'],
   }] as const satisfies readonly Patch[];

@@ -7,9 +7,9 @@
 +#include <array>
 +#include <cstring>
  #include <exception>
+ #include <limits>
  #include <map>
- #include <unordered_map>
-@@ -11,6 +13,84 @@
+@@ -13,6 +15,84 @@
  #include "core/util.h"
  
  namespace sd {
@@ -91,26 +91,26 @@
 +    }
 +#endif
 +
-     ComputeWorkspace::~ComputeWorkspace() {
-         segment_end();
-         release();
-@@ -69,6 +149,9 @@
+     struct MeasurementGraph {
+         ggml_context* context = nullptr;
+         std::map<std::pair<ggml_backend_t, const void*>, ggml_backend_buffer_t> external_buffers;
+@@ -119,6 +199,9 @@
  
-     bool ComputeWorkspace::allocate(ggml_cgraph* graph, const AssignNodes& assign_nodes) {
+     AllocStatus ComputeWorkspace::allocate(ggml_cgraph* graph, const Measurement& measurement, const AssignNodes& assign_nodes, const CheckHostMemory& ensure_host_memory) {
          GGML_ASSERT(!active_);
 +#ifdef SD_BROWSER_WEBGPU
 +        const BrowserPlacement placement(graph, backend_);
 +#endif
          const size_t capacity = static_cast<size_t>(ggml_graph_n_nodes(graph) + ggml_graph_n_leafs(graph)) + 8;
          if (scheduler_ == nullptr || capacity > scheduler_capacity_) {
-             release();
-@@ -85,6 +168,9 @@
-             release();
-             return false;
+             if (scheduler_ != nullptr) {
+@@ -160,6 +243,9 @@
+         for (size_t i = 0; i < measurement.buffers.size(); ++i) {
+             peak_scheduler_bytes_[i] = std::max(peak_scheduler_bytes_[i], bytes(measurement.buffers[i].backend));
          }
 +#ifdef SD_BROWSER_WEBGPU
 +        placement.report(graph, backend_, scheduler_);
 +#endif
          active_ = true;
-         return true;
+         return AllocStatus::Success;
      }

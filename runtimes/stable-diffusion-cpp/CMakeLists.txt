@@ -131,9 +131,15 @@ else()
             "${SDCB_COMPILE_ROOT}/tests/runtimes/stable-diffusion-cpp/native")
         target_compile_definitions(core PRIVATE SD_BROWSER_WEBGPU=1 SD_USE_UPSTREAM_GGML GGML_MAX_NAME=160)
         target_compile_definitions(core PRIVATE SDCB_VARIANT_TEST=1)
-        if(BICORE_FAST_TEST_LINK AND SDCB_JSPI)
-            target_link_options(core PRIVATE "$<$<CONFIG:Release>:-O1>")
-        endif()
+    endif()
+    if(SDCB_VARIANT STREQUAL "test" AND BICORE_FAST_TEST_LINK AND SDCB_JSPI)
+        target_link_options(core PRIVATE "$<$<CONFIG:Release>:-O1>")
+    else()
+        # Binaryen otherwise considers even very large single-use functions
+        # for inlining. Reoptimizing the resulting image runtime dominates
+        # the link. Bound that heuristic and keep the other -O3 passes.
+        target_link_options(core PRIVATE
+            "$<$<CONFIG:Release>:-sBINARYEN_EXTRA_PASSES=one-caller-inline-max-function-size=4096>")
     endif()
     set_property(TARGET core APPEND PROPERTY LINK_DEPENDS
         "${SDCB_GENERATED}/exports.json"

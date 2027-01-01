@@ -22,7 +22,7 @@ if (!globalThis.navigator) {
   Object.defineProperty(globalThis, 'navigator', { value: navigator });
 }
 const root = path.resolve(directory);
-const { attachCore, schema, fromNativePointer, mountReadOnlyFile } = await import(pathToFileURL(path.join(root, 'host/index.mjs')).href);
+const { attachCore, schema, fromNativePointer, toNativePointer, mountReadOnlyFile } = await import(pathToFileURL(path.join(root, 'host/index.mjs')).href);
 const { default: createModule } = await import(pathToFileURL(path.join(root, 'profiles/webgpu-wasm32-jspi/test/core.mjs')).href);
 const wasmBinary = new Uint8Array(await readFile(path.join(root, 'profiles/webgpu-wasm32-jspi/test/core.wasm')));
 const module = await createModule({ wasmBinary });
@@ -89,6 +89,12 @@ try {
   await core.api.speech_transcription_free(0n);
   assert.equal(await core.api.speech_detection_ending(0n, 0n), 0);
   checks.push('streaming transcription clears failed outputs and returns null borrowed pointers, detection reports no end');
+  core.bytes(output, core.pointerBytes).fill(0xa5);
+  assert.equal(await core.api.speech_turn_start(0n, 0n, 0n, output), core.constant('SPEECH_ERROR_INVALID_ARGUMENT'));
+  assert.equal(core.readPointer(output), 0n);
+  await core.api.speech_turn_free(0n);
+  assert.equal(await core.api.speech_option_type(core.constant('SPEECH_OPT_BEAM_SIZE')), core.constant('SPEECH_TYPE_INT'));
+  checks.push('turn-taking failure clears the output handle and recognition exposes an integer beam size');
 } finally {
   if (params !== 0n) {
     await core.api.speech_load_params_free(params);
@@ -127,6 +133,7 @@ const requires = '99.42.17';
 const families = [
   'haru', 'fastconformer', 'kanaria', 'cohere-transcribe', 'qwen3-asr', 'nemotron-transcribe',
   'qwen3-tts', 'irodori-tts', 'drama3', 'silero-vad', 'sortformer', 'semamba',
+  'maai-vap', 'zonos3-small-asr', 'zonos3-small-tts', 'chibi-asr-v2',
 ];
 const modelPath = '/models/metadata.gguf';
 const filename = core.utf8(modelPath);
@@ -158,6 +165,33 @@ try {
 checks.push('compiled model families recognize mounted GGUF headers before rejecting unsupported future layouts');
 
 const callbackData = 0xf000_0042n;
+const predictions = [];
+const onTurn = core.addCallback('speech_turn_callback', (frame, userData) => {
+  const record = 'speech_turn_frame';
+  const bins = core.fieldAddress(record, frame, 'p_bins');
+  const future = core.fieldAddress(record, frame, 'p_bins_future');
+  const heap = new DataView(module.HEAPU8.buffer);
+  predictions.push({
+    time: core.getField(record, frame, 'time_sec'),
+    lastBinA: heap.getFloat32(Number(bins) + 3 * Float32Array.BYTES_PER_ELEMENT, true),
+    firstBinB: heap.getFloat32(Number(bins) + 4 * Float32Array.BYTES_PER_ELEMENT, true),
+    futureB: heap.getFloat32(Number(future) + Float32Array.BYTES_PER_ELEMENT, true),
+    userData,
+  });
+  return 1;
+});
+try {
+  const pointerBytes = core.pointerBytes;
+  assert.equal(module._spc_test_emit_turn_frame(
+    toNativePointer({ value: onTurn, pointerBytes }),
+    toNativePointer({ value: callbackData, pointerBytes }),
+  ), 1);
+  assert.deepEqual(predictions, [{ time: 0.08, lastBinA: 0.125, firstBinB: 0.875, futureB: 0.75, userData: callbackData }]);
+  checks.push('turn callback reads a borrowed synthetic frame across both rows, preserves user data and returns a stop signal');
+} finally {
+  core.removeCallback(onTurn);
+}
+
 const received = [];
 const callback = module.addFunction((level, text, userData) => {
   assert.equal(typeof text, 'number');

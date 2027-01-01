@@ -103,8 +103,8 @@ std::vector<float> run_graph(ggml_backend_t backend, bool convolution, bool boun
                         values[i] = -INFINITY;
                 write(mask, values);
             }
-            output =
-                ggml_ext_attention_ext(&runner_context, input, k, v, heads, mask, false, false, 1.f, nullptr, sinks);
+            output = ggml_ext_attention_ext(&runner_context, input, k, v, heads, mask, false, SDAttentionType::DEFAULT,
+                                            1.f, nullptr, -1, sinks);
         }
         auto graph = image_test::graph(computation.get(), output);
         require((count(graph, GGML_OP_SET) != 0) == bounded, "incorrect bounded-path selection");
@@ -121,7 +121,7 @@ std::vector<float> run_graph(ggml_backend_t backend, bool convolution, bool boun
             compute(backend, graph);
             result = read(output);
             cache.stage("output", output);
-            require(cache.capture(graph) == GGML_STATUS_SUCCESS, "cache capture");
+            require(cache.capture(graph) == sd::AllocStatus::Success, "cache capture");
             cache.graph_end(true);
             close(result, read(cache.get("output")));
         }

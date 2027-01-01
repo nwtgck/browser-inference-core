@@ -46,6 +46,27 @@ test('external enum values preserve evaluated expressions and implicit increment
   assert.deepEqual([...enumValues({ node })], [['A', '-7'], ['B', '-6'], ['C', '4294967295']]);
 });
 
+test('anonymous enum typedefs keep the declared width and publish their values only once on both Clang targets', () => {
+  const reference = { id: 'access', kind: 'EnumDecl' };
+  for (const type of [{ kind: 'ElaboratedType', ownedTagDecl: reference }, { kind: 'EnumType', decl: reference }]) {
+    const ast = decodeClangAst({
+      input: {
+        kind: 'TranslationUnitDecl',
+        inner: [
+          { ...reference, fixedUnderlyingType: { qualType: 'unsigned short' }, inner: [{ kind: 'EnumConstantDecl', name: 'READ' }] },
+          { kind: 'TypedefDecl', name: 'sd_access_t', type: { qualType: 'enum sd_access_t', desugaredQualType: 'sd_access_t' }, inner: [type] },
+          { kind: 'TypedefDecl', name: 'sd_alias_t', type: { qualType: 'sd_access_t' }, inner: [{ kind: 'TypedefType', inner: [type] }] },
+          { kind: 'TypedefDecl', name: 'sd_callback_t', type: { qualType: 'void (*)(sd_access_t)' }, inner: [{ kind: 'PointerType', inner: [type] }] },
+        ],
+      },
+    });
+    const declarations = new Declarations({ entries: astNodes({ ast }), layouts: [], macros: new Map([['__SIZEOF_POINTER__', '4']]), runtime: 'stable-diffusion-cpp', translationUnit: 'metadata.cpp' });
+    assert.deepEqual([...declarations.enums.keys()], ['sd_access_t']);
+    assert.equal(declarations.enums.get('sd_access_t')?.get('READ'), '0');
+    assert.deepEqual(declarations.describe({ type: 'sd_alias_t' }).abiType, { kind: 'integer', bits: 16, signed: false });
+  }
+});
+
 test('declaration facts distinguish pointer-to-array, arrays, and callback record references', () => {
   const record = { kind: 'CXXRecordDecl', id: 'record', name: 'sd_progress', completeDefinition: true, tagUsed: 'struct', inner: [] };
   const ast = decodeClangAst({

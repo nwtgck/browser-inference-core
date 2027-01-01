@@ -1,0 +1,94 @@
+--- a/include/stable-diffusion.h
++++ b/include/stable-diffusion.h
+@@ -342,6 +342,7 @@
+     const void* stage_data;
+ } sd_generation_progress_t;
+ typedef void (*sd_generation_progress_cb_t)(const sd_generation_progress_t* progress, void* data);
++typedef bool (*sd_preview_filter_cb_t)(int step, void* data);
+ 
+ typedef struct {
+     // NULL or "none" disables previews. Other modes are "proj", "tae" and "vae".
+@@ -351,6 +352,10 @@
+     int interval;
+     bool denoised;
+     bool noisy;
++    // Optional synchronous filter for interval-selected logical steps (one-based).
++    // Receives the progress userdata. Return false to skip preview computation,
++    // including both noisy and denoised frames, without suppressing progress.
++    sd_preview_filter_cb_t filter;
+ } sd_preview_options_t;
+ 
+ typedef struct {
+--- a/src/dgl/dgl.cpp
++++ b/src/dgl/dgl.cpp
+@@ -211,6 +211,7 @@
+                 callbacks.interval         = preview.interval;
+                 callbacks.denoised         = preview.denoised;
+                 callbacks.noisy            = preview.noisy;
++                callbacks.preview_filter   = preview.filter;
+                 callbacks.console_progress = options->console_progress;
+             }
+         }
+--- a/src/dgl/ops/preview.cpp
++++ b/src/dgl/ops/preview.cpp
+@@ -167,8 +167,10 @@
+         bool circular_x_;
+         bool circular_y_;
+         int downsample_;
++        int filtered_evaluation_ = -1;
++        bool accepted_           = false;
+ 
+-        bool selected(const SamplingStep& step) const {
++        bool scheduled(const SamplingStep& step) const {
+             if (!step.completes_step)
+                 return false;
+             const auto interval = run_.events.callbacks().interval;
+@@ -179,6 +181,20 @@
+             return step.index == run_.total_steps && run_.events.sample_pass() == 1;
+         }
+ 
++        bool selected(const SamplingStep& step) {
++            if (!scheduled(step))
++                return false;
++            const auto& callbacks = run_.events.callbacks();
++            if (!callbacks.preview_filter)
++                return true;
++            // Both sides of a prediction must use the same live decision.
++            if (filtered_evaluation_ != step.evaluation) {
++                accepted_            = callbacks.preview_filter(step.index, callbacks.progress_data);
++                filtered_evaluation_ = step.evaluation;
++            }
++            return accepted_;
++        }
++
+         void show(const SamplingStep& step, const Tensor<float>& latent, bool noisy) {
+             auto& events = run_.events;
+             events.check_cancelled();
+@@ -200,7 +216,7 @@
+             : run_(run), decoder_(std::move(decoder)), mode_(mode), circular_x_(circular_x), circular_y_(circular_y), downsample_(downsample) {}
+ 
+         void before_prediction(const SamplingStep& step, const Tensor<float>& x) override {
+-            if (!selected(step) || !run_.events.callbacks().noisy)
++            if (!run_.events.callbacks().noisy || !selected(step))
+                 return;
+             auto noisy = x * run_.parameterization.scalings(step.sigma)[2];
+             if (step.prediction.mask_input)
+@@ -209,7 +225,7 @@
+         }
+ 
+         void after_prediction(const SamplingStep& step, const Tensor<float>&, const sd::guidance::GuiderOutput& prediction) override {
+-            if (selected(step) && run_.events.callbacks().denoised)
++            if (run_.events.callbacks().denoised && selected(step))
+                 show(step, prediction.pred, false);
+         }
+     };
+--- a/src/dgl/run_events.h
++++ b/src/dgl/run_events.h
+@@ -18,6 +18,7 @@
+         int interval                         = 0;
+         bool denoised                        = false;
+         bool noisy                           = false;
++        sd_preview_filter_cb_t preview_filter = nullptr;
+         bool console_progress                = false;
+     };
+ 

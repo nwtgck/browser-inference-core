@@ -34,8 +34,8 @@ export const runtimeTestInputs = {
   ],
   'stable-diffusion-cpp': [
     ...sharedTestInputs, browserHarnesses['stable-diffusion-cpp'], 'tests/runtimes/stable_diffusion_cpp/gguf-fixture.mjs',
-    'tests/runtimes/stable_diffusion_cpp/model-io-fixtures.mjs', 'tests/runtimes/stable_diffusion_cpp/browser-smoke-contract.mjs',
-    'tests/runtimes/stable_diffusion_cpp/core-contract.mjs',
+    'tests/runtimes/stable_diffusion_cpp/model-io-fixtures.mjs', 'tests/runtimes/stable_diffusion_cpp/model-io-probes.mjs',
+    'tests/runtimes/stable_diffusion_cpp/browser-smoke-contract.mjs', 'tests/runtimes/stable_diffusion_cpp/core-contract.mjs',
     'runtimes/stable-diffusion-cpp/config/browser-smoke-contract.json', 'runtimes/stable-diffusion-cpp/tools/browser-smoke-contract.ts', ...imageRegressionInputs,
   ],
 } as const;

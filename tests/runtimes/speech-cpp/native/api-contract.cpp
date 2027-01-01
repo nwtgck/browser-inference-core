@@ -39,6 +39,7 @@ void option_contract() {
     check(speech_option_type(SPEECH_OPT_CHUNK_SIZE_MS) == SPEECH_TYPE_INT &&
               speech_option_type(SPEECH_OPT_RIGHT_CONTEXT_MS) == SPEECH_TYPE_INT,
           "streaming recognition no longer takes integer chunk and context durations");
+    check(speech_option_type(SPEECH_OPT_BEAM_SIZE) == SPEECH_TYPE_INT, "beam size lost its integer type");
     check(speech_option_type(SPEECH_OPT_VOICE_CAPTION) == SPEECH_TYPE_STRING &&
               speech_option_type(SPEECH_OPT_CODEC_DECODER) == SPEECH_TYPE_STRING,
           "synthesis no longer takes string voice captions and decoder names");
@@ -71,6 +72,14 @@ void ownership_and_error_contract() {
           "dialogue push accepted a missing handle");
     check(speech_dialogue_end(nullptr) == SPEECH_ERROR_INVALID_ARGUMENT, "dialogue end accepted a missing handle");
     speech_dialogue_free(nullptr);
+    auto * turn = reinterpret_cast<speech_turn *>(uintptr_t{1});
+    const auto on_turn = [](const speech_turn_frame *, void *) { return 0; };
+    check(speech_turn_start(nullptr, on_turn, nullptr, &turn) == SPEECH_ERROR_INVALID_ARGUMENT && turn == nullptr,
+          "a failed turn-taking start left an owned handle");
+    check(speech_turn_push(nullptr, nullptr, nullptr, 0) == SPEECH_ERROR_INVALID_ARGUMENT,
+          "turn-taking push accepted a missing handle");
+    check(speech_turn_end(nullptr) == SPEECH_ERROR_INVALID_ARGUMENT, "turn-taking end accepted a missing handle");
+    speech_turn_free(nullptr);
     auto * transcription = reinterpret_cast<speech_transcription *>(uintptr_t{1});
     check(speech_transcription_start(nullptr, 16000, &transcription) == SPEECH_ERROR_INVALID_ARGUMENT &&
               transcription == nullptr,

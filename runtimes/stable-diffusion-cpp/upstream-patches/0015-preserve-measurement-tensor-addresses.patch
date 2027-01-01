@@ -1,17 +1,56 @@
 --- a/src/core/compute_workspace.cpp
 +++ b/src/core/compute_workspace.cpp
-@@ -285,8 +285,12 @@
+@@ -350,7 +350,13 @@
+             *copy          = *tensor;
+             copies[tensor] = copy;
+         }
++        // WebGPU checks alignment using the original data and view offsets, including
++        // null for unloaded weights. Keep the copied addresses: zero-size buffers
++        // already mark external storage and a synthetic range for every weight
++        // could exhaust Wasm32 addresses before allocating a single byte.
++#ifndef SD_BROWSER_WEBGPU
+         uintptr_t next_address = 1;
++#endif
+         for (const auto& entry : copies) {
+             auto source    = entry.first;
+             auto copy      = entry.second;
+@@ -369,6 +375,7 @@
                      ggml_backend_buffer_set_usage(buffer, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
                  }
                  copy->buffer = buffer;
--                // Capability checks inspect alignment even before weights are resident.
--                copy->data  = source->data ? source->data : reinterpret_cast<void*>(ggml_backend_get_alignment(external));
-+                // Preserve the original data address, including null for unloaded
-+                // weights, and the view offsets copied with the tensor metadata.
-+                // Backend support checks inspect alignment even though measurement
-+                // reads no data. The non-null external buffer already excludes an
-+                // unloaded weight from allocation, so no pointer sentinel is needed.
-+                copy->data  = source->data;
++#ifndef SD_BROWSER_WEBGPU
+                 // Some kernels compare address ranges even for distinct buffers when sizing scratch.
+                 if (source->data == nullptr) {
+                     const auto alignment = ggml_backend_get_alignment(external);
+@@ -380,9 +387,11 @@
+                     copy->data   = reinterpret_cast<void*>(address);
+                     next_address = address + size;
+                 }
++#endif
                  copy->extra = nullptr;
+             }
+         }
++#ifndef SD_BROWSER_WEBGPU
+         // Views of weights not loaded yet, as in a dry run, have no storage of their own.
+         std::function<void*(const ggml_tensor*)> view_data = [&](const ggml_tensor* source) -> void* {
+             if (source->view_src == nullptr || source->buffer != nullptr) {
+@@ -390,6 +399,7 @@
+             }
+             return static_cast<char*>(view_data(source->view_src)) + source->view_offs;
+         };
++#endif
+         for (const auto& entry : copies) {
+             const auto* source = entry.first;
+             if (source->view_src) {
+@@ -399,9 +409,11 @@
+                 }
+                 if (external_backend(owner) != nullptr && (source->buffer || owner->buffer == nullptr)) {
+                     entry.second->buffer = copies.at(owner)->buffer;
++#ifndef SD_BROWSER_WEBGPU
+                     if (source->buffer == nullptr) {
+                         entry.second->data = view_data(source);
+                     }
++#endif
+                 }
              }
          }

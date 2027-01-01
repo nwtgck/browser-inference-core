@@ -30,7 +30,6 @@ uint32_t sdc_test_gguf_value(const char * path) {
 }
 void sdc_test_callbacks() {
     log_printf(SD_LOG_INFO, __FILE__, __LINE__, "native callback probe");
-    pretty_progress(1, 4, 0.125f);
     static uint64_t previous_window = 0;
     const auto epoch = sd_graph_diagnostics_epoch();
     if (epoch == 0) {
@@ -67,14 +66,21 @@ extern "C" uint64_t sdc_test_safetensors_offset(const char * path) {
     return tensors.back().offset;
 }
 extern "C" uint32_t sdc_test_safetensors_value(const char * path) {
-    const uint64_t offset = sdc_test_safetensors_offset(path);
-    if (offset == UINT64_MAX)
+    try {
+        // DGL tensor loading selects an entry from the shared header and must
+        // reach the same sparse payload as the model reader, even on Wasm32.
+        std::vector<TensorStorage> tensors;
+        if (!read_safetensors_file(path, tensors) || tensors.empty())
+            return 0;
+        auto tensor = open_safetensors_tensor(path, tensors.back().name);
+        uint8_t b[4] = {};
+        if (tensor.file.tellg() != static_cast<std::streamoff>(tensors.back().offset) || tensor.bytes < sizeof(b) ||
+            !tensor.file.read(reinterpret_cast<char *>(b), sizeof(b)))
+            return 0;
+        return uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24;
+    } catch (const std::exception &) {
         return 0;
-    std::ifstream file(path, std::ios::binary);
-    file.seekg(static_cast<std::streamoff>(offset));
-    uint8_t b[4] = {};
-    file.read(reinterpret_cast<char *>(b), 4);
-    return file ? uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24 : 0;
+    }
 }
 extern "C" uint32_t sdc_test_model_tensor_count(const char * path) {
     try {

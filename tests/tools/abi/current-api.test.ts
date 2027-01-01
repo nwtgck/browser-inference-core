@@ -321,14 +321,21 @@ test('weight plan and synchronous host accounting retain 64-bit byte counts', { 
   assert.ok(schema.callbackMetadata.getters.some(getter => getter.name === name && getter.export === query.export));
 });
 
-test('actual image metadata preserves generation results, progress width and public GGML records', { skip: imageSchema === undefined }, async () => {
+test('actual image metadata preserves option and result handles, DGL inputs, progress and public GGML records', { skip: imageSchema === undefined }, async () => {
   assert.ok(imageSchema);
   const schema = await readJson({ path: imageSchema, decode: decodeAbiSchema });
   assert.equal(schema.schemaSha256, abiSchemaFingerprint({ schema }));
   verifyRecordGraph({ schema });
   const functions = new Map(schema.functions.map(fn => [fn.name, fn]));
-  for (const name of ['generate_image', 'generate_video', 'free_sd_image_generation_result', 'free_sd_video_generation_result', 'sd_browser_bf16_retention_version', 'sd_ctx_get_runtime_info', 'sd_ctx_get_memory_info', 'sd_set_generation_progress_callback', 'ggml_new_tensor_2d', 'ggml_graph_plan', 'ggml_backend_cpu_set_abort_callback', 'gguf_init_from_callback']) {
-    assert.ok(functions.has(name), name);
+  for (const name of [
+    'sd_ctx_opt_create', 'sd_img_gen_opt_create', 'sd_vid_gen_opt_create', 'sd_opt_set_string', 'sd_opt_set_int', 'sd_opt_free',
+    'sd_ctx_create', 'sd_ctx_free', 'sd_ctx_get_dgl_ctx', 'sd_ctx_set_progress_callback', 'sd_dgl_run', 'sd_dgl_result_free',
+    'sd_result_get_image', 'sd_result_get_video', 'sd_result_get_generation_info', 'sd_result_free', 'sd_tensor_data', 'sd_tensor_free',
+    'sd_browser_bf16_retention_version', 'sd_ctx_get_runtime_info', 'sd_ctx_get_memory_info', 'sd_ctx_get_model_info',
+    'ggml_new_tensor_2d', 'ggml_graph_plan', 'ggml_backend_cpu_set_abort_callback', 'gguf_init_from_callback',
+  ]) {
+    const fn = functions.get(name);
+    assert.ok(fn && schema.exports.includes(fn.export), name);
   }
   const observer = functions.get('sd_bicore_set_buffer_callback_v1');
   assert.equal(observer?.bridge, false);
@@ -337,14 +344,26 @@ test('actual image metadata preserves generation results, progress width and pub
   const buffers = schema.callbacks.find(item => item.name === 'sd_bicore_buffer_callback_v1');
   assert.equal(buffers?.returnKind, 'void');
   assert.deepEqual(buffers?.parameters.map(parameter => parameter.kind), ['u64', 'u64']);
-  assert.equal(functions.get('generate_image')?.parameters.length, 3);
-  assert.equal(functions.get('generate_image')?.returnKind, 'boolean');
-  assert.equal(functions.get('sd_get_preview_info')?.returnKind, 'record');
-  assert.equal(functions.get('sd_get_preview_info')?.export, '_bicore_sd_get_preview_info');
-  const records = new Map(schema.records.map(record => [record.name, record]));
-  for (const [name, kind] of [['items', 'pointer'], ['count', 'signed']] as const) {
-    assert.equal(records.get('sd_image_generation_result_t')?.fields.find(field => field.name === name)?.kind, kind, name);
+  for (const [name, options] of [['sd_generate_image', 'sd_img_gen_opt_t'], ['sd_generate_video', 'sd_vid_gen_opt_t']] as const) {
+    const fn = functions.get(name);
+    assert.ok(fn && schema.exports.includes(fn.export), name);
+    assert.ok(schema.suspendingExports.includes(name), name);
+    assert.equal(fn.returnType, 'sd_status_t');
+    assert.deepEqual(fn.parameters.map(parameter => parameter.cType), ['sd_ctx_t *', `const ${options} *`, 'sd_result_t **']);
   }
+  assert.equal(functions.get('sd_opt_set_int')?.parameters[2]?.kind, 'i64');
+  assert.equal(functions.get('sd_result_get_image')?.returnType, 'const sd_tensor_t *');
+  assert.equal(functions.get('sd_ctx_set_progress_callback')?.parameters[1]?.abiType.callback, 'sd_generation_progress_cb_t');
+  const records = new Map(schema.records.map(record => [record.name, record]));
+  const value = records.get('sd_dgl_input_t.value');
+  assert.ok(value);
+  for (const name of ['tensor', 'bytes', 'string']) {
+    assert.equal(value.fields.find(field => field.name === name)?.offset, 0, name);
+  }
+  assert.equal(records.get('sd_dgl_input_t.value.bytes')?.fields.find(field => field.name === 'size')?.size, schema.pointerBytes);
+  assert.equal(records.get('sd_loading_progress_t')?.fields.find(field => field.name === 'bytes_processed')?.kind, 'u64');
+  assert.equal(records.get('sd_sampling_progress_t')?.fields.find(field => field.name === 'denoised')?.abiType.record, 'sd_progress_frames_t');
+  assert.equal(records.get('sd_preview_options_t')?.fields.find(field => field.name === 'filter')?.abiType.callback, 'sd_preview_filter_cb_t');
   const progress = records.get('sd_generation_progress_t');
   assert.ok(progress);
   for (const name of ['completed', 'total']) {
@@ -360,19 +379,18 @@ test('actual image metadata preserves generation results, progress width and pub
   for (const [name, kind] of [['mem_size', 'u64'], ['mem_buffer', 'pointer'], ['no_alloc', 'boolean']] as const) {
     assert.equal(records.get('ggml_init_params')?.fields.find(field => field.name === name)?.kind, kind, name);
   }
-  for (const [name, kind] of [['image', 'record'], ['generation_info', 'pointer']] as const) {
-    assert.equal(records.get('sd_image_result_t')?.fields.find(field => field.name === name)?.kind, kind, name);
-  }
-  assert.ok(schema.constants.includes('SD_TYPE_BF16'));
-  for (const name of ['GGUF_VERSION', 'GGUF_DEFAULT_ALIGNMENT']) {
+  for (const name of ['GGUF_VERSION', 'GGUF_DEFAULT_ALIGNMENT', 'SD_TYPE_BF16', 'SD_TENSOR_U8', 'SD_TENSOR_I64', 'SD_DGL_INPUT_BYTES', 'SD_STATUS_OK', 'SD_RESULT_IMAGE']) {
     assert.ok(schema.constants.includes(name), name);
   }
-  const contextFields = new Set(records.get('sd_ctx_params_t')?.fields.map(field => field.name));
-  for (const name of ['batched_cfg', 'flash_attn_mode', 'conv_direct_mode']) {
+  const contextFields = new Set(records.get('sd_model_info_t')?.fields.map(field => field.name));
+  for (const name of ['batched_cfg', 'flash_attn_mode', 'conv_direct_mode', 'webgpu_bf16_type']) {
     assert.ok(contextFields.has(name), name);
   }
   const getters = new Set(schema.callbackMetadata.getters.map(getter => getter.name));
-  for (const name of ['sd_cancel_generation', 'sd_set_preview_callback']) {
+  for (const name of [
+    'sd_cancel_generation', 'sd_dgl_ctx_cancel', 'sd_tensor_retain', 'sd_bicore_set_buffer_callback_v1',
+    'sd_tensor_type', 'sd_tensor_rank', 'sd_tensor_dim', 'sd_tensor_byte_size', 'sd_tensor_data',
+  ]) {
     assert.ok(getters.has(name), name);
   }
   for (const getter of schema.callbackMetadata.getters) {

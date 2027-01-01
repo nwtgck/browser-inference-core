@@ -1,0 +1,37 @@
+--- a/src/core/console_output.cpp
++++ b/src/core/console_output.cpp
+@@ -512,6 +512,15 @@
+         try {
+             if (stopping_)
+                 return 0;
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++            // A worker cannot be started here. Keep the progress and cursor state
++            // across inline submissions just as the output thread does across batches.
++            static ConsoleWriter writer;
++            std::visit([&](auto& item) { writer.write(std::move(item)); }, event);
++            writer.paint();
++            written_ = ++submitted_;
++            return written_;
++#else
+             if (!worker_.joinable())
+                 worker_ = std::thread([this] { run(); });
+             if (!events_.empty() && can_replace(events_.back(), event)) {
+@@ -521,6 +530,7 @@
+             }
+             ready_.notify_one();
+             return ++submitted_;
++#endif
+         } catch (...) {
+             return 0;
+         }
+@@ -561,6 +571,10 @@
+     }
+ 
+     void set_log_callback(sd_log_cb_t callback, void* data, bool use_output_thread) {
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++        // Deliver logs outside mutex_ so callbacks can change their registration.
++        use_output_thread = false;
++#endif
+         auto next = callback ? std::make_shared<ConsoleLogCallback>(callback, data) : nullptr;
+         std::unique_lock<std::mutex> lock(mutex_);
+         if (stopping_)

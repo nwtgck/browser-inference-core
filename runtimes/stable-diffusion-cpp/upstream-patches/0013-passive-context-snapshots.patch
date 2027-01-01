@@ -1,26 +1,32 @@
+diff --git a/include/stable-diffusion.h b/include/stable-diffusion.h
 --- a/include/stable-diffusion.h
 +++ b/include/stable-diffusion.h
-@@ -496,6 +496,40 @@
-     const char* ref_image_args;
- } sd_vid_gen_params_t;
+@@ -615,6 +615,125 @@ SD_API bool sd_add_rpc_servers(const char* servers);
+ SD_API int32_t sd_get_num_physical_cores();
+ SD_API const char* sd_get_system_info();
  
-+// Passive, on-demand context snapshots. No sampling or instrumentation is enabled.
-+// Each versioned record starts with the size actually written and its version.
++// Passive, on-demand context snapshots.
 +enum sd_snapshot_version_t {
-+    SD_RUNTIME_INFO_VERSION = 1,
-+    SD_MEMORY_INFO_VERSION = 1,
++    SD_RUNTIME_INFO_VERSION = 2,
++    SD_MEMORY_INFO_VERSION  = 1,
++    SD_MODEL_INFO_VERSION   = 1,
 +};
 +
 +typedef struct {
 +    uint32_t struct_size;
 +    uint32_t version;
-+    int32_t n_threads; // Resolved execution thread count, unlike requested params.
-+    bool runners_ready;
++    int32_t n_threads;
++    uint64_t cached_model_count; // Live DGL model entries, including lazily initialized components.
 +    bool eager_load;
 +    bool enable_mmap;
 +    bool disable_prefetch;
-+    bool disable_segmented_compute;
++    const char* segmented_compute; // Static "auto", "on" or "off".
 +    bool auto_fit_enabled;
++    bool run_once;
++    bool dry_run;
++    bool batched_cfg;
++    int32_t conditioning_cache_size;
++    enum sd_type_t webgpu_bf16_type;
 +} sd_runtime_info_t;
 +
 +typedef struct {
@@ -38,193 +44,382 @@
 +    bool saturated; // At least one aggregate exceeded UINT64_MAX.
 +} sd_memory_info_t;
 +
- typedef struct sd_ctx_t sd_ctx_t;
- struct ggml_tensor;
++typedef struct {
++    uint32_t struct_size;
++    uint32_t version;
++    const char* model_path;
++    const char* clip_l_path;
++    const char* clip_g_path;
++    const char* clip_vision_path;
++    const char* t5xxl_path;
++    const char* llm_path;
++    const char* llm_vision_path;
++    const char* diffusion_model_path;
++    const char* high_noise_diffusion_model_path;
++    const char* uncond_diffusion_model_path;
++    const char* embeddings_connectors_path;
++    const char* vae_path;
++    const char* audio_vae_path;
++    const char* audio_encoder_path;
++    const char* taesd_path;
++    const char* control_net_path;
++    const sd_embedding_t* embeddings;
++    uint32_t embedding_count;
++    const char* tensor_type_rules;
++    int32_t n_threads;
++    enum sd_type_t wtype; // SD_TYPE_COUNT means automatic selection.
++    enum sd_type_t webgpu_bf16_type;
++    const char* rng_type;
++    const char* sampler_rng_type;
++    const char* prediction;
++    const char* lora_apply_mode;
++    bool enable_mmap;
++    bool flash_attn;
++    bool diffusion_flash_attn;
++    bool tae_preview_only;
++    bool diffusion_conv_direct;
++    bool vae_conv_direct;
++    bool force_sdxl_vae_conv_scale;
++    const char* vae_format;
++    const char* max_vram;
++    const char* max_ram;
++    bool disable_prefetch;
++    bool eager_load;
++    bool run_once;
++    const char* backend;
++    const char* params_backend;
++    const char* split_mode;
++    bool auto_fit;
++    bool dry_run;
++    const char* rpc_servers;
++    const char* model_args;
++    const char* segmented_compute;
++    bool batched_cfg;
++    float linear_scale;
++    float attn_scale;
++    const char* tokenizer;
++    bool sage_attn;
++    const char* linear_type;
++    int32_t conditioning_cache_size;
++    const char* flash_attn_mode;
++    const char* attn_type;
++    const char* conv_direct_mode;
++} sd_model_info_t;
++
++// Call only while both the context and its borrowed DGL context are idle. Null
++// arguments, an undersized output, or a busy context return false without changing
++// output. Only sizeof(*out) bytes are written. No model probe, GPU sync or readback.
++// Runtime values reflect the current execution settings, including DGL updates.
++SD_API bool sd_ctx_get_runtime_info(sd_ctx_t* ctx, sd_runtime_info_t* out, size_t out_size);
++// Counts all cached components together. Unique manager buffer handles include
++// parameter, staging, LoRA, idle prefetch and retained device mappings. CPU file
++// mappings outside parameter blocks, file caches and driver overhead are excluded.
++// Aliases may overlap. "Device" means non-host. Runtime bytes are the last
++// published retained workspace/cache reports by backend device type. They may
++// be stale and are not physical, free or peak VRAM. Do not add the categories.
++SD_API bool sd_ctx_get_memory_info(sd_ctx_t* ctx, sd_memory_info_t* out, size_t out_size);
++// The current model request, including defaults. Replacing model options preserves
++// the context's execution settings, so those can differ from the requested values.
++// Pointers are borrowed and read-only until the next context mutation or free.
++// Copy their contents before another native operation and never free them.
++SD_API bool sd_ctx_get_model_info(sd_ctx_t* ctx, sd_model_info_t* out, size_t out_size);
++
+ // Build information
  
-@@ -536,6 +570,24 @@
- SD_API void sd_set_backend_eval_callback(sd_graph_eval_callback_t cb, void* data);
- SD_API int32_t sd_get_num_physical_cores();
- SD_API const char* sd_get_system_info();
-+// Call only while this context is idle. Null arguments, an undersized output,
-+// or a busy context return false without changing output. No GPU sync/readback.
-+// out_size must be >= sizeof(the current output type); extra bytes stay untouched.
-+SD_API bool sd_ctx_get_runtime_info(sd_ctx_t* sd_ctx, sd_runtime_info_t* out, size_t out_size);
-+// Walks existing bookkeeping only on demand. Manager buffers are deduplicated by
-+// handle and classified with ggml_backend_buffer_is_host (device means non-host,
-+// not necessarily GPU). Counts include parameter, staging, prefetch and retained
-+// mapped buffer handles. Aliased handles may overlap; bare mappings, file caches,
-+// allocator/driver overhead and unrelated allocations are not included.
-+// Runtime bytes are the runners' last published retained-workspace/cache reports,
-+// classified by backend device type. They may be stale and are NOT physical VRAM,
-+// free memory, peak usage or additive with manager/logical bytes.
-+SD_API bool sd_ctx_get_memory_info(sd_ctx_t* sd_ctx, sd_memory_info_t* out, size_t out_size);
-+// Copies the context-owned configuration, including later ControlNet path changes.
-+// This is requested configuration, not resolved node/device placement. Pointer
-+// fields remain borrowed and read-only until the next context mutation or free;
-+// copy their contents before another native operation and never free them.
-+SD_API bool sd_ctx_get_params(sd_ctx_t* sd_ctx, sd_ctx_params_t* out, size_t out_size);
- SD_API bool sd_ctx_supports_image_generation(const sd_ctx_t* sd_ctx);
- SD_API bool sd_ctx_supports_video_generation(const sd_ctx_t* sd_ctx);
- 
---- a/src/stable-diffusion.cpp
-+++ b/src/stable-diffusion.cpp
-@@ -756,6 +756,59 @@
-     free(audio);
+ SD_API const char* sd_commit(void);
+diff --git a/src/api/api.cpp b/src/api/api.cpp
+--- a/src/api/api.cpp
++++ b/src/api/api.cpp
+@@ -107,6 +107,71 @@ sd_dgl_ctx_t* sd_ctx_get_dgl_ctx(sd_ctx_t* context) {
+     return context && context->engine ? &context->engine->execution : nullptr;
  }
  
-+// Reuse the engine's existing ownership mutex; generation does no extra work.
-+// A recursive callback may acquire the mutex, so also reject executing_.
-+SD_API bool sd_ctx_get_runtime_info(sd_ctx_t* ctx, sd_runtime_info_t* out, size_t out_size) {
-+    if (!ctx || !ctx->sd || !out || out_size < sizeof(*out)) return false;
-+    auto& sd = *ctx->sd;
-+    std::unique_lock<std::recursive_mutex> lock(sd.execution_mutex, std::try_to_lock);
-+    if (!lock.owns_lock() || sd.executing_) return false;
-+    sd_runtime_info_t info{};
-+    info.struct_size = sizeof(info);
-+    info.version = SD_RUNTIME_INFO_VERSION;
-+    info.n_threads = sd.n_threads;
-+    info.runners_ready = sd.runner_state_.ready;
-+    info.eager_load = sd.eager_load;
-+    info.enable_mmap = sd.enable_mmap;
-+    info.disable_prefetch = sd.disable_prefetch;
-+    info.disable_segmented_compute = sd.disable_segmented_compute;
-+    info.auto_fit_enabled = sd.auto_fit_enabled;
-+    *out = info;
-+    return true;
++template <typename Record, typename Read>
++static bool read_context_snapshot(sd_ctx_t* ctx, Record* out, size_t out_size, Read read) {
++    return sd::api::call([&] {
++        if (!ctx || !ctx->engine || !out || out_size < sizeof(*out))
++            return sd::api::error(SD_STATUS_INVALID_ARGUMENT, nullptr, "context and full snapshot buffer are required");
++        // Match GenerationRun's lock order. A probe callback can reenter the recursive
++        // mutex, and scripts can run directly on the borrowed DGL context.
++        auto& engine = *ctx->engine;
++        std::unique_lock<std::recursive_mutex> lock(engine.mutex, std::try_to_lock);
++        if (!lock.owns_lock() || engine.executing)
++            return sd::api::error(SD_STATUS_BUSY, nullptr, "context is busy");
++        auto& execution = engine.execution;
++        std::unique_lock<std::mutex> execution_lock(execution.mutex, std::try_to_lock);
++        if (!execution_lock.owns_lock() || execution.active_run || execution.generating || execution.probing_model)
++            return sd::api::error(SD_STATUS_BUSY, nullptr, "DGL context is busy");
++        Record info{};
++        if (!read(engine, info))
++            return sd::api::error(SD_STATUS_BUSY, nullptr, "weight prefetch is busy");
++        *out = info;
++        return SD_STATUS_OK;
++    }) == SD_STATUS_OK;
 +}
 +
-+SD_API bool sd_ctx_get_memory_info(sd_ctx_t* ctx, sd_memory_info_t* out, size_t out_size) {
-+    if (!ctx || !ctx->sd || !out || out_size < sizeof(*out)) return false;
-+    auto& sd = *ctx->sd;
-+    std::unique_lock<std::recursive_mutex> lock(sd.execution_mutex, std::try_to_lock);
-+    if (!lock.owns_lock() || sd.executing_ || !sd.model_manager) return false;
-+    const auto memory = sd.model_manager->memory_info();
-+    sd_memory_info_t info{};
-+    info.struct_size = sizeof(info);
-+    info.version = SD_MEMORY_INFO_VERSION;
-+    info.registered_tensor_count = memory.registered_tensor_count;
-+    info.registered_tensor_bytes = memory.registered_tensor_bytes;
-+    info.manager_host_buffer_count = memory.manager_host_buffer_count;
-+    info.manager_host_buffer_bytes = memory.manager_host_buffer_bytes;
-+    info.manager_device_buffer_count = memory.manager_device_buffer_count;
-+    info.manager_device_buffer_bytes = memory.manager_device_buffer_bytes;
-+    info.tracked_runtime_cpu_bytes = memory.tracked_runtime_cpu_bytes;
-+    info.tracked_runtime_non_cpu_bytes = memory.tracked_runtime_non_cpu_bytes;
-+    info.tracked_runtime_unknown_bytes = memory.tracked_runtime_unknown_bytes;
-+    info.saturated = memory.saturated;
-+    *out = info;
-+    return true;
++bool sd_ctx_get_runtime_info(sd_ctx_t* ctx, sd_runtime_info_t* out, size_t out_size) {
++    return read_context_snapshot(ctx, out, out_size, [](const auto& engine, sd_runtime_info_t& info) {
++        const auto& execution = engine.execution;
++        const auto& options   = execution.model_execution();
++        info.struct_size      = sizeof(info);
++        info.version          = SD_RUNTIME_INFO_VERSION;
++        info.n_threads        = options.tensor_executor->num_threads();
++        for (const auto& [key, resource] : execution.resources) {
++            if (!resource.value.expired() && sd::dgl::is_model_kind(resource.value.type().kind))
++                ++info.cached_model_count;
++        }
++        info.eager_load              = options.eager_load;
++        info.enable_mmap             = options.enable_mmap;
++        info.disable_prefetch        = options.disable_prefetch;
++        info.segmented_compute       = sd_segmented_compute_name(options.segmented_compute);
++        info.auto_fit_enabled        = execution.auto_fit();
++        info.run_once                = !execution.keep_resources;
++        info.dry_run                 = execution.dry_run;
++        info.batched_cfg             = execution.batched_cfg;
++        info.conditioning_cache_size = static_cast<int32_t>(execution.conditioning_cache_size());
++        info.webgpu_bf16_type         = options.webgpu_bf16_type;
++        return true;
++    });
 +}
 +
-+SD_API bool sd_ctx_get_params(sd_ctx_t* ctx, sd_ctx_params_t* out, size_t out_size) {
-+    if (!ctx || !ctx->sd || !out || out_size < sizeof(*out)) return false;
-+    auto& sd = *ctx->sd;
-+    std::unique_lock<std::recursive_mutex> lock(sd.execution_mutex, std::try_to_lock);
-+    if (!lock.owns_lock() || sd.executing_ || !sd.config_) return false;
-+    *out = sd.config_->params;
-+    return true;
++bool sd_ctx_get_memory_info(sd_ctx_t* ctx, sd_memory_info_t* out, size_t out_size) {
++    return read_context_snapshot(ctx, out, out_size, [](const auto& engine, sd_memory_info_t& info) {
++        const auto memory = engine.execution.models->residency().memory_info();
++        if (!memory)
++            return false;
++        info = *memory;
++        return true;
++    });
 +}
 +
- SD_API bool sd_ctx_supports_image_generation(const sd_ctx_t* sd_ctx) {
-     if (sd_ctx == nullptr || sd_ctx->sd == nullptr) {
-         return false;
---- a/src/model_manager.cpp
-+++ b/src/model_manager.cpp
-@@ -1539,6 +1539,61 @@
-     return total_size;
++bool sd_ctx_get_model_info(sd_ctx_t* ctx, sd_model_info_t* out, size_t out_size) {
++    return read_context_snapshot(ctx, out, out_size, [](const auto& engine, sd_model_info_t& info) {
++        info = sd::api::model_info(*engine.model.options, engine.model.config.context);
++        return true;
++    });
++}
++
+ sd_status_t sd_ctx_preload_models(sd_ctx_t* context) {
+     return sd::api::call([&] {
+         if (!context || !context->engine)
+diff --git a/src/api/options.cpp b/src/api/options.cpp
+--- a/src/api/options.cpp
++++ b/src/api/options.cpp
+@@ -811,6 +811,76 @@ std::shared_ptr<sd_opt_t> sd::api::copy_options(const sd_opt_t* params) {
+     return copy;
  }
  
-+ModelManager::MemoryInfo ModelManager::memory_info() const {
-+    MemoryInfo result;
-+    auto add = [&](uint64_t& total, uint64_t value) {
-+        if (value > UINT64_MAX - total) {
-+            total = UINT64_MAX;
-+            result.saturated = true;
-+        } else {
-+            total += value;
-+        }
++sd_model_info_t sd::api::model_info(const sd_opt_t& options, const ContextConfig& config) {
++    // The saved options own all strings and embedding descriptors. Return choice
++    // keys as strings, keeping private enums out of the public C ABI.
++    auto choice = [&](const char* key, const char* fallback) {
++        auto it = options.values.find(key);
++        return it == options.values.end() ? fallback : std::get<std::string>(it->second).c_str();
 +    };
-+    std::unordered_set<const ggml_tensor*> tensors;
-+    for (const auto& state : tensor_states_) {
-+        if (state && state->tensor && tensors.insert(state->tensor).second) {
-+            add(result.registered_tensor_count, 1);
-+            add(result.registered_tensor_bytes, ggml_nbytes(state->tensor));
-+        }
-+    }
-+    std::unordered_set<ggml_backend_buffer_t> buffers;
-+    auto add_buffer = [&](ggml_backend_buffer_t buffer) {
-+        if (buffer == nullptr || !buffers.insert(buffer).second) return;
-+        const bool host = ggml_backend_buffer_is_host(buffer);
-+        add(host ? result.manager_host_buffer_count : result.manager_device_buffer_count, 1);
-+        add(host ? result.manager_host_buffer_bytes : result.manager_device_buffer_bytes,
-+            ggml_backend_buffer_get_size(buffer));
-+    };
-+    for (auto buffer : model_loader_.get_device_mmap_buffers()) add_buffer(buffer);
-+    for (const auto& source : model_sources_) {
-+        for (auto buffer : source.second.get_device_mmap_buffers()) add_buffer(buffer);
-+    }
-+    for (const auto& block : params_storage_blocks_) {
-+        if (!block) continue;
-+        add_buffer(block->buffer);
-+        for (const auto& store : block->mmap_tensor_stores) add_buffer(store.mmbuffer.get());
-+    }
-+    for (const auto& block : compute_staging_blocks_) {
-+        if (block) add_buffer(block->buffer);
-+    }
-+    for (const auto& entry : prefetch_blocks_) {
-+        if (!entry.second) continue;
-+        for (const auto& block : entry.second->staging_blocks) {
-+            if (block) add_buffer(block->buffer);
-+        }
-+    }
-+    // Existing runner publications: no runner traversal or forced synchronization.
-+    for (const auto& entry : runtime_residencies_) {
-+        auto backend = entry.second.compute_backend;
-+        auto device = backend ? ggml_backend_get_device(backend) : nullptr;
-+        auto& bytes = device == nullptr ? result.tracked_runtime_unknown_bytes
-+                    : ggml_backend_dev_type(device) == GGML_BACKEND_DEVICE_TYPE_CPU
-+                        ? result.tracked_runtime_cpu_bytes : result.tracked_runtime_non_cpu_bytes;
-+        add(bytes, entry.second.resident_bytes);
-+    }
-+    return result;
++    sd_model_info_t info{};
++    info.struct_size                     = sizeof(info);
++    info.version                         = SD_MODEL_INFO_VERSION;
++    info.model_path                      = config.model_path;
++    info.clip_l_path                     = config.clip_l_path;
++    info.clip_g_path                     = config.clip_g_path;
++    info.clip_vision_path                = config.clip_vision_path;
++    info.t5xxl_path                      = config.t5xxl_path;
++    info.llm_path                        = config.llm_path;
++    info.llm_vision_path                 = config.llm_vision_path;
++    info.diffusion_model_path            = config.diffusion_model_path;
++    info.high_noise_diffusion_model_path = config.high_noise_diffusion_model_path;
++    info.uncond_diffusion_model_path     = config.uncond_diffusion_model_path;
++    info.embeddings_connectors_path      = config.embeddings_connectors_path;
++    info.vae_path                        = config.vae_path;
++    info.audio_vae_path                  = config.audio_vae_path;
++    info.audio_encoder_path              = config.audio_encoder_path;
++    info.taesd_path                      = config.taesd_path;
++    info.control_net_path                = config.control_net_path;
++    info.embeddings                      = config.embeddings;
++    info.embedding_count                 = config.embedding_count;
++    info.tensor_type_rules               = config.tensor_type_rules;
++    info.n_threads                       = config.n_threads;
++    info.wtype                           = config.wtype;
++    info.webgpu_bf16_type                = config.webgpu_bf16_type;
++    info.rng_type                        = choice("rng_type", sd_rng_type_name(config.rng_type));
++    info.sampler_rng_type                = choice("sampler_rng_type", "auto");
++    info.prediction                      = choice("prediction", "auto");
++    info.lora_apply_mode                 = choice("lora_apply_mode", sd_lora_apply_mode_name(config.lora_apply_mode));
++    info.enable_mmap                     = config.enable_mmap;
++    info.flash_attn                      = config.flash_attn;
++    info.diffusion_flash_attn            = config.diffusion_flash_attn;
++    info.tae_preview_only                = config.tae_preview_only;
++    info.diffusion_conv_direct           = config.diffusion_conv_direct;
++    info.vae_conv_direct                 = config.vae_conv_direct;
++    info.force_sdxl_vae_conv_scale       = config.force_sdxl_vae_conv_scale;
++    info.vae_format                      = choice("vae_format", "auto");
++    info.max_vram                        = config.max_vram;
++    info.max_ram                         = config.max_ram;
++    info.disable_prefetch                = config.disable_prefetch;
++    info.eager_load                      = config.eager_load;
++    info.run_once                        = config.run_once;
++    info.backend                         = config.backend;
++    info.params_backend                  = config.params_backend;
++    info.split_mode                      = config.split_mode;
++    info.auto_fit                        = config.auto_fit;
++    info.dry_run                         = config.dry_run;
++    info.rpc_servers                     = config.rpc_servers;
++    info.model_args                      = config.model_args;
++    info.segmented_compute               = sd_segmented_compute_name(config.segmented_compute);
++    info.batched_cfg                     = config.batched_cfg;
++    info.linear_scale                    = config.linear_scale;
++    info.attn_scale                      = config.attn_scale;
++    info.tokenizer                       = config.tokenizer;
++    info.sage_attn                       = config.sage_attn;
++    info.linear_type                     = config.linear_type;
++    info.conditioning_cache_size         = config.conditioning_cache_size;
++    info.flash_attn_mode                 = config.flash_attn_mode;
++    info.attn_type                       = config.attn_type;
++    info.conv_direct_mode                = config.conv_direct_mode;
++    return info;
 +}
 +
- size_t ModelManager::compute_backend_resident_bytes(ggml_backend_t compute_backend) const {
-     if (compute_backend == nullptr) {
-         return 0;
---- a/src/model_manager.h
-+++ b/src/model_manager.h
-@@ -172,6 +172,21 @@
-                                         ggml_backend_t compute_backend) const;
+ std::vector<std::string> sd::api::explicit_keys(const sd_opt_t* params) {
+     std::vector<std::string> keys;
+     if (params)
+diff --git a/src/api/options.h b/src/api/options.h
+--- a/src/api/options.h
++++ b/src/api/options.h
+@@ -22,6 +22,7 @@ namespace sd::api {
+     bool is_set(const sd_opt_t* params, const char* key);
+     bool has_prefix(const sd_opt_t* params, const char* prefix);
+     std::shared_ptr<sd_opt_t> copy_options(const sd_opt_t* params);
++    sd_model_info_t model_info(const sd_opt_t& options, const ContextConfig& config);
+     std::vector<std::string> explicit_keys(const sd_opt_t* params);
+     const sd_tensor_t* bound_tensor(const sd_opt_t* params, const char* key);
+     std::vector<const sd_tensor_t*> bound_tensors(const sd_opt_t* params, const char* key);
+diff --git a/src/dgl/context.h b/src/dgl/context.h
+--- a/src/dgl/context.h
++++ b/src/dgl/context.h
+@@ -56,6 +56,8 @@ namespace sd::dgl {
+         void prune_expired_resources();
+         void unload_models();
  
- public:
-+    struct MemoryInfo {
-+        uint64_t registered_tensor_count = 0;
-+        uint64_t registered_tensor_bytes = 0;
-+        uint64_t manager_host_buffer_count = 0;
-+        uint64_t manager_host_buffer_bytes = 0;
-+        uint64_t manager_device_buffer_count = 0;
-+        uint64_t manager_device_buffer_bytes = 0;
-+        uint64_t tracked_runtime_cpu_bytes = 0;
-+        uint64_t tracked_runtime_non_cpu_bytes = 0;
-+        uint64_t tracked_runtime_unknown_bytes = 0;
-+        bool saturated = false;
-+    };
-+    // Caller owns the idle context lock. Does not synchronize or refresh residency.
-+    MemoryInfo memory_info() const;
++        const models::ModelExecutionOptions& model_execution() const { return model_execution_; }
++        size_t conditioning_cache_size() const { return conditioning_cache_size_; }
+         sd::ParallelExecutor* tensor_executor() const { return model_execution_.tensor_executor.get(); }
+         bool auto_fit() const { return auto_fit_; }
+ 
+diff --git a/src/weights/prefetcher.h b/src/weights/prefetcher.h
+--- a/src/weights/prefetcher.h
++++ b/src/weights/prefetcher.h
+@@ -62,6 +62,12 @@ namespace sd::weights {
+         size_t spare_host_bytes() const;
+         bool release_spare_host();
+ 
++        // SegmentWeightPipeline and RunPlan retire their jobs before the context
++        // is idle. Never wait for or inspect buffers owned by an active reader.
++        const PrefetchHostPool* idle_buffers() const {
++            return jobs_.empty() && current_model_.jobs.empty() && next_model_.jobs.empty() ? &host_pool_ : nullptr;
++        }
 +
-     ~ModelManager() override;
+     private:
+         using Segment = std::pair<uintptr_t, size_t>;
+         using Jobs = std::map<Segment, std::unique_ptr<PrefetchJob>>;
+diff --git a/src/weights/residency.h b/src/weights/residency.h
+--- a/src/weights/residency.h
++++ b/src/weights/residency.h
+@@ -6,6 +6,7 @@
+ #include <list>
+ #include <map>
+ #include <memory>
++#include <optional>
+ #include <set>
+ #include <string>
+ #include <unordered_map>
+@@ -13,6 +14,7 @@
+ #include <vector>
  
-     const ModelLoader& loader() const { return model_loader_; }
---- a/src/pipeline/diffusion_engine.h
-+++ b/src/pipeline/diffusion_engine.h
-@@ -141,7 +141,8 @@
-                                 &sd_ctx_params_t::tokenizer, &sd_ctx_params_t::flash_attn_mode, &sd_ctx_params_t::conv_direct_mode,
-                                 &sd_ctx_params_t::high_noise_diffusion_model_path, &sd_ctx_params_t::uncond_diffusion_model_path,
-                                 &sd_ctx_params_t::embeddings_connectors_path, &sd_ctx_params_t::vae_path,
--                                &sd_ctx_params_t::audio_vae_path, &sd_ctx_params_t::taesd_path,
-+                                &sd_ctx_params_t::audio_vae_path, &sd_ctx_params_t::audio_encoder_path,
-+                                &sd_ctx_params_t::taesd_path,
-                                 &sd_ctx_params_t::control_net_path, &sd_ctx_params_t::ip_adapter_path,
-                                 &sd_ctx_params_t::motion_module_path, &sd_ctx_params_t::photo_maker_path,
-                                 &sd_ctx_params_t::pulid_weights_path, &sd_ctx_params_t::tensor_type_rules,
+ #include "core/max_vram.h"
++#include "stable-diffusion.h"
+ #include "weights/capacity.h"
+ #include "weights/device_residency_manager.h"
+ #include "weights/prefetcher.h"
+@@ -136,6 +138,9 @@ namespace sd::weights {
+         void remove_runtime_owner(uintptr_t owner_id);
+         void update_runtime_residency(uintptr_t owner_id, ggml_backend_t compute_backend, size_t resident_bytes);
+ 
++        // Caller holds the idle context locks. Never refresh residency or synchronize.
++        std::optional<sd_memory_info_t> memory_info() const;
++
+         void set_max_vram(MaxVramAssignment limit) { max_vram_ = std::move(limit); }
+         const MaxVramAssignment& max_vram() const { return max_vram_; }
+         size_t max_vram_bytes(ggml_backend_t backend) const { return max_vram_.bytes_for_backend(backend); }
+diff --git a/src/weights/residency_capacity.cpp b/src/weights/residency_capacity.cpp
+--- a/src/weights/residency_capacity.cpp
++++ b/src/weights/residency_capacity.cpp
+@@ -364,6 +364,69 @@ namespace sd::weights {
+         return total_size;
+     }
+ 
++    std::optional<sd_memory_info_t> Residency::memory_info() const {
++        const auto* idle = prefetcher_.idle_buffers();
++        if (!idle)
++            return std::nullopt;
++        sd_memory_info_t info{};
++        info.struct_size = sizeof(info);
++        info.version     = SD_MEMORY_INFO_VERSION;
++        auto add = [&](uint64_t& total, uint64_t value) {
++            if (value > UINT64_MAX - total) {
++                total          = UINT64_MAX;
++                info.saturated = true;
++            } else {
++                total += value;
++            }
++        };
++        std::unordered_set<ggml_backend_buffer_t> buffers;
++        auto add_buffer = [&](ggml_backend_buffer_t buffer) {
++            if (!buffer || !buffers.insert(buffer).second)
++                return;
++            const bool host = ggml_backend_buffer_is_host(buffer);
++            add(host ? info.manager_host_buffer_count : info.manager_device_buffer_count, 1);
++            add(host ? info.manager_host_buffer_bytes : info.manager_device_buffer_bytes,
++                ggml_backend_buffer_get_size(buffer));
++        };
++        // The index is keyed by the unique registered descriptor. Siblings can
++        // still share storage, so count their backing handles separately below.
++        for (const auto& [tensor, state] : store_.tensor_index()) {
++            add(info.registered_tensor_count, 1);
++            add(info.registered_tensor_bytes, ggml_nbytes(tensor));
++            if (const auto& merged = state->cached_lora())
++                add_buffer(merged->tensor.buffer);
++        }
++        for (const auto* resource : resources_) {
++            for (auto buffer : resource->model_loader_.get_device_mmap_buffers())
++                add_buffer(buffer);
++            for (const auto& [file, source] : resource->model_sources_)
++                for (auto buffer : source.get_device_mmap_buffers())
++                    add_buffer(buffer);
++        }
++        for (const auto& block : store_.storage_blocks()) {
++            if (!block)
++                continue;
++            add_buffer(block->buffer);
++            for (const auto& mapped : block->mmap_tensor_stores)
++                add_buffer(mapped.mmbuffer.get());
++        }
++        for (const auto& block : store_.compute_blocks()) {
++            if (block)
++                add_buffer(block->buffer);
++        }
++        for (const auto& slot : *idle)
++            add_buffer(slot.buffer.get());
++        // Use the sessions' last publications, including extra backends.
++        for (const auto& [key, report] : runtime_residencies_) {
++            auto device = report.compute_backend ? ggml_backend_get_device(report.compute_backend) : nullptr;
++            auto& bytes = !device ? info.tracked_runtime_unknown_bytes
++                        : ggml_backend_dev_type(device) == GGML_BACKEND_DEVICE_TYPE_CPU
++                            ? info.tracked_runtime_cpu_bytes : info.tracked_runtime_non_cpu_bytes;
++            add(bytes, report.resident_bytes);
++        }
++        return info;
++    }
++
+     size_t Residency::compute_backend_resident_bytes(ggml_backend_t compute_backend) const {
+         if (compute_backend == nullptr) {
+             return 0;

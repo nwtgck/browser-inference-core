@@ -88,15 +88,14 @@ void run_case(ggml_backend_t cpu, int length, int batch, bool flash, bool reject
     FlashFilter filter(cpu, reject_flash);
     GGMLRunnerContext ctx;
     ctx.backend = &filter.backend;
-    ctx.flash_attn_enabled = flash;
     // If only sink-aware flash is rejected, compare both paths' manual kernels
     // rather than mixing manual-vs-F16-flash rounding into the regression.
     ctx.ggml_ctx = ref_ctx.get();
-    ctx.flash_attn_enabled = flash && !reject_flash;
+    ctx.attn_type = flash && !reject_flash ? SDAttentionType::FLASH : SDAttentionType::DEFAULT;
     auto reference_text = Anima::finish_text_context(&ctx, text, heads, false);
     auto reference = layer.forward(&ctx, x, reference_text.values);
     ctx.ggml_ctx = actual_ctx.get();
-    ctx.flash_attn_enabled = flash;
+    ctx.attn_type = flash ? SDAttentionType::FLASH : SDAttentionType::DEFAULT;
     auto actual_text = Anima::finish_text_context(&ctx, text, heads, true);
     auto actual = layer.forward(&ctx, x, actual_text.values, nullptr, nullptr, actual_text.sinks);
     const bool compact = length < Anima::ANIMA_CONTEXT_LENGTH;

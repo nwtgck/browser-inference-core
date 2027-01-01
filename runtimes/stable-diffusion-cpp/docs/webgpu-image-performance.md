@@ -229,10 +229,11 @@ preconditions before building a candidate and ask the preferred backend to accep
 it. Unsupported inputs keep separate SiLU and MUL. No shader/precision override,
 weight conversion, quantization, image-size, step-count, or Flash setting changes.
 
-For controlled comparisons, the context-creation model argument
-`qwen_image_2_1_webgpu_work=false` preserves the previous three graph choices.
-It does not disable earlier RoPE/softmax/transport patches. Creating a new context
-is required to change this flag; never mutate it while a graph is active. A false
+For controlled comparisons, set `qwen_image_2_1_webgpu_work=false` in the
+`model_args` string option. This preserves the previous three graph choices
+and keeps RoPE, softmax and transport changes enabled. Pass the complete model
+configuration at creation or replace it with `sd_ctx_set_model_options` while
+idle. The model arguments participate in component cache identity. A false
 setting is compared with the frozen pre-work-sharing reference on CPU. Same-artifact
 experiments must still account for run order and cannot infer thermal state from
 timing alone.

@@ -46,8 +46,12 @@ own measurements. See [validation tiers](validation-tiers.md).
 
 Measure application performance with the `browser` variant. For non-Asyncify
 Wasm profiles the `test` variant uses `-O1` at the final Release link to reduce
-build time. C and C++ compilation, `browser` links, Asyncify profiles and other
-build configurations retain their usual optimization settings.
+build time. C and C++ compilation retains its usual optimization level.
+
+Release links at `-O3` for `stable-diffusion-cpp` limit Binaryen's single-caller
+inlining heuristic to 4,096 expressions per callee. This keeps large functions
+from triggering expensive repeated optimization during the image runtime link.
+The limit also applies to the optimized `test` link described below.
 
 To investigate a possible link optimization issue, start with a local
 `--kind wasm --variant test --local` build. In the same toolchain environment,

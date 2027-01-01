@@ -3,6 +3,7 @@
 #include "image-performance-test-utils.h"
 #include "qwen21-block-reference.h"
 #include "webgpu-policy-fixture.h"
+#include "core/compute_workspace.h"
 #include "core/segment_graph_bindings.h"
 #include "core/runner_cache.h"
 #include <iostream>
@@ -246,6 +247,14 @@ void guards(ggml_backend_t cpu) {
     GGMLRunnerContext ctx;
     ctx.ggml_ctx = data.get();
     ctx.backend = &p.backend;
+    // The timestep probe must still exercise mixed placement after BF16 weight
+    // support changes. A BF16 right operand routes the first projection to CPU.
+    auto weight = ggml_new_tensor_2d(data.get(), GGML_TYPE_BF16, 32, 32);
+    auto sample = ggml_new_tensor_2d(data.get(), GGML_TYPE_BF16, 32, 2);
+    auto projection = ggml_mul_mat(data.get(), weight, sample);
+    require(ggml_backend_supports_op(cpu, projection) && !ggml_backend_supports_op(ctx.backend, projection) &&
+                ggml_backend_supports_op(ctx.backend, ggml_silu(data.get(), projection)),
+            "timestep probe lost CPU-to-WebGPU placement");
     auto f16 = ggml_new_tensor_2d(data.get(), GGML_TYPE_F16, 16, 2);
     auto f32 = ggml_new_tensor_2d(data.get(), GGML_TYPE_F32, 16, 2);
     require(!Block::try_webgpu_swiglu(&ctx, f16), "F16 activation policy changed");
@@ -258,7 +267,7 @@ void guards(ggml_backend_t cpu) {
     p.named_webgpu = false;
     require(!Block::try_webgpu_swiglu(&ctx, f32), "CPU forced onto fused path");
     require(!Block::prepare_modulation(&ctx, {f32, f32, f32, f32}, false), "CPU modulation policy changed");
-    cases += 8;
+    cases += 9;
 }
 
 // Execute real graph-cut bindings/cache/allocations, not only a topology plan.
@@ -266,7 +275,7 @@ void guards(ggml_backend_t cpu) {
 // producer cannot accidentally work by retaining the uncut graph's old storage.
 std::vector<float> execute_cuts(ggml_backend_t backend, ggml_cgraph * g, ggml_tensor * output,
                                 const std::unordered_set<const ggml_tensor *> & weights) {
-    auto plan = sd::ggml_graph_cut::build_plan(backend, g, weights, "qwen-work-cut-test");
+    auto plan = sd::ggml_graph_cut::build_plan(g, weights, "qwen-work-cut-test");
     require(plan.available && plan.valid && plan.has_cuts && plan.segments.size() > 2,
             "small Qwen graph did not produce usable cuts");
     sd::GraphCutTensorCache cache(backend);
@@ -285,7 +294,7 @@ std::vector<float> execute_cuts(ggml_backend_t backend, ggml_cgraph * g, ggml_te
         compute(backend, sg);
         if (i + 1 == plan.segments.size())
             result = read(output);
-        require(cache.capture(g, segment, "qwen-work-cut-test") == GGML_STATUS_SUCCESS, "cut output capture");
+        require(cache.capture(g, segment, "qwen-work-cut-test") == sd::AllocStatus::Success, "cut output capture");
         bindings.restore();
     }
     require(!result.empty(), "cut execution lost final output");
@@ -355,6 +364,7 @@ void cut_model(ggml_backend_t cpu, bool packed, bool reuse) {
             GGMLRunnerContext ctx;
             ctx.ggml_ctx = gc.get();
             ctx.backend = &policy.backend;
+            ctx.graph = ggml_new_graph_custom(gc.get(), 8192, false);
             ctx.get_cache_tensor = [&](const std::string & name) { return name.back() == 'k' ? key : value; };
             // Persistent prefix outputs are not required for this cut-lifetime
             // regression; REUSE consumes supplied independent prefix fixtures.
@@ -362,7 +372,9 @@ void cut_model(ggml_backend_t cpu, bool packed, bool reuse) {
             candidate.set_webgpu_work_enabled(mode != 3);
             auto out = mode == 0 ? reference.forward(&ctx, x, time, text, {}, pe, layout, {mask, nullptr}, cache)
                                  : candidate.forward(&ctx, x, time, text, {}, pe, layout, {mask, nullptr}, cache);
-            auto g = graph(gc.get(), out, 8192);
+            ggml_set_output(out);
+            ctx.expand_graph(out);
+            auto g = ctx.graph;
             require(count(g, GGML_OP_GLU) == ((mode == 1 || mode == 2) ? config.num_layers : 0),
                     "A/B work control ignored");
             std::vector<float> current;
@@ -412,23 +424,33 @@ void census(ggml_backend_t cpu, int tokens, bool optimized, bool reuse, bool pac
     GGMLRunnerContext ctx;
     ctx.ggml_ctx = gc.get();
     ctx.backend = &p.backend;
+    ctx.graph = ggml_new_graph_custom(gc.get(), 16384, false);
     auto one = ggml_new_tensor_1d(gc.get(), GGML_TYPE_F32, 1);
     ggml_set_name(one, "ggml_runner_build_in_tensor:one");
+    // Match GGMLRunner::set_backend_tensor_data so the scheduler assigns storage
+    // even to inputs consumed only through views.
+    for (auto * input : {x, time, text, pe, mask, one})
+        ggml_set_input(input);
+    std::vector<const ggml_tensor *> cached;
     Qwen::QwenImage21PrefixCache cache;
     cache.mode = reuse ? Qwen::QwenImage21PrefixCache::Mode::REUSE : Qwen::QwenImage21PrefixCache::Mode::STORE;
     cache.prefix_length = 9;
-    std::vector<ggml_tensor *> persisted;
-    ctx.cache_tensor = [&](const std::string &, ggml_tensor * tensor) { persisted.push_back(tensor); };
+    ctx.cache_tensor = [&](const std::string &, ggml_tensor * tensor) {
+        ggml_set_output(tensor);
+        ctx.expand_graph(tensor);
+    };
     ctx.get_cache_tensor = [&](const std::string & n) {
-        return n.back() == 'k' ? ggml_new_tensor_4d(params.get(), GGML_TYPE_F32, 128, 9, 32, 1)
-                               : ggml_new_tensor_4d(params.get(), GGML_TYPE_F32, 128, 32, 9, 1);
+        auto * tensor = n.back() == 'k' ? ggml_new_tensor_4d(params.get(), GGML_TYPE_F32, 128, 9, 32, 1)
+                                        : ggml_new_tensor_4d(params.get(), GGML_TYPE_F32, 128, 32, 9, 1);
+        cached.push_back(tensor);
+        return tensor;
     };
     auto output =
         optimized ? model.forward(&ctx, x, time, reuse ? nullptr : text, {}, pe, layout, {mask, nullptr}, cache)
                   : reference.forward(&ctx, x, time, reuse ? nullptr : text, {}, pe, layout, {mask, nullptr}, cache);
-    auto g = graph(gc.get(), output, 16384);
-    for (auto t : persisted)
-        ggml_build_forward_expand(g, t);
+    ggml_set_output(output);
+    ctx.expand_graph(output);
+    auto g = ctx.graph;
     // Both arms keep applied-008 shared RoPE, softmax and WebGPU selection.
     // The immutable reference freezes the actual 008 block/model construction.
     size_t cont_bytes = 0, silu_bytes = 0;
@@ -450,24 +472,39 @@ void census(ggml_backend_t cpu, int tokens, bool optimized, bool reuse, bool pac
         model.get_param_tensors(weights);
     else
         reference.get_param_tensors(weights);
-    std::unordered_set<const ggml_tensor *> ws;
+    std::unordered_set<const ggml_tensor *> external;
     for (auto [_, t] : weights)
-        ws.insert(t);
-    auto plan = sd::ggml_graph_cut::build_plan(cpu, g, ws, nullptr);
+        external.insert(t);
+    auto plan = sd::ggml_graph_cut::build_plan(g, external, nullptr);
     require(plan.available && plan.valid && plan.has_cuts, "shared modulation invalidated graph cuts");
+    // Cut plans describe topology. Measure the CPU workspace separately, treating
+    // weights, cached prefixes and earlier cut outputs as externally backed.
+    external.insert(cached.begin(), cached.end());
+    sd::ComputeWorkspace workspace(cpu);
+    auto reservation = [&](ggml_cgraph * graph) {
+        const auto measured = workspace.measure(
+            graph, [&](const ggml_tensor * t) { return external.count(t) ? cpu : nullptr; },
+            [](ggml_backend_sched_t, ggml_cgraph *) {}, false, false, {});
+        require(measured.buffers.size() == 1 && measured.buffers.front().backend == cpu, "CPU graph measurement");
+        return measured.buffers.front().bytes;
+    };
+    const size_t direct = reservation(g);
     size_t largest_segment = 0;
-    for (auto & segment : plan.segments) {
-        largest_segment = std::max(largest_segment, segment.compute_buffer_size);
+    for (const auto & segment : plan.segments) {
         ggml_context * sc = nullptr;
-        require(sd::ggml_graph_cut::build_segment_graph(g, segment, &sc) != nullptr, "cut construction");
-        ggml_free(sc);
+        auto sg = sd::ggml_graph_cut::build_segment_graph(g, segment, &sc);
+        Context owner(sc, ggml_free);
+        require(sg != nullptr, "cut construction");
+        largest_segment = std::max(largest_segment, reservation(sg));
+        for (int index : segment.output_node_indices)
+            external.insert(ggml_graph_node(g, index));
     }
     std::cout << "{\"kind\":\"graph\",\"tokens\":" << tokens << ",\"optimized\":" << optimized << ",\"reuse\":" << reuse
               << ",\"packed\":" << packed << ",\"nodes\":" << ggml_graph_n_nodes(g) << ",\"cont_bytes\":" << cont_bytes
               << ",\"silu_output_bytes\":" << silu_bytes << ",\"glu\":" << count(g, GGML_OP_GLU)
               << ",\"cont\":" << count(g, GGML_OP_CONT) << ",\"scale\":" << count(g, GGML_OP_SCALE)
               << ",\"unary\":" << count(g, GGML_OP_UNARY) << ",\"cut_segments\":" << plan.segments.size()
-              << ",\"direct_reservation_bytes_cpu_plan\":" << plan.compute_buffer_size
+              << ",\"direct_reservation_bytes_cpu_plan\":" << direct
               << ",\"largest_segment_bytes_cpu_plan\":" << largest_segment << "}\n";
     ++cases;
 }

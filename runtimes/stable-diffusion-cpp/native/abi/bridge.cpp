@@ -15,11 +15,6 @@ template <class T> T & record(T * value) {
 } // namespace
 
 extern "C" {
-bool bicore_adetail_image(adetailer_ctx_t * adetailer, sd_ctx_t * context, const sd_image_t * image,
-                          const sd_adetailer_params_t * options, const sd_img_gen_params_t * inpaint,
-                          sd_image_generation_result_t ** output) {
-    return adetail_image(adetailer, context, record(image), options, inpaint, output);
-}
 void bicore_ggml_backend_graph_copy(struct ggml_backend_graph_copy * out, ggml_backend_t backend,
                                     struct ggml_cgraph * graph) {
     record(out) = ggml_backend_graph_copy(backend, graph);
@@ -56,15 +51,5 @@ struct gguf_context * bicore_gguf_init_from_callback(gguf_reader_callback_t call
 }
 struct gguf_context * bicore_gguf_init_from_file(const char * path, const struct gguf_init_params * params) {
     return gguf_init_from_file(path, record(params));
-}
-bool bicore_preprocess_canny(const sd_image_t * image, float high, float low, float weak, float strong, bool inverse) {
-    return preprocess_canny(record(image), high, low, weak, strong, inverse);
-}
-void bicore_sd_get_preview_info(sd_preview_info_t * out) {
-    record(out) = sd_get_preview_info();
-}
-bool bicore_upscale(upscaler_ctx_t * context, const sd_image_t * image, uint32_t factor,
-                    sd_image_generation_result_t ** output) {
-    return upscale(context, record(image), factor, output);
 }
 }

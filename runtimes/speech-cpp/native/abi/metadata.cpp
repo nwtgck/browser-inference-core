@@ -33,6 +33,11 @@ enum class BicoreMacroConstants : int64_t {
 };
 #undef BICORE_CONSTANT
 
+// The turn callback borrows a complete record with inline arrays.
+enum class BicoreRecordLayouts : uint64_t {
+    BICORE_speech_turn_frame = sizeof(speech_turn_frame),
+};
+
 // Describe the owned interop boundary, without claiming model inference quality
 // or performance from ABI metadata alone. modelIoMask bit 0 denotes GGUF files.
 enum class BicoreCapabilities : uint64_t {

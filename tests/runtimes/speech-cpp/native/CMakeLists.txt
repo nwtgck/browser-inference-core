@@ -19,7 +19,7 @@ add_test(NAME speech-webgpu-buffer-planning COMMAND speech-webgpu-buffer-plannin
 
 add_executable(speech-gguf-large-file gguf-large-file.cpp)
 target_compile_definitions(speech-gguf-large-file PRIVATE SPCB_GGUF_TEST_MAIN=1)
-target_include_directories(speech-gguf-large-file PRIVATE "${SPCB_GGML_SOURCE}/include")
+target_include_directories(speech-gguf-large-file PRIVATE "${SPCB_GGML_SOURCE}/include" "${SPCB_SOURCE}/include")
 target_link_libraries(speech-gguf-large-file PRIVATE ggml-base)
 add_test(NAME speech-gguf-large-file COMMAND speech-gguf-large-file)
 

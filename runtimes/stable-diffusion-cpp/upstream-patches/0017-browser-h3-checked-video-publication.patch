@@ -1,131 +1,140 @@
---- a/src/core/util.cpp
-+++ b/src/core/util.cpp
-@@ -10,6 +10,7 @@
- #include <filesystem>
- #include <fstream>
- #include <locale>
-+#include <limits>
- #include <regex>
- #include <sstream>
- #include <string>
-@@ -814,6 +815,47 @@
-         data,
-     };
+--- a/src/api/generation.cpp
++++ b/src/api/generation.cpp
+@@ -270,13 +270,7 @@
+             return status;
+         auto program = video_program(context, config.video, snapshot.get(), resolved_seed(config.video.seed));
+         auto value   = request.execute_program(program);
+-        auto result  = std::make_unique<sd_result_t>();
+-        if (context.execution.dry_run)
+-            result->kind = SD_RESULT_VIDEO;
+-        else
+-            set_program_video(*result, value, program.source);
+-        context.check_cancelled();
+-        *out = result.release();
++        publish_program_video(context, value, program.source, out);
+         return SD_STATUS_OK;
+     }
+ 
+--- a/src/api/program_result.cpp
++++ b/src/api/program_result.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <cstring>
+ 
++#include "api/generation.h"
+ #include "dgl/diagnostic.h"
+ #include "dgl/value.h"
+ 
+@@ -12,17 +13,21 @@
+         return value.fields.at(name);
+     }
+ 
+-    static void append_frames(sd_result_t& result, const sd_tensor_t& frames, bool video) {
++    static void append_frames(sd_result_t& result, const sd_tensor_t& frames, const GenerationContext* video_context) {
+         const auto& shape = frames.shape();
+         if (frames.type != SD_TENSOR_U8 || (shape.size() != 3 && shape.size() != 4) ||
+             shape[0] < 1 || shape[0] > 4 || shape[1] <= 0 || shape[2] <= 0 || (shape.size() == 4 && shape[3] <= 0))
+             throw dgl::Error(SD_STATUS_TYPE_MISMATCH, "generation pixels must be a packed U8 [C,W,H] image or [C,W,H,T] frames");
+         const auto count = shape.size() == 4 ? shape[3] : 1;
+-        if (!video && count != 1)
++        if (!video_context && count != 1)
+             throw dgl::Error(SD_STATUS_TYPE_MISMATCH, "image program returned multiple frames");
+         const auto bytes   = frames.bytes / count;
+         const auto* pixels = static_cast<const uint8_t*>(frames.data());
+         for (int64_t i = 0; i < count; ++i) {
++            // The DGL run has ended, so its thread-local cancellation scope
++            // no longer covers these copies into separately retainable frames.
++            if (video_context)
++                video_context->check_cancelled();
+             auto frame = allocate_tensor(SD_TENSOR_U8, {shape[0], shape[1], shape[2]});
+             std::memcpy(frame.get()->mutable_data(), pixels + i * bytes, bytes);
+             result.images.push_back(std::move(frame));
+@@ -34,18 +39,18 @@
+         const auto first  = result.images.size();
+         if (image.type() == dgl::Type{dgl::Kind::List, dgl::Kind::Tensor}) {
+             for (const auto& item : image.items)
+-                append_frames(result, *item.as<sd_tensor_t>(), false);
++                append_frames(result, *item.as<sd_tensor_t>(), nullptr);
+         } else {
+-            append_frames(result, *image.as<sd_tensor_t>(), false);
++            append_frames(result, *image.as<sd_tensor_t>(), nullptr);
+         }
+         result.kind = SD_RESULT_IMAGE;
+         for (size_t i = first; i < result.images.size(); ++i)
+             result.generation_infos.push_back(source);
+     }
+ 
+-    void set_program_video(sd_result_t& result, const dgl::Value& value, const std::string& source) {
++    static void set_program_video(sd_result_t& result, const dgl::Value& value, const std::string& source, const GenerationContext& context) {
+         const auto& video = field(value, "video");
+-        append_frames(result, *field(video, "frames").as<sd_tensor_t>(), true);
++        append_frames(result, *field(video, "frames").as<sd_tensor_t>(), &context);
+         const auto numerator   = field(video, "fps_num").scalar.get<int64_t>();
+         const auto denominator = field(video, "fps_den").scalar.get<int64_t>();
+         if (numerator <= 0 || denominator <= 0 || numerator % denominator || numerator / denominator > INT32_MAX)
+@@ -65,4 +70,15 @@
+         result.audio_tensor = TensorRef(samples.get());
+         result.audio        = {uint32_t(rate), result.audio_tensor.get()};
+     }
++
++    void publish_program_video(const GenerationContext& context, const dgl::Value& value, const std::string& source, sd_result_t** out) {
++        context.check_cancelled();
++        auto result = std::make_unique<sd_result_t>();
++        if (context.execution.dry_run)
++            result->kind = SD_RESULT_VIDEO;
++        else
++            set_program_video(*result, value, source, context);
++        context.check_cancelled();
++        *out = result.release();
++    }
  }
-+
-+#ifdef SD_BROWSER_WEBGPU
-+sd_image_t* tensor_to_sd_video_frames_checked(const sd::Tensor<float>& tensor,
-+                                             int requested_frames, int* frame_count,
-+                                             bool (*cancelled)(void*), void* user_data) {
-+    if (frame_count != nullptr) *frame_count = 0;
-+    const auto& shape = tensor.shape();
-+    const auto stopped = [&]() { return cancelled != nullptr && cancelled(user_data); };
-+    if (frame_count == nullptr || tensor.empty() || shape.size() != 5 || shape[4] != 1 ||
-+        shape[0] <= 0 || shape[0] > std::numeric_limits<int>::max() ||
-+        shape[1] <= 0 || shape[1] > std::numeric_limits<int>::max() ||
-+        shape[2] <= 0 || shape[2] > std::numeric_limits<int>::max() ||
-+        (shape[3] != 3 && shape[3] != 4) || requested_frames <= 0 || stopped()) return nullptr;
-+    size_t frame_bytes = static_cast<size_t>(shape[0]);
-+    for (int axis : {1, 3}) {
-+        if (static_cast<size_t>(shape[axis]) > std::numeric_limits<size_t>::max() / frame_bytes) return nullptr;
-+        frame_bytes *= static_cast<size_t>(shape[axis]);
-+    }
-+    const int count = static_cast<int>(std::min<int64_t>(requested_frames, shape[2]));
-+    if (static_cast<size_t>(count) > std::numeric_limits<size_t>::max() / sizeof(sd_image_t)) return nullptr;
-+    auto frames = static_cast<sd_image_t*>(calloc(static_cast<size_t>(count), sizeof(sd_image_t)));
-+    if (frames == nullptr) return nullptr;
-+    // calloc initializes unfilled records, so the same cleanup handles every
-+    // partial allocation and cancellation point without publishing ownership.
-+    auto discard = [&]() -> sd_image_t* {
-+        for (int i = 0; i < count; ++i) free(frames[i].data);
-+        free(frames); return nullptr;
-+    };
-+    for (int i = 0; i < count; ++i) {
-+        if (stopped()) return discard();
-+        auto data = static_cast<uint8_t*>(malloc(frame_bytes));
-+        if (data == nullptr) return discard();
-+        frames[i] = {static_cast<uint32_t>(shape[0]), static_cast<uint32_t>(shape[1]),
-+                     static_cast<uint32_t>(shape[3]), data};
-+        preprocessing_tensor_frame_to_sd_image(tensor, i, data);
-+    }
-+    if (stopped()) return discard();
-+    *frame_count = count;
-+    return frames;
-+}
-+#endif
+--- a/src/api/result.h
++++ b/src/api/result.h
+@@ -14,8 +14,9 @@
+ }
  
- sd::Tensor<float> sd_image_to_tensor(sd_image_t image,
-                                      int target_width,
---- a/src/core/util.h
-+++ b/src/core/util.h
-@@ -42,6 +42,14 @@
- // std::string sd_basename(const std::string& path);
+ namespace sd::api {
++    struct GenerationContext;
+     void append_program_image(sd_result_t& result, const dgl::Value& value, const std::string& source);
+-    void set_program_video(sd_result_t& result, const dgl::Value& value, const std::string& source);
++    void publish_program_video(const GenerationContext& context, const dgl::Value& value, const std::string& source, sd_result_t** out);
+ }
  
- sd_image_t tensor_to_sd_image(const sd::Tensor<float>& tensor, int frame_index = 0);
-+
-+#ifdef SD_BROWSER_WEBGPU
-+// H3 decoded layout: [W,H,T,C,1]. Counts stay zero until every owned frame
-+// exists. No image-path behavior or native ABI layout is changed.
-+sd_image_t* tensor_to_sd_video_frames_checked(const sd::Tensor<float>& tensor,
-+                                             int requested_frames, int* frame_count,
-+                                             bool (*cancelled)(void*), void* user_data);
-+#endif
+ struct sd_result {
+--- a/src/dgl/ops/image.cpp
++++ b/src/dgl/ops/image.cpp
+@@ -5,6 +5,8 @@
+ #include "dgl/ops/media_encoding.h"
+ #include "dgl/ops/media_input.h"
+ #include "dgl/ops/tensor.h"
++#include "dgl/run_events.h"
++#include "runtime/preprocessing.hpp"
  
- sd::Tensor<float> sd_image_to_tensor(sd_image_t image,
-                                      int target_width  = -1,
---- a/src/pipeline/video.cpp
-+++ b/src/pipeline/video.cpp
-@@ -1300,6 +1300,15 @@
-                     (int)vid.shape()[1],
-                     (int)vid.shape()[2],
-                     (int)vid.shape()[3]);
-+#ifdef SD_BROWSER_WEBGPU
-+        if (sd_version_is_minimax_h3(sd->version)) {
-+            // Avoid both assert-on-malloc and an extra full float-video crop.
-+            // The checked copier publishes only the requested prefix, after
-+            // every frame is complete, and observes cancellation between frames.
-+            return tensor_to_sd_video_frames_checked(vid, request.frames, num_frames_out,
-+                [](void* state) { return static_cast<StableDiffusionGGML*>(state)->get_cancel_flag() == SD_CANCEL_ALL; }, sd);
-+        }
-+#endif
-         if (request.frames > 0 &&
-             vid.shape()[2] > request.frames) {
-             vid = sd::ops::slice(vid, 2, 0, request.frames);
-@@ -2273,24 +2282,34 @@
-             free_sd_audio(generated_audio);
-             return false;
+ #include <algorithm>
+ #include <cctype>
+@@ -407,6 +409,11 @@
+         const auto& s       = tensor.shape();
+         const auto channels = s[tensor.dim() == 5 ? 3 : 2];
+         const auto frames   = tensor.dim() == 5 ? s[2] : 1;
++        if (s.back() != 1 || channels < 1 || channels > 4 ||
++            s[0] > INT32_MAX || s[1] > INT32_MAX || frames > INT32_MAX ||
++            sd::api::tensor_byte_size(SD_TENSOR_F32, s) / sizeof(float) != size_t(tensor.numel()))
++            throw std::invalid_argument("invalid pixel dimensions or storage");
++        check_run_cancelled();
+         std::vector<int64_t> shape{channels, s[0], s[1]};
+         if (tensor.dim() == 5) {
+             shape.push_back(frames);
+@@ -414,9 +421,11 @@
+         auto pixels       = make_tensor(SD_TENSOR_U8, std::move(shape));
+         auto* data        = static_cast<uint8_t*>(pixels->mutable_data());
+         const auto stride = pixels->bytes / size_t(frames);
++        // Write directly into the checked tensor. tensor_to_sd_image allocates
++        // an extra frame with malloc and asserts on allocation failure.
+         for (int64_t i = 0; i < frames; ++i) {
+-            std::unique_ptr<uint8_t, decltype(&std::free)> frame(tensor_to_sd_image(tensor, int(i)).data, std::free);
+-            std::memcpy(data + stride * size_t(i), frame.get(), stride);
++            preprocessing_tensor_frame_to_sd_image(tensor, int(i), data + stride * size_t(i));
++            check_run_cancelled();
          }
--        auto result = decode_video_outputs(sd, latent_upscale_enabled ? hires_request : request, final_latent, num_frames_out);
-+        int decoded_frame_count = 0;
-+        auto result = decode_video_outputs(sd, latent_upscale_enabled ? hires_request : request, final_latent, &decoded_frame_count);
-         LOG_DEBUG("decode_video_outputs returned %s", result == nullptr ? "nullptr (failed)" : "frames");
-         if (result == nullptr) {
-             free_sd_audio(generated_audio);
-             return false;
-         }
- 
-+        if (sd->get_cancel_flag() == SD_CANCEL_ALL) {
-+            free_sd_images(result, decoded_frame_count);
-+            free_sd_audio(generated_audio);
-+            return false;
-+        }
-         sd->lora_stat();
- 
-         int64_t t1 = ggml_time_ms();
-         LOG_INFO("generate_video completed in %.2fs", (t1 - t0) * 1.0f / 1000);
-         if (frames_out != nullptr) {
-             *frames_out = result;
--        }
-+        } else {
-+            // Audio-only callers still own no implicit frame allocation.
-+            free_sd_images(result, decoded_frame_count);
-+        }
-+        if (num_frames_out != nullptr) *num_frames_out = decoded_frame_count;
-         if (sd->version == VERSION_WAN2_2_S2V && generated_audio != nullptr) {
-             // Limit the driving track to the generated video's duration.
-             int fps               = request.fps;
--            uint64_t video_frames = num_frames_out != nullptr ? (uint64_t)*num_frames_out : 0;
-+            uint64_t video_frames = static_cast<uint64_t>(decoded_frame_count);
-             uint64_t want_samples = (uint64_t)((double)video_frames / fps * generated_audio->sample_rate);
-             LOG_DEBUG("s2v audio truncate: %llu samples -> %llu (video %llu frames @ %d fps)",
-                       (unsigned long long)generated_audio->sample_count,
+         return pixels;
+     }

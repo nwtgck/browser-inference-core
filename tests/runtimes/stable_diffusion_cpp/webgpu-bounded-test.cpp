@@ -10,6 +10,7 @@ using namespace image_test;
 struct Policy {
     WebgpuTestLimits limits;
     ggml_op reject = GGML_OP_NONE;
+    int64_t largest_matmul = 0;
     ggml_backend_device device{};
     ggml_backend backend{};
     Policy(WebgpuTestLimits input = {}) : limits(input) {
@@ -17,6 +18,8 @@ struct Policy {
         device.iface.get_name = [](ggml_backend_dev_t) { return "WebGPU-policy-replay"; };
         device.iface.supports_op = [](ggml_backend_dev_t d, const ggml_tensor * t) {
             auto & p = *static_cast<Policy *>(d->context);
+            if (t->op == GGML_OP_MUL_MAT)
+                p.largest_matmul = std::max(p.largest_matmul, ggml_nelements(t));
             return t->op != p.reject && webgpu_test_supports(t, p.limits);
         };
         backend.device = &device;
@@ -142,8 +145,10 @@ void attention_numerical(ggml_backend_t cpu, int batch, int mask_mode, bool sink
     if (reject)
         policy.reject = GGML_OP_SET;
     auto reference_context = runner(ref.get(), cpu), actual_context = runner(act.get(), &policy.backend);
-    auto expected = ggml_ext_attention_ext(&reference_context, q, k, v, heads, mask, false, false, 1, nullptr, sinks);
-    auto actual = ggml_ext_attention_ext(&actual_context, q, k, v, heads, mask, false, false, 1, nullptr, sinks);
+    auto expected = ggml_ext_attention_ext(&reference_context, q, k, v, heads, mask, false, SDAttentionType::DEFAULT, 1,
+                                           nullptr, -1, sinks);
+    auto actual = ggml_ext_attention_ext(&actual_context, q, k, v, heads, mask, false, SDAttentionType::DEFAULT, 1,
+                                         nullptr, -1, sinks);
     auto rg = graph(ref.get(), expected), ag = graph(act.get(), actual);
     const bool split = count(ag, GGML_OP_SET) > 0;
     if (reject || (batch == 2 && mask_mode == 3))
@@ -174,6 +179,35 @@ void attention_numerical(ggml_backend_t cpu, int batch, int mask_mode, bool sink
 }
 
 void attention_policies() {
+    // A 4 GiB F32 score matrix cannot even be sized in Wasm32. Build only
+    // metadata here, exercising both the bounded graph and upstream fallback.
+    for (bool reject_set : {false, true}) {
+        auto data = context(), gc = context();
+        constexpr int length = 32768;
+        auto q = ggml_new_tensor_3d(data.get(), GGML_TYPE_F32, 8, length, 1);
+        auto k = ggml_dup_tensor(data.get(), q);
+        auto v = ggml_dup_tensor(data.get(), q);
+        Policy policy;
+        if (reject_set)
+            policy.reject = GGML_OP_SET;
+        auto c = runner(gc.get(), &policy.backend);
+        auto output = ggml_ext_attention_ext(&c, q, k, v, 1);
+        auto g = graph(gc.get(), output);
+        constexpr int64_t max_score_elements = (2ll << 30) / sizeof(float);
+        require(policy.largest_matmul <= max_score_elements, "probed an oversized score matrix");
+        require((count(g, GGML_OP_SET) > 0) == !reject_set, "incorrect large attention fallback");
+        int64_t covered = 0;
+        for (int i = 0; i < ggml_graph_n_nodes(g); ++i) {
+            auto node = ggml_graph_node(g, i);
+            if (node->op != GGML_OP_SOFT_MAX)
+                continue;
+            require(ggml_nelements(node) <= max_score_elements, "score chunk exceeds upstream limit");
+            require(node->ne[0] == length, "split the key dimension");
+            covered += node->ne[1];
+        }
+        require(covered == length, "large attention lost queries");
+        ++cases;
+    }
     for (bool flash : {false, true})
         for (bool subgroups : {false, true})
             for (int length : {77, 512}) {
@@ -183,7 +217,7 @@ void attention_policies() {
                 GGMLRunnerContext c;
                 c.ggml_ctx = gc.get();
                 c.backend = &p.backend;
-                c.flash_attn_enabled = flash;
+                c.attn_type = flash ? SDAttentionType::FLASH : SDAttentionType::DEFAULT;
                 auto one = ggml_new_tensor_1d(gc.get(), GGML_TYPE_F32, 1);
                 ggml_set_name(one, "ggml_runner_build_in_tensor:one");
                 Anima::AnimaAttention layer(2048, 1024, 16, 128);
@@ -208,7 +242,7 @@ void attention_policies() {
                 GGMLRunnerContext c;
                 c.ggml_ctx = gc.get();
                 c.backend = &p.backend;
-                c.flash_attn_enabled = flash;
+                c.attn_type = flash ? SDAttentionType::FLASH : SDAttentionType::DEFAULT;
                 if (legacy)
                     p.device.iface.get_name = [](ggml_backend_dev_t) { return "legacy-policy"; };
                 Qwen::QwenImage21Config config;

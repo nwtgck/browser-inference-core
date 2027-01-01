@@ -92,11 +92,18 @@ test('evaluated CMake targets preserve browser/test and suspension boundaries', 
   }
 });
 
-test('only the final JSPI test link defaults to -O1 in Release', async () => {
+test('Release links bound single-caller inlining at -O3 and use -O1 only for fast JSPI tests', async () => {
   const { fixture: workspace, output, runtime } = await configure({ variant: 'browser', jspi: true, memory64: false, identities });
   await using fixture = workspace;
   // Reconfigure the same tree as in a paired build. Inspect the effective
   // optimization level after CMake combines language flags and target options.
+  // The post-link size limit must stay off compilation and fast test links.
+  function limitsInlining({ flags }: { flags: string[] }) {
+    const prefix = '-sBINARYEN_EXTRA_PASSES=';
+    return flags.some(flag => flag.startsWith(prefix) && flag.slice(prefix.length).split(',').some(
+      option => /^(?:--)?one-caller-inline-max-function-size=[1-9]\d*$/u.test(option),
+    ));
+  }
   for (const [buildType, variant, jspi, fast, expectedLink] of [
     ['Release', 'browser', 'ON', undefined, '-O3'],
     ['Release', 'test', 'ON', undefined, '-O1'],
@@ -117,10 +124,12 @@ test('only the final JSPI test link defaults to -O1 in Release', async () => {
     assert.ok(compileCommands.length > 0);
     for (const args of compileCommands) {
       assert.equal(args.filter((flag) => flag.startsWith('-O')).at(-1), buildType === 'Release' ? '-O3' : '-O0');
+      assert.ok(!limitsInlining({ flags: args }));
     }
     const link = commands.find((args) => args.includes('runtime/core.mjs'));
     assert.ok(link);
     assert.equal(link.filter((flag) => flag.startsWith('-O')).at(-1), expectedLink);
+    assert.equal(limitsInlining({ flags: link }), expectedLink === '-O3');
   }
 });
 

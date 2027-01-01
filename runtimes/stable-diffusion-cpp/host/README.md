@@ -23,10 +23,10 @@ when a function signature, record field, ownership rule, or field unit changes.
 The image manifest's `capabilities.bf16WeightRetention` identifies builds exposing
 `await core.api.sd_browser_bf16_retention_version()`, which returns `1` for this
 browser policy. Check the source-bound capability and the generated API/version
-before selecting `sd_ctx_params_t.webgpu_bf16_type = core.constant('SD_TYPE_BF16')`.
-This explicit option retains original BF16 parameters for supported WebGPU weight
-operations. The initializer still selects `SD_TYPE_F32` widening; `SD_TYPE_F16`
-remains the caller's explicit narrowing choice. It does not change source files,
+before setting the string option `webgpu_bf16_type` to `"bf16"` on the context
+options. The default `"f32"` widens source weights and `"f16"` explicitly narrows
+them. Use the same key with `sd_dgl_ctx_set` to update an idle DGL context.
+Changing this setting invalidates cached components. It does not change source files,
 other parameter types, activation precision or the runtime profile. The version
 reports compiled functionality, not successful execution on a device or proof
 that a complete model fits. The separate model-IO capability bits remain `7`.
@@ -34,50 +34,94 @@ Package validation also requires the same ordered kernel, bounded upload,
 bounded reader and explicit retention patch hashes in every source-bound profile
 and variant; the version getter alone does not establish this capability.
 
-Allocate records, call their upstream initializer, set fields, and invoke upstream
-functions. `getField`/`setField` handle native scalar widths; use `fieldAddress`
-for nested records and pointer-width DataView access for pointer out-parameters.
-Re-read the memory view after an awaited native call; Wasm memory may have grown.
+## Generation and ownership
 
-`generate_image(ctx, params, resultOut)` writes an owned
-`sd_image_generation_result_t*` to caller-allocated pointer storage. Read `items`
-and `count` from that result, then use `recordSize('sd_image_result_t')` to step
-through the items and `fieldAddress(..., 'image')` for each embedded `sd_image_t`.
-Each item owns its pixels and its UTF-8 JSON `generation_info`. Copy the data the
-application needs before calling `free_sd_image_generation_result(result)`.
-The result is independent of the context lifetime. Do not separately free its
-items, pixels or metadata. A failed generation sets the output pointer to null.
+1. Obtain opaque options with `sd_ctx_opt_create`, `sd_img_gen_opt_create` or
+   `sd_vid_gen_opt_create`. For every `sd_opt_set_*` call check the return value
+   against `core.constant('SD_STATUS_OK')` (zero). Use `core.utf8` for keys and strings
+   and `core.free` for those allocations after the setter returns. Pass `bigint`
+   to `sd_opt_set_int`, including for seeds and the image-pixel dimensions
+   `vae_tiling.tile_size_w` and `vae_tiling.tile_size_h`. The pinned
+   [C API guide](https://github.com/leejet/stable-diffusion.cpp/blob/400a53052b71177602590abfb33f8a39829d7d0a/docs/guides/c_api.md) lists keys
+   by option type. A failed setter preserves the previous value. Leave
+   `sample.method` and `sample.scheduler` unset for model defaults.
+2. Use `core.allocPointer()` for each out-parameter of `sd_ctx_create`,
+   `sd_generate_image` and `sd_generate_video`. Check the status, then read the
+   handle with `core.readPointer(slot)`. On failure copy `sd_get_last_error()`
+   with `core.readUtf8` before another native call. Free the slot with `core.free`.
+   Model loading normally happens on first use. An idle, reusable context also
+   supports `sd_ctx_preload_models`.
+3. A successful generation returns an independently owned `sd_result_t`.
+   Iterate `sd_result_get_image_count` with `bigint` indices. Each
+   `sd_result_get_image` returns a borrowed U8 tensor with dimensions
+   `[C,W,H]`, contiguous dimension first. Copy bytes from `sd_tensor_data`
+   using `sd_tensor_byte_size`. Reacquire any Wasm view after an awaited call
+   that could grow memory. The first `sd_result_get_video` materializes a
+   contiguous U8 `[C,W,H,T]` tensor and returns a borrowed `sd_video_t` pointer.
+   Check it for null before reading fields. `sd_result_get_generation_info`
+   returns the UTF-8 DGL program. Replay also requires the original host inputs.
+   Pass that program to `sd_get_generation_metadata` for inferred JSON metadata.
+   The returned JSON can be `{}` when no image parameters can be inferred.
+4. Release the result with `sd_result_free`. To keep an image or video tensor
+   independently, first call `sd_tensor_retain` and later pair that reference
+   with `sd_tensor_free`. Never free borrowed output pointers. Use
+   `sd_opt_free` for options once their consuming call returns, and
+   `sd_ctx_free` for the context before releasing its model files.
+   `sd_upscale` uses the same result lifetime and `sd_upscaler_free` releases
+   the separate upscaler handle.
 
-`generate_video` and `upscale_video` return an owned
-`sd_video_generation_result_t*`, released by `free_sd_video_generation_result`.
-`upscale` and `adetail_image` use the image-result owner. `free_sd_images` still
-exists for separately owned image arrays; it does not release a generation-result
-owner. Call `free_sd_ctx` for contexts and `free` only for caller allocations.
-Borrowed preview images must not be freed; copy their data before returning from
-a callback.
+For image inputs, `sd_tensor_create` copies exactly the supplied number of
+bytes. Use interleaved U8 pixels and a signed 64-bit shape array in
+`[channels, width, height]` order. Set `init_image` or `mask_image` with
+`sd_opt_set_tensor`, and `ref_images` with `sd_opt_set_tensors`. The options
+retain the tensors on success, so the caller can release its own handles
+with `sd_tensor_free` after the setter returns.
 
-`sd_tiling_params_t.tile_size_w` and `tile_size_h` are image-pixel dimensions for
-both VAE encode and decode; zero selects the upstream default of 256 pixels.
-The old `tile_size_x/y` names and latent-space units are no longer accepted.
-`rel_size_w/h` values up to one are dimension fractions; larger positive values
-specify target tile counts. The application owns migration of saved settings.
+`sd_ctx_get_dgl_ctx` borrows a DGL context from its generation context. Both
+share component caches, progress and file access callbacks. Run scripts and
+generation one at a time. Release separately created DGL contexts with
+`sd_dgl_ctx_free` and script results with `sd_dgl_result_free`. A tensor
+borrowed from a script result also needs a retain to outlive its owner.
+Register `sd_ctx_set_file_access_callback` while idle to accept or reject
+model reads, ordinary reads and writes by path.
 
-`module.addFunction` / `removeFunction` expose upstream callbacks. Use the native
-pointer signature `p` (not a fixed `i`) for pointer arguments, e.g. log `vipp`,
-progress `viifp`, generation progress `vpp`, preview `viipip`, graph evaluation
-`ipip`. Log, legacy progress and preview registrations are module-global;
-`sd_set_generation_progress_callback(ctx, callback, data)` is context-local.
-Generation-progress records and their strings are borrowed only during the
-callback; copy needed values synchronously. Its 64-bit counters use bigint, and
-`total == 0` means an unknown total. Register and clear callbacks while the
-context is idle, before removing their function-table entries. A callback must
-be synchronous, catch its own errors, and must not start a second host-helper
-operation while one is pending.
+## Callbacks and previews
 
-`sd_get_preview_info` returns a record by value in C, so the generated call is
-`await core.api.sd_get_preview_info(preallocatedOutput)`. The helper's serialization
-guard also applies to this call; do not invoke it through `core.api` from a pending
-generation callback. Separate Wasm instances do not share callback state.
+Use `core.addCallback` with the generated callback name. Register and clear
+callbacks while idle and remove table entries with `core.removeCallback` only
+after unregistering them. The module-wide `sd_set_log_callback(callback, data,
+use_output_thread)` delivers inline on single-threaded Wasm even when queued
+output is requested. Use `sd_ctx_set_progress_callback(ctx, callback, data,
+options)` for context-local generation and script events. A null options pointer
+uses defaults. Otherwise allocate a zeroed `sd_progress_options_t` and configure
+its nested `preview` with `fieldAddress` and `setField`. Registration copies
+the options. Check its returned status.
+
+For live preview control, set a mode, request denoised frames and use an
+interval of one. Register an `sd_preview_filter_cb_t` in `preview.filter`.
+The filter receives the logical step and the progress callback's user data.
+Return 1 to decode a selected frame or 0 to skip it. The filter can read the
+latest host settings without entering a busy context. Leave the pointer zero
+to use only the configured interval. Keep both callbacks registered until
+the context is idle and the registration is cleared or replaced.
+
+Progress strings, payloads and frames are borrowed for the callback duration.
+Read `completed` and `total` as signed 64-bit counters. Zero total means unknown.
+Only interpret non-null `stage_data` for a recognized stage. Sampling uses
+`sd_sampling_progress_t` with denoised and noisy frame lists. Counted loading
+uses `sd_loading_progress_t` with a 64-bit byte count. A callback must run
+synchronously, catch its own errors and avoid overlapping `core.api` calls.
+
+Prepare `createAbiCaller({ module, schema, suspension, gate: undefined })`
+once before starting work. Its `callSync` checks the synchronous export list.
+During a progress callback use `callSync` with `sd_tensor_type`, `sd_tensor_rank`,
+`sd_tensor_dim`, `sd_tensor_byte_size` and `sd_tensor_data` to inspect a valid
+borrowed frame and copy its pixels before returning. Check the rank before
+querying individual axes. To keep the tensor instead, call
+`callSync({ name: 'sd_tensor_retain', args: [frame] })`.
+Request cancellation with `sd_cancel_generation`
+(context and mode) or `sd_dgl_ctx_cancel` (DGL context). After the operation
+settles, inspect and release retained tensors through `core.api`.
 A Worker receiving no events while native code runs cannot accept a cancellation
 message; the caller can terminate that Worker, or explicitly design a shared
 control mechanism. The core does not choose for the caller.
@@ -97,32 +141,35 @@ ggml's aggregate-size_t parser. Files above 4 GiB need not be sharded. This is n
 a promise that all large models fit: each tensor, allocation, working graph,
 WebGPU binding, and device budget must still fit. wasm64 enlarges the linear
 address space, not GPU limits. Models requiring independent components still need
-one unsharded GGUF per component. Accepted types follow the selected upstream ggml;
+all component files and any shard siblings mounted. Accepted types follow the selected upstream ggml;
 FP8 and custom SD fork types are not supplied by this compatibility build.
 
 ## On-demand observation
 
-The public SD functions include context image/video/ControlNet capabilities,
-model version, default sampler/scheduler, enum names, system information and
-`sd_list_devices`. Query them through `core.api` while the core is idle. The
+The public SD functions include image and video capability probes, model
+version, system information and `sd_list_devices`. Model queries may open
+files. Query them through `core.api` while the core is idle. The
 system/device calls can initialize the backend registry on first use; they are
 not a lightweight polling protocol. `core.busy` describes this host binding's
 pending native call, and `module.HEAPU8.byteLength` is allocated Wasm linear-memory
 capacity, not live heap use or GPU memory.
 
-`sd_ctx_get_runtime_info`, `sd_ctx_get_memory_info` and `sd_ctx_get_params` take a
-context, caller output record and its byte size. Allocate with `allocRecord` and
-pass `BigInt(core.recordSize(recordName))`. They return 1 on success and 0 for
-null, undersized or busy-context requests; failed requests do not touch output.
-The two info records include `struct_size` and `version`. The schema fingerprint
-and compiled record layout must match the runtime; do not hard-code offsets.
-Never call these APIs from a generation callback or overlap a native operation.
+`sd_ctx_get_runtime_info`, `sd_ctx_get_memory_info` and `sd_ctx_get_model_info`
+take a context, caller output record and its byte size. Allocate with
+`allocRecord` and pass `BigInt(core.recordSize(recordName))`. They return a
+success flag (`1` or `0`). Null, undersized or busy-context requests leave output
+untouched. Each record includes `struct_size` and `version`. Use the compiled
+record layout matching the schema fingerprint. The generation context and
+its borrowed DGL context must both be idle.
 
-Runtime information reports resolved thread count and existing engine flags.
-Configuration is the engine's saved request (including later ControlNet changes),
-not effective tensor placement. Its pointers, including strings and embeddings,
-are borrowed and read-only until the next context mutation or destruction. Copy
-needed values immediately; free only the caller's output record.
+`sd_runtime_info_t` version 2 reports current execution settings and the
+number of live cached model entries. `sd_model_info_t` version 1 describes
+the saved request. Replacing the request with `sd_ctx_set_model_options`
+preserves existing execution settings, callbacks and the component cache.
+The requested settings can therefore differ from the active settings.
+Pointers, including strings and embeddings, are borrowed and read-only until
+the next context mutation or destruction. Copy needed values immediately
+and free only the caller's output record.
 
 Memory information does work only when requested and does not synchronize GPUs,
 read tensors back, refresh caches or enable continuous instrumentation. It reports
@@ -130,12 +177,11 @@ three distinct categories: unique registered tensor logical bytes; manager-held
 buffer-handle sizes split by host/non-host; and runners' last published retained
 workspace/cache reports split by CPU/non-CPU/unknown backend device. uint64 byte
 sums remain bigint on wasm32; `saturated` marks overflow. Do not add these columns
-into a total. Aliased handles can overlap, runtime reports may be stale, and bare
-mappings, file buffers, other allocators and driver costs are excluded. These are
-not physical VRAM, free GPU memory or peak usage. When no snapshot is requested,
-the getters add no work to generation; the context initializer additionally owns
-the audio-encoder path with one string copy. This design property is
-separate from an actual performance measurement.
+into a total. Aliased handles can overlap and runtime reports may be stale.
+Mapped buffers include those held in parameter blocks and retained device
+mappings. CPU file mappings outside parameter blocks, file buffers, other
+allocators and driver costs are excluded. These figures are
+not physical VRAM, free GPU memory or peak usage. The getters inspect the cache only on request.
 
 ## Opt-in graph-stage logs
 
@@ -206,18 +252,18 @@ across the native boundary.
 
 ## Node ABI contract probe
 
-An already compiled `test` variant can run the small Node-only ABI probe without
-a browser or model files. From the runtime source directory, for example:
+The compiled `test` variant supports a Node-only ABI probe with synthetic
+data. From the repository root, point `output` at the build's output root.
 
 ```sh
-node --experimental-wasm-jspi ../../tests/runtimes/stable_diffusion_cpp/node-core-contract.mjs build/webgpu-wasm32-jspi/test direct 4
-node ../../tests/runtimes/stable_diffusion_cpp/node-core-contract.mjs build/webgpu-wasm32-asyncify/test asyncify 4
+node --experimental-wasm-jspi tests/runtimes/stable_diffusion_cpp/node-core-contract.mjs "$output/build/wasm/webgpu-wasm32-jspi/test" jspi 4 --arithmetic
+node tests/runtimes/stable_diffusion_cpp/node-core-contract.mjs "$output/build/wasm/webgpu-wasm32-asyncify/test" asyncify 4 --arithmetic
 ```
 
 Use a Node version with JSPI support for the first command. Pass `8` for a wasm64
 build. The directory must contain `runtime/core.mjs`, `runtime/core.wasm` and its
-matching `generated/schema.mjs`. The probe checks BF16 retention version/defaults,
-record layouts, pointer width,
-64-bit fields, by-value preview info, null-context generation results and snapshot
-failure atomicity. It never queries devices, creates model contexts or computes
-graphs, and it does not update browser-smoke provenance.
+matching `generated/schema.mjs` and `generated/functions.mjs`. The probe
+checks opaque options, result cleanup, BF16 defaults, context snapshots,
+64-bit counters, tensor ownership, DGL execution and callback cancellation.
+The optional arithmetic checks use CPU synthetic data. This probe forbids
+GPU API access and leaves browser-smoke provenance untouched.

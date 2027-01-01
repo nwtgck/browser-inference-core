@@ -36,7 +36,7 @@ sdc_contract(public-graph-test "${SDCB_EXISTING_TESTS}/public-graph-test.cpp")
 target_link_libraries(public-graph-test PRIVATE native-abi-contract)
 
 foreach(name image-causal anima-attention anima-context webgpu-rope webgpu-attention-softmax
-        gguf-original-shapes bf16-retention h3-pointwise)
+        gguf-original-shapes bf16-retention h3-pointwise context-snapshots)
     sdc_contract(${name}-test "${SDCB_EXISTING_TESTS}/${name}-test.cpp")
 endforeach()
 
@@ -57,10 +57,9 @@ add_test(NAME bounded-weight-uploads-test COMMAND bounded-weight-uploads-test)
 
 if(UNIX AND NOT APPLE)
     target_compile_definitions(anima-context-test PRIVATE SDCB_TEST_WRAP_CACHE_ALLOC=1)
-    target_link_options(anima-context-test PRIVATE -Wl,--wrap=ggml_backend_alloc_ctx_tensors)
-    sdc_contract(h3-video-output-test "${SDCB_EXISTING_TESTS}/h3-video-output-test.cpp")
-    target_link_options(h3-video-output-test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=free)
+    target_link_options(anima-context-test PRIVATE -Wl,--wrap=ggml_backend_alloc_ctx_tensors_from_buft)
 endif()
+sdc_contract(h3-video-output-test "${SDCB_EXISTING_TESTS}/h3-video-output-test.cpp")
 
 if(NOT IS_DIRECTORY "${SDCB_DAWN_PACKAGE}/webgpu_cpp/include")
     message(FATAL_ERROR "Native WebGPU contracts require the pinned SDCB_DAWN_PACKAGE headers")
@@ -117,7 +116,7 @@ target_link_libraries(webgpu-qwen-work-contract PRIVATE webgpu-policy-implementa
 sdc_webgpu_contract(webgpu-transfer-contract transfer.cpp)
 target_include_directories(webgpu-transfer-contract PRIVATE "${SDCB_SOURCE}/src")
 target_link_libraries(webgpu-transfer-contract PRIVATE stable-diffusion)
-target_link_options(webgpu-transfer-contract PRIVATE -Wl,--wrap=ggml_backend_alloc_ctx_tensors)
+target_link_options(webgpu-transfer-contract PRIVATE -Wl,--wrap=ggml_backend_alloc_ctx_tensors_from_buft)
 add_test(NAME webgpu-transfer-contract COMMAND webgpu-transfer-contract)
 
 foreach(mode batched per-kernel)

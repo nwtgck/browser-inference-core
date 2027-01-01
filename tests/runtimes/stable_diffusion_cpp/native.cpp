@@ -2,12 +2,15 @@
 #include "ggml.h"
 #include "ggml-cpu.h"
 #include "stable-diffusion.h"
+#include "api/options.h"
 #include "core/ggml_extend.h"
 #include "core/ggml_runner.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -24,8 +27,9 @@ static void log_callback(sd_log_level_t, const char * message, void * data) {
     if (std::string(message).find("browser-placement-v1 ") != std::string::npos)
         placement_message = message;
 }
-static void progress_callback(int step, int steps, float seconds, void * data) {
-    if (step == 1 && steps == 4 && seconds == 0.125f && uintptr_t(data) == 19)
+static void progress_callback(const sd_generation_progress_t * progress, void * data) {
+    if (progress && progress->stage && std::strcmp(progress->stage, "executing") == 0 && progress->completed == 0 &&
+        progress->total == 0 && !progress->stage_data && uintptr_t(data) == 19)
         ++progress_seen;
 }
 static void check(bool value, const char * message) {
@@ -189,14 +193,108 @@ static void model_io_checks() {
     std::remove("model.safetensors.index.json");
 }
 
+using Options = std::unique_ptr<sd_opt_t, decltype(&sd_opt_free)>;
+
+static void option_checks() {
+    Options context(sd_ctx_opt_create(), sd_opt_free);
+    Options image(sd_img_gen_opt_create(), sd_opt_free);
+    Options video(sd_vid_gen_opt_create(), sd_opt_free);
+    check(context && image && video, "create purpose-specific options");
+
+    // Public options are opaque. Resolve them using the same entry point as generation,
+    // without loading a model, to compare against the native configuration defaults.
+    const sd::OptConfig defaults{};
+    sd::OptConfig resolved{};
+    check(sd::api::resolve(context.get(), sd::api::Context, resolved) == SD_STATUS_OK, "resolve context defaults");
+    check(resolved.context.n_threads == defaults.context.n_threads &&
+              resolved.context.enable_mmap == defaults.context.enable_mmap &&
+              resolved.context.auto_fit == defaults.context.auto_fit &&
+              resolved.context.conditioning_cache_size == defaults.context.conditioning_cache_size,
+          "binding must retain upstream defaults");
+    check(resolved.context.webgpu_bf16_type == SD_TYPE_F32, "BF16 WebGPU policy defaults to exact F32 widening");
+    check(sd_opt_set_string(context.get(), "webgpu_bf16_type", "bf16") == SD_STATUS_OK &&
+              sd_opt_unset(context.get(), "webgpu_bf16_type") == SD_STATUS_OK &&
+              sd::api::resolve(context.get(), sd::api::Context, resolved) == SD_STATUS_OK &&
+              resolved.context.webgpu_bf16_type == SD_TYPE_F32,
+          "unsetting explicit BF16 retention restores the F32 default");
+    check(sd::api::resolve(image.get(), sd::api::Image, resolved) == SD_STATUS_OK &&
+              resolved.image.width == defaults.image.width && resolved.image.height == defaults.image.height &&
+              resolved.image.batch_count == defaults.image.batch_count &&
+              resolved.image.vae_tiling_params.tile_size_w == 0 && resolved.image.vae_tiling_params.tile_size_h == 0 &&
+              resolved.image.sample_params.sample_method == defaults.image.sample_params.sample_method,
+          "no generation policy in core");
+    check(sd::api::resolve(video.get(), sd::api::Video, resolved) == SD_STATUS_OK &&
+              resolved.video.video_frames == defaults.video.video_frames && resolved.video.fps == defaults.video.fps &&
+              resolved.video.seed == defaults.video.seed && resolved.video.vae_tiling_params.tile_size_w == 0 &&
+              resolved.video.vae_tiling_params.tile_size_h == 0 &&
+              resolved.video.vae_tiling_params.rel_size_w == defaults.video.vae_tiling_params.rel_size_w &&
+              resolved.video.sample_params.sample_method == defaults.video.sample_params.sample_method,
+          "video bindings preserve native defaults");
+
+    constexpr int64_t seed = 9007199254741009LL;
+    for (auto operation : {sd::api::Image, sd::api::Video}) {
+        const bool is_image = operation == sd::api::Image;
+        auto * params = is_image ? image.get() : video.get();
+        check(sd_opt_set_int(params, "seed", seed) == SD_STATUS_OK &&
+                  sd_opt_set_int(params, "vae_tiling.tile_size_w", 320) == SD_STATUS_OK &&
+                  sd_opt_set_int(params, "vae_tiling.tile_size_h", 192) == SD_STATUS_OK,
+              "set signed 64-bit seed and pixel tiling");
+        check(sd_opt_set_string(params, "seed", "42") == SD_STATUS_TYPE_MISMATCH &&
+                  sd_opt_set_int(params, "vae_tiling.tile_size_h", -1) == SD_STATUS_OUT_OF_RANGE,
+              "reject wrong option types and ranges");
+        check(sd::api::resolve(params, operation, resolved) == SD_STATUS_OK, "resolve generation options");
+        const auto & tiling = is_image ? resolved.image.vae_tiling_params : resolved.video.vae_tiling_params;
+        check((is_image ? resolved.image.seed : resolved.video.seed) == seed && tiling.tile_size_w == 320 &&
+                  tiling.tile_size_h == 192,
+              "failed setters preserve the previous seed and pixel tiling");
+        auto * result = reinterpret_cast<sd_result_t *>(params);
+        auto generate = is_image ? sd_generate_image : sd_generate_video;
+        check(generate(nullptr, params, &result) == SD_STATUS_INVALID_ARGUMENT && !result,
+              "null-context generation clears the owned result slot");
+        sd_result_free(result);
+    }
+}
+
+static void progress_checks() {
+    Options options(sd_ctx_opt_create(), sd_opt_free);
+    check(sd_opt_set_int(options.get(), "n_threads", 1) == SD_STATUS_OK, "set single-thread execution");
+    sd_ctx_t * raw = nullptr;
+    check(sd_ctx_create(options.get(), &raw) == SD_STATUS_OK && raw, "create model-free context");
+    std::unique_ptr<sd_ctx_t, decltype(&sd_ctx_free)> context(raw, sd_ctx_free);
+    options.reset();
+    auto * dgl = sd_ctx_get_dgl_ctx(context.get());
+    check(dgl, "borrow DGL context");
+    sd_progress_options_t progress{false, {"proj", 2, true, false}};
+    check(sd_ctx_set_progress_callback(context.get(), progress_callback, reinterpret_cast<void *>(19), &progress) ==
+              SD_STATUS_OK,
+          "register context progress");
+    progress.preview.mode = "invalid";
+    check(sd_ctx_set_progress_callback(context.get(), progress_callback, nullptr, &progress) ==
+              SD_STATUS_INVALID_ARGUMENT,
+          "invalid preview settings must preserve the previous registration");
+
+    auto run = [dgl] {
+        sd_dgl_result_t * result = nullptr;
+        check(sd_dgl_run(dgl, "fn main() { return 42 }", nullptr, 0, &result) == SD_STATUS_OK && result,
+              "model-free DGL execution");
+        sd_dgl_result_free(result);
+    };
+    run();
+    check(progress_seen == 1, "context progress registration and data");
+    check(sd_ctx_set_progress_callback(context.get(), nullptr, nullptr, nullptr) == SD_STATUS_OK,
+          "clear context progress");
+    run();
+    check(progress_seen == 1, "context progress removal");
+}
+
 int main() {
     try {
         check(bicore_abi_version() == 3, "ABI version");
         check(sd_browser_bf16_retention_version() == 1, "BF16 retention public version contract");
         check(sdc_test_graph_walk() == 1, "deep graph traversal, selection, ordering and shared operand counts");
-        sd_set_log_callback(log_callback, reinterpret_cast<void *>(17));
+        sd_set_log_callback(log_callback, reinterpret_cast<void *>(17), false);
         check(sdc_test_qwen_timestep("CPU") == 1, "Qwen BF16 timestep activation placement and numerical parity");
-        sd_set_log_callback(nullptr, nullptr);
+        sd_set_log_callback(nullptr, nullptr, false);
         check(placement_message.find("bf16=1 inspected=1 cpu_bf16=1 webgpu_bf16=0 other_bf16=0") != std::string::npos,
               "CPU workspace reports the original BF16 weight matmul");
         check(placement_message.find(
@@ -208,7 +306,7 @@ int main() {
         check(sdc_test_conv3d_bias("CPU") == 1, "3D convolution bias placement and numerical parity");
         check(sdc_test_webgpu_performance("CPU") == 1, "Bounded graph arithmetic and cache ownership");
         check(placement_ops_messages.empty(), "Per-operation diagnostics default off");
-        sd_set_log_callback(log_callback, reinterpret_cast<void *>(17));
+        sd_set_log_callback(log_callback, reinterpret_cast<void *>(17), false);
         sd_set_graph_diagnostics(true);
         check(sdc_test_qwen_timestep("CPU") == 1, "Opt-in operation placement graph");
         check(placement_ops_messages.size() == 1 && placement_ops_messages[0].find("MUL_MAT:2") != std::string::npos &&
@@ -221,50 +319,9 @@ int main() {
         sd_set_graph_diagnostics(false);
         check(sdc_test_qwen_timestep("CPU") == 1 && placement_ops_messages.size() == 1,
               "Disabled operation diagnostics emit nothing");
-        sd_set_log_callback(nullptr, nullptr);
+        sd_set_log_callback(nullptr, nullptr, false);
         model_io_checks();
-        sd_ctx_params_t context{};
-        sd_ctx_params_init(&context);
-        sd_ctx_params_t reference{};
-        sd_ctx_params_init(&reference);
-        check(context.n_threads == reference.n_threads && context.enable_mmap == reference.enable_mmap &&
-                  context.auto_fit == reference.auto_fit &&
-                  context.conditioning_cache_size == reference.conditioning_cache_size,
-              "binding must retain upstream defaults");
-        check(context.webgpu_bf16_type == SD_TYPE_F32, "BF16 WebGPU policy defaults to exact F32 widening");
-        context.webgpu_bf16_type = SD_TYPE_BF16;
-        sd_ctx_params_init(&context);
-        check(context.webgpu_bf16_type == SD_TYPE_F32, "Reinitialization clears explicit BF16 retention");
-        sd_img_gen_params_t image{};
-        sd_img_gen_params_init(&image);
-        sd_img_gen_params_t defaults{};
-        sd_img_gen_params_init(&defaults);
-        check(image.width == defaults.width && image.height == defaults.height &&
-                  image.batch_count == defaults.batch_count &&
-                  image.sample_params.sample_method == defaults.sample_params.sample_method,
-              "no generation policy in core");
-        { // Exercise the public C API and owned result slots.
-            sd_vid_gen_params_t video{}, reference_video{};
-            sd_vid_gen_params_init(&video);
-            sd_vid_gen_params_init(&reference_video);
-            check(video.video_frames == reference_video.video_frames && video.fps == reference_video.fps &&
-                      video.seed == reference_video.seed &&
-                      video.vae_tiling_params.rel_size_w == reference_video.vae_tiling_params.rel_size_w &&
-                      video.sample_params.sample_method == reference_video.sample_params.sample_method,
-                  "video bindings preserve native defaults");
-            sd_video_generation_result_t sentinel_video{};
-            sd_video_generation_result_t * video_result = &sentinel_video;
-            check(!generate_video(nullptr, &video, &video_result),
-                  "null-context video generation fails without inference");
-            check(video_result == nullptr, "video failure clears the owned result slot");
-            sd_image_generation_result_t sentinel_image{};
-            sd_image_generation_result_t * image_result = &sentinel_image;
-            check(!generate_image(nullptr, &image, &image_result),
-                  "null-context image generation fails without inference");
-            check(image_result == nullptr, "image failure clears the owned result slot");
-            free_sd_image_generation_result(nullptr);
-            free_sd_video_generation_result(nullptr);
-        }
+        option_checks();
         for (uint32_t gib : {0, 2, 4, 8}) {
             const char * path = "large-offset-test.gguf";
             const uint64_t offset = sparse_gguf(path, gib, gib == 2 ? 2 : 3);
@@ -350,14 +407,13 @@ int main() {
             std::printf("metadata-gap=%llu offset=%llu: passed\n", (unsigned long long)gap, (unsigned long long)offset);
             std::remove(path);
         }
-        sd_set_log_callback(log_callback, reinterpret_cast<void *>(17));
-        sd_set_progress_callback(progress_callback, reinterpret_cast<void *>(19));
+        sd_set_log_callback(log_callback, reinterpret_cast<void *>(17), false);
         sdc_test_callbacks();
-        check(logs_seen == 1 && progress_seen == 1, "native callback registration/data");
-        sd_set_log_callback(nullptr, nullptr);
-        sd_set_progress_callback(nullptr, nullptr);
+        check(logs_seen == 1, "native log registration/data");
+        sd_set_log_callback(nullptr, nullptr, false);
         sdc_test_callbacks();
-        check(logs_seen == 1 && progress_seen == 1, "native callback removal");
+        check(logs_seen == 1, "native log removal");
+        progress_checks();
         for (int batch : {1, 2}) {
             ggml_init_params params{64 * 1024 * 1024, nullptr, false};
             auto ctx = ggml_init(params);

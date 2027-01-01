@@ -26,11 +26,14 @@ llama.cpp checkout is used only as a source for its `ggml/` subtree.
    This avoids libc++ buffer invalidation without loosening bounds or loading
    tensor payloads. Remove when upstream provides an equivalent buffered reader.
 
-6. Repository-native file I/O: preserve 64-bit safetensors sizes/positions;
-   bound and validate header/index JSON, tensor ranges, and local sibling paths.
-   Resolve and validate complete standard GGUF shard groups without concatenating
-   or rewriting the original files. Duplicate/missing tensors and inconsistent
-   shard metadata fail closed. This patch does not add application model recipes.
+6. Preserve 64-bit safetensors positions in the model loader and in DGL
+   single-tensor reads. Bound header and index JSON, validate names and ranges,
+   and resolve local shard siblings through the file access policy. Reject a
+   malformed `.safetensors` header before any whole-file Torch fallback. Reject
+   missing tensors and inconsistent safetensors or GGUF groups before loading weights.
+   Native model-reader tests and sparse Wasm fixtures cover both formats,
+   including data beyond 4 GiB. Remove when upstream provides equivalent
+   bounded parsing, offset handling and validation of complete groups.
 
 7. Qwen timestep activation: use out-of-place SiLU under `SD_BROWSER_WEBGPU`.
    Qwen Image 2.1's BF16 first linear may run on CPU while the runner pins its
@@ -38,8 +41,9 @@ llama.cpp checkout is used only as a source for its `ggml/` subtree.
    the scheduler copying `src[0]` to WebGPU; binding that output as a WebGPU buffer
    traps before shader execution. Keep the original activation formula, weight
    types and backend selection; only the result allocation changes. Other builds
-   retain the upstream in-place path. See `../../tests/runtimes/stable_diffusion_cpp/qwen-timestep-probe.cpp` for the
-   actual Qwen block's alias/placement/numerical regression. Remove this patch
+   retain the upstream in-place path. The
+   [Qwen timestep probe](../../../tests/runtimes/stable_diffusion_cpp/qwen-timestep-probe.cpp)
+   checks aliasing, placement and arithmetic in the Qwen block. Remove this patch
    only after a reviewed upstream equivalent makes the mixed-BF16 placement and
    numerical regression pass. If the upstream scheduler safely relocates views,
    adapt the probe's pre-allocation no-view assertion as part of that review.
@@ -58,23 +62,18 @@ llama.cpp checkout is used only as a source for its `ggml/` subtree.
    original weight placement as well as arithmetic. Remove when an upstream
    passive allocation summary provides equivalent coverage without names/data.
 
-9. BF16 parameter storage: under `SD_BROWSER_WEBGPU`, register original BF16
-   parameters for WebGPU compute as F32 before allocating buffers. The per-context
-   `webgpu_bf16_type` field accepts F32 (default, exact widening) or F16 (explicit
-   lossy conversion, including possible overflow/underflow). CPU compute and other
-   parameter types, including quantized weights, retain their existing types.
-   Source metadata and files stay unchanged; the existing loader converts into
-   the destination storage using per-tensor temporary buffers. Converted weights
-   remain in the selected residency backend until released or evicted.
-   F32 doubles the converted parameters' raw bytes; F16 retains their byte count.
-   Strides, registered bytes and allocation budgets use the destination type.
-   Auto-fit includes widening conservatively before deciding placement, so CPU
-   components can be overestimated. A fixed log reports unique converted bytes,
-   not graph operand uses, alignment overhead or peak memory. The synthetic
-   `bf16-weights-probe.cpp` covers both file formats, preserved quantization,
-   values, accounting and optional WebGPU placement; it does not certify model
-   quality, speed or bitwise parity with CPU arithmetic. Remove when upstream
-   provides equivalent backend-aware BF16 loading with caller-selected precision.
+9. Set WebGPU storage for source BF16 parameters before buffer allocation.
+   The context option and idle DGL setting `webgpu_bf16_type` select `f32`
+   (default exact widening) or `f16` (lossy conversion with possible overflow
+   or underflow). Patch 0039 adds explicit `bf16` retention. A DGL precision
+   change invalidates previously loaded components. CPU and quantized storage
+   retain their types. Registration, strides and allocation budgets follow the
+   chosen type. DGL auto-fit uses the registered destination sizes, including
+   WebGPU widening. Check for overflow before adding reserved compute space,
+   alignment padding and pending parameter bytes. `bf16-weights-probe.cpp` covers
+   both file formats, unchanged quantization, values, 4 GiB boundaries,
+   accounting and placement. Remove when upstream provides
+   equivalent backend-aware loading, precision selection and checked accounting.
 
 10. Graph traversal: replace the external GGML parent's recursive postorder walk
     with an explicit heap-backed stack. Deep dependency chains no longer consume
@@ -99,7 +98,8 @@ llama.cpp checkout is used only as a source for its `ggml/` subtree.
     arithmetic and parameter types unchanged. Non-browser builds retain the
     original in-place path. Each bias output is an additional F32 tensor of the
     convolution's output shape; allocator reuse determines the peak overhead.
-    `../../tests/runtimes/stable_diffusion_cpp/conv3d-bias-probe.cpp` checks direct, automatic and forced-F32 paths,
+    The [convolution probe](../../../tests/runtimes/stable_diffusion_cpp/conv3d-bias-probe.cpp)
+    checks direct, automatic and forced-F32 paths,
     with and without bias, against an independent small convolution reference.
     Native/test-variant CPU checks detect the alias before allocation. Optional
     WebGPU smoke additionally requires CPU convolution/im2col and WebGPU bias
@@ -142,25 +142,17 @@ Removal criteria: replace each patch with an upstream equivalent when its same
 threading/normalization/memory/large-file tests pass. Never silently skip a failed
 patch, relax input hashes, or substitute a different upstream revision.
 
-13. Passive context snapshots: expose versioned runtime and memory records plus
-    borrowed context configuration. Getters use the existing execution mutex with
-    a nonblocking lock and reject reentry; normal generation gains no new locks,
-    timers, hooks, metadata walks, synchronization or readbacks. The context
-    initializer also takes ownership of the previously omitted audio-encoder path
-    with one string copy, preventing a borrowed snapshot from returning a dangling
-    caller pointer. Memory collection
-    walks existing manager bookkeeping only when requested. Logical tensor bytes,
-    unique manager buffer-handle sizes (host/non-host), and runners' last published
-    retained runtime bytes remain separate; none is physical/free/peak GPU memory
-    or a complete process allocation total. Aggregation uses saturating uint64_t
-    on both Wasm address widths. Configuration pointers are borrowed until the
-    next mutation or context destruction; resolved thread/runner flags are in the
-    runtime record instead. Existing BF16 loader probes check logical/allocated
-    distinction, buffer deduplication/release and reports above 4 GiB; every
-    browser smoke variant checks the public records and null-failure atomicity.
-    These tests do not validate loaded-model snapshots, performance or real GPU
-    memory accounting. Remove when upstream exposes equivalent documented idle
-    snapshots with the same failure/ownership and passive-observation guarantees.
+13. Offer passive runtime, model and memory snapshots while both the generation
+    context and its borrowed DGL context are idle. The getters acquire their
+    existing locks without waiting and reject reentry before writing any output.
+    The runtime record reports current execution settings. The model record
+    borrows the saved request until mutation or destruction. Memory collection
+    walks live cached models only on request, deduplicates tensors and buffers
+    and uses saturating 64-bit counters. Logical bytes, manager-held buffers and
+    retained runner reports remain separate. `context-snapshots-test.cpp` covers
+    changed settings, busy contexts, live and expired cache entries and teardown.
+    The Wasm contract checks the layouts and failure atomicity. Remove when
+    upstream offers equivalent passive snapshots and lifetime guarantees.
 
 14. Opt-in graph-stage diagnostics: `sd_set_graph_diagnostics` enables bounded
     `graph-stage-v1` debug logs through the existing log callback. It is disabled
@@ -179,17 +171,12 @@ patch, relax input hashes, or substitute a different upstream revision.
     re-enabling and disabling. Its simulated attempt does not establish real
     runner timing or diagnose a trained-model stall. Remove when upstream offers
     equivalent explicitly enabled, bounded preparation/execution diagnostics.
-15. Preserve external tensor address metadata in scheduler measurement clones.
-    Upstream now retains resident addresses, but still synthesizes a buffer-aligned
-    sentinel for unloaded weights. Keep their original null data pointers too.
-    The former pointer value `1` was only a marker, but the pinned WebGPU
-    `GET_ROWS` support check interprets it as a backend address. Relative to its
-    `0x1000` base, the resulting odd offset cannot satisfy F16/F32 alignment;
-    its backwards alignment loop can take an impractical number of iterations
-    on memory64. Keep the source `data` and view offsets already copied with the
-    tensor. The existing non-null, zero-size backend buffer is sufficient to
-    classify an external weight, including one whose data is still null. No
-    tensor data is read, allocated or converted by this correction, and backend
+15. Preserve source addresses and view offsets for scheduler measurement.
+    Upstream assigns disjoint aligned address ranges to unloaded weights.
+    The synthetic ranges alone can exhaust Wasm32 addresses. The browser
+    backend can classify these weights by their zero-size external buffer and
+    check alignment using the copied pointers, including null for unloaded
+    weights. No storage is allocated for the mock ranges and backend
     selection policy is unchanged. The existing Qwen timestep test probe also
     checks real scheduler measurement with F16/F32 resident and unallocated
     weights, nonzero row views, unchanged `GET_ROWS` support, reservation sizes
@@ -210,6 +197,14 @@ patch, relax input hashes, or substitute a different upstream revision.
     These checks are not H3 inference or WebGPU performance/accuracy validation.
     The lowering becomes redundant if upstream supplies an equivalent supported
     temporal pointwise path or the backend supports the original operation.
+
+17. Convert DGL pixels directly into checked U8 tensor storage. This avoids
+    a temporary frame allocation with an assertion on failure. Check cancellation
+    during conversion and again while copying independently retainable frames
+    into the video result after the DGL run. Publish only a complete result.
+    `h3-video-output-test.cpp` covers packing, allocation failures, retry,
+    cancellation, dry runs and output lifetime. Remove when upstream checks
+    cancellation and allocation failure throughout conversion and publication.
 
 18. Ordered input for the completion-wait patch: `0019` applies against the
     source context established by `0018`. Both patch files are required by this
@@ -250,15 +245,16 @@ patch, relax input hashes, or substitute a different upstream revision.
     computation. Preserve structural zero-padding mass with explicit optional
     F32 attention sinks, attached before capability selection; ordinary and flash
     paths retain the same mathematical denominator. Use RunnerCache only with
-    bounded immutable condition IDs owned by one sampling call. Enabled extensions,
-    arbitrary weight adapters and nondefault numeric scales do not get reuse.
+    immutable condition IDs 1 to 3 assigned by DGL for one sample. Predictors
+    with conditioning bindings, arbitrary weight adapters and nondefault numeric
+    scales do not get reuse. Changing attention type clears the cache.
     Cache hits materialize a graph-local copy so graph-cut metadata cannot rename
     or modify persistent input tensors. Allocation failure clears and disables
     caching for that sample, then retries uncached once; other failures are not
     retried. Independent model arguments can disable caching or compaction.
     The actual Anima layer and a small actual AnimaRunner are tested with synthetic
     weights, including ownership, metadata, condition isolation and injected cache
-    allocation failure. No application package pin or generated asset is changed.
+    allocation failure.
     Remove when upstream supplies equivalent sink semantics, explicit condition
     identity, memory accounting and lifecycle/fallback contracts with regressions.
 
@@ -352,9 +348,9 @@ patch, relax input hashes, or substitute a different upstream revision.
     contiguous read-only input spans, and use packed or separate-projection GLU
     without materializing a separate SiLU output. Unsupported/F16/strided
     constructor cases retain the original path; multiplication outputs remain
-    out-of-place. This is not a persistent timestep cache. The context creation
-    argument `qwen_image_2_1_webgpu_work=false` disables all three new choices for
-    same-artifact comparisons without disabling rotary matrix sharing or softmax fusion.
+    out-of-place. Set the model argument `qwen_image_2_1_webgpu_work=false`
+    for same-artifact comparisons without disabling rotary matrix sharing or
+    softmax fusion. Apply model options only while the context is idle.
     Native tests compare against the frozen pre-work-sharing block/model, change input values
     in the same storage, verify fallbacks, and execute graph cuts with independent
     per-segment allocations and cache ownership. The existing optional WebGPU
@@ -407,6 +403,11 @@ patch, relax input hashes, or substitute a different upstream revision.
     trained-model load or image-generation result. Remove when pinned upstream
     supplies equivalent bounded restoration and parser/fallback contracts.
 
+36–39. The [BF16 retention policy](../README.md#explicit-bf16-webgpu-weight-retention)
+covers kernel admission, bounded uploads, the model reader and parameter roles
+together with each patch's removal criteria. The BF16 retention, weight and
+browser reader tests exercise fallback, allocation and data ownership.
+
 ## 0040-owned-buffer-observer.patch
 
 The prepared ggml tree at `3057bb66c86c46d5781e50e85462a760ba7d1feb` gains
@@ -424,3 +425,29 @@ unknown. The `sd-owned-buffers` native test combines a real CPU allocation
 with synthetic device buffers exceeding 4 GiB, then checks teardown.
 Remove the patch when upstream exposes equivalent live totals for both
 memory classes during loading and inference.
+
+## 0041-single-thread-console-output.patch
+
+`src/core/console_output.cpp` cannot start an output thread in single-threaded
+Emscripten. Dispatch progress and cursor events through an inline writer and
+deliver log callbacks outside the queue lock, including when the caller requests
+a worker. Native and pthread builds keep the upstream queue. The Wasm test
+variant checks delivery and unregistration with queued logging requested.
+Remove when upstream delivers these events without requiring a worker thread.
+
+## 0042-live-preview-filter.patch
+
+An application can change preview frequency during a run. Discarding a frame
+in the progress callback would still pay for projection or VAE decoding.
+`include/stable-diffusion.h` adds an optional `sd_preview_options_t.filter`.
+`src/dgl/dgl.cpp` and `src/dgl/run_events.h` keep it with the registered
+progress callback and its userdata. The filter runs synchronously with that
+userdata and must obey the same lifetime and callback restrictions.
+
+`src/dgl/ops/preview.cpp` asks the filter once per requested, interval-selected
+logical step. A false result skips both noisy and denoised frames while step
+progress continues. A null filter preserves the upstream interval rules.
+The native `anima-context-test` exercises this path with synthetic latents,
+including live changes, disabled previews, callback removal and both frame
+kinds. Remove when upstream provides per-run control before preview computation
+with equivalent progress and callback semantics.

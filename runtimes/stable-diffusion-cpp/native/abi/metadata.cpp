@@ -12,12 +12,17 @@
 #include <stddef.h>
 #include <errno.h>
 
-// These setters are synchronous leaves even while generation is suspended.
+// Cancellation and reading or retaining a borrowed preview can run during generation.
 // Type-check the real declarations without generating compatibility wrappers.
 namespace {
-[[maybe_unused]] constexpr void (*sync_preview_callback)(sd_preview_cb_t, enum preview_t, int, bool, bool,
-                                                         void *) = &sd_set_preview_callback;
 [[maybe_unused]] constexpr void (*sync_cancel_generation)(sd_ctx_t *, enum sd_cancel_mode_t) = &sd_cancel_generation;
+[[maybe_unused]] constexpr sd_status_t (*sync_cancel_dgl)(sd_dgl_ctx_t *) = &sd_dgl_ctx_cancel;
+[[maybe_unused]] constexpr sd_tensor_t * (*sync_retain_tensor)(const sd_tensor_t *) = &sd_tensor_retain;
+[[maybe_unused]] constexpr sd_tensor_type_t (*sync_tensor_type)(const sd_tensor_t *) = &sd_tensor_type;
+[[maybe_unused]] constexpr size_t (*sync_tensor_rank)(const sd_tensor_t *) = &sd_tensor_rank;
+[[maybe_unused]] constexpr int64_t (*sync_tensor_dim)(const sd_tensor_t *, size_t) = &sd_tensor_dim;
+[[maybe_unused]] constexpr size_t (*sync_tensor_byte_size)(const sd_tensor_t *) = &sd_tensor_byte_size;
+[[maybe_unused]] constexpr const void * (*sync_tensor_data)(const sd_tensor_t *) = &sd_tensor_data;
 } // namespace
 
 #define BICORE_CONSTANT(name) BICORE_##name = (name)
@@ -30,6 +35,11 @@ enum class BicoreMacroConstants : int64_t {
     BICORE_CONSTANT(SEEK_SET),
     BICORE_CONSTANT(SEEK_CUR),
     BICORE_CONSTANT(SEEK_END),
+    BICORE_CONSTANT(SD_TENSOR_U8),
+    BICORE_CONSTANT(SD_TENSOR_I32),
+    BICORE_CONSTANT(SD_TENSOR_I64),
+    BICORE_CONSTANT(SD_TENSOR_F32),
+    BICORE_CONSTANT(SD_TENSOR_F64),
     BICORE_CONSTANT(GGUF_VERSION),
     BICORE_CONSTANT(GGUF_DEFAULT_ALIGNMENT),
     BICORE_CONSTANT(GGML_MAX_DIMS),
@@ -62,33 +72,20 @@ enum class BicoreRecordLayouts : uint64_t {
     BICORE_RECORD(ggml_type_traits),
     BICORE_RECORD(ggml_type_traits_cpu),
     BICORE_RECORD(gguf_init_params),
-    BICORE_TYPE(sd_adetailer_params_t),
     BICORE_TYPE(sd_audio_t),
-    BICORE_TYPE(sd_cache_params_t),
-    BICORE_TYPE(sd_ctx_params_t),
+    BICORE_TYPE(sd_dgl_input_t),
     BICORE_TYPE(sd_embedding_t),
     BICORE_TYPE(sd_generation_progress_t),
-    BICORE_TYPE(sd_guidance_params_t),
-    BICORE_TYPE(sd_hires_params_t),
-    BICORE_TYPE(sd_image_generation_result_t),
-    BICORE_TYPE(sd_image_preprocess_params_t),
-    BICORE_TYPE(sd_image_result_t),
-    BICORE_TYPE(sd_image_t),
-    BICORE_TYPE(sd_img_gen_params_t),
+    BICORE_TYPE(sd_loading_progress_t),
     BICORE_TYPE(sd_lora_t),
     BICORE_TYPE(sd_memory_info_t),
-    BICORE_TYPE(sd_pm_params_t),
-    BICORE_TYPE(sd_preview_info_t),
-    BICORE_TYPE(sd_pulid_params_t),
-    BICORE_TYPE(sd_ref_video_t),
+    BICORE_TYPE(sd_model_info_t),
+    BICORE_TYPE(sd_preview_options_t),
+    BICORE_TYPE(sd_progress_frames_t),
+    BICORE_TYPE(sd_progress_options_t),
     BICORE_TYPE(sd_runtime_info_t),
-    BICORE_TYPE(sd_sample_params_t),
-    BICORE_TYPE(sd_slg_params_t),
-    BICORE_TYPE(sd_tiling_params_t),
-    BICORE_TYPE(sd_vid_gen_params_t),
-    BICORE_TYPE(sd_video_generation_result_t),
-    BICORE_TYPE(sd_video_upscale_params_t),
-    BICORE_TYPE(sd_video_upscaler_ctx_params_t),
+    BICORE_TYPE(sd_sampling_progress_t),
+    BICORE_TYPE(sd_video_t),
 };
 #undef BICORE_TYPE
 #undef BICORE_RECORD

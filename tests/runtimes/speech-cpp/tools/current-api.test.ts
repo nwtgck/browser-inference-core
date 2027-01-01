@@ -11,7 +11,7 @@ import { temporaryDirectory } from '#tests/tools/shared/fixtures.test-support';
 
 const schemaPath = READ_ENV_BICORE_SPEECH_ABI_SCHEMA();
 
-test('actual speech metadata preserves streaming recognition, Haru dialogue callbacks and cancellation', { skip: schemaPath === undefined }, async () => {
+test('actual speech metadata preserves streaming recognition, dialogue, turn-taking callbacks and cancellation', { skip: schemaPath === undefined }, async () => {
   assert.ok(schemaPath);
   const schema = await readJson({ path: schemaPath, decode: decodeAbiSchema });
   assert.equal(schema.runtime, 'speech-cpp');
@@ -22,6 +22,7 @@ test('actual speech metadata preserves streaming recognition, Haru dialogue call
     'speech_synthesize', 'speech_transcribe', 'speech_detection_ending',
     'speech_transcription_start', 'speech_transcription_push', 'speech_transcription_end', 'speech_transcription_text', 'speech_transcription_result', 'speech_transcription_free',
     'speech_dialogue_start', 'speech_dialogue_push', 'speech_dialogue_end', 'speech_dialogue_free',
+    'speech_turn_start', 'speech_turn_push', 'speech_turn_end', 'speech_turn_free',
   ]) {
     const fn = functions.get(name);
     assert.ok(fn, name);
@@ -46,15 +47,23 @@ test('actual speech metadata preserves streaming recognition, Haru dialogue call
   assert.equal(callback.returnKind, 'signed');
   assert.equal(callback.parameters[0]?.abiType.bits, schema.pointerBytes * 8);
   assert.equal(callback.parameters[1]?.abiType.bits, schema.pointerBytes * 8);
+  assert.equal(functions.get('speech_turn_start')?.parameters[1]?.abiType.callback, 'speech_turn_callback');
+  const turn = schema.callbacks.find(value => value.name === 'speech_turn_callback');
+  assert.equal(turn?.returnKind, 'signed');
+  assert.deepEqual(turn?.parameters.map(value => value.kind), ['pointer', 'pointer']);
+  const frame = schema.records.find(value => value.name === 'speech_turn_frame');
+  const bins = frame?.fields.find(value => value.name === 'p_bins');
+  assert.deepEqual(bins?.abiType.dimensions, [2, 4]);
+  assert.equal(bins?.abiType.element?.abiType.bits, 32);
   assert.equal(functions.get('speech_result_seed')?.abiType.bits, 64);
-  for (const name of ['speech_dialogue_push', 'speech_transcription_push', 'speech_transcription_end', 'speech_synthesize', 'speech_transcribe']) {
+  for (const name of ['speech_dialogue_push', 'speech_turn_push', 'speech_transcription_push', 'speech_transcription_end', 'speech_synthesize', 'speech_transcribe']) {
     assert.ok(schema.suspendingExports.includes(name), name);
   }
   for (const name of ['speech_request_cancel', 'speech_last_error', 'speech_last_error_option']) {
     assert.ok(schema.callbackMetadata.getters.some(fn => fn.name === name));
     assert.ok(!schema.suspendingExports.includes(name));
   }
-  for (const name of ['SPEECH_OK', 'SPEECH_TASK_DIALOGUE', 'SPEECH_ERROR_INVALID_ARGUMENT', 'SPEECH_API_VERSION_MAJOR', 'SPEECH_API_VERSION_MINOR']) {
+  for (const name of ['SPEECH_OK', 'SPEECH_TASK_DIALOGUE', 'SPEECH_TASK_TURN_TAKING', 'SPEECH_OPT_BEAM_SIZE', 'SPEECH_ERROR_INVALID_ARGUMENT', 'SPEECH_API_VERSION_MAJOR', 'SPEECH_API_VERSION_MINOR']) {
     assert.ok(schema.constants.includes(name), name);
   }
   assert.equal(schema.capabilities?.['ggufFileOffsetBits'], 64);
@@ -86,7 +95,7 @@ test('a consumer compiles against the actual generated speech C API declarations
   const nativeTable = actualSchema.pointerBytes === 4 ? 'Number(frameCallback)' : 'BigInt(frameCallback)';
   const consumer = join(temporary.root, 'consumer.ts');
   await writeFile(consumer, `\
-import type { CFloat, CSpeechDialogue, CSpeechRequest, CSpeechTranscription, LowLevelFunctions, NativeCallbackRegistry, NativeMemory, Ptr } from '${fromPackage ? `${packageName}/api/functions` : './functions.js'}';
+import type { CArray, CFloat, CQualified, CSpeechDialogue, CSpeechRequest, CSpeechTranscription, CSpeechTurn, LowLevelFunctions, NativeCallbackRegistry, NativeMemory, Ptr } from '${fromPackage ? `${packageName}/api/functions` : './functions.js'}';
 import createSpeechCore, { type SpeechModule } from '${fromPackage ? `${packageName}/${profileDirectory}/core.mjs` : './core.js'}';
 import { createAbiCaller, type AbiSchema } from '${fromPackage ? `${packageName}/host/abi` : './host-abi.js'}';
 declare const api: LowLevelFunctions;
@@ -104,7 +113,25 @@ const callback = memory.addCallback('speech_dialogue_callback', (_samples, count
 });
 const start: Promise<number> = api.speech_dialogue_start(request, 24000, callback, 0n, output);
 const push: Promise<number> = api.speech_dialogue_push(dialogue, samples, 3200n);
+const turnOutput = memory.allocPointer<CSpeechTurn>();
+const onTurn = memory.addCallback('speech_turn_callback', (frame) => {
+  if (frame === 0n) return 1;
+  const time: number = memory.getField('speech_turn_frame', frame, 'time_sec');
+  const bins: Ptr<CArray<CArray<CQualified<CFloat, 'const'>, 4>, 2>> = memory.fieldAddress('speech_turn_frame', frame, 'p_bins');
+  // @ts-expect-error The prediction is borrowed through a const pointer.
+  memory.setField('speech_turn_frame', frame, 'time_sec', time);
+  void bins;
+  return 0;
+});
+await api.speech_turn_start(request, onTurn, 0n, turnOutput);
+const turn = memory.readPointer(turnOutput);
+await api.speech_turn_push(turn, samples, samples, 1280n);
+await api.speech_turn_end(turn);
+await api.speech_turn_free(turn);
+memory.removeCallback(onTurn);
+memory.free(turnOutput);
 const streamOutput = memory.allocPointer<CSpeechTranscription>();
+await api.speech_request_set_int(request, memory.constant('SPEECH_OPT_BEAM_SIZE'), 4n);
 await api.speech_request_set_int(request, memory.constant('SPEECH_OPT_RIGHT_CONTEXT_MS'), 160n);
 await api.speech_transcription_start(request, 16000, streamOutput);
 const stream = memory.readPointer(streamOutput);
@@ -138,6 +165,8 @@ api.speech_dialogue_push(1n, samples, 3200n);
 api.speech_request_cancel(dialogue);
 // @ts-expect-error A dialogue cannot be used as a streaming transcription.
 api.speech_transcription_push(dialogue, samples, 3200n);
+// @ts-expect-error A dialogue callback cannot consume a turn-taking prediction.
+api.speech_turn_start(request, callback, 0n, turnOutput);
 // @ts-expect-error Synthesis takes an audio callback without a dialogue text parameter.
 api.speech_synthesize(request, callback, 0n);
 // @ts-expect-error Raw table indices do not carry the callback prototype.

@@ -1,5 +1,7 @@
-// Tiny self-authored GGUFs route through the production ModelLoader. The fake
+// Tiny self-authored files route through the production ModelLoader. The fake
 // device is CPU memory with a nonhost WebGPU buffer contract; it runs no GPU API.
+#include "core/file_access.h"
+#include "core/progress.h"
 #include "ggml-backend-impl.h"
 #include "model_io/browser_weight_reader.h"
 #include "model_loader.h"
@@ -149,6 +151,8 @@ static void load_bf16(ggml_type destination_type, bool host, bool other_registry
         device.buffer(storage, ggml_nbytes(tensor)), ggml_backend_buffer_free);
     check(ggml_backend_tensor_alloc(buffer.get(), tensor, storage.bytes.data()) == GGML_STATUS_SUCCESS,
           "fake tensor allocation");
+    auto transfers = std::make_shared<sd::SegmentTransferStats>();
+    sd::SegmentTransferScope transfer_scope(transfers);
     const bool loaded = loader.load_tensors(
         [&](const TensorStorage &, ggml_tensor ** out) {
             *out = tensor;
@@ -157,9 +161,12 @@ static void load_bf16(ggml_type destination_type, bool host, bool other_registry
         false, nullptr, false);
     if (failure) {
         check(!loaded && !storage.writes.empty(), "production reader failure was published as loaded");
+        check(transfers->upload_bytes == storage.writes.front(), "failed upload counted as a completed write");
         return;
     }
     check(loaded, "production BF16 load");
+    check(transfers->file_bytes == payload.size(), "weight read counted destination bytes instead of file bytes");
+    check(transfers->upload_bytes == (host ? 0 : storage.bytes.size()), "wrong streamed device upload total");
     const auto & after = loader.get_tensor_storage_map().at("weight");
     check(before.type == GGML_TYPE_BF16 && after.type == before.type && after.offset == before.offset &&
               after.n_dims == before.n_dims && after.nelements() == before.nelements(),
@@ -185,6 +192,42 @@ static void load_bf16(ggml_type destination_type, bool host, bool other_registry
             check(observed == expected, "production raw BF16 / F16 value");
         }
     }
+}
+
+static void indexed_safetensors() {
+    Temporary temporary;
+    const auto index = temporary.directory / "model.safetensors.index.json";
+    auto shard = temporary.directory / "part.safetensors";
+    std::ofstream(index) << R"({"weight_map":{"weight":"part.safetensors","model.scale_input":"part.safetensors"}})";
+    ModelLoader loader;
+    // A missing companion would fail any earlier format probe. DGL must
+    // instead consult the model file policy before trying to open it.
+    bool denied = false;
+    try {
+        auto deny_shard = [](const char * path, sd_dgl_file_access_t access, void * data) {
+            return access != SD_DGL_FILE_READ_MODEL || *static_cast<const std::filesystem::path *>(data) != path;
+        };
+        sd::FileAccessScope policy({deny_shard, &shard});
+        loader.init_from_file(index.string());
+    } catch (const sd::FileAccessDenied &) {
+        denied = true;
+    }
+    check(denied && loader.get_tensor_storage_map().empty(), "index companion bypassed model file access policy");
+
+    const std::string header = R"({"weight":{"dtype":"F32","shape":[1],"data_offsets":[0,4]},)"
+                               R"("model.scale_input":{"dtype":"F32","shape":[1],"data_offsets":[4,8]}})";
+    {
+        std::ofstream out(shard, std::ios::binary);
+        integer(out, header.size(), 8);
+        out << header;
+        integer(out, 0, 8);
+    }
+    check(loader.init_from_file(index.string()), "index could not declare an ignored activation scale");
+    const auto & tensors = loader.get_tensor_storage_map();
+    check(tensors.size() == 1 && tensors.count("weight"), "activation scale exposed as a loadable weight");
+    std::ofstream(index) << R"({"weight_map":{"absent":"part.safetensors"}})";
+    check(!loader.add_file(index.string(), "", nullptr, true), "accepted an index entry missing from its shard");
+    check(loader.get_tensor_storage_map().count("weight"), "failed index refresh discarded the previous catalog");
 }
 
 static void raw_quantized() {
@@ -229,6 +272,7 @@ int main() {
         load_bf16(GGML_TYPE_F32, false, false, 1);
         load_bf16(GGML_TYPE_F32, false, false, 2);
         raw_quantized();
+        indexed_safetensors();
         std::cout << "production bounded browser weight reader passed\n";
     } catch (const std::exception & error) {
         std::cerr << error.what() << '\n';
