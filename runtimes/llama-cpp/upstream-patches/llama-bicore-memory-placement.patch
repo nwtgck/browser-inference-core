@@ -1,7 +1,7 @@
 diff --git a/include/llama.h b/include/llama.h
 --- a/include/llama.h
 +++ b/include/llama.h
-@@ -331,6 +331,41 @@
+@@ -331,6 +331,34 @@
      // Opt in to supported architecture-specific optimizations. Defaults to zero.
      #define LLAMA_BICORE_ARCH_OPTIMIZATION_QWEN4 (1u << 0)
  
@@ -25,13 +25,6 @@ diff --git a/include/llama.h b/include/llama.h
 +        LLAMA_BICORE_MEMORY_PLACEMENT_REASON_ALLOCATION_FAILURE = 3,
 +    };
 +
-+    struct llama_bicore_memory_placement_v1 {
-+        uint32_t requested_policy;
-+        uint32_t ple_placement;
-+        uint32_t reason;
-+        uint64_t ple_bytes;
-+    };
-+
 +    struct llama_bicore_memory_placement_v2 {
 +        uint32_t requested_policy;
 +        uint32_t ple_placement;
@@ -43,7 +36,7 @@ diff --git a/include/llama.h b/include/llama.h
      struct llama_model_params {
          // NULL-terminated list of devices to use for offloading (if NULL, all available devices are used)
          ggml_backend_dev_t * devices;
-@@ -362,6 +397,7 @@
+@@ -362,6 +390,7 @@
          const struct llama_model_kv_override * kv_overrides;
  
          uint32_t bicore_arch_optimizations; // LLAMA_BICORE_ARCH_OPTIMIZATION_* flags
@@ -51,14 +44,12 @@ diff --git a/include/llama.h b/include/llama.h
  
          // Keep the booleans together to avoid misalignment during copy-by-value.
          bool vocab_only;      // only load the vocabulary, no weights
-@@ -633,6 +669,12 @@
+@@ -633,6 +662,10 @@
      LLAMA_API const struct llama_vocab * llama_model_get_vocab(const struct llama_model * model);
      // Model-level eligibility. Individual graphs can still use the standard route.
      LLAMA_API uint32_t llama_model_bicore_arch_optimizations(const struct llama_model * model);
 +    // Copy the model's placement decision. Generic models retain their existing
 +    // placement. No device work or allocation is performed by this query.
-+    LLAMA_API bool llama_model_get_bicore_memory_placement_v1(
-+            const struct llama_model * model, struct llama_bicore_memory_placement_v1 * result);
 +    LLAMA_API bool llama_model_get_bicore_memory_placement_v2(
 +            const struct llama_model * model, struct llama_bicore_memory_placement_v2 * result);
      LLAMA_API enum llama_rope_type       llama_model_rope_type(const struct llama_model * model);
@@ -146,20 +137,10 @@ diff --git a/src/llama-model.cpp b/src/llama-model.cpp
          /*.vocab_only                  =*/ false,
          /*.check_tensors               =*/ false,
          /*.use_extra_bufts             =*/ true,
-@@ -3784,6 +3812,25 @@
+@@ -3784,6 +3812,15 @@
          }
      }
      return 0;
-+}
-+
-+bool llama_model_get_bicore_memory_placement_v1(
-+        const llama_model * model, llama_bicore_memory_placement_v1 * result) {
-+    if (!model || !result) {
-+        return false;
-+    }
-+    const auto placement = model->bicore_memory_placement();
-+    *result = {placement.requested_policy, placement.ple_placement, placement.reason, placement.ple_bytes};
-+    return true;
 +}
 +
 +bool llama_model_get_bicore_memory_placement_v2(

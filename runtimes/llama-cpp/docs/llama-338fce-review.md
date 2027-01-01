@@ -34,11 +34,10 @@ Bindings are regenerated from the pinned public headers. The low-level schema
 now includes upstream audio-stream and generation-state APIs, the new precision
 and TOP_K_MASK operations, and `LLAMA_DRY_MAX_SEQ_BREAKERS`.
 
-Upstream still implements `mtmd_helper_support_video` and
-`mtmd_helper_model_can_chat` but marks them deprecated. Their existing direct
-exports are retained alongside `mtmd_helper_get_capabilities`. Other deprecated
-or variadic declarations keep their exclusions. No compatibility implementation
-is substituted for an upstream function.
+For chat support, pass the model returned by `llama_get_model` and the
+multimodal context to `mtmd_helper_get_capabilities` and inspect `chat`.
+`mtmd_helper_support_video` can query the projector before loading a language
+model. The combined query can also inspect the language model for audio output.
 
 Upstream audio generation has an intentional ABI change: `mtmd_gen_audio_process`
 requires a generation state, and several input/output record fields changed.

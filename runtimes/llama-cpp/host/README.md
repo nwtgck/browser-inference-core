@@ -23,8 +23,13 @@ The generated low-level surface includes public `ggml.h`, `ggml-alloc.h`,
 declarations included transitively by `llama.h`. Named public record layouts and
 selected integer macro constants are included. Scalar and pointer functions use
 their original C exports; by-value records use ordinary `bicore_` bridges.
-Deprecated, variadic and
-unavailable declarations are listed with reasons in `schema.excluded`.
+The generator records exclusion reasons in `schema.excluded` for variadic,
+unavailable and most deprecated declarations. It preserves the by-value
+`llama_batch` API for encoding and decoding, a projector-only video query, and
+the public indexed-bias getter. Use `ggml_flash_attn_ext_set_sinks` and
+`ggml_flash_attn_ext_set_bias` to update an attention node. The latter accepts
+both the bias and its indices. Query `mtmd_helper_get_capabilities` for chat
+support using the underlying model and multimodal context.
 `ggml_threadpool_get_n_threads` is declared but has no implementation in this
 upstream pin, so it is not exported; the implemented threadpool APIs remain.
 Callback pointers are raw native addresses, so callers must manage their

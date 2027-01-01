@@ -44,7 +44,7 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   assert.equal(schema.schemaSha256, abiSchemaFingerprint({ schema }));
   verifyRecordGraph({ schema });
   const functions = new Map(schema.functions.map(fn => [fn.name, fn]));
-  for (const name of ['ggml_gallocr_new_child', 'ggml_gallocr_can_reuse', 'ggml_backend_sched_new_child', 'ggml_backend_sched_can_reuse', 'ggml_set_compute_type', 'ggml_get_compute_type', 'ggml_set_type', 'llama_model_n_embd_nextn', 'llama_model_n_layer_swa', 'ggml_backend_tensor_copy_n', 'ggml_backend_tensor_get_n', 'ggml_backend_tensor_set_n', 'ggml_flash_attn_ext_rows', 'ggml_rope_set_truncate', 'mtmd_bitmap_is_voice', 'mtmd_gen_audio_get_voice', 'mtmd_gen_audio_voice_name', 'mtmd_gen_audio_read_tensor', 'mtmd_gen_state_set_ref', 'mtmd_helper_resampler_init', 'mtmd_helper_resampler_process', 'mtmd_helper_resampler_free', 'llama_batch_ext_add_embd_row', 'llama_batch_ext_set_embd_state_row', 'llama_get_ctx_other', 'llama_get_embeddings_layer_inp', 'llama_get_embeddings_nextn', 'llama_get_embeddings_nextn_ith', 'llama_get_embeddings_nextn_rows', 'llama_model_dflash_selector_top_k', 'llama_model_target_layer_ids', 'llama_model_target_layer_ids_n', 'llama_set_ctx_state_src', 'llama_set_embeddings_layer_inp', 'llama_set_embeddings_layer_inp_dev', 'llama_set_embeddings_nextn', 'llama_set_embeddings_nextn_dev', 'llama_set_embeddings_nextn_rows', 'llama_set_nextn_layer_offset', 'llama_supports_embd_row', 'mtmd_helper_support_video', 'mtmd_helper_model_can_chat']) {
+  for (const name of ['ggml_gallocr_new_child', 'ggml_gallocr_can_reuse', 'ggml_backend_sched_new_child', 'ggml_backend_sched_can_reuse', 'ggml_set_compute_type', 'ggml_get_compute_type', 'ggml_set_type', 'llama_model_n_embd_nextn', 'llama_model_n_layer_swa', 'ggml_backend_tensor_copy_n', 'ggml_backend_tensor_get_n', 'ggml_backend_tensor_set_n', 'ggml_flash_attn_ext_rows', 'ggml_rope_set_truncate', 'mtmd_bitmap_is_voice', 'mtmd_gen_audio_get_voice', 'mtmd_gen_audio_voice_name', 'mtmd_gen_audio_read_tensor', 'mtmd_gen_state_set_ref', 'mtmd_helper_resampler_init', 'mtmd_helper_resampler_process', 'mtmd_helper_resampler_free', 'llama_batch_ext_add_embd_row', 'llama_batch_ext_set_embd_state_row', 'llama_get_ctx_other', 'llama_get_embeddings_layer_inp', 'llama_get_embeddings_nextn', 'llama_get_embeddings_nextn_ith', 'llama_get_embeddings_nextn_rows', 'llama_model_dflash_selector_top_k', 'llama_model_target_layer_ids', 'llama_model_target_layer_ids_n', 'llama_set_ctx_state_src', 'llama_set_embeddings_layer_inp', 'llama_set_embeddings_layer_inp_dev', 'llama_set_embeddings_nextn', 'llama_set_embeddings_nextn_dev', 'llama_set_embeddings_nextn_rows', 'llama_set_nextn_layer_offset', 'llama_supports_embd_row', 'mtmd_helper_support_video', 'mtmd_helper_get_capabilities', 'llama_get_model', 'ggml_flash_attn_ext_set_sinks', 'ggml_flash_attn_ext_set_bias', 'ggml_flash_attn_ext_has_indexed_bias']) {
     const fn = functions.get(name);
     assert.ok(fn, name);
     assert.ok(schema.exports.includes(fn.export), name);
@@ -295,6 +295,30 @@ test('context progress is a synchronous observer with per-attempt 64-bit byte co
   assert.equal(callback.returnKind, 'void');
   assert.deepEqual(callback.parameters.map(parameter => parameter.kind), ['unsigned', 'u64', 'u64']);
   assert.deepEqual(callback.parameters.map(parameter => parameter.abiType.bits), [32, 64, 64]);
+});
+
+test('model placement reports PLE and resident token embedding bytes in one snapshot', { skip: llamaSchema === undefined }, async () => {
+  assert.ok(llamaSchema);
+  const schema = await readJson({ path: llamaSchema, decode: decodeAbiSchema });
+  const query = schema.functions.find(fn => fn.name === 'llama_model_get_bicore_memory_placement_v2');
+  assert.ok(query);
+  assert.equal(query.bridge, false);
+  assert.equal(query.export, `_${query.name}`);
+  assert.ok(schema.exports.includes(query.export));
+  assert.equal(query.returnKind, 'boolean');
+  assert.deepEqual(query.parameters.map(parameter => parameter.cType), ['const struct llama_model *', 'struct llama_bicore_memory_placement_v2 *']);
+  assert.ok(query.parameters.every(parameter => parameter.kind === 'pointer' && parameter.abiType.bits === schema.pointerBytes * 8));
+  const result = schema.records.find(record => record.name === 'llama_bicore_memory_placement_v2');
+  assert.ok(result);
+  assert.equal(result.size, 32);
+  assert.equal(result.alignment, 8);
+  assert.deepEqual(result.fields.map(field => [field.name, field.kind, field.offset, field.size]), [
+    ['requested_policy', 'unsigned', 0, 4],
+    ['ple_placement', 'unsigned', 4, 4],
+    ['reason', 'unsigned', 8, 4],
+    ['ple_bytes', 'u64', 16, 8],
+    ['resident_embedding_bytes', 'u64', 24, 8],
+  ]);
 });
 
 test('weight plan and synchronous host accounting retain 64-bit byte counts', { skip: llamaSchema === undefined }, async () => {

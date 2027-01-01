@@ -250,9 +250,9 @@ shared SwiGLU matcher, four-value staging and optional pipeline cache.
 - **Scope.** `llama-bicore-memory-placement.patch` accepts a memory placement
   preference in the model-load parameters. Balanced is the default. Models
   without a placement-specific implementation keep their ordinary placement.
-  Both placement queries copy a model-owned decision including the requested
-  ID and any fallback reason. `llama_model_get_bicore_memory_placement_v2`
-  reports the additional token embedding bytes separately from PLE bytes.
+  `llama_model_get_bicore_memory_placement_v2` copies the model's placement
+  decision, including the requested policy, actual PLE placement, any fallback
+  reason and separate byte counts for PLE and resident token embeddings.
   The snapshot lock protects only publication and reading of the record.
   Device work runs outside the snapshot lock.
 - **Coupling.** At upstream `78ab1ed222410777bc1431254de47f2fae04428f`,
