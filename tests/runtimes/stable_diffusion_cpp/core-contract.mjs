@@ -52,12 +52,80 @@ export async function assertPublicGguf({ core }) {
           await core.api.gguf_get_n_kv(metadata) !== 0n || await core.api.gguf_get_n_tensors(metadata) !== 0n) {
         throw Error('Public GGUF metadata query failed');
       }
+      const filename = '/image-contract.gguf';
+      const path = core.utf8(filename);
+      try {
+        if (module.UTF8ToString(Number(path), filename.length) !== filename) {
+          throw Error('The module could not read the allocated GGUF path');
+        }
+        if (await core.api.gguf_write_to_file(metadata, path, 1) !== 1) {
+          throw Error('Writing GGUF metadata failed');
+        }
+        const { size } = module.FS.stat(filename);
+        const output = module.FS.readFile(filename);
+        module.FS.unlink(filename);
+        if (output.length !== size || output.length < 24 || !core.bytes(bytes, 24).every((value, index) => value === output[index])) {
+          throw Error('GGUF file bytes differ from the input metadata');
+        }
+      } finally {
+        core.free(path);
+      }
     } finally {
       await core.api.gguf_free(metadata);
     }
   } finally {
     core.free(params);
     core.free(bytes);
+  }
+  await assertQuantizedScalarAdd({ core });
+}
+
+/** @param {{ core: Core }} input */
+async function assertQuantizedScalarAdd({ core }) {
+  const { api } = core;
+  const params = core.allocRecord('ggml_init_params');
+  try {
+    core.setField('ggml_init_params', params, 'mem_size', 2n * 1024n * 1024n);
+    core.setField('ggml_init_params', params, 'mem_buffer', 0n);
+    core.setField('ggml_init_params', params, 'no_alloc', 0);
+    const ctx = await api.ggml_init(params);
+    if (!ctx) {
+      throw Error('Cannot allocate a GGML context for scalar addition');
+    }
+    try {
+      // A zero block plus 127 has exact Q8_0 scale 1. The general quantized
+      // add kernel would require a full F32 row as its second input.
+      const scalar = await api.ggml_new_f32(ctx, 127);
+      for (const op of /** @type {const} */ (['ggml_add1', 'ggml_add1_inplace'])) {
+        const row = await api.ggml_new_tensor_1d(ctx, core.constant('GGML_TYPE_Q8_0'), 32n);
+        const original = await api.ggml_get_data(row);
+        if (!original) {
+          throw Error('Missing Q8_0 row storage');
+        }
+        core.bytes(original, await api.ggml_nbytes(row)).fill(0);
+        const sum = await api[op](ctx, row, scalar);
+        if ((await api.ggml_get_data(sum) === original) !== (op === 'ggml_add1_inplace')) {
+          throw Error(`Unexpected storage for ${op}`);
+        }
+        const decoded = await api.ggml_cast(ctx, sum, core.constant('GGML_TYPE_F32'));
+        const graph = await api.ggml_new_graph(ctx);
+        await api.ggml_build_forward_expand(graph, decoded);
+        const status = await api.ggml_graph_compute_with_ctx(ctx, graph, 1);
+        const result = await api.ggml_get_data(decoded);
+        if (status !== core.constant('GGML_STATUS_SUCCESS') || !result) {
+          throw Error(`Quantized scalar addition failed for ${op}`);
+        }
+        const bytes = core.copyBytes(result, await api.ggml_nbytes(decoded));
+        const values = new Float32Array(bytes.buffer);
+        if (values.length !== 32 || !values.every(value => value === 127)) {
+          throw Error(`Unexpected quantized scalar sum for ${op}`);
+        }
+      }
+    } finally {
+      await api.ggml_free(ctx);
+    }
+  } finally {
+    core.free(params);
   }
 }
 
@@ -190,8 +258,8 @@ async function assertDglProgress({ core, callSync, context }) {
           core.getField(fields, bytes, 'size') !== 3n) {
         throw Error('DGL byte result length mismatch');
       }
-      const data = Number(core.getField(fields, bytes, 'data'));
-      if (!data || core.module.HEAPU8.subarray(data, data + 3).join(',') !== '65,0,255') {
+      const data = core.getField(fields, bytes, 'data');
+      if (!data || core.copyBytes(data, 3).join(',') !== '65,0,255') {
         throw Error('DGL failed to copy binary input');
       }
     } finally {
@@ -292,7 +360,7 @@ async function assertDglProgress({ core, callSync, context }) {
       throw Error('Retained DGL tensor type or shape mismatch');
     }
     const data = await api.sd_tensor_data(retained);
-    if (!data || new DataView(core.module.HEAPU8.buffer, Number(data), 8).getBigInt64(0, true) !== scalar) {
+    if (!data || new DataView(core.copyBytes(data, 8n).buffer).getBigInt64(0, true) !== scalar) {
       throw Error('Retained DGL tensor bytes changed after result release');
     }
     await checkByteInput();

@@ -5,10 +5,39 @@
 #include "common/reasoning-budget.h"
 
 #include <emscripten/bind.h>
+#include <emscripten/em_js.h>
 #include <cstdint>
 #include <stdexcept>
 
+EMSCRIPTEN_DECLARE_VAL_TYPE(tool_call_id_generator);
+EMSCRIPTEN_DECLARE_VAL_TYPE(tts_g2p);
+
+// JS exceptions must not unwind through an upstream render or a partially
+// updated ID cache. Pass only the borrowed Embind handles across the boundary.
+using emscripten::EM_VAL;
+// clang-format off
+EM_JS(EM_VAL, bicore_chat_callback, (EM_VAL callback, EM_VAL argument), {
+    const fn = Emval.toValue(Number(callback));
+    const word = Emval.toValue(Number(argument));
+    let result;
+    try {
+        result = word === undefined ? fn() : fn(word);
+    } catch {
+        result = undefined;
+    }
+    const handle = Emval.toHandle(result);
+    return typeof callback === "bigint" ? BigInt(handle) : handle;
+});
+// clang-format on
+
 namespace {
+std::string callback_text(const emscripten::val & callback, const emscripten::val & argument) {
+    auto result = emscripten::val::take_ownership(bicore_chat_callback(callback.as_handle(), argument.as_handle()));
+    if (!result.isString())
+        throw std::invalid_argument("chat callback must synchronously return a string");
+    return result.as<std::string>();
+}
+
 template <typename T> T * pointer(uint64_t address) {
     if (address > UINTPTR_MAX)
         throw std::range_error("pointer exceeds address space");
@@ -67,7 +96,7 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
 
     enum_<common_chat_role>("common_chat_role") VALUE(COMMON_CHAT_ROLE_UNKNOWN) VALUE(COMMON_CHAT_ROLE_SYSTEM)
         VALUE(COMMON_CHAT_ROLE_ASSISTANT) VALUE(COMMON_CHAT_ROLE_USER) VALUE(COMMON_CHAT_ROLE_TOOL);
-    enum_<common_chat_tool_choice_mode>("common_chat_tool_choice") VALUE(COMMON_CHAT_TOOL_CHOICE_AUTO)
+    enum_<common_chat_tool_choice_mode>("common_chat_tool_choice_mode") VALUE(COMMON_CHAT_TOOL_CHOICE_AUTO)
         VALUE(COMMON_CHAT_TOOL_CHOICE_REQUIRED) VALUE(COMMON_CHAT_TOOL_CHOICE_NONE);
     enum_<common_chat_format>("common_chat_format") VALUE(COMMON_CHAT_FORMAT_CONTENT_ONLY)
         VALUE(COMMON_CHAT_FORMAT_PEG_SIMPLE) VALUE(COMMON_CHAT_FORMAT_PEG_NATIVE) VALUE(COMMON_CHAT_FORMAT_PEG_GEMMA4)
@@ -86,6 +115,8 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
             VALUE(REASONING_BUDGET_DONE);
 
     register_vector<std::string>("string_vector");
+    register_type<tool_call_id_generator>("() => string");
+    register_type<tts_g2p>("(word: string) => string");
     register_vector<llama_token>("llama_tokens");
     register_vector<llama_tokens>("llama_token_sequences");
     register_vector<size_t>("size_vector");
@@ -143,6 +174,11 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
             FIELD(common_chat_msg, content_parts) FIELD(common_chat_msg, tool_calls)
                 FIELD(common_chat_msg, reasoning_content) FIELD(common_chat_msg, tool_name)
                     FIELD(common_chat_msg, tool_call_id) FIELD(common_chat_msg, extra_json)
+        .function(
+            "set_tool_call_ids",
+            +[](common_chat_msg & self, std::vector<std::string> & cache, tool_call_id_generator generate) {
+                self.set_tool_call_ids(cache, [&generate]() { return callback_text(generate, val::undefined()); });
+            })
         .function("to_json_oaicompat",
                   select_overload<common_json(bool) const, common_chat_msg>(&common_chat_msg::to_json_oaicompat))
         .function("render_content", select_overload<std::string(const std::string &) const, common_chat_msg>(
@@ -152,6 +188,20 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
     class_<common_chat_tool>("common_chat_tool")
         .constructor<>() FIELD(common_chat_tool, name) FIELD(common_chat_tool, description)
             FIELD(common_chat_tool, parameters) FIELD(common_chat_tool, defer_loading);
+    class_<common_chat_tool_choice>("common_chat_tool_choice")
+        .constructor<>()
+        .constructor<common_chat_tool_choice_mode>() FIELD(common_chat_tool_choice, mode)
+            FIELD(common_chat_tool_choice, allowed)
+        .function("allows", select_overload<bool(const std::string &) const, common_chat_tool_choice>(
+                                &common_chat_tool_choice::allows))
+        .function("prompt_hint",
+                  select_overload<std::string() const, common_chat_tool_choice>(&common_chat_tool_choice::prompt_hint))
+        .function("apply_prompt_hint", select_overload<void(common_json &) const, common_chat_tool_choice>(
+                                           &common_chat_tool_choice::apply_prompt_hint))
+        .function("is_auto", select_overload<bool() const, common_chat_tool_choice>(&common_chat_tool_choice::is_auto))
+        .function("is_required",
+                  select_overload<bool() const, common_chat_tool_choice>(&common_chat_tool_choice::is_required))
+        .function("is_none", select_overload<bool() const, common_chat_tool_choice>(&common_chat_tool_choice::is_none));
     class_<common_chat_msg_diff>("common_chat_msg_diff")
         .constructor<>() FIELD(common_chat_msg_diff, reasoning_content_delta) FIELD(common_chat_msg_diff, content_delta)
             FIELD(common_chat_msg_diff, tool_call_index) FIELD(common_chat_msg_diff, tool_call_delta)
@@ -200,12 +250,7 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
     template_inputs.property("continue_final_message", &common_chat_templates_inputs::continue_final_message);
     template_inputs.property("use_jinja", &common_chat_templates_inputs::use_jinja);
     template_inputs.property("tools", &common_chat_templates_inputs::tools);
-    // Expose the mode at the existing property; upstream also stores an allowlist.
-    template_inputs.property(
-        "tool_choice", +[](const common_chat_templates_inputs & inputs) { return inputs.tool_choice.mode; },
-        +[](common_chat_templates_inputs & inputs, common_chat_tool_choice_mode mode) {
-            inputs.tool_choice = common_chat_tool_choice(mode);
-        });
+    template_inputs.property("tool_choice", &common_chat_templates_inputs::tool_choice);
     template_inputs.property("prompt_hints", &common_chat_templates_inputs::prompt_hints);
     template_inputs.property("parallel_tool_calls", &common_chat_templates_inputs::parallel_tool_calls);
     template_inputs.property("reasoning_format", &common_chat_templates_inputs::reasoning_format);
@@ -217,23 +262,20 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
     template_inputs.property("force_pure_content", &common_chat_templates_inputs::force_pure_content);
     // Keep template/input segments and byte-aligned token identity. Flattening
     // these values at the boundary would undo upstream's special-token handling.
+    constant("COMMON_CHAT_MARK_INPUT", COMMON_CHAT_MARK_INPUT);
+    constant("COMMON_CHAT_MARK_MEDIA", COMMON_CHAT_MARK_MEDIA);
     class_<common_chat_prompt_part>("common_chat_prompt_part")
-        .constructor<>() FIELD(common_chat_prompt_part, text)
-        .property(
-            "is_input", select_overload<bool() const, common_chat_prompt_part>(&common_chat_prompt_part::is_input),
-            +[](common_chat_prompt_part & part, bool input) {
-                // Preserve a media marker when callers write its current input flag back.
-                if (part.is_input() != input) {
-                    part.mark = input ? COMMON_CHAT_MARK_INPUT : 0;
-                }
-            });
+        .constructor<>() FIELD(common_chat_prompt_part, text) FIELD(common_chat_prompt_part, mark)
+        .property("is_input",
+                  select_overload<bool() const, common_chat_prompt_part>(&common_chat_prompt_part::is_input))
+        .property("is_media",
+                  select_overload<bool() const, common_chat_prompt_part>(&common_chat_prompt_part::is_media));
     class_<common_chat_prompt>("common_chat_prompt")
         .constructor<>()
         .constructor<std::string>() FIELD(common_chat_prompt, parts)
         .function("str", select_overload<std::string() const, common_chat_prompt>(&common_chat_prompt::str))
-        .function(
-            "append", +[](common_chat_prompt & prompt, const std::string & text,
-                          bool input) { prompt.append(text, input ? COMMON_CHAT_MARK_INPUT : 0); })
+        .function("append",
+                  select_overload<void(const std::string &, uint32_t), common_chat_prompt>(&common_chat_prompt::append))
         .function("replace_last", select_overload<void(const std::string &, const std::string &), common_chat_prompt>(
                                       &common_chat_prompt::replace_last));
     class_<common_chat_input>("common_chat_input")
@@ -270,13 +312,16 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
                 FIELD(common_chat_parser_params, parser);
     class_<common_chat_prompt_preset>("common_chat_prompt_preset")
         .constructor<>() FIELD(common_chat_prompt_preset, system) FIELD(common_chat_prompt_preset, user)
-            FIELD(common_chat_prompt_preset, has_language) FIELD(common_chat_prompt_preset, assistant_prefix);
+            FIELD(common_chat_prompt_preset, has_language) FIELD(common_chat_prompt_preset, has_context)
+                FIELD(common_chat_prompt_preset, media_first) FIELD(common_chat_prompt_preset, needs_audio_length)
+                    FIELD(common_chat_prompt_preset, assistant_prefix);
     class_<common_peg_arena>("common_peg_arena")
         .constructor<>()
         .function("empty", select_overload<bool() const, common_peg_arena>(&common_peg_arena::empty))
         .function("size", select_overload<size_t() const, common_peg_arena>(&common_peg_arena::size));
     class_<common_chat_session_params>("common_chat_session_params")
-        .constructor<>() FIELD(common_chat_session_params, echo) FIELD(common_chat_session_params, debug);
+        .constructor<>() FIELD(common_chat_session_params, echo) FIELD(common_chat_session_params, debug)
+            FIELD(common_chat_session_params, media_marker);
     class_<session_owner>("common_chat_session")
         .constructor<>()
         .constructor<const templates_owner &, uint64_t, const common_chat_templates_inputs &,
@@ -291,6 +336,8 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
             "msg", +[](const session_owner & self) { return self.value.msg(); })
         .function(
             "parser", +[](const session_owner & self) { return self.value.parser(); })
+        .function(
+            "media_marker", +[](const session_owner & self) { return self.value.media_marker(); })
         .function(
             "grammar", +[](const session_owner & self) { return self.value.grammar(); })
         .function(
@@ -352,14 +399,38 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
             "get_asr_prompt",
             +[](const templates_owner & self) { return common_chat_get_asr_prompt(self.value.get()); })
         .function(
-            "get_asr_prompt_with_language",
+            "get_asr_prompt",
             +[](const templates_owner & self, const std::string & language) {
                 return common_chat_get_asr_prompt(self.value.get(), language);
             })
         .function(
-            "get_tts_prompt", +[](const templates_owner & self, const std::string & text, const std::string & language,
-                                  const std::string & voice) {
+            "get_asr_prompt",
+            +[](const templates_owner & self, const std::string & language, double audio_length) {
+                return common_chat_get_asr_prompt(self.value.get(), language, audio_length);
+            })
+        .function(
+            "get_asr_prompt",
+            +[](const templates_owner & self, const std::string & language, double audio_length,
+                const std::string & context) {
+                return common_chat_get_asr_prompt(self.value.get(), language, audio_length, context);
+            })
+        .function(
+            "get_speech_system_prompt",
+            +[](const templates_owner & self, const std::string & language, const std::string & voice) {
+                return common_chat_get_speech_system_prompt(self.value.get(), language, voice);
+            })
+        .function(
+            "get_tts_prompt",
+            +[](const templates_owner & self, const std::string & text, const std::string & language,
+                const std::string & voice) {
                 return common_chat_get_tts_prompt(self.value.get(), text, language, voice);
+            })
+        .function(
+            "get_tts_prompt", +[](const templates_owner & self, const std::string & text, const std::string & language,
+                                  const std::string & voice, tts_g2p g2p) {
+                return common_chat_get_tts_prompt(
+                    self.value.get(), text, language, voice,
+                    [g2p](const std::string & word) { return callback_text(g2p, val(word)); });
             });
 
     function("common_chat_verify_template",
@@ -379,15 +450,13 @@ EMSCRIPTEN_BINDINGS(llama_common_chat) {
              select_overload<std::vector<common_chat_tool>(const common_json &)>(&common_chat_tools_parse_oaicompat));
     function("common_chat_tools_to_json_oaicompat",
              select_overload<common_json(const std::vector<common_chat_tool> &)>(&common_chat_tools_to_json_oaicompat));
+    function("common_chat_tool_parameters",
+             select_overload<common_json(const common_json &)>(&common_chat_tool_parameters));
     function("common_chat_continuation_parse",
              select_overload<common_chat_continuation(const common_json &)>(&common_chat_continuation_parse));
-    function(
-        "common_chat_tool_choice_parse_oaicompat", +[](const std::string & choice) {
-            if (choice != "auto" && choice != "required" && choice != "none") {
-                throw std::invalid_argument("Invalid tool_choice: " + choice);
-            }
-            return common_chat_tool_choice_parse_oaicompat(common_json(choice), std::vector<common_chat_tool>{}).mode;
-        });
+    function("common_chat_tool_choice_parse_oaicompat",
+             select_overload<common_chat_tool_choice(const common_json &, const std::vector<common_chat_tool> &)>(
+                 &common_chat_tool_choice_parse_oaicompat));
     function("common_chat_role_from_string",
              select_overload<common_chat_role(const std::string &)>(&common_chat_role_from_string));
     function(

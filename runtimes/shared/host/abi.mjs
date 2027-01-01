@@ -627,6 +627,12 @@ export function attachAbiCore({ module, schema, suspension, createApi, callbackN
       data[`set${info.size === 8 ? 'Big' : ''}${signed ? 'Int' : 'Uint'}${info.size * 8}`](0, info.size === 8 ? BigInt(raw) : Number(raw), true);
     },
     bytes: span,
+    copyBytes(pointer, length) {
+      if (typeof pointer !== 'bigint' || pointer === 0n) {
+        throw new RangeError('A non-null data pointer is required');
+      }
+      return new Uint8Array(span(pointer, length));
+    },
     utf8(text) {
       const bytes = new TextEncoder().encode(text);
       const pointer = core.alloc(bytes.length + 1);

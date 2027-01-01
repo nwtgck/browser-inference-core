@@ -30,6 +30,26 @@ export function checkChatInputTokenization({ native, vocab }) {
   }
 }
 
+/** The synthetic model embeds a separate text-to-speech template. */
+export function checkChatPronunciation({ native, model }) {
+  const templates = new native.common_chat_templates(model, '', '', '');
+  try {
+    const words = [];
+    const rendered = templates.get_tts_prompt('東京', 'ja', 'test', word => {
+      words.push(word);
+      return 'とうきょう';
+    });
+    if (rendered !== 'ja|test|とうきょう' || words.length !== 1 || words[0] !== '東京') {
+      throw new Error('The TTS template lost the word, pronunciation, language or voice');
+    }
+    if (templates.get_tts_prompt('東京', '', '') !== '||unknown' || templates.get_tts_prompt('東京', '', '', () => '') !== '||unknown') {
+      throw new Error('A missing pronunciation must become Jinja none on each call');
+    }
+  } finally {
+    templates.delete();
+  }
+}
+
 /** Actual generated Embind module and public C facade; no example runtime. */
 export async function checkChatSurface({ core, template }) {
   const native = core.module;
@@ -89,9 +109,24 @@ export async function checkChatSurface({ core, template }) {
     const templates = own(new native.common_chat_templates(0n, template, '', ''));
     check(templates.was_explicit(), 'Template override lost');
     const asr = own(templates.get_asr_prompt());
-    const localizedAsr = own(templates.get_asr_prompt_with_language('English'));
+    const localizedAsr = own(templates.get_asr_prompt('English'));
     check(typeof asr.has_language === 'boolean' && typeof localizedAsr.has_language === 'boolean', 'ASR language metadata missing');
     check(asr.assistant_prefix === '' && localizedAsr.assistant_prefix === '', 'Unexpected ASR prefix on a chat template');
+    // Exercise the upstream audio presets with small Jinja templates and no model weights.
+    const audioTemplate = prefix => own(new native.common_chat_templates(0n,
+      prefix + '{% for message in messages %}{{ message.content }}{% endfor %}', '', ''));
+    const vibeVoice = audioTemplate('This assistant transcribes audio input into text output in JSON format.');
+    const initialAsr = own(vibeVoice.get_asr_prompt());
+    check(initialAsr.needs_audio_length && initialAsr.media_first && !initialAsr.has_context, 'Audio-first ASR instructions missing');
+    const durationAsr = own(vibeVoice.get_asr_prompt('', 12.5));
+    check(durationAsr.user.includes('12.50') && !durationAsr.has_context, 'ASR duration or default context changed');
+    const timedAsr = own(vibeVoice.get_asr_prompt('', 12.5, 'Tokyo'));
+    check(timedAsr.user.includes('12.50') && timedAsr.has_context && timedAsr.user.includes('Tokyo'), 'ASR length or context was dropped');
+    const qwenAsr = own(audioTemplate('<asr_text>').get_asr_prompt('ja', 0, 'Tokyo'));
+    check(qwenAsr.system === 'Tokyo' && qwenAsr.assistant_prefix.includes('Japanese') && !qwenAsr.media_first, 'ASR language or system context missing');
+    const speech = audioTemplate('<additional_tools></additional_tools>').get_speech_system_prompt('ja', 'female');
+    check(speech.includes('Japanese') && speech.includes('female'), 'Speech language or voice missing');
+    check(templates.get_speech_system_prompt('ja', 'female') === '', 'Ordinary template gained a speech instruction');
     check(templates.get_tts_prompt('hello', 'English', '') === '', 'An absent TTS template must stay empty');
     const caps = own(templates.get_caps());
     const capabilities = toJS(caps);
@@ -108,28 +143,64 @@ export async function checkChatSurface({ core, template }) {
     const messages = [{ role: 'user', content: 'Weather in Tokyo?' }];
     const inputs = own(new native.common_chat_templates_inputs());
     check(Number(own(inputs.messages).size()) === 0, 'Native empty message default changed');
-    const modes = native.common_chat_tool_choice;
-    check(inputs.tool_choice === modes.COMMON_CHAT_TOOL_CHOICE_AUTO, 'Native tool choice default changed');
+    const modes = native.common_chat_tool_choice_mode;
+    const defaultChoice = own(inputs.tool_choice);
+    check(defaultChoice.is_auto() && Number(own(defaultChoice.allowed).size()) === 0, 'Native tool choice default changed');
+    const catalog = own(native.common_chat_tools_parse_oaicompat(json([...tools, {
+      type: 'function',
+      function: { name: 'archive', description: 'Archive weather', parameters: tools[0].function.parameters },
+    }])));
+    const parseChoice = choice => own(native.common_chat_tool_choice_parse_oaicompat(json(choice), catalog));
     for (const [name, mode] of [
       ['none', modes.COMMON_CHAT_TOOL_CHOICE_NONE],
       ['required', modes.COMMON_CHAT_TOOL_CHOICE_REQUIRED],
       ['auto', modes.COMMON_CHAT_TOOL_CHOICE_AUTO],
     ]) {
-      const parsedMode = native.common_chat_tool_choice_parse_oaicompat(name);
-      check(parsedMode === mode, `Unexpected tool choice mode for ${name}`);
-      inputs.tool_choice = parsedMode;
-      check(inputs.tool_choice === mode, `Tool choice did not round-trip for ${name}`);
+      check(parseChoice(name).mode === mode, `Unexpected tool choice mode for ${name}`);
+      inputs.tool_choice = own(new native.common_chat_tool_choice(mode));
+      check(own(inputs.tool_choice).mode === mode, `Tool choice did not round-trip for ${name}`);
     }
+    const zeroArgs = toJS(own(native.common_chat_tool_parameters(json({ name: 'ping' }))));
+    check(zeroArgs.type === 'object' && Object.keys(zeroArgs.properties).length === 0, 'Zero-argument tool schema missing');
     inputs.messages = own(native.common_chat_msgs_parse_oaicompat(json(messages)));
-    inputs.tools = own(native.common_chat_tools_parse_oaicompat(json(tools)));
     inputs.enable_thinking = false;
     check(inputs.prompt_hints === true, 'Native prompt hint default changed');
-    inputs.tool_choice = modes.COMMON_CHAT_TOOL_CHOICE_NONE;
+    const lookup = { type: 'function', function: { name: 'lookup' } };
+    const named = parseChoice(lookup);
+    check(named.is_required() && named.allows('lookup') && !named.allows('archive'), 'Named function restriction lost');
+    const subset = parseChoice({ type: 'allowed_tools', allowed_tools: { mode: 'auto', tools: [lookup] } });
+    check(subset.is_auto() && Array.from(own(subset.allowed)).join(',') === 'lookup', 'Allowed tool list lost');
+    const none = parseChoice({ type: 'allowed_tools', allowed_tools: { mode: 'auto', tools: [] } });
+    check(none.is_none() && !none.allows('lookup') && defaultChoice.allows('lookup'), 'Empty allowed_tools must disable calls');
+    const hintedMessages = json(messages);
+    subset.apply_prompt_hint(hintedMessages);
+    check(subset.prompt_hint().length > 0 && toJS(hintedMessages)[0].content.endsWith(subset.prompt_hint()), 'Tool hint did not update messages');
+    inputs.tools = catalog;
+    inputs.tool_choice = named;
+    // Choice and vector properties are owned copies. Change one without changing the active selection.
+    const alternate = own(inputs.tool_choice);
+    const names = own(alternate.allowed);
+    names.set(0, 'archive');
+    alternate.allowed = names;
+    check(alternate.allows('archive') && !own(inputs.tool_choice).allows('archive'), 'Mutating a tool choice changed its parent');
+    const restricted = own(templates.apply(inputs));
+    check(!restricted.grammar_lazy && restricted.grammar.length > 0 && own(restricted.prompt).str().includes(named.prompt_hint()), 'Required tool did not reach the renderer');
+    const generated = '<tool_call>\n{"name":"lookup","arguments":{"city":"Tokyo"}}\n</tool_call>';
+    const requiredParams = own(new native.common_chat_parser_params(restricted));
+    const requiredResult = own(native.common_chat_peg_parse(own(restricted.parser), input(generated), false, requiredParams));
+    check(own(own(requiredResult.tool_calls).get(0)).name === 'lookup', 'Required tool did not reach the parser');
+    inputs.tool_choice = alternate;
+    check(own(templates.apply(inputs)).grammar !== restricted.grammar, 'Changing only the allowed tool did not change the grammar');
+    alternate.mode = modes.COMMON_CHAT_TOOL_CHOICE_NONE;
+    check(alternate.is_none() && own(inputs.tool_choice).is_required(), 'Assigning a choice did not copy its mode');
+    inputs.tools = own(native.common_chat_tools_parse_oaicompat(json(tools)));
+    inputs.tool_choice = own(new native.common_chat_tool_choice(modes.COMMON_CHAT_TOOL_CHOICE_NONE));
+    check(own(inputs.tool_choice).is_none() && !own(inputs.tool_choice).allows('lookup'), 'Disabled tools still allowed');
     const hinted = own(own(templates.apply(inputs)).prompt).str();
     inputs.prompt_hints = false;
     const plain = own(own(templates.apply(inputs)).prompt).str();
     inputs.prompt_hints = true;
-    inputs.tool_choice = modes.COMMON_CHAT_TOOL_CHOICE_AUTO;
+    inputs.tool_choice = own(new native.common_chat_tool_choice());
     const params = own(templates.apply(inputs));
     const prompt = own(params.prompt);
     check(prompt.str().includes('lookup') && prompt.str().includes('Weather in Tokyo?'), 'Jinja tools/messages missing');
@@ -148,7 +219,6 @@ export async function checkChatSurface({ core, template }) {
     const parserParams = own(new native.common_chat_parser_params(params));
     const emptyArena = own(new native.common_peg_arena());
     check(emptyArena.empty() && Number(emptyArena.size()) === 0, 'Default arena predicates changed');
-    const generated = '<tool_call>\n{"name":"lookup","arguments":{"city":"Tokyo"}}\n</tool_call>';
     const parsed = own(native.common_chat_peg_parse(arena, input(generated), false, parserParams));
     const parsedJSON = toJS(own(parsed.to_json_oaicompat(false)));
     check(parsedJSON.tool_calls?.[0]?.function.name === 'lookup', 'Tool name not parsed');
@@ -168,6 +238,22 @@ export async function checkChatSurface({ core, template }) {
     check(own(completed.to_json_oaicompat(false)).dump(-1) === own(parsed.to_json_oaicompat(false)).dump(-1), 'Session tool parsing changed');
     check(own(firstChunk.to_json_oaicompat(false)).dump(-1) === firstSnapshot, 'Session result handle aliases mutable state');
     check(!own(session.parser()).empty(), 'Session parser missing');
+    const ids = own(new native.string_vector());
+    let generatedIds = 0;
+    const generateId = () => `generated-${++generatedIds}`;
+    const calls = own(new native.common_chat_tool_calls());
+    const call = own(new native.common_chat_tool_call());
+    call.id = 'provided';
+    calls.push_back(call);
+    call.id = '';
+    calls.push_back(call);
+    for (const snapshot of [own(new native.common_chat_msg()), own(new native.common_chat_msg())]) {
+      snapshot.tool_calls = calls;
+      snapshot.set_tool_call_ids(ids, generateId);
+      const assigned = own(snapshot.tool_calls);
+      check(own(assigned.get(0)).id === 'provided' && own(assigned.get(1)).id === 'generated-1', 'Tool IDs changed across snapshots');
+    }
+    check(generatedIds === 1 && Number(ids.size()) === 2, 'A cached or existing tool ID was regenerated');
     inputs.messages = own(native.common_chat_msgs_parse_oaicompat(json([...messages,
       { ...parsedJSON, tool_calls: parsedJSON.tool_calls.map(call => ({ ...call, id: 'caller-assigned' })) },
       { role: 'tool', content: 'Sunny', name: 'lookup', tool_call_id: 'caller-assigned' }])));
@@ -189,16 +275,35 @@ export async function checkChatSurface({ core, template }) {
     const suffix = own(tokenInput.substr(nativeSize(1), nativeSize(3)));
     check(suffix.text === 'あ' && own(suffix.tokens).get(0) === 17, 'Token input slice lost token identity');
     const segmented = own(new native.common_chat_prompt('<start>'));
-    segmented.append('<start>', true);
+    segmented.append('<start>', native.COMMON_CHAT_MARK_INPUT);
     segmented.replace_last('<start>', '<changed>');
     check(segmented.str() === '<changed><start>', 'Replacement changed a user input segment');
     const segments = own(segmented.parts);
     check(Number(segments.size()) === 2 && own(segments.get(1)).is_input, 'Prompt segments flattened');
     const part = own(new native.common_chat_prompt_part());
-    part.is_input = true;
-    check(part.is_input === true, 'Input flag did not mark a prompt part as user text');
-    part.is_input = false;
-    check(part.is_input === false, 'Input flag did not restore template text');
+    part.mark = native.COMMON_CHAT_MARK_INPUT;
+    check(part.is_input && !part.is_media, 'Input flag did not mark a prompt part as user text');
+    part.mark |= native.COMMON_CHAT_MARK_MEDIA;
+    segmented.append('<image>', part.mark);
+    const marked = own(own(segmented.parts).get(2));
+    check(marked.is_media && marked.is_input && marked.mark === part.mark, 'Appending a media mark lost its flags');
+    part.mark = 0;
+    check(!part.is_input && !part.is_media, 'Clearing the mark did not restore template text');
+    const mediaInputs = own(new native.common_chat_templates_inputs());
+    const marker = '<image42>';
+    mediaInputs.messages = own(native.common_chat_msgs_parse_oaicompat(json([{
+      role: 'user',
+      content: [
+        { type: 'text', text: 'caption' }, { type: 'media_marker', text: marker },
+      ],
+    }])));
+    sessionParams.media_marker = marker;
+    const chatml = own(new native.common_chat_templates(0n, 'chatml', '', ''));
+    const mediaSession = own(new native.common_chat_session(chatml, 0n, mediaInputs, sessionParams));
+    sessionParams.media_marker = '';
+    check(mediaSession.media_marker() === marker && session.media_marker() === '', 'Session media marker was shared or lost');
+    const mediaParts = Array.from(own(own(mediaSession.prompt()).parts), own).filter(segment => segment.is_media);
+    check(mediaParts.length === 1 && mediaParts[0].text === marker && mediaParts[0].is_input, 'Rendered media segment missing');
     const standalone = new native.common_chat_session();
     let snapshot;
     try {
@@ -305,6 +410,18 @@ export async function checkChatSurface({ core, template }) {
         await core.api.mtmd_bitmap_free(audio);
       }
       core.free(pcm);
+    }
+    const chunks = await core.api.mtmd_test_create_input_chunks();
+    check(chunks !== 0n, 'Missing upstream input chunks');
+    try {
+      const image = await core.api.mtmd_input_chunks_get(chunks, 1n);
+      check(image !== 0n, 'Missing upstream image chunk');
+      const tokens = await core.api.mtmd_input_chunk_get_tokens_image(image);
+      check(tokens !== 0n, 'Missing upstream image tokens');
+      check(await core.api.mtmd_image_tokens_get_nx(tokens) === 4n && await core.api.mtmd_image_tokens_get_ny(tokens) === 4n,
+        'Image token grid dimensions changed');
+    } finally {
+      await core.api.mtmd_input_chunks_free(chunks);
     }
     check((await core.api.mtmd_helper_support_video(0n)) === 0, 'Unexpected subprocess video support');
     return {

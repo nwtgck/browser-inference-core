@@ -36,6 +36,24 @@ may have grown. Release each handle with its matching `speech_*_free` function;
 use `core.free` only for caller allocations. Free requests and conversations
 before their model.
 
+Use `core.bytes(pointer, length)` for a writable view into the Wasm heap.
+For borrowed data, check the pointer and use `core.copyBytes(pointer, length)`
+while the data is valid. This accepts const pointers and returns a separate
+array. Specify the length in bytes, including for arrays of float samples.
+
+File-producing operations write to the current module's filesystem. Read the
+finished bytes with `core.module.FS.readFile(path)` and remove the file with
+`core.module.FS.unlink(path)` after copying or saving it. Use
+`readFile(path, { encoding: 'utf8' })` for text. `writeFile` accepts text and
+byte arrays. Use `FS.readdir` to list outputs and `FS.stat(path).size` to
+check the byte count before reading. Use the read-only mount helper for large
+input files.
+
+The upstream `speech_quantize` converter starts a worker thread even for one
+row. This single-threaded target cannot start that thread. Weight conversion
+returns `SPEECH_ERROR_OUT_OF_MEMORY` with a thread creation error. Convert the
+weights with a thread-enabled native build before loading them here.
+
 Failures return a speech status. Read `speech_last_error` and
 `speech_last_error_option` before another library call replaces them. The error
 strings are borrowed. The host does not convert statuses into exceptions.

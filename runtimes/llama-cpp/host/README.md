@@ -18,6 +18,12 @@ adapts synchronous range reads to Emscripten's filesystem. None owns a model,
 conversation, tool loop, or worker. CPU Chromium tests use these shipped files for
 synthetic model loading/decode/state operations; host tests cover the helpers.
 
+Use `core.bytes(pointer, length)` for a writable view of Wasm memory.
+`core.copyBytes(pointer, length)` also accepts const data, such as borrowed
+bitmap pixels, and returns an independent byte array. Check the pointer before
+copying and copy while its owner is alive. Both `ggml_bf16_t` and
+`ggml_fp8_e4m3_t` expose their raw `bits` through the record helpers.
+
 The generated low-level surface includes public `ggml.h`, `ggml-alloc.h`,
 `ggml-backend.h` and `gguf.h` functions, as well as `ggml-cpu.h` and `ggml-opt.h`
 declarations included transitively by `llama.h`. Named public record layouts and
@@ -25,8 +31,16 @@ selected integer macro constants are included. Scalar and pointer functions use
 their original C exports; by-value records use ordinary `bicore_` bridges.
 The generator records exclusion reasons in `schema.excluded` for variadic,
 unavailable and most deprecated declarations. It preserves the by-value
-`llama_batch` API for encoding and decoding, a projector-only video query, and
-the public indexed-bias getter. Use `ggml_flash_attn_ext_set_sinks` and
+`llama_batch` API for encoding and decoding, a projector-only video query,
+image token grid dimensions and the public indexed-bias getter.
+Use `ggml_gated_delta_net` to request multiple recurrent state snapshots.
+Pass the slot count as a positive `bigint`. For a two-token input and two
+slots, the output contains the scores followed by the final state and the
+preceding state. If the input exceeds the slot count, upstream guarantees
+only the final state. For replaying pending tokens, use
+`ggml_gated_delta_net_ext`, which reserves one state slot.
+
+Use `ggml_flash_attn_ext_set_sinks` and
 `ggml_flash_attn_ext_set_bias` to update an attention node. The latter accepts
 both the bias and its indices. Query `mtmd_helper_get_capabilities` for chat
 support using the underlying model and multimodal context.

@@ -101,6 +101,18 @@ test('unsafe indexes and out-of-bounds accesses fail', () => {
   assert.throws(() => core.bytes(1020n, 5), RangeError);
   assert.throws(() => core.bytes(0n, -1), RangeError);
 });
+test('copied data stays independent of borrowed native storage', () => {
+  const { core } = fixture();
+  const native = core.bytes(64n, 3);
+  native.set([13, 0, 255]);
+  const copy = core.copyBytes(64n, 3n);
+  copy[1] = 23;
+  assert.equal(native[1], 0);
+  native.fill(0);
+  assert.deepEqual([...copy], [13, 23, 255]);
+  assert.throws(() => core.copyBytes(0n, 1), RangeError);
+  assert.throws(() => core.copyBytes(1020n, 5), RangeError);
+});
 test('UTF-8 allocation is terminated and bounded', () => {
   const { core } = fixture();
   const p = core.utf8('\u65e5\u672c\u8a9e');

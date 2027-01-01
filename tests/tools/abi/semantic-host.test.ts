@@ -80,6 +80,11 @@ memory.free(memory.utf8('text'));
 memory.free(0n);
 memory.readUtf8(path);
 memory.bytes(context, memory.recordSize('context'));
+const owned: Uint8Array<ArrayBuffer> = memory.copyBytes(readonlyContext, 1n);
+// @ts-expect-error A data pointer must belong to the calling runtime.
+memory.copyBytes(foreign.allocRecord('state'), 1);
+// @ts-expect-error A nullable pointer must be checked before copying.
+memory.copyBytes(path, 1);
 memory.setField('state', state, 'mode', memory.constant('MODE_ON'));
 memory.setField('state', state, 'active', 1);
 // @ts-expect-error A shared field name does not make unrelated records interchangeable.

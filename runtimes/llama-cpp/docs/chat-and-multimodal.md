@@ -30,10 +30,42 @@ parser-parameter, and PEG-arena types, plus their vectors, maps, and enums.
 `common_json.parse()` / `dump(-1)` and the upstream OpenAI-compatible helpers
 handle JSON. There is no lcore JSON field mapper or alternate message schema.
 Constructors retain upstream defaults, including empty message/tool vectors.
-`inputs.prompt_hints` defaults to `true`. With tools supplied and
-`COMMON_CHAT_TOOL_CHOICE_NONE`, Jinja can append a tool-use reminder to the
-last user message when rendering a generation prompt. Set `prompt_hints` to
-`false` to omit that reminder while retaining the tool choice.
+
+`inputs.tool_choice` now holds a `common_chat_tool_choice` with a `mode` and an
+`allowed` string vector. The enum moved to `common_chat_tool_choice_mode`.
+For a mode alone, construct a choice and assign it to the inputs.
+
+```js
+const mode = native.common_chat_tool_choice_mode.COMMON_CHAT_TOOL_CHOICE_REQUIRED;
+const choice = new native.common_chat_tool_choice(mode);
+inputs.tool_choice = choice;
+choice.delete(); // inputs owns a copy
+```
+
+`common_chat_tool_choice_parse_oaicompat(choiceJSON, tools)` takes a
+`common_json` and the supplied `common_chat_tools` vector. It returns an owned
+choice. Use `native.common_json.parse('"auto"')` for a JSON string choice, or
+pass a named `function` or `allowed_tools` object as JSON. Upstream checks that
+each name matches exactly one supplied tool. A named function requires that
+tool. An empty `allowed_tools` list with mode `auto` disables calls. In a
+directly constructed choice, an empty `allowed` vector leaves all names
+available unless the mode is `NONE`. Check `choice.allows(name)` for the
+effective restriction. Release the JSON, vector and choice handles, including
+copies read from `inputs.tool_choice` and `choice.allowed`.
+
+For streaming tool calls, keep a `string_vector` of IDs for one assistant turn.
+Call `message.set_tool_call_ids(ids, generateId)` on each snapshot before
+computing diffs. Upstream reuses the cache, keeps existing IDs on new calls
+and invokes `generateId()` only for missing ones. Delete the vector at the
+end of the turn.
+
+`inputs.prompt_hints` defaults to `true`. With tools supplied, Jinja can append
+`choice.prompt_hint()` to the last user message when rendering a generation
+prompt. Set `prompt_hints` to `false` to omit that reminder while retaining
+the restriction. To apply it manually, `choice.apply_prompt_hint(messagesJSON)`
+updates the supplied JSON array in place. `common_chat_tool_parameters(functionJSON)`
+returns an owned schema for a tool's inner `function` object, treating absent,
+null or empty parameters as a zero-argument schema.
 
 `chat_template_kwargs` is the upstream string map: its values are serialized JSON.
 Clock duration/time-point types expose `now` without a custom timestamp format;
@@ -47,18 +79,47 @@ operations. `delete()` invokes upstream cleanup. Supply every bound argument;
 C++ default arguments do not become JavaScript defaults. Its model argument is a checked
 `bigint` pointer from the C API; string overrides are ordinary JS strings.
 
-`templates.get_asr_prompt_with_language(language)` returns a preset with
-`assistant_prefix`. For Qwen3-ASR, a recognized language supplies the start of
+`templates.get_asr_prompt(language, audioLengthSeconds, context)` accepts
+zero to three arguments. Omitted trailing arguments use upstream defaults.
+The one-argument form replaces `get_asr_prompt_with_language(language)`.
+Supply the duration in seconds and extra information such as names.
+Use `0` for unknown duration and an empty string for each optional string.
+When `needs_audio_length` is true, obtain the actual duration and call again
+before rendering. Put media before the user text when `media_first` is true.
+Use the preset's `user` text when `has_context` is true and avoid appending
+the language twice when `has_language` is true. Release each preset with
+`delete()`.
+
+For Qwen3-ASR, a recognized language supplies the `assistant_prefix` at the start of
 the assistant turn. To continue it, use the prefix as the final assistant
 message, set `continue_final_message` to `COMMON_CHAT_CONTINUATION_AUTO` and
 `add_generation_prompt` to `false`. Use `COMMON_REASONING_FORMAT_AUTO` to
 keep the language separate from the transcript. An empty prefix needs no
 assistant prefill.
 
+`templates.get_speech_system_prompt(language, voice)` returns the system
+instruction for speech output on templates such as LFM3-Audio. It returns
+an empty string when the instruction is unused. For a model's separate
+text-to-speech template, use `templates.get_tts_prompt(text, language, voice)`.
+Pass a fourth argument `g2p` to provide pronunciations to the template's
+`tts_g2p(word)` function. Returning an empty string gives Jinja `none`.
+
+Both `generateId` and `g2p` must return a string synchronously. They are
+used only for that call. Do not throw, reenter the same operation or dispose
+its handles from the callback. If the callback fails, discard partial
+results, including the ID cache.
+
 At the v0.8.0 pin, `templates.get_caps()` returns an owned `common_json`,
 including boolean capabilities and the `reasoning_effort_levels` string array.
 Use `JSON.parse(caps.dump(-1))` to inspect it and then call `caps.delete()`.
 This replaces the upstream method's previous boolean-map return type.
+
+For the raw grid dimensions of an image chunk, pass its borrowed image tokens
+to `mtmd_image_tokens_get_nx` and `mtmd_image_tokens_get_ny`. Both return
+`bigint`. Keep the containing chunk alive during the queries. For placing
+tokens in a decoder sequence use `mtmd_image_tokens_get_decoder_pos`.
+Positions can advance linearly or account for special tokens, so the
+coordinates alone cannot recover every grid.
 
 The generated `mtmd_get_video_config` binding uses caller-owned return storage:
 allocate it with `core.allocRecord('mtmd_video_config')`, pass that pointer as
@@ -75,17 +136,26 @@ objects, not lcore integers or booleans. Size-based values follow the selected A
 compare absent diff indices with `common_chat_no_tool_call_index()`, which returns
 the native `size_t` sentinel in the selected ABI's integer representation.
 
-### v0.7.0 native prompt, input and parser values
+### Native prompt, input and parser values
 
-`common_chat_params.prompt` is now an owned `common_chat_prompt`, not a string.
-Its `parts` vector holds `common_chat_prompt_part` values (`text`, `is_input`).
-`str()` flattens them for display; do not discard `is_input` when tokenizing a
-prompt. User-input parts must not be interpreted as template special tokens.
-`append(text, isInput)` maps the explicit boolean to the native input mark.
+`common_chat_params.prompt` is an owned `common_chat_prompt`. Its `parts`
+vector holds `common_chat_prompt_part` values with `text` and a numeric `mark`.
+`append(text, mark)` now takes the upstream flags. Replace `false` with `0`
+for template text and `true` with `native.COMMON_CHAT_MARK_INPUT` for user text.
+For media, combine `native.COMMON_CHAT_MARK_INPUT | native.COMMON_CHAT_MARK_MEDIA`.
+The `is_input` and `is_media` properties are read-only. Set `part.mark` to
+change the flags and keep the full mark when copying parts.
+`str()` flattens parts for display. When tokenizing, disable special-token
+parsing for any part with `is_input` set, including media.
 `replace_last(from, to)` skips user-input parts, including marked media.
-Reassigning a part's existing `is_input` value preserves its media mark.
-Use distinct, nonempty `media_marker` strings that cannot appear in user text.
-Both template renderers ignore empty strings when identifying media delimiters.
+
+Choose a nonempty `media_marker` string for each request that cannot appear
+in user text. Use it in the message's media parts and assign it to
+`sessionParams.media_marker`. The session stores a copy for the caller to read
+with `session.media_marker()`. Some Jinja transformations preserve marker text
+while losing the media flag. Check the marker text when splitting the prompt
+and verify the media count before tokenization. Both template renderers
+ignore empty strings when identifying media delimiters.
 
 `common_chat_params.parser` is now a native `common_peg_arena` value. Retain the
 owned arena and use `common_chat_peg_parse(arena, input, isPartial, parserParams)`.
@@ -128,9 +198,8 @@ Its full constructor takes `(templates, vocabPointer, inputs, sessionParams)`;
 A default session handles plain content. `feed(input)` returns an owned message
 snapshot; `finish(input)` performs the final parse and is called exactly once.
 Pass an empty input object when no final chunk remains. Do not feed or finish a
-finished session: upstream rejects this misuse. `common_chat_session_params` holds
-`echo` and `debug`; reasoning/tool/continuation choices stay in template inputs,
-not removed fields of `common_chat_parser_params`.
+finished session. `common_chat_session_params` holds `echo`, `debug` and
+`media_marker`. Set reasoning, tool and continuation choices on template inputs.
 
 The session constructor does not borrow JavaScript template/input handles. Session
 accessors and `feed`/`finish` return copies, so returned handles survive later
@@ -205,8 +274,8 @@ A declaration or native type fixture alone does not establish Embind marshalling
 
 `tests/runtimes/llama_cpp/chat-surface.mjs` exercises the actual generated module:
 JSON grammar conversion with both boolean values, static JSON factories, const
-predicates, message methods, native parser reuse, segmented prompts, byte-indexed
-inputs and session value copies. The synthetic model's vocabulary exercises
+predicates, tool restrictions, audio presets, native parser reuse, marked prompts,
+byte-indexed inputs and session value copies. The synthetic model's vocabulary exercises
 both matching and changed generation prefixes. The saved-package validation
 runner includes these checks in the runtime smoke test.
 `tests/runtimes/llama_cpp/chat-native`

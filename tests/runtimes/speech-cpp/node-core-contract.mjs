@@ -30,6 +30,20 @@ const core = attachCore(module, schema, { suspension: 'jspi' });
 const startup = await checkSpeechStartup({ core, pointerBytes: 4 });
 const checks = ['packaged module, schema fingerprint, wasm32 pointers and upstream API version'];
 
+// File-producing calls leave their output in the module's virtual filesystem.
+const files = module.FS;
+files.mkdirTree('/speech-output');
+const bytes = new Uint8Array([0, 255, 128, 64]);
+files.writeFile('/speech-output/data', bytes);
+assert.ok(files.readdir('/speech-output').includes('data'));
+assert.equal(files.stat('/speech-output/data').size, bytes.length);
+assert.deepEqual(files.readFile('/speech-output/data'), bytes);
+files.writeFile('/speech-output/data', 'résumé');
+assert.equal(files.readFile('/speech-output/data', { encoding: 'utf8' }), 'résumé');
+files.unlink('/speech-output/data');
+files.rmdir('/speech-output');
+checks.push('binary and UTF-8 output files in the module filesystem');
+
 // Initialize both factories before either enumerates devices. A global
 // navigator override would send the first request to the second owner.
 {
@@ -139,6 +153,7 @@ const modelPath = '/models/metadata.gguf';
 const filename = core.utf8(modelPath);
 const info = core.allocPointer();
 try {
+  assert.equal(module.UTF8ToString(Number(filename), modelPath.length), modelPath);
   for (const architecture of [...families, 'unknown-family']) {
     const data = futureModelHeader({ architecture, requires });
     const mounted = mountReadOnlyFile(core, modelPath, {

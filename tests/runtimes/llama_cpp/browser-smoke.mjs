@@ -15,6 +15,7 @@ let chatTemplate;
 if (detailed) {
   files.set('/chat-surface.mjs', fileURLToPath(new URL('./chat-surface.mjs', import.meta.url)));
   files.set('/file-mount-lifetime.mjs', fileURLToPath(new URL('./file-mount-lifetime.mjs', import.meta.url)));
+  files.set('/gated-delta-net.mjs', fileURLToPath(new URL('./gated-delta-net.mjs', import.meta.url)));
   chatTemplate = await readFile('vendor/llama.cpp/models/templates/Qwen-Qwen3-0.6B.jinja', 'utf8');
 }
 
@@ -157,6 +158,10 @@ async function smoke({ browser, url }) {
           throw new Error('Unexpected file-backed rows capability');
         }
         await core.api.llama_backend_init();
+        if (detailed) {
+          const { checkGatedDeltaSnapshots } = await import('/gated-delta-net.mjs');
+          await checkGatedDeltaSnapshots({ core });
+        }
         const response = await fetch('/fixture.gguf');
         if (!response.ok) {
           throw new Error('Missing synthetic model');
@@ -187,6 +192,7 @@ async function smoke({ browser, url }) {
         }
         if (chatChecks) {
           chatChecks.checkChatInputTokenization({ native: core.module, vocab: await core.api.llama_model_get_vocab(model) });
+          chatChecks.checkChatPronunciation({ native: core.module, model });
         }
         if (await core.api.bicore_model_file_backed_shard(model) !== -1) {
           throw new Error('Unexpected retained shard for the synthetic Llama model');

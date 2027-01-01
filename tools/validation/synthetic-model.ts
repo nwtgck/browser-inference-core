@@ -34,7 +34,12 @@ export async function createSyntheticModel({ output }: { output: string }): Prom
     vocab.push(`<0x${value.toString(16).padStart(2, '0').toUpperCase()}>`);
   }
   const metadata: { name: string; kind: number; data: Buffer }[] = [];
-  for (const [name, value] of [['general.architecture', 'llama'], ['general.name', 'synthetic-boundary-test-untrained'], ['tokenizer.ggml.model', 'llama']]) {
+  for (const [name, value] of [
+    ['general.architecture', 'llama'],
+    ['general.name', 'synthetic-boundary-test-untrained'],
+    ['tokenizer.ggml.model', 'llama'],
+    ['tokenizer.chat_template.tts', "{{ language }}|{{ voice }}|{{ tts_g2p(messages[0].content) or 'unknown' }}"],
+  ]) {
     if (name === undefined || value === undefined) {
       throw new Error('Incomplete synthetic metadata');
     }

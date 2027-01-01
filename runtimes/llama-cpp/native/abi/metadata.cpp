@@ -92,6 +92,7 @@ enum class BicoreRecordLayouts : uint64_t {
     BICORE_RECORD(ggml_backend_graph_copy),
     BICORE_RECORD(ggml_backend_meta_split_state),
     BICORE_ggml_bf16_t = sizeof(ggml_bf16_t),
+    BICORE_ggml_fp8_e4m3_t = sizeof(ggml_fp8_e4m3_t),
     BICORE_RECORD(ggml_cplan),
     BICORE_RECORD(ggml_init_params),
     BICORE_RECORD(ggml_opt_optimizer_params),

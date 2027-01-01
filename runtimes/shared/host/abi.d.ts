@@ -132,6 +132,7 @@ export type AbiCore<Api> = {
   getField(name: string, pointer: bigint, field: string): NativeScalar;
   setField(name: string, pointer: bigint, field: string, value: NativeScalar): void;
   bytes(pointer: bigint, length: number | bigint): Uint8Array;
+  copyBytes(pointer: bigint, length: number | bigint): Uint8Array<ArrayBuffer>;
   utf8(text: string): bigint;
   readUtf8(pointer: bigint, maximum?: number): string | null;
 };

@@ -135,6 +135,9 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
     assert.ok(schema.constants.includes(name), name);
   }
   const records = new Map(schema.records.map(record => [record.name, record]));
+  const fp8 = records.get('ggml_fp8_e4m3_t');
+  assert.equal(fp8?.size, 1);
+  assert.deepEqual(fp8?.fields.map(field => [field.name, field.kind, field.size]), [['bits', 'unsigned', 1]]);
   assert.equal(records.get('llama_model_probe_data')?.fields.find(field => field.name === 'dkl')?.cType, 'double');
   assert.equal(records.get('llama_model_quantize_params')?.fields.find(field => field.name === 'dkl_probes')?.cType, 'const struct llama_model_probe_data *');
   const context = records.get('llama_context_params');
@@ -182,6 +185,10 @@ test('actual llama metadata preserves current multimodal, batch, callback and re
   assert.equal(records.get('mtmd_helper_init_opt')?.fields.find(field => field.name === 'audio_resample_sinc')?.kind, 'boolean');
   assert.equal(records.get('mtmd_helper_video_init_params')?.fields.find(field => field.name === 'no_pixel_aspect')?.kind, 'boolean');
   for (const [name, result, parameters] of [
+    ['ggml_gated_delta_net', 'pointer', ['pointer', 'pointer', 'pointer', 'pointer', 'pointer', 'pointer', 'pointer', 'i64']],
+    ['ggml_gated_delta_net_ext', 'pointer', ['pointer', 'pointer', 'pointer', 'pointer', 'pointer', 'pointer', 'pointer', 'pointer', 'pointer', 'pointer', 'pointer', 'boolean']],
+    ['mtmd_image_tokens_get_nx', 'u64', ['pointer']],
+    ['mtmd_image_tokens_get_ny', 'u64', ['pointer']],
     ['mtmd_batch_clear', 'void', ['pointer']],
     ['mtmd_batch_transfer_output', 'signed', ['pointer', 'pointer', 'pointer', 'signed', 'signed', 'signed', 'signed']],
     ['mtmd_helper_decode_batch_chunk', 'signed', ['pointer', 'pointer', 'pointer', 'pointer', 'signed', 'signed', 'signed', 'pointer', 'pointer', 'pointer']],
@@ -356,6 +363,7 @@ test('actual image metadata preserves option and result handles, DGL inputs, pro
     'sd_ctx_create', 'sd_ctx_free', 'sd_ctx_get_dgl_ctx', 'sd_ctx_set_progress_callback', 'sd_dgl_run', 'sd_dgl_result_free',
     'sd_result_get_image', 'sd_result_get_video', 'sd_result_get_generation_info', 'sd_result_free', 'sd_tensor_data', 'sd_tensor_free',
     'sd_browser_bf16_retention_version', 'sd_ctx_get_runtime_info', 'sd_ctx_get_memory_info', 'sd_ctx_get_model_info',
+    'ggml_add', 'ggml_add_inplace', 'ggml_add1', 'ggml_add1_inplace',
     'ggml_new_tensor_2d', 'ggml_graph_plan', 'ggml_backend_cpu_set_abort_callback', 'gguf_init_from_callback',
   ]) {
     const fn = functions.get(name);
@@ -406,6 +414,13 @@ test('actual image metadata preserves option and result handles, DGL inputs, pro
   for (const name of ['GGUF_VERSION', 'GGUF_DEFAULT_ALIGNMENT', 'SD_TYPE_BF16', 'SD_TENSOR_U8', 'SD_TENSOR_I64', 'SD_DGL_INPUT_BYTES', 'SD_STATUS_OK', 'SD_RESULT_IMAGE']) {
     assert.ok(schema.constants.includes(name), name);
   }
+  const modes = ['NORMAL', 'NEOX', 'MROPE', 'VISION', 'IMROPE'].map(mode => schema.constantValues[`GGML_ROPE_TYPE_${mode}`]);
+  assert.ok(modes.every(value => value !== undefined));
+  assert.equal(new Set(modes).size, modes.length);
+  assert.equal(schema.constantValues.GGML_N_TASKS_MAX, '-1');
+  assert.ok(Number(schema.constantValues.GGML_MROPE_SECTIONS) > 0);
+  const split = records.get('ggml_backend_meta_split_state')?.fields.find(field => field.name === 'ne');
+  assert.equal(split?.size, 16 * Number(schema.constantValues.GGML_BACKEND_META_MAX_DEVICES) * 8);
   const contextFields = new Set(records.get('sd_model_info_t')?.fields.map(field => field.name));
   for (const name of ['batched_cfg', 'flash_attn_mode', 'conv_direct_mode', 'webgpu_bf16_type']) {
     assert.ok(contextFields.has(name), name);

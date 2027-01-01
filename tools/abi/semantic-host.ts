@@ -78,6 +78,8 @@ export interface NativeMemory<Buffer extends ArrayBufferLike = ArrayBufferLike> 
   getField<Args extends FieldArguments<'read'>>(...args: Args): FieldResult<Args, 'read'>;
   setField(...args: FieldArguments<'write'>): void;
   bytes(pointer: WritableDataPointer, length: CNumber<number | bigint>): Uint8Array<Buffer>;
+  /** Copy data, including const borrowed results, before its native lifetime ends. */
+  copyBytes(pointer: DataPointer, length: CNumber<number | bigint>): Uint8Array<ArrayBuffer>;
   utf8(text: string): AllocatedPtr<CChar>;
   readUtf8(pointer: PointerArgument<CQualified<CChar, 'const'>>, maximum?: CNumber): string | null;
 }

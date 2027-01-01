@@ -14,7 +14,8 @@ export type { ValidationPhase, ValidationReceipt } from './snapshot.js';
 const sharedTestInputs = ['tests/runtimes/browser-smoke-harness.mjs', 'tools/shared/node-env.ts'];
 const llamaRegressionInputs = [
   'tests/runtimes/llama_cpp/asyncify-rewind.mjs', 'tests/runtimes/llama_cpp/chat-surface.mjs',
-  'tests/runtimes/llama_cpp/file-mount-lifetime.mjs', 'runtimes/llama-cpp/vendor/llama.cpp/models/templates/Qwen-Qwen3-0.6B.jinja',
+  'tests/runtimes/llama_cpp/file-mount-lifetime.mjs', 'tests/runtimes/llama_cpp/gated-delta-net.mjs',
+  'runtimes/llama-cpp/vendor/llama.cpp/models/templates/Qwen-Qwen3-0.6B.jinja',
 ];
 const imageRegressionInputs = ['tests/runtimes/stable_diffusion_cpp/arithmetic-probes.mjs'];
 const browserHarnesses = {

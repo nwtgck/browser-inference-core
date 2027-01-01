@@ -100,9 +100,26 @@ import createSpeechCore, { type SpeechModule } from '${fromPackage ? `${packageN
 import { createAbiCaller, type AbiSchema } from '${fromPackage ? `${packageName}/host/abi` : './host-abi.js'}';
 declare const api: LowLevelFunctions;
 declare const module: SpeechModule;
+const files = module.FS;
+files.mkdir('/out');
+files.mkdirTree('/out/audio');
+const filenames: string[] = files.readdir('/out');
+const bytes: number = files.stat('/out/voice.gguf').size;
+const model: Uint8Array<ArrayBuffer> = files.readFile('/out/voice.gguf');
+const text: string = files.readFile('/out/result.txt', { encoding: 'utf8' });
+files.writeFile('/out/index.txt', text);
+files.writeFile('/out/copy.gguf', model);
+files.unlink('/out/copy.gguf');
+files.rmdir('/out/audio');
+files.rmdir('/out');
+// @ts-expect-error Text-mode reads cannot be used as binary model bytes.
+const invalidBytes: Uint8Array = files.readFile('/out/voice.gguf', { encoding: 'utf8' });
 const scopedModule: Promise<SpeechModule> = createSpeechCore({ hostNavigator: { gpu: {} } });
 declare const schema: AbiSchema;
 declare const memory: NativeMemory & NativeCallbackRegistry;
+const path = memory.utf8('/out');
+const decoded: string = module.UTF8ToString(Number(path), 4, false);
+memory.free(path);
 declare const request: Ptr<CSpeechRequest>;
 declare const dialogue: Ptr<CSpeechDialogue>;
 declare const samples: Ptr<CFloat>;
@@ -120,7 +137,9 @@ const onTurn = memory.addCallback('speech_turn_callback', (frame) => {
   const bins: Ptr<CArray<CArray<CQualified<CFloat, 'const'>, 4>, 2>> = memory.fieldAddress('speech_turn_frame', frame, 'p_bins');
   // @ts-expect-error The prediction is borrowed through a const pointer.
   memory.setField('speech_turn_frame', frame, 'time_sec', time);
-  void bins;
+  const probabilities: Uint8Array<ArrayBuffer> = memory.copyBytes(bins, 32);
+  // @ts-expect-error The backing storage for the predictions is read-only.
+  memory.bytes(bins, 32);
   return 0;
 });
 await api.speech_turn_start(request, onTurn, 0n, turnOutput);

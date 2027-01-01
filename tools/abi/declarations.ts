@@ -78,7 +78,8 @@ export class Declarations {
           // An anonymous enum has no tag to visit by name. Only the defining
           // typedef owns its values, even if a callback also uses this enum.
           enumeration = tag;
-        } else if (tag?.completeDefinition && !node.type.qualType.includes('*') && !node.type.qualType.includes('(') && (node.name.startsWith('sd_') || node.name === 'ggml_bf16_t')) {
+        } else if (tag?.completeDefinition && !node.type.qualType.includes('*') && !node.type.qualType.includes('(') && (node.name.startsWith('sd_') || (!tag.name && node.name.startsWith('ggml_')))) {
+          // GGML scalar formats use anonymous structs owned by their typedef.
           this.recordDeclarations.set(node.name, { node: tag, name: node.name, cType: node.name });
         }
       }

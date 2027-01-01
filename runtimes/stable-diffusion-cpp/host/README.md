@@ -54,8 +54,10 @@ and variant; the version getter alone does not establish this capability.
 3. A successful generation returns an independently owned `sd_result_t`.
    Iterate `sd_result_get_image_count` with `bigint` indices. Each
    `sd_result_get_image` returns a borrowed U8 tensor with dimensions
-   `[C,W,H]`, contiguous dimension first. Copy bytes from `sd_tensor_data`
-   using `sd_tensor_byte_size`. Reacquire any Wasm view after an awaited call
+   `[C,W,H]`, contiguous dimension first. After checking the non-null pointer
+   from `sd_tensor_data`, use `core.copyBytes(pointer, size)` with the size from
+   `sd_tensor_byte_size` to keep the pixels after releasing the result.
+   Reacquire any Wasm view after an awaited call
    that could grow memory. The first `sd_result_get_video` materializes a
    contiguous U8 `[C,W,H,T]` tensor and returns a borrowed `sd_video_t` pointer.
    Check it for null before reading fields. `sd_result_get_generation_info`
@@ -219,8 +221,20 @@ contexts/tensors/graphs, choose a backend, allocate buffers, upload inputs, comp
 download results and release resources without adding runtime-specific probes.
 Complete public records such as `ggml_init_params`, `ggml_cplan`, device properties,
 tensor/type traits and `gguf_init_params` use compiled layouts. Enumerated constants
-and selected numeric macros are included in target metadata. Its functions and
-exclusion list describe the supported surface and explicit omissions.
+and selected numeric macros are included in target metadata. Query the
+`GGML_ROPE_TYPE_*` modes, `GGML_MROPE_SECTIONS` and `GGML_N_TASKS_MAX` with
+`core.constant` when constructing graphs. The functions and exclusion list
+describe the supported surface and explicit omissions.
+
+Use `ggml_add1` or `ggml_add1_inplace` to add one F32 scalar to a supported
+quantized CPU tensor, such as a Q8_0 row. The general `ggml_add` CPU kernel
+for quantized inputs requires the second tensor to match the first tensor's
+shape. The in-place operation writes the result into the original storage.
+
+For operations that write files, use `core.module.FS.mkdirTree(directory)` to
+prepare an output directory. List the results with `FS.readdir(directory)`,
+check the byte count with `FS.stat(path).size` and read with `FS.readFile(path)`.
+Remove completed outputs with `FS.unlink(path)` when they are no longer needed.
 
 Pointers, byte counts and dimension integers follow the generated schema: pointers
 and `size_t`/`int64_t` use bigint on both Wasm widths. By-value records use caller-owned

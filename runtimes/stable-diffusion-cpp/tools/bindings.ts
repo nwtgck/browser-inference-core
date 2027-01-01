@@ -13,7 +13,9 @@ export const bindingPolicy: BindingPolicy = {
     ggml_fopen: 'FILE lifetime is outside the browser core',
     gguf_init_from_file_ptr: 'FILE ownership is outside the browser core',
   },
-  acceptedDeprecated: [],
+  // On quantized CPU rows, ADD requires equal shapes. ADD1 accepts a single
+  // F32 scalar without materializing a full-size second input.
+  acceptedDeprecated: ['ggml_add1', 'ggml_add1_inplace'],
   synchronous: [
     'sd_bicore_set_buffer_callback_v1', 'sd_cancel_generation', 'sd_dgl_ctx_cancel',
     // Inspect a borrowed frame while the progress callback still owns its lifetime.

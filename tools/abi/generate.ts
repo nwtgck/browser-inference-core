@@ -136,7 +136,23 @@ export function renderModuleTypes({ schema }: { schema: AbiSchema }): string {
   // Infer the callback's scalar tuple: a union-valued rest array would require
   // every fixed parameter to accept both number and bigint under strict types.
   const callbackMethod = '  addFunction<Args extends (number | bigint)[]>(callback: (...args: Args) => number | bigint | void, signature: string): number | bigint;';
-  const lines = ['import type { CoreOptions } from "./module-options.js";', 'export type { CoreOptions } from "./module-options.js";', '/** Raw target exports. Use the host caller for suspension and range checks. */', `export interface ${moduleName} {`, '  HEAPU8: Uint8Array<ArrayBuffer>;', '  FS: {', '    mkdir(path: string): unknown;', '  };', callbackMethod, '  removeFunction(pointer: number | bigint): void;', '  ccall(name: string, result: "number" | "bigint" | undefined, types: readonly ("number" | "bigint")[], args: readonly (number | bigint)[], options: { async: true }): unknown;', '  _bicore_abi_version(): number;', '  _bicore_pointer_bytes(): number;', `  _bicore_schema_hash(): ${schema.pointerBytes === 8 ? 'bigint' : 'number'};`, '  _bicore_model_io_capabilities(): number;', '  _malloc(size: number): number;', '  _free(pointer: number): void;'];
+  // Binary output paths are part of the public speech and image APIs.
+  const fileSystem = [
+    '  FS: {',
+    '    mkdir(path: string): unknown;',
+    '    mkdirTree(path: string): void;',
+    '    readdir(path: string): string[];',
+    '    stat(path: string): { size: number };',
+    '    rmdir(path: string): void;',
+    '    readFile(path: string, options?: { encoding?: "binary" }): Uint8Array<ArrayBuffer>;',
+    '    readFile(path: string, options: { encoding: "utf8" }): string;',
+    '    writeFile(path: string, data: string | Uint8Array): void;',
+    '    unlink(path: string): void;',
+    '  };',
+    // Emscripten reads from the JS heap with a numeric index on both widths.
+    '  UTF8ToString(pointer: number, maxBytesToRead?: number, ignoreNul?: boolean): string;',
+  ];
+  const lines = ['import type { CoreOptions } from "./module-options.js";', 'export type { CoreOptions } from "./module-options.js";', '/** Raw target exports. Use the host caller for suspension and range checks. */', `export interface ${moduleName} {`, '  HEAPU8: Uint8Array<ArrayBuffer>;', ...fileSystem, callbackMethod, '  removeFunction(pointer: number | bigint): void;', '  ccall(name: string, result: "number" | "bigint" | undefined, types: readonly ("number" | "bigint")[], args: readonly (number | bigint)[], options: { async: true }): unknown;', '  _bicore_abi_version(): number;', '  _bicore_pointer_bytes(): number;', `  _bicore_schema_hash(): ${schema.pointerBytes === 8 ? 'bigint' : 'number'};`, '  _bicore_model_io_capabilities(): number;', '  _malloc(size: number): number;', '  _free(pointer: number): void;'];
   for (const fn of [...schema.functions, ...schema.testFunctions ?? []]) {
     const args = fn.parameters.map((parameter, index) => `arg${index}: ${rawType({ fn, parameter })}`);
     if (loweredReturn({ kind: fn.returnKind }).output) {
